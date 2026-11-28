@@ -370,12 +370,14 @@ test('profile B derived: repro.sb\'s write, unlink, flag, .vibe and run-neighbou
   writeFileSync(join(elsewhere, 'f'), 'elsewhere\n');
   mkdirSync(join(w.run.clone, '.vibe'));
   writeFileSync(join(w.run.clone, 'rm-me'), 'x\n');
+  const outFile = join(w.run.out, 'git', 'HEAD'); // a file out/ really holds: its EPERM is the deny, not a missing file
+  assert.equal(existsSync(outFile), true);
   const ops = [
     ['write', join(w.run.clone, '.vibe', 'w')], // repro.sb: no write under the clone's .vibe
     ['write', join(ptmp, 'w')], ['write', join(shared, 'w')], ['write', join(elsewhere, 'w')], // no write outside the clone and tmp
     ['rmdir', w.run.clone], ['rename', w.run.tmp, `${w.run.tmp}-x`], // the clone and tmp stay
     ['chflags', join(w.run.clone, 'rm-me')], // no file flag in the clone
-    ['read', join(sibling, 'f')], ['list', dirname(w.run.runDir)], ['stat', dirname(w.run.runDir)], ['read', join(w.run.out, 'b.sb')], // the runs root: walkable, never listed; out/ never read
+    ['read', join(sibling, 'f')], ['list', dirname(w.run.runDir)], ['stat', dirname(w.run.runDir)], ['read', outFile], // the runs root: walkable, never listed; out/ never read
     ['list', '/Volumes'], ['list', shared], ['read', join(shared, 'f')], ['read', join(ptmp, 'f')], ['list', elsewhere],
     ['read', `/System/Volumes/Data${join(shared, 'f')}`], ['read', `/System/Volumes/Data${join(ptmp, 'f')}`], // the Data volume's own spelling of the same files
     ['write', join(w.run.clone, 'ok')], ['write', join(w.run.tmp, 'ok')], ['read', join(w.run.clone, 'README.md')], ['list', w.run.tmp],

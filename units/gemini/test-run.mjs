@@ -46,12 +46,12 @@
  * interpreter, which profile B denies, to the copy's. Nothing else of the work
  * tree enters the copy.
  *
- * PROFILE B — the test command runs once per round under units/mistral/repro.sb,
- * read at run time, byte for byte, with gemini_test's own rules after it in
- * the run's `out/b.sb` (renderProfileB, runTestCommand): no network, writes only the
- * clone and the run's tmp, no read of the operator's home but the adapter's
- * node, the work tree, the fleet home, the out dir and every other run denied,
- * nor of the temp places and the shared ones (readDenied) but the run's own;
+ * PROFILE B — the test command runs once per round under units/mistral/repro.sb
+ * itself, the package's file with nothing appended (profileBArgs,
+ * runTestCommand): no network, writes only the clone and the run's tmp, no
+ * read of the operator's home but the adapter's node, the work tree, the fleet
+ * home, the out dir and every other run denied, nor of the temp places and the
+ * shared ones (TMPREAD, readEnv) but the run's own;
  * HOME and TMPDIR are the run's tmp, PATH the unit's own (testPath), both streams
  * go to `tmp/round-<n>.log` (node aborts at start on a stdout the profile denies
  * reading, and it denies `out/`), copied by the unit to `out/round-<n>.log`
@@ -460,68 +460,18 @@ export function relocateVenv(copy, src) {
 }
 
 /**
- * Mistral's repro profile, the base of profile B: read from this path at run
- * time, byte for byte (spec, «What it leaves open»: «with the same profile»),
- * never a copy that could drift, and never edited for gemini_test.
+ * Mistral's repro profile, which is profile B: handed to sandbox-exec by this
+ * path, so it is read at run time, byte for byte (spec, «What it leaves open»:
+ * «with the same profile»), never a copy that could drift, never edited or
+ * appended to for gemini_test.
  */
 export const PROFILE_B = fileURLToPath(new URL('../mistral/repro.sb', import.meta.url));
 
 /**
- * Profile B's text: `base` (repro.sb's text, unchanged) followed by gemini_test's
- * own rules. First a read deny of readDenied's places — other programs' temp
- * files and the shared places, which a test could print into the output the
- * next round's model (it has the network) reads — that leaves alone what
- * repro.sb's reach re-allows (NODE, and NODEUP's metadata: repro.sb's own rules
- * decide those paths, so a toolchain under the home still runs wherever the
- * home lies). Then, last, the re-allows the run needs: the metadata of each
- * directory from the outermost denied place down to the run dir (`run`; node
- * and git lstat every component) as literals, and reading CLONE and TMP. No
- * write is re-allowed: repro.sb's write rules, its unlink, flags and `.vibe`
- * denies stay the deciding ones. Every path comes resolved and goes in through
- * sbString.
- * @param {{base: string, tmproot: string, run: string}} p
- * @returns {string}
- */
-export function renderProfileB({ base, tmproot, run }) {
-  for (const [k, v] of Object.entries({ tmproot, run })) {
-    if (typeof v !== 'string' || !isAbsolute(v)) throw new Error(`gemini: profile B needs an absolute ${k} (got ${JSON.stringify(v)})`);
-  }
-  const denied = readDenied(tmproot);
-  const chain = [];
-  for (let d = run; d !== dirname(d); d = dirname(d)) if (denied.some((p) => within(d, p))) chain.unshift(d);
-  const subpaths = denied.map((p) => `(subpath ${sbString(p)})`).join(' ');
-  const lines = [
-    '; --- gemini_test, appended by units/gemini/test-run.mjs per run: repro.sb above is unchanged ---',
-    '; other programs\' temp files and the shared places are no test\'s to read: the output goes to a model with the network — but what the reach re-allows, decided above',
-    `(deny file-read* (require-all (require-any ${subpaths}) (require-not (regex (param "NODE"))) (require-not (regex (param "NODEUP")))))`,
-    '; the way down to the run\'s clone and tmp stays walkable, metadata only; then the clone and tmp read — no write re-allowed',
-    ...(chain.length ? [`(allow file-read-metadata ${chain.map((d) => `(literal ${sbString(d)})`).join(' ')})`] : []),
-    '(allow file-read* (subpath (param "CLONE")) (subpath (param "TMP")))',
-  ];
-  return `${base.replace(/\n?$/, '\n')}${lines.join('\n')}\n`;
-}
-
-/**
- * Profile B for this run, once per run: renderProfileB over repro.sb's text
- * read now, into `<out>/b.sb` (`wx`, 0600), the OS temp root and the run dir
- * resolved; its path kept as `run.profileB`, and returned as it is on a later call.
- * @param {{runDir: string, out: string, profileB?: string}} run
- * @returns {string} the profile's path
- */
-export function writeProfileB(run) {
-  if (run.profileB) return run.profileB;
-  const text = renderProfileB({ base: readFileSync(PROFILE_B, 'utf8'), tmproot: realpathSync(tmpdir()), run: realpathSync(run.runDir) });
-  const profile = join(run.out, 'b.sb');
-  writeFileSync(profile, text, { flag: 'wx', mode: 0o600 });
-  run.profileB = profile;
-  return profile;
-}
-
-/**
  * sandbox-exec's arguments for profile B over this run: a `-D` for every param
- * repro.sb reads, then `-f` the run's profile B (writeProfileB, written on the
- * first call once every param resolved). Every path is resolved (Seatbelt matches
- * real paths; a spelling through a link would deny nothing): CLONE, TMP, OUT and
+ * repro.sb reads, then `-f` repro.sb itself (PROFILE_B). Every path is
+ * resolved (Seatbelt matches real paths; a spelling through a link would deny
+ * nothing): CLONE, TMP, OUT and
  * RUN from the run, RUNS the run dir's parent, HOME the operator's, FLEET the
  * fleet home, SRC the work tree's top, TMPROOT the OS temp root as a regex
  * literal; NODE and NODEUP are `reach`'s regexes (`{ node, up }`); TMPREAD and
@@ -551,7 +501,7 @@ export function profileBArgs(run, { home, fleet, reach }) {
     ['TMPREAD', read.OMELETTE_REPRO_TMPREAD],
     ['RUNUP', read.OMELETTE_REPRO_RUNUP],
   ];
-  return [...params.flatMap(([k, v]) => ['-D', `${k}=${v}`]), '-f', writeProfileB(run)];
+  return [...params.flatMap(([k, v]) => ['-D', `${k}=${v}`]), '-f', PROFILE_B];
 }
 
 /**

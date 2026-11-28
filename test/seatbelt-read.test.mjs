@@ -4,7 +4,12 @@
 // reading, and RUNUP, the directories that stay stat-able on the way down to the run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readEnv, runUp } from '../core/seatbelt.mjs';
+import { readDenied, readEnv, runUp } from '../core/seatbelt.mjs';
+
+// Moved from gemini_test's renderProfileB row (Task 2): the places TMPREAD and repro.sb's fixed subpaths name, in order.
+test('readDenied: the per-user temp root by its parent, then /private/tmp, /private/var/tmp, /Volumes, /Users/Shared', () => {
+  assert.deepEqual(readDenied('/private/var/folders/ab/cd0/T'), ['/private/var/folders/ab/cd0', '/private/tmp', '/private/var/tmp', '/Volumes', '/Users/Shared']);
+});
 
 test('runUp: every directory from the outermost denied place down to the run, anchored, literal', () => {
   assert.equal(runUp({ tmproot: '/private/var/folders/ab/cd0/T', run: '/private/var/folders/ab/cd0/T/omelette-mistral-repro/run-1' }),

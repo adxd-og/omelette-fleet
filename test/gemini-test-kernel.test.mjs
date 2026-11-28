@@ -964,10 +964,10 @@ test('a FIFO or another-size file put where the pinned program was is refused at
   } finally { w.done(); }
 });
 
-// The release-review fix round (2026-11-25): profile B is repro.sb unchanged, then gemini_test's read denies of the
-// temp places and the shared ones, then the run's own re-allows (renderProfileB, written per run as out/b.sb); profile A
+// The release-review fix round (2026-11-25): profile B denies reading the temp places and the shared ones — since the
+// repro read denials (2026-11-28) by repro.sb's own rules, the package's file with nothing appended; profile A
 // denies /Volumes and /Users/Shared too, and neither profile runs a binary that lives there.
-import { PROFILE_B, profileBArgs, readDenied, renderProfileB } from '../units/gemini/test-run.mjs';
+import { PROFILE_B, profileBArgs } from '../units/gemini/test-run.mjs';
 
 /** The probe of profile B: argv[2] a JSON list of ops (read, write, rename, nodetest), one JSON array of results. */
 const PROBE_B = [
@@ -1010,33 +1010,14 @@ test('under profile B a test cannot read other programs\' temp files nor /Users/
   }
 });
 
-test('profile B is repro.sb\'s text unchanged and then gemini_test\'s rules, written once per run to out/b.sb, 0600', PURE_RUN, () => {
+test('profile B is the package\'s repro.sb, nothing written per run', PURE_RUN, () => {
   const w = world();
   try {
     const args = profileBArgs(w.run, { home: w.home, fleet: w.fleet, reach: w.reach });
-    const b = join(w.run.out, 'b.sb');
-    assert.equal(args.at(-1), b);
-    assert.equal(statSync(b).mode & 0o777, 0o600);
-    const repro = readFileSync(PROFILE_B, 'utf8');
-    const text = readFileSync(b, 'utf8');
-    assert.ok(text.startsWith(repro), 'repro.sb first, byte for byte');
-    assert.equal(profileBArgs(w.run, { home: w.home, fleet: w.fleet, reach: w.reach }).at(-1), b, 'once per run');
-    const tail = text.slice(repro.length).split('\n').filter((l) => l.startsWith('('));
-    assert.equal(tail.some((l) => /^\(allow file-write/.test(l)), false, 'no write re-allowed');
+    assert.equal(args.at(-2), '-f');
+    assert.equal(args.at(-1), PROFILE_B);
+    assert.equal(existsSync(join(w.run.out, 'b.sb')), false, 'no per-run profile in out/');
   } finally { w.done(); }
-});
-
-test('renderProfileB: the read deny spares the reach, and the metadata re-allows run from the outermost denied place down to the run, last', () => {
-  const tail = (tmproot, run) => renderProfileB({ base: '(version 1)\n(allow default)', tmproot, run }).split('\n').slice(2).filter((l) => l.startsWith('('));
-  assert.deepEqual(readDenied('/private/var/folders/ab/cd0/T'), ['/private/var/folders/ab/cd0', '/private/tmp', '/private/var/tmp', '/Volumes', '/Users/Shared']);
-  assert.deepEqual(tail('/private/var/folders/ab/cd0/T', '/private/var/folders/ab/cd0/T/omelette-gemini-test/run-1'), [
-    '(deny file-read* (require-all (require-any (subpath "/private/var/folders/ab/cd0") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/Volumes") (subpath "/Users/Shared")) (require-not (regex (param "NODE"))) (require-not (regex (param "NODEUP")))))',
-    '(allow file-read-metadata (literal "/private/var/folders/ab/cd0") (literal "/private/var/folders/ab/cd0/T") (literal "/private/var/folders/ab/cd0/T/omelette-gemini-test") (literal "/private/var/folders/ab/cd0/T/omelette-gemini-test/run-1"))',
-    '(allow file-read* (subpath (param "CLONE")) (subpath (param "TMP")))',
-  ]);
-  // A temp root of another shape is denied itself; a run outside every denied place needs no metadata line.
-  assert.deepEqual(tail('/t', '/t/omelette-gemini-test/run-1')[1], '(allow file-read-metadata (literal "/t") (literal "/t/omelette-gemini-test") (literal "/t/omelette-gemini-test/run-1"))');
-  assert.deepEqual(tail('/t', '/r/run-1').length, 2);
 });
 
 test('a binary under /Users/Shared is refused: agy\'s by writeProfileA, the test command\'s by toolchainReach', { ...PURE_RUN, skip: !DARWIN }, () => {
