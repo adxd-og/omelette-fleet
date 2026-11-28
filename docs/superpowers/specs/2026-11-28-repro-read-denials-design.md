@@ -61,6 +61,8 @@ The clone and tmp re-allow that follows stays the last word on reading. No write
 | `TMPREAD` | A path: the OS temp root resolved; on the layout `/private/var/folders/<a>/<b>/T`, its parent | `/private/var/folders/<a>/<b>` |
 | `RUNUP` | An anchored regex: each directory from the outermost denied place down to the run's directory, and nothing else. Metadata only, so node and git can lstat their way to the clone; none of them is listable | `^(<a>/<b>\|<a>/<b>/T\|<a>/<b>/T/omelette-mistral-repro\|<a>/<b>/T/omelette-mistral-repro/run-x)$`, each with its `/private/var/folders/` prefix |
 
+Changed in the build, 2026-11-28 (the tester's finding, the session's ruling): RUNUP also holds the directories down to the parent of the node's prefix — a node outside the home under a denied place could not start a script under its own prefix otherwise. And gemini_test's appendix went in the same plan, as the calls below say.
+
 Both are computed from resolved paths, the regex through `regexLiteral`. The functions that compute them today for `gemini_test` (`tempReadRoot`, `readDenied`, the chain in `renderProfileB`) move to `core/seatbelt.mjs`, beside `nodeReach`.
 
 **Who passes them.**
