@@ -1,6 +1,6 @@
 # A repro command reads no other program's temp files and no shared place
 
-Status: **draft, waiting for the operator's approval.** His word that opened it, 2026-11-28: «Да, давай, погнали» to backlog (с)(1). A security patch to a shipped unit: proposed as 1.14.1.
+Status: **approved by the operator, 2026-11-28** — «Да, хорошо все», with the session's three calls below left as they are. His word that opened it, the same day: «Да, давай, погнали» to backlog (с)(1). A security patch to a shipped unit: proposed as 1.14.1.
 
 | Section | Answers |
 |---|---|
