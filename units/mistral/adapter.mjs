@@ -100,7 +100,7 @@ import { readRegularFile } from '../../core/status.mjs';
 import { ensureHome, resolveAlias } from './home.mjs';
 import { EFFORTS, GUIDE, MISTRAL_MODELS } from './models.js';
 import {
-  appendPatch, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, outsideLinks, prepareClone, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot,
+  appendPatch, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, outsideLinks, prepareClone, readEnv, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot,
 } from './repro.mjs';
 
 export const catalog = makeCatalog({
@@ -503,6 +503,8 @@ async function reproOnce(ctx, { prompt, cwd, requested }) {
       OMELETTE_REPRO_TMPROOT: regexLiteral(realpathSync(tmpdir())),
       // What the profile re-allows of the adapter's node past the HOME deny, and the directories stat-able on the way.
       ...nodeEnv({ home }),
+      // The part of the temp root the profile denies reading (TMPREAD), and the directories stat-able down to this run and to the parent of nodeEnv's node prefix (RUNUP).
+      ...readEnv({ tmproot: realpathSync(tmpdir()), run: realpathSync(run.runDir) }),
     };
     // The env of the wrapper's chmod -R and rm -rf: the spawn's (HOME is the operator's), so the same profile stands.
     const childEnv = { ...process.env, ...extraEnv };

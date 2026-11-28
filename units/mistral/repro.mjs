@@ -4,8 +4,9 @@
  * check, the disposable clone, the diff the adapter appends, the cleanup.
  *
  * SHARED — the clone, `assertRun`, the diff, the removal and the model-text
- * neutraliser are core/clone.mjs's; `sandbox-exec`, `regexLiteral` and the
- * node reach (`nodeUp`, `nodeReach`, `nodeEnv`) are core/seatbelt.mjs's; the
+ * neutraliser are core/clone.mjs's; `sandbox-exec`, `regexLiteral`, the
+ * node reach (`nodeUp`, `nodeReach`, `nodeEnv`) and the read denials' two
+ * values (`readEnv`) are core/seatbelt.mjs's; the
  * gate is core/config.mjs's `reproAllowed`. This file hands them on under
  * Mistral's names, messages and runs root, so the adapter and its tests import
  * from here alone. What runs through Vibe's wrapper stays here: outsideLinks,
@@ -48,7 +49,7 @@ import { SANDBOX_EXEC, sandboxExecFound } from '../../core/seatbelt.mjs';
 
 export { reproAllowed } from '../../core/config.mjs';
 export { DIFF_CAP, cloneDiff, removeRun } from '../../core/clone.mjs';
-export { NODEUP_NONE, nodeEnv, nodeReach, nodeUp, regexLiteral } from '../../core/seatbelt.mjs';
+export { NODEUP_NONE, nodeEnv, nodeReach, nodeUp, readEnv, regexLiteral } from '../../core/seatbelt.mjs';
 
 /** macOS with an executable `sandbox-exec`, or the reason repro cannot run here. */
 export function reproSupported({ platform = process.platform, sandboxExec = SANDBOX_EXEC } = {}) {

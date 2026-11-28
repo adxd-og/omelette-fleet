@@ -33,7 +33,12 @@
  *                OMELETTE_REPRO_SRC, the regex of what the profile re-allows
  *                of the adapter's node from OMELETTE_REPRO_NODE and the regex
  *                of the directories from HOME down to it from
- *                OMELETTE_REPRO_NODEUP. Any of these or
+ *                OMELETTE_REPRO_NODEUP, the part of the OS temp root the
+ *                profile denies reading from OMELETTE_REPRO_TMPREAD and the
+ *                regex of the directories from the outermost denied place
+ *                down to the run and down to the parent of the node's prefix
+ *                (metadata only, none listable) from OMELETTE_REPRO_RUNUP.
+ *                Any of these or
  *                HOME unset or empty stops
  *                the wrapper before sandbox-exec (`${…:?}`): an empty HOME or
  *                SRC would hand the profile `(subpath "")` in place of the
@@ -163,7 +168,8 @@ export function renderWrapper({ profile, home }) {
       // The profile gets the real HOME (its words expand before the assignment); bash gets the run's tmp as its HOME.
       + 'HOME="${OMELETTE_REPRO_TMP:?}" exec /usr/bin/sandbox-exec -D CLONE="${OMELETTE_REPRO_CLONE:?}" -D TMP="${OMELETTE_REPRO_TMP:?}" -D HOME="${HOME:?}" '
       + `-D FLEET="\${OMELETTE_FLEET_HOME:?}" -D OUT="\${OMELETTE_REPRO_OUT:?}" -D RUNS="\${OMELETTE_REPRO_RUNS:?}" -D RUN="\${OMELETTE_REPRO_RUN:?}" `
-      + `-D TMPROOT="\${OMELETTE_REPRO_TMPROOT:?}" -D SRC="\${OMELETTE_REPRO_SRC:?}" -D NODE="\${OMELETTE_REPRO_NODE:?}" -D NODEUP="\${OMELETTE_REPRO_NODEUP:?}" -f ${shWord(join(homeDir(home, 'repro'), 'repro.sb'))} /bin/bash "$@"`
+      + `-D TMPROOT="\${OMELETTE_REPRO_TMPROOT:?}" -D SRC="\${OMELETTE_REPRO_SRC:?}" -D NODE="\${OMELETTE_REPRO_NODE:?}" -D NODEUP="\${OMELETTE_REPRO_NODEUP:?}" `
+      + `-D TMPREAD="\${OMELETTE_REPRO_TMPREAD:?}" -D RUNUP="\${OMELETTE_REPRO_RUNUP:?}" -f ${shWord(join(homeDir(home, 'repro'), 'repro.sb'))} /bin/bash "$@"`
     // Review has no shell tool by policy (`--enabled-tools read_file grep`): a
     // command reaching this wrapper is an anomaly, refused, never run unsandboxed.
     : 'echo "omelette-fleet mistral/review: the review profile has no shell — command refused" >&2; exit 126';

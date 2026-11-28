@@ -1,0 +1,45 @@
+// The repro read denials, Task 1 (plan docs/superpowers/plans/2026-11-28-repro-read-denials.md; spec
+// docs/superpowers/specs/2026-11-28-repro-read-denials-design.md, «Two new parameters»): the two values of
+// units/mistral/repro.sb that depend on where the OS temp root lies — TMPREAD, the part of it the profile denies
+// reading, and RUNUP, the directories that stay stat-able on the way down to the run.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readEnv, runUp } from '../core/seatbelt.mjs';
+
+test('runUp: every directory from the outermost denied place down to the run, anchored, literal', () => {
+  assert.equal(runUp({ tmproot: '/private/var/folders/ab/cd0/T', run: '/private/var/folders/ab/cd0/T/omelette-mistral-repro/run-1' }),
+    '^(/private/var/folders/ab/cd0|/private/var/folders/ab/cd0/T|/private/var/folders/ab/cd0/T/omelette-mistral-repro|/private/var/folders/ab/cd0/T/omelette-mistral-repro/run-1)$');
+  // a temp root under /private/tmp: the chain starts at /private/tmp
+  assert.equal(runUp({ tmproot: '/private/tmp/x', run: '/private/tmp/x/r/run-1' }), '^(/private/tmp|/private/tmp/x|/private/tmp/x/r|/private/tmp/x/r/run-1)$');
+  // regex characters reach the profile escaped
+  assert.equal(runUp({ tmproot: '/t+a.b', run: '/t+a.b/run-1' }), '^(/t\\+a\\.b|/t\\+a\\.b/run-1)$');
+  // a run under no denied place: a regex no path matches
+  assert.equal(runUp({ tmproot: '/t', run: '/r/run-1' }), '^$');
+  assert.throws(() => runUp({ tmproot: 't', run: '/r' }), /absolute/);
+});
+
+test('readEnv: the denied part of the temp root as a path, the chain as a regex', () => {
+  assert.deepEqual(readEnv({ tmproot: '/private/var/folders/ab/cd0/T', run: '/private/var/folders/ab/cd0/T/o/run-1', prefix: '/usr/local' }), {
+    OMELETTE_REPRO_TMPREAD: '/private/var/folders/ab/cd0',
+    OMELETTE_REPRO_RUNUP: '^(/private/var/folders/ab/cd0|/private/var/folders/ab/cd0/T|/private/var/folders/ab/cd0/T/o|/private/var/folders/ab/cd0/T/o/run-1)$',
+  });
+});
+
+// T1-F1: node lstats every component of its script's path, so a node whose prefix lies under a denied place needs
+// the directories down to the prefix's parent stat-able (the prefix itself is NODE's).
+test('readEnv: RUNUP also holds the directories from the outermost denied place down to the parent of the node\'s prefix', () => {
+  const tmproot = '/private/var/folders/ab/cd0/T';
+  const run = '/private/var/folders/ab/cd0/T/o/run-1';
+  const runChain = '/private/var/folders/ab/cd0|/private/var/folders/ab/cd0/T|/private/var/folders/ab/cd0/T/o|/private/var/folders/ab/cd0/T/o/run-1';
+  assert.equal(readEnv({ tmproot, run, prefix: '/Volumes/Ext/node/v20' }).OMELETTE_REPRO_RUNUP,
+    '^(/private/var/folders/ab/cd0|/private/var/folders/ab/cd0/T|/private/var/folders/ab/cd0/T/o|/private/var/folders/ab/cd0/T/o/run-1|/Volumes|/Volumes/Ext|/Volumes/Ext/node)$');
+  // a prefix under no denied place adds nothing to the run's chain
+  assert.equal(readEnv({ tmproot, run, prefix: '/usr/local' }).OMELETTE_REPRO_RUNUP, `^(${runChain})$`);
+  // a prefix under the same place as the run adds only what the run's chain lacks: no directory twice
+  assert.equal(readEnv({ tmproot, run, prefix: '/private/var/folders/ab/cd0/T/n/v20' }).OMELETTE_REPRO_RUNUP,
+    `^(${runChain}|/private/var/folders/ab/cd0/T/n)$`);
+});
+
+test('runUp: an also entry that is not absolute throws', () => {
+  assert.throws(() => runUp({ tmproot: '/t', run: '/r', also: ['n/v20'] }), /absolute/);
+});

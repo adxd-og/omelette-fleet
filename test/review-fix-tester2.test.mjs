@@ -13,7 +13,7 @@ import unit from '../units/mistral/adapter.mjs';
 import { createUnitRuntime } from '../core/unit.mjs';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
 import { ensureHome } from '../units/mistral/home.mjs';
-import { NODEUP_NONE, clearRun, fixModes, nodeEnv, nodeReach, nodeUp, prepareClone, regexLiteral, removeRun, runsRoot } from '../units/mistral/repro.mjs';
+import { NODEUP_NONE, clearRun, fixModes, nodeEnv, nodeReach, nodeUp, prepareClone, readEnv, regexLiteral, removeRun, runsRoot } from '../units/mistral/repro.mjs';
 
 const DARWIN = process.platform === 'darwin';
 // sandbox-exec cannot nest: inside a sandbox even an allow-everything profile fails, and the kernel rows skip.
@@ -54,7 +54,8 @@ function sandboxedRun({ home, node }) {
     PATH: '/usr/bin:/bin', HOME: home, OMELETTE_FLEET_HOME: realpathSync(fleet), OMELETTE_REPRO_CLONE: run.clone, OMELETTE_REPRO_TMP: run.tmp,
     OMELETTE_REPRO_OUT: run.out, OMELETTE_REPRO_RUNS: realpathSync(runsRoot()), OMELETTE_REPRO_RUN: run.runDir,
     OMELETTE_REPRO_TMPROOT: regexLiteral(realpathSync(tmpdir())), OMELETTE_REPRO_SRC: realpathSync(run.top),
-    ...nodeEnv({ home, prefix: node, binary: join(node, 'bin', 'node') }), TMPDIR: run.tmp, T_HOME: home, NODE: process.execPath,
+    ...nodeEnv({ home, prefix: node, binary: join(node, 'bin', 'node') }), ...readEnv({ tmproot: realpathSync(tmpdir()), run: realpathSync(run.runDir) }),
+    TMPDIR: run.tmp, T_HOME: home, NODE: process.execPath,
   };
   const wrapper = join(dir, 'shell.sh');
   const sh = (script, extra = {}) => spawnSync(wrapper, ['-c', script], { env: { ...env, ...extra }, cwd: run.clone, encoding: 'utf8', timeout: 120_000 });

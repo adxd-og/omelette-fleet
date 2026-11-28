@@ -79,8 +79,11 @@ import { basename, dirname, isAbsolute, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CLONE_CONFIG, changedPaths, cloneDiff, cloneGitEnv, gitRun, ignoreRules, ignoredPast, prepareClone, removeRun, runsRootAt, untrackedPast } from '../../core/clone.mjs';
 import { INVISIBLE_CHARS } from '../../core/log.mjs';
-import { NODEUP_NONE, SANDBOX_EXEC, nodeEnv, nodeUp, regexLiteral } from '../../core/seatbelt.mjs';
+import { NODEUP_NONE, SANDBOX_EXEC, SHARED_DENIED, nodeEnv, nodeUp, readDenied, readEnv, regexLiteral, tempReadRoot } from '../../core/seatbelt.mjs';
 import { locateBin } from '../../core/unit.mjs';
+
+// The places both profiles deny reading are core's: handed on under the names this module's readers import.
+export { readDenied, tempReadRoot };
 
 /** The name of gemini_test's runs root under the OS temp dir. */
 export const TEST_RUNS = 'omelette-gemini-test';
@@ -463,21 +466,6 @@ export function relocateVenv(copy, src) {
  */
 export const PROFILE_B = fileURLToPath(new URL('../mistral/repro.sb', import.meta.url));
 
-/** The shared places neither profile reads: a mounted volume, and the directory every user of the Mac can write. */
-const SHARED_DENIED = ['/Volumes', '/Users/Shared'];
-
-/**
- * The part of the OS temp root (resolved) both profiles deny reading: macOS's
- * per-user temp dir (`/private/var/folders/<a>/<b>/T`) by its parent, which
- * also holds the user's cache dirs (`C`, `0`); any other temp root itself.
- */
-export function tempReadRoot(tmproot) {
-  return /^\/private\/var\/folders\/[^/]+\/[^/]+\/T$/.test(tmproot) ? dirname(tmproot) : tmproot;
-}
-
-/** Every place both profiles deny reading, for the OS temp root `tmproot` (resolved): tempReadRoot's, `/private/tmp`, `/private/var/tmp`, `/Volumes`, `/Users/Shared`. */
-export const readDenied = (tmproot) => [tempReadRoot(tmproot), '/private/tmp', '/private/var/tmp', ...SHARED_DENIED];
-
 /**
  * Profile B's text: `base` (repro.sb's text, unchanged) followed by gemini_test's
  * own rules. First a read deny of readDenied's places — other programs' temp
@@ -536,12 +524,18 @@ export function writeProfileB(run) {
  * real paths; a spelling through a link would deny nothing): CLONE, TMP, OUT and
  * RUN from the run, RUNS the run dir's parent, HOME the operator's, FLEET the
  * fleet home, SRC the work tree's top, TMPROOT the OS temp root as a regex
- * literal; NODE and NODEUP are `reach`'s regexes (`{ node, up }`).
+ * literal; NODE and NODEUP are `reach`'s regexes (`{ node, up }`); TMPREAD and
+ * RUNUP are core's readEnv for this run: the part of the temp root repro.sb
+ * denies reading, and the directories stat-able down to the run and down to
+ * the parent of the adapter's node prefix (nodeEnv's, toolchainReach's base).
  * @param {{clone: string, tmp: string, out: string, runDir: string, top: string}} run
  * @param {{home: string, fleet: string, reach: {node: string, up: string}}} o
  * @returns {string[]}
  */
 export function profileBArgs(run, { home, fleet, reach }) {
+  const tmproot = realpathSync(tmpdir());
+  const runDir = realpathSync(run.runDir);
+  const read = readEnv({ tmproot, run: runDir });
   const params = [
     ['CLONE', realpathSync(run.clone)],
     ['TMP', realpathSync(run.tmp)],
@@ -549,11 +543,13 @@ export function profileBArgs(run, { home, fleet, reach }) {
     ['FLEET', realpathSync(fleet)],
     ['OUT', realpathSync(run.out)],
     ['RUNS', realpathSync(dirname(run.runDir))],
-    ['RUN', realpathSync(run.runDir)],
-    ['TMPROOT', regexLiteral(realpathSync(tmpdir()))],
+    ['RUN', runDir],
+    ['TMPROOT', regexLiteral(tmproot)],
     ['SRC', realpathSync(run.top)],
     ['NODE', reach.node],
     ['NODEUP', reach.up],
+    ['TMPREAD', read.OMELETTE_REPRO_TMPREAD],
+    ['RUNUP', read.OMELETTE_REPRO_RUNUP],
   ];
   return [...params.flatMap(([k, v]) => ['-D', `${k}=${v}`]), '-f', writeProfileB(run)];
 }

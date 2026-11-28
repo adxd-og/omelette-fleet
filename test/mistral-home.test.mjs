@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url';
 import { makeCatalog } from '../core/catalog.mjs';
 import { EFFORTS, GUIDE, MISTRAL_MODELS } from '../units/mistral/models.js';
 import { ensureHome, renderVibeConfig, renderWrapper, resolveAlias } from '../units/mistral/home.mjs';
-import { NODEUP_NONE, nodeEnv } from '../units/mistral/repro.mjs';
+import { NODEUP_NONE, nodeEnv, readEnv } from '../units/mistral/repro.mjs';
+import { RUNUP_NONE } from '../core/seatbelt.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const POLICY = [
@@ -59,9 +60,11 @@ const SB_LINES = [
   '(deny file-write* (subpath (param "OUT")))',
   '(deny file-read* (regex (string-append "^" (param "TMPROOT") "/omelette-")))',
   '(deny file-write* (regex (string-append "^" (param "TMPROOT") "/omelette-")))',
+  '(deny file-read* (require-all\n  (require-any (subpath (param "TMPREAD")) (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/Volumes") (subpath "/Users/Shared"))\n  (require-not (regex (param "NODE"))) (require-not (regex (param "NODEUP")))))',
   '(deny file-read* (subpath (param "RUNS")))',
   '(deny file-write* (subpath (param "RUNS")))',
   '(allow file-read-metadata (literal (param "RUNS")) (literal (param "RUN")))',
+  '(allow file-read-metadata (regex (param "RUNUP")))',
   '(allow file-read* (subpath (param "CLONE")) (subpath (param "TMP")))',
   '(allow file-write* (subpath (param "CLONE")) (subpath (param "TMP")))',
   '(deny file-write-flags (subpath (param "CLONE")) (subpath (param "TMP")))',
@@ -230,6 +233,32 @@ test('the repro wrapper puts the developer dir ahead of the /usr/bin shims befor
   assert.ok(!renderWrapper({ profile: 'review', home: '/x' }).includes('xcode-select'));
 });
 
+// The repro read denials (plan docs/superpowers/plans/2026-11-28-repro-read-denials.md, Task 1 step 3): the profile
+// reads two more parameters, and the wrapper is the one that hands them over.
+const READ_PARAMS = ' -D TMPREAD="${OMELETTE_REPRO_TMPREAD:?}" -D RUNUP="${OMELETTE_REPRO_RUNUP:?}"';
+
+test('the repro wrapper hands the profile TMPREAD and RUNUP from the environment, each required, before -f', () => {
+  const exec = renderWrapper({ profile: 'repro', home: '/x' }).split('\n').find((l) => l.includes('/usr/bin/sandbox-exec'));
+  const at = exec.indexOf(READ_PARAMS);
+  assert.ok(at > 0, exec);
+  assert.ok(at < exec.indexOf(' -f '), exec);
+  assert.ok(!renderWrapper({ profile: 'review', home: '/x' }).includes('TMPREAD'));
+});
+
+// Review focus 1: a new profile must never run through an old wrapper — sandbox-exec would refuse every command.
+test('a repro home rendered before the read denials gets the new wrapper and the new profile on the next call', () => {
+  const fleet = mkdtempSync(join(tmpdir(), 'omelette-mistral-oldhome-'));
+  const { dir } = ensureHome({ home: fleet, profile: 'repro', models: MISTRAL_MODELS, version: '9.9.9' });
+  const wrapper = renderWrapper({ profile: 'repro', home: fleet });
+  const oldWrapper = wrapper.replace(READ_PARAMS, '');
+  assert.notEqual(oldWrapper, wrapper);
+  writeFileSync(join(dir, 'shell.sh'), oldWrapper);
+  writeFileSync(join(dir, 'repro.sb'), '(version 1)\n(allow default)\n');
+  assert.equal(ensureHome({ home: fleet, profile: 'repro', models: MISTRAL_MODELS, version: '9.9.9' }).rendered, true);
+  assert.equal(readFileSync(join(dir, 'shell.sh'), 'utf8'), wrapper);
+  assert.equal(readFileSync(join(dir, 'repro.sb'), 'utf8'), REPRO_SB);
+});
+
 test('the repro wrapper stops before sandbox-exec when HOME is unset: an empty HOME would turn the ~/.ssh read-denies into /.ssh', () => {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-mistral-nohome-'));
   const [clone, tmpd, fleet] = ['clone', 'tmp', 'fleet'].map((n) => join(dir, n));
@@ -246,7 +275,8 @@ test('the repro wrapper stops before sandbox-exec when HOME is unset: an empty H
 
 // 1.9.0 T3 fix round (Q7): CLONE and TMP are required like HOME — an empty one would hand the profile `(subpath "")`;
 // round 2: RUNS and TMPROOT likewise, an empty one would deny nothing.
-test('the repro wrapper stops before sandbox-exec when OMELETTE_REPRO_CLONE, _TMP, _RUNS, _RUN, _TMPROOT, _SRC, _NODE or _NODEUP is unset', () => {
+// The repro read denials (review focus 2): TMPREAD and RUNUP likewise — sandbox-exec refuses a profile that reads a parameter nobody passed.
+test('the repro wrapper stops before sandbox-exec when OMELETTE_REPRO_CLONE, _TMP, _RUNS, _RUN, _TMPROOT, _SRC, _NODE, _NODEUP, _TMPREAD or _RUNUP is unset', () => {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-mistral-noclone-'));
   const [clone, tmpd, fleet, out, home] = ['clone', 'tmp', 'fleet', 'out', 'home'].map((n) => join(dir, n));
   for (const d of [clone, tmpd, fleet, out, home]) mkdirSync(d);
@@ -255,9 +285,10 @@ test('the repro wrapper stops before sandbox-exec when OMELETTE_REPRO_CLONE, _TM
   chmodSync(wrapper, 0o700);
   const full = {
     PATH: '/usr/bin:/bin', HOME: home, OMELETTE_REPRO_CLONE: clone, OMELETTE_REPRO_TMP: tmpd, OMELETTE_FLEET_HOME: fleet, OMELETTE_REPRO_OUT: out,
-    OMELETTE_REPRO_RUNS: dir, OMELETTE_REPRO_RUN: dir, OMELETTE_REPRO_TMPROOT: dir, OMELETTE_REPRO_SRC: join(dir, 'src'), OMELETTE_REPRO_NODE: join(dir, 'node'), OMELETTE_REPRO_NODEUP: NODEUP_NONE, T_MARK: join(dir, 'ran'),
+    OMELETTE_REPRO_RUNS: dir, OMELETTE_REPRO_RUN: dir, OMELETTE_REPRO_TMPROOT: dir, OMELETTE_REPRO_SRC: join(dir, 'src'), OMELETTE_REPRO_NODE: join(dir, 'node'), OMELETTE_REPRO_NODEUP: NODEUP_NONE,
+    OMELETTE_REPRO_TMPREAD: dir, OMELETTE_REPRO_RUNUP: RUNUP_NONE, T_MARK: join(dir, 'ran'),
   };
-  for (const name of ['OMELETTE_REPRO_CLONE', 'OMELETTE_REPRO_TMP', 'OMELETTE_REPRO_RUNS', 'OMELETTE_REPRO_RUN', 'OMELETTE_REPRO_TMPROOT', 'OMELETTE_REPRO_SRC', 'OMELETTE_REPRO_NODE', 'OMELETTE_REPRO_NODEUP']) {
+  for (const name of ['OMELETTE_REPRO_CLONE', 'OMELETTE_REPRO_TMP', 'OMELETTE_REPRO_RUNS', 'OMELETTE_REPRO_RUN', 'OMELETTE_REPRO_TMPROOT', 'OMELETTE_REPRO_SRC', 'OMELETTE_REPRO_NODE', 'OMELETTE_REPRO_NODEUP', 'OMELETTE_REPRO_TMPREAD', 'OMELETTE_REPRO_RUNUP']) {
     const env = { ...full };
     delete env[name];
     const run = spawnSync(wrapper, ['-c', 'touch "$T_MARK"'], { env });
@@ -280,7 +311,7 @@ test('the repro profile read-denies the fleet home wherever OMELETTE_HOME put it
   const env = {
     PATH: '/usr/bin:/bin', HOME: home, OMELETTE_REPRO_CLONE: clone, OMELETTE_REPRO_TMP: tmpd, OMELETTE_FLEET_HOME: fleet, OMELETTE_REPRO_OUT: out,
     OMELETTE_REPRO_RUNS: join(base, 'runs'), OMELETTE_REPRO_RUN: base, OMELETTE_REPRO_TMPROOT: realpathSync(tmpdir()), OMELETTE_REPRO_SRC: join(base, 'src'),
-    ...nodeEnv({ home }),
+    ...nodeEnv({ home }), ...readEnv({ tmproot: realpathSync(tmpdir()), run: base }),
   };
   const run = (cmd) => spawnSync(join(dir, 'shell.sh'), ['-c', cmd], { env });
   const denied = run('cat "$OMELETTE_FLEET_HOME/fleet.config.json"');

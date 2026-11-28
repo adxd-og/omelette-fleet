@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createUnitRuntime, defineUnit } from '../core/unit.mjs';
 import { makeCatalog } from '../core/catalog.mjs';
-import { nodeEnv, regexLiteral } from '../core/seatbelt.mjs';
+import { nodeEnv, readEnv, regexLiteral } from '../core/seatbelt.mjs';
 import {
   PROFILE_B, assertDeps, checkTestCommand, discardRun, parsePrograms, prepareTestRun, profileBArgs, programNeeds, readTail,
   resolveProgram, runTestCommand, safeOutput, shebangOf, testPath, toolchainReach,
@@ -458,7 +458,7 @@ test('profileBArgs: a -D for each parameter profile B reads, every path resolved
     const pairs = [];
     for (let i = 0; i < params.length; i += 2) { assert.equal(params[i], '-D'); pairs.push(params[i + 1]); }
     const map = Object.fromEntries(pairs.map((p) => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)]));
-    assert.deepEqual(Object.keys(map).sort(), ['CLONE', 'FLEET', 'HOME', 'NODE', 'NODEUP', 'OUT', 'RUN', 'RUNS', 'SRC', 'TMP', 'TMPROOT']);
+    assert.deepEqual(Object.keys(map).sort(), ['CLONE', 'FLEET', 'HOME', 'NODE', 'NODEUP', 'OUT', 'RUN', 'RUNS', 'RUNUP', 'SRC', 'TMP', 'TMPREAD', 'TMPROOT']);
     assert.equal(map.CLONE, realpathSync(w.run.clone));
     assert.equal(map.TMP, realpathSync(w.run.tmp));
     assert.equal(map.OUT, realpathSync(w.run.out));
@@ -471,6 +471,8 @@ test('profileBArgs: a -D for each parameter profile B reads, every path resolved
     assert.equal(map.TMPROOT, regexLiteral(realpathSync(tmpdir())));
     assert.equal(map.NODE, '^(/n)(/|$)');
     assert.equal(map.NODEUP, '^$');
+    // the repro read denials (2026-11-28): repro.sb reads two more, and sandbox-exec refuses a profile whose parameter nobody passed
+    assert.deepEqual({ OMELETTE_REPRO_TMPREAD: map.TMPREAD, OMELETTE_REPRO_RUNUP: map.RUNUP }, readEnv({ tmproot: realpathSync(tmpdir()), run: realpathSync(w.run.runDir) }));
     // The OS temp dir spelled through a link (/var -> /private/var on macOS): the omelette-* deny must be written on the real path.
     const realTmp = realpathSync(mkdtempSync(join(BASE, 'tmp.real+(x)-')));
     const tmpLink = join(BASE, `tmplink-${++n}`);
@@ -478,9 +480,11 @@ test('profileBArgs: a -D for each parameter profile B reads, every path resolved
     const savedTmp = process.env.TMPDIR;
     process.env.TMPDIR = tmpLink;
     try {
-      const viaLink = profileBArgs(w.run, { home: w.home, fleet: w.fleet, reach: w.reach }).find((x) => x.startsWith('TMPROOT='));
+      const viaLinkArgs = profileBArgs(w.run, { home: w.home, fleet: w.fleet, reach: w.reach });
+      const viaLink = viaLinkArgs.find((x) => x.startsWith('TMPROOT='));
       assert.notEqual(regexLiteral(realTmp), realTmp, 'the fixture path holds regex metacharacters');
       assert.equal(viaLink, `TMPROOT=${regexLiteral(realTmp)}`);
+      assert.equal(viaLinkArgs.find((x) => x.startsWith('TMPREAD=')), `TMPREAD=${realTmp}`, 'the denied temp root is passed resolved, as a path');
     } finally { process.env.TMPDIR = savedTmp; }
   } finally { w.done(); }
 });

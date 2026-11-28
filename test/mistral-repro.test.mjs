@@ -21,7 +21,7 @@ import unit, { REPRO_PREFIX } from '../units/mistral/adapter.mjs';
 import { PARTIAL_MARK_RE } from '../core/partial.mjs';
 import { ensureHome } from '../units/mistral/home.mjs';
 import {
-  NODEUP_NONE, appendPatch, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, nodeReach, nodeUp, prepareClone, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot,
+  NODEUP_NONE, appendPatch, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, nodeReach, nodeUp, prepareClone, readEnv, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot,
 } from '../units/mistral/repro.mjs';
 import { createUnitRuntime } from '../core/unit.mjs';
 
@@ -290,6 +290,9 @@ test('every path in the child\'s env is resolved; TMPROOT is the resolved temp r
   assert.ok(s.env.OMELETTE_FLEET_HOME.startsWith('/private/tmp/'), s.env.OMELETTE_FLEET_HOME);
   // The profile reads TMPROOT inside a regex: the `.` of real.tmp reaches it escaped.
   assert.equal(s.env.OMELETTE_REPRO_TMPROOT, `${regexLiteral(BASE)}/real\\.tmp`);
+  // TMPREAD and RUNUP (the read denials): the temp root given through the link reaches the profile resolved, and the chain ends at the run's resolved dir.
+  assert.deepEqual({ OMELETTE_REPRO_TMPREAD: s.env.OMELETTE_REPRO_TMPREAD, OMELETTE_REPRO_RUNUP: s.env.OMELETTE_REPRO_RUNUP },
+    readEnv({ tmproot: real, run: s.resolved.OMELETTE_REPRO_RUN }));
 });
 
 test('the clone is removed after the call; reproKeep keeps it and the answer names the path', { skip: !DARWIN }, async () => {
@@ -535,9 +538,11 @@ test('the profile parses: sandbox-exec -D … -f repro.sb /usr/bin/true exits 0'
   const { dir } = ensureHome({ home: fleet, profile: 'repro' });
   const d = join(BASE, 'parse-dir');
   mkdirSync(d);
+  const read = readEnv({ tmproot: d, run: d });
   const r = spawnSync('/usr/bin/sandbox-exec', [
     '-D', `CLONE=${d}`, '-D', `TMP=${d}`, '-D', `HOME=${d}`, '-D', `FLEET=${fleet}`, '-D', `OUT=${d}`,
     '-D', `RUNS=${d}`, '-D', `RUN=${d}`, '-D', `TMPROOT=${d}`, '-D', `SRC=${d}`, '-D', `NODE=${d}`, '-D', `NODEUP=${NODEUP_NONE}`,
+    '-D', `TMPREAD=${read.OMELETTE_REPRO_TMPREAD}`, '-D', `RUNUP=${read.OMELETTE_REPRO_RUNUP}`,
     '-f', join(dir, 'repro.sb'), '/usr/bin/true',
   ]);
   assert.equal(r.status, 0, r.stderr.toString());
@@ -799,6 +804,86 @@ test('a temp root holding a + : node --test and git run in the clone; the own ru
   }
 });
 
+/* ── the repro read denials (plan 2026-11-28, Task 1 step 4): other programs' temp files and the shared places ── */
+
+/** `<name>=<exit status> <what the command printed>` on one line of stdout, so a refusal is read beside its row. */
+const probe = (name, cmd) => `o=$(${cmd} 2>&1); echo "${name}=$? $o"`;
+const refused = (stdout, name) => assert.match(stdout, new RegExp(`^${name}=[1-9]\\d* .*Operation not permitted$`, 'm'), `${name}\n${stdout}`);
+
+test('the temp places and the shared ones are neither read nor listed; the clone and tmp are read, the run\'s own dir is stat-able and not listable, a sibling run not even stat-able', { skip: !KERNEL }, async () => {
+  const T = realpathSync(tmpdir());
+  // A file another program left in the OS temp root: no omelette- name, so the TMPROOT rule does not cover it.
+  const other = realpathSync(mkdtempSync(join(tmpdir(), 'other-program-')));
+  writeFileSync(join(other, 'f'), 'other-program-bytes\n');
+  const ptmp = realpathSync(mkdtempSync('/private/tmp/omelette-mistral-t3-ptmp-'));
+  writeFileSync(join(ptmp, 'f'), 'private-tmp-bytes\n');
+  made.push(other, ptmp);
+  const sib = join(BASE, 'read-sibling');
+  gitRepo(sib);
+  const sibling = prepareClone({ cwd: sib });
+  // macOS's per-user layout: the temp root's parent also holds the user's cache dir.
+  const cache = /^\/private\/var\/folders\/[^/]+\/[^/]+\/T$/.test(T) ? join(dirname(T), 'C') : null;
+  const denied = ['tmpread', 'statother', 'ptmpread', 'vartmp', 'volumes', 'shared', 'lstmp', ...(cache ? ['lscache'] : []), 'lsrun', 'statsib'];
+  try {
+    const w = world({
+      edit: (s) => {
+        s.shell = [
+          probe('tmpread', `cat ${sq(join(other, 'f'))}`),
+          // the metadata allow is the chain down to the run and nothing beside it
+          probe('statother', `/usr/bin/stat -f %N ${sq(other)}`),
+          probe('ptmpread', `cat ${sq(join(ptmp, 'f'))}`),
+          probe('vartmp', 'ls /private/var/tmp'),
+          probe('volumes', 'ls /Volumes'),
+          probe('shared', 'ls /Users/Shared'),
+          probe('lstmp', `ls ${sq(T)}`),
+          ...(cache ? [probe('lscache', `ls ${sq(cache)}`)] : []),
+          probe('lsrun', 'ls "$OMELETTE_REPRO_RUN"'),
+          probe('statsib', `/usr/bin/stat -f %N ${sq(sibling.runDir)}`),
+          probe('clone', 'cat README.md'),
+          probe('tmp', 'echo kept > "$OMELETTE_REPRO_TMP/t" && cat "$OMELETTE_REPRO_TMP/t"'),
+          '/usr/bin/stat -f %N "$OMELETTE_REPRO_RUN" >/dev/null; echo statrun=$?',
+        ].join('\n');
+      },
+    });
+    const r = await w.repro();
+    assert.equal(r.isError, undefined, r.text);
+    const { ran } = w.spawns()[0];
+    for (const name of denied) refused(ran.stdout, name);
+    assert.doesNotMatch(ran.stdout, /other-program-bytes|private-tmp-bytes/);
+    assert.match(ran.stdout, /^clone=0 demo$/m, ran.stdout + ran.stderr);
+    assert.match(ran.stdout, /^tmp=0 kept$/m, ran.stdout + ran.stderr);
+    assert.match(ran.stdout, /^statrun=0$/m, ran.stdout + ran.stderr);
+  } finally {
+    removeRun(sibling.runDir);
+  }
+});
+
+// Review focus 3: a chain deeper than one directory, and a temp root named through a link (/tmp -> /private/tmp).
+test('a temp root under /private/tmp, given through the /tmp link: node --test and git run in the clone; /private/tmp is not listable, the temp root is stat-able and not listable', { skip: !KERNEL }, async () => {
+  const tm = mkdtempSync('/tmp/omelette-mistral-t3-tmproot-');
+  made.push(tm);
+  const real = realpathSync(tm);
+  assert.ok(real.startsWith('/private/tmp/'), real);
+  const w = world({
+    edit: (s) => {
+      s.shell = [
+        `${sq(process.execPath)} --test t.test.mjs >"$OMELETTE_REPRO_TMP/node.out" 2>&1; echo node=$?`,
+        'git status --porcelain; echo git=$?',
+        probe('lsptmp', 'ls /private/tmp'),
+        probe('lstmproot', `ls ${sq(real)}`),
+        `/usr/bin/stat -f %N ${sq(real)} >/dev/null; echo stattmproot=$?`,
+      ].join('\n');
+    },
+  });
+  const r = await withEnv({ TMPDIR: tm }, () => w.repro());
+  assert.equal(r.isError, undefined, r.text);
+  const { ran, env } = w.spawns()[0];
+  assert.ok(env.OMELETTE_REPRO_RUN.startsWith(`${real}/omelette-mistral-repro/run-`), env.OMELETTE_REPRO_RUN);
+  assert.equal(env.OMELETTE_REPRO_TMPREAD, real);
+  for (const k of ['node', 'git', 'stattmproot']) assert.match(ran.stdout, new RegExp(`^${k}=0$`, 'm'), ran.stdout + ran.stderr);
+  for (const name of ['lsptmp', 'lstmproot']) refused(ran.stdout, name);
+});
+
 /* ── T3 round 3 (F2): modes fixed under the sandbox, no walk in the adapter ── */
 
 /** A real run of `d` (prepareClone) and the repro wrapper's env for it, as reproOnce builds it; `home` is the HOME the profile sees. */
@@ -812,7 +897,7 @@ function sandboxedRun(name, home) {
     PATH: '/usr/bin:/bin', HOME: home, OMELETTE_FLEET_HOME: realpathSync(fleet), OMELETTE_REPRO_CLONE: run.clone, OMELETTE_REPRO_TMP: run.tmp,
     OMELETTE_REPRO_OUT: run.out, OMELETTE_REPRO_RUNS: realpathSync(runsRoot()), OMELETTE_REPRO_RUN: run.runDir,
     OMELETTE_REPRO_TMPROOT: regexLiteral(realpathSync(tmpdir())), OMELETTE_REPRO_SRC: realpathSync(run.top),
-    ...nodeEnv({ home }),
+    ...nodeEnv({ home }), ...readEnv({ tmproot: realpathSync(tmpdir()), run: realpathSync(run.runDir) }),
   };
   return { run, wrapper: join(dir, 'shell.sh'), env };
 }
@@ -861,6 +946,35 @@ test('NODE and NODEUP under the home: bin, npm and corepack readable, the other 
       home: 0, nvm: 0, nodes: 0, prefix: 0, lib: 0, modules: 0, sibling: 1, other: 1, history: 1,
       bin: 0, npm: 0, corepack: 0, globalpkg: 1, include: 1, cathistory: 1, lshome: 1, lsmodules: 1,
     }, r.stdout + r.stderr);
+  } finally {
+    removeRun(run.runDir);
+  }
+});
+
+// The repro read denials: what NODE re-allows is spared by the deny wherever it lies — a prefix under the temp root here, the home elsewhere.
+test('a node under a denied place still runs: its prefix under the temp root is read and executed, a file beside the prefix is not read, its parent not listed', { skip: !KERNEL }, () => {
+  const home = realpathSync(mkdtempSync(join(HOMES, 'omelette-mistral-t3-nodetmp-')));
+  const where = realpathSync(mkdtempSync(join(tmpdir(), 'node-install-')));
+  made.push(home, where);
+  const prefix = join(where, 'v20');
+  mkdirSync(join(prefix, 'bin'), { recursive: true });
+  writeFileSync(join(prefix, 'bin', 'tool'), '#!/bin/sh\necho tool-ran\n');
+  chmodSync(join(prefix, 'bin', 'tool'), 0o755);
+  writeFileSync(join(where, 'beside'), 'beside-the-prefix\n');
+  const { run, wrapper, env } = sandboxedRun('node-under-tmp', home);
+  try {
+    const r = spawnSync(wrapper, ['-c', [
+      probe('exec', '"$T_PREFIX/bin/tool"'),
+      'cat "$T_PREFIX/bin/tool" >/dev/null; echo read=$?',
+      'ls "$T_PREFIX/bin" >/dev/null; echo list=$?',
+      probe('beside', 'cat "$T_PREFIX/../beside"'),
+      probe('lsparent', 'ls "$T_PREFIX/.."'),
+    ].join('\n')], { env: { ...env, ...nodeEnv({ home, prefix, binary: join(prefix, 'bin', 'node') }), T_PREFIX: prefix }, cwd: run.clone, encoding: 'utf8' });
+    assert.match(r.stdout, /^exec=0 tool-ran$/m, r.stdout + r.stderr);
+    assert.match(r.stdout, /^read=0$/m, r.stdout + r.stderr);
+    assert.match(r.stdout, /^list=0$/m, r.stdout + r.stderr);
+    for (const name of ['beside', 'lsparent']) refused(r.stdout, name);
+    assert.doesNotMatch(r.stdout, /beside-the-prefix/);
   } finally {
     removeRun(run.runDir);
   }

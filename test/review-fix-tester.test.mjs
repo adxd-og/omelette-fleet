@@ -15,7 +15,7 @@ import { createUnitRuntime } from '../core/unit.mjs';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
 import { ensureHome } from '../units/mistral/home.mjs';
 import {
-  LINKS_CAP, appendPatch, clearRun, fixModes, neutraliseModelText, nodeEnv, outsideLinks, prepareClone, regexLiteral, removeRun, runsRoot,
+  LINKS_CAP, appendPatch, clearRun, fixModes, neutraliseModelText, nodeEnv, outsideLinks, prepareClone, readEnv, regexLiteral, removeRun, runsRoot,
 } from '../units/mistral/repro.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -59,7 +59,8 @@ function sandboxedRun({ home, node, src, fleet: fleetDir } = {}) {
     PATH: '/usr/bin:/bin', HOME: home, OMELETTE_FLEET_HOME: realpathSync(fleet), OMELETTE_REPRO_CLONE: run.clone, OMELETTE_REPRO_TMP: run.tmp,
     OMELETTE_REPRO_OUT: run.out, OMELETTE_REPRO_RUNS: realpathSync(runsRoot()), OMELETTE_REPRO_RUN: run.runDir,
     OMELETTE_REPRO_TMPROOT: regexLiteral(realpathSync(tmpdir())), OMELETTE_REPRO_SRC: realpathSync(run.top),
-    ...(node ? nodeEnv({ home, prefix: node, binary: join(node, 'bin', 'node') }) : nodeEnv({ home })), TMPDIR: run.tmp, T_HOME: home,
+    ...(node ? nodeEnv({ home, prefix: node, binary: join(node, 'bin', 'node') }) : nodeEnv({ home })),
+    ...readEnv({ tmproot: realpathSync(tmpdir()), run: realpathSync(run.runDir) }), TMPDIR: run.tmp, T_HOME: home,
   };
   const wrapper = join(dir, 'shell.sh');
   const sh = (script, extra = {}) => spawnSync(wrapper, ['-c', script], { env: { ...env, ...extra }, cwd: run.clone, encoding: 'utf8', timeout: 120_000 });

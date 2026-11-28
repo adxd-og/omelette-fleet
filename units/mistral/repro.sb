@@ -12,6 +12,13 @@
 ;     fleet home (FLEET), the run's output dir (OUT), any
 ;     omelette-* dir under the OS temp root (TMPROOT) or any run (RUNS) but its
 ;     own clone and tmp, re-allowed last;
+;   - no read of other programs' temp files or of the shared places: the OS
+;     temp root (TMPREAD: on the per-user layout its parent, which also holds
+;     the cache dirs), /private/tmp, /private/var/tmp, /Volumes and
+;     /Users/Shared — but what NODE and NODEUP re-allow, wherever it lies, and
+;     the metadata of the directories from the outermost of those places down
+;     to the run and down to the parent of the node's prefix (RUNUP), none of
+;     them listable;
 ;   - no other terminal: no read or write of /dev/ttys*;
 ;   - no hand-off to a process outside the profile: Apple events, open,
 ;     osascript, launchctl, automator, security, pbpaste, pbcopy,
@@ -63,11 +70,17 @@
 ; the fleet's other temp dirs (every omelette-* under the OS temp root, another unit's included) are no command's either
 (deny file-read* (regex (string-append "^" (param "TMPROOT") "/omelette-")))
 (deny file-write* (regex (string-append "^" (param "TMPROOT") "/omelette-")))
+; other programs' temp files and the shared places are no command's to read: its output goes to a model with the network — but what NODE and NODEUP re-allow
+(deny file-read* (require-all
+  (require-any (subpath (param "TMPREAD")) (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/Volumes") (subpath "/Users/Shared"))
+  (require-not (regex (param "NODE"))) (require-not (regex (param "NODEUP")))))
 ; every run lives under RUNS: a command sees and writes its own clone and tmp (re-allowed last), never a sibling run's clone, tmp or out
 (deny file-read* (subpath (param "RUNS")))
 (deny file-write* (subpath (param "RUNS")))
 ; the path down to the run's own clone and tmp stays walkable (node and git lstat every component): RUNS and this run's dir, metadata only; listing stays denied, a sibling run dir is not even stat-able
 (allow file-read-metadata (literal (param "RUNS")) (literal (param "RUN")))
+; the way from the outermost denied place down to the run, and down to the parent of the node's prefix, stays walkable (node lstats every component of its script's path), metadata only: none of it is listable
+(allow file-read-metadata (regex (param "RUNUP")))
 (allow file-read* (subpath (param "CLONE")) (subpath (param "TMP")))
 (allow file-write* (subpath (param "CLONE")) (subpath (param "TMP")))
 ; no immutable or append-only flag in the run's clone or tmp: the adapter must be able to remove the run
