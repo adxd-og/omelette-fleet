@@ -570,6 +570,7 @@ The versions the live gate ran on, from the ledgers' live-gate lines and the CHA
 | 1.12.0 (2026-11-19) | 1.5.12 | 1.0.62 | 0.166.0 | 3.1.0 |
 | 1.13.0 (2026-11-25) | 1.5.17 | 1.0.62 | 0.166.0 | 3.1.0 |
 | 1.14.0 (2026-11-26) | 1.5.18 | 1.0.62 | 0.166.0 | 3.1.0 |
+| 1.14.1 (2026-11-28) | 1.5.19 | 1.0.62 | 0.166.0 | 3.1.0 |
 
 Each release adds its row at the live gate (a step of the release procedure the ledger records; this repository's own checklist is the operator's, not a published file).
 
