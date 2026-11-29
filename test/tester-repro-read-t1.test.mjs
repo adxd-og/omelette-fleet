@@ -135,6 +135,22 @@ test('SRC, FLEET and OUT are each refused by their own rule when they lie outsid
   } finally { w.done(); }
 });
 
+// The release's re-review: the read denies of RUNS and of TMPROOT/omelette- were isolated only by rows whose fixtures
+// lie in the per-user temp area, which the static rule now covers whatever TMPREAD is. Here RUNS and TMPROOT name
+// directories of this checkout (`units`, and `mods`, which holds `omelette-fleet`), so each rule alone can refuse.
+test('RUNS and TMPROOT/omelette- are each refused by their own rule when they lie outside every denied place; a file beside them is read', { skip: !KERNEL || underDenied }, () => {
+  const w = runWithEnv({ OMELETTE_REPRO_RUNS: join(ROOT, 'units'), OMELETTE_REPRO_RUN: join(ROOT, 'units', 'mistral'), OMELETTE_REPRO_TMPROOT: regexLiteral(join(ROOT, 'mods')) });
+  try {
+    const r = w.sh([
+      `o=$(cat ${JSON.stringify(join(ROOT, 'package.json'))} 2>&1); echo "control=$? $(echo "$o" | head -c 12)"`,
+      `o=$(cat ${JSON.stringify(join(ROOT, 'units', 'gemini', 'models.js'))} 2>&1); echo "runs=$? $o"`,
+      `o=$(cat ${JSON.stringify(join(ROOT, 'mods', 'omelette-fleet', '.claude-plugin', 'plugin.json'))} 2>&1); echo "omelette=$? $o"`,
+    ].join('\n'));
+    assert.match(r.stdout, /^control=0 /m, r.stdout + r.stderr);
+    for (const name of ['runs', 'omelette']) assert.match(r.stdout, new RegExp(`^${name}=[1-9]\\d* .*Operation not permitted$`, 'm'), `${name}\n${r.stdout}`);
+  } finally { w.done(); }
+});
+
 /** A real run of a fresh git repo under the real wrapper with the default node; `over` replaces names of the wrapper's env. */
 function runWithEnv(over) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 't1-read-env-')));
