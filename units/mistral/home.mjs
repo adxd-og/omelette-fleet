@@ -48,7 +48,8 @@
  *                git, node and python3 find no operator config to trip on.
  *   repro.sb     repro only: units/mistral/repro.sb, byte for byte — the probe
  *                skeleton with no read of HOME — the adapter's node (NODE:
- *                its prefix's bin, npm and corepack, never the prefix whole)
+ *                its prefix's bin, npm and corepack, never the prefix whole;
+ *                the binary alone when the prefix is the home or holds it)
  *                excepted — the work tree (SRC) or the fleet home
  *                (FLEET), which OMELETTE_HOME may move out of `$HOME`; no read
  *                of other programs' temp files or of the shared places — the OS

@@ -178,7 +178,8 @@ function runWithEnv(over) {
 
 /* ── the widening exposes the chain and nothing beside it ──────────────────────────────────────────────── */
 
-// Fix round 1: RUNUP now also holds the directories down to the parent of the node's prefix. Each is stat-able; none is
+// Fix round 1: RUNUP also holds the directories down to the node's prefix (since the narrowing of NODE, on down to its
+// lib/node_modules); this row probes the ones down to the prefix's parent. Each is stat-able; none is
 // listable; a sibling of the prefix and a sibling of its parent (a lookalike name included) are neither stat-able nor listable.
 for (const [name, where, tag] of [['/private/tmp', '/private/tmp', 'ptmp'], ['the OS temp root', tmpdir(), 'troot']]) {
   test(`a node prefix under ${name}: the directories down to its parent are stat-able and not listable; a sibling of the prefix and a sibling of its parent are neither`, { skip: !KERNEL }, () => {

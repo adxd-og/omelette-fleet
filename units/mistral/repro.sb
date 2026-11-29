@@ -6,8 +6,9 @@
 ;   - no blanket write allow on /private/var/folders; the temp root and every
 ;     ancestor of the runs root stay unwritable (no rename, no replacement);
 ;   - no read of the operator's home (HOME) — but what the adapter's node
-;     needs (NODE: its prefix's bin, npm and corepack, never the prefix whole),
-;     and the metadata of the directories from HOME down to it (NODEUP) — or of
+;     needs (NODE: its prefix's bin, npm and corepack, never the prefix whole;
+;     the binary alone when the prefix is the home or holds it), and the
+;     metadata of the directories from HOME down to that (NODEUP) — or of
 ;     the reviewed work tree (SRC), nor of the
 ;     fleet home (FLEET), the run's output dir (OUT), any
 ;     omelette-* dir under the OS temp root (TMPROOT) or any run (RUNS) but its
@@ -45,9 +46,9 @@
 (deny file-write* (regex #"^/dev/ttys"))
 ; the operator's home and the work tree under review: the clone is the only copy a command reads
 (deny file-read* (subpath (param "HOME")))
-; …but the metadata of the directories from HOME down to the node prefix's parent: node lstats each on its way to a script under it (npm in ~/.nvm); none is listable
+; …but the metadata of the directories from HOME down to the node prefix's lib/node_modules (down to the binary's directory when the prefix is the home or holds it): node lstats each on its way to a script under it (npm in ~/.nvm); none is listable
 (allow file-read-metadata (regex (param "NODEUP")))
-; the node the adapter runs on stays runnable: its prefix's bin, npm and corepack only, under HOME (~/.nvm) or outside it — never the prefix whole, nor the operator's other global packages
+; the node the adapter runs on stays runnable: its prefix's bin, npm and corepack only, under HOME (~/.nvm) or outside it — never the prefix whole, nor the operator's other global packages; the binary alone when the prefix is the home or holds it (a node in ~/bin)
 (allow file-read* (regex (param "NODE")))
 (deny file-read* (subpath (param "SRC")))
 (deny file-read* (subpath (param "FLEET")))

@@ -71,9 +71,10 @@ test('runUp: a path in a per-user temp area is chained from that area down, what
   assert.equal(runUp({ tmproot: '/t', run: '/private/var/foldersx/ab/cd0' }), '^$');
 });
 
-// The release review's finding B: NODE re-allows a node prefix outside the home whole, and the read deny spares what
-// NODE matches, so a prefix that is or holds a denied place would void the deny there.
-test('assertNodeReach: a node prefix the profile re-allows whole that is or holds a denied place, or a per-user temp area, throws naming both; one under a place, or one NODE re-allows only part of, does not', () => {
+// The release review's finding B: NODE re-allows node's own directories at the top of its prefix (bin, npm, corepack),
+// and the read deny spares what NODE matches, so outside the home a prefix that is or holds a denied place would open
+// directories inside that place.
+test('assertNodeReach: a node prefix outside the home that is or holds a denied place, or a per-user temp area, throws naming both; one under a place, one under the home, or one that holds the home, does not', () => {
   const home = '/Users/x';
   const T = '/private/var/folders/ab/cd0/T';
   const check = (prefix, tmproot = T) => assertNodeReach({ home, prefix, binary: `${prefix}/bin/node`, tmproot });

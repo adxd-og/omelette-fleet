@@ -290,7 +290,7 @@ test('every path in the child\'s env is resolved; TMPROOT is the resolved temp r
   assert.ok(s.env.OMELETTE_FLEET_HOME.startsWith('/private/tmp/'), s.env.OMELETTE_FLEET_HOME);
   // The profile reads TMPROOT inside a regex: the `.` of real.tmp reaches it escaped.
   assert.equal(s.env.OMELETTE_REPRO_TMPROOT, `${regexLiteral(BASE)}/real\\.tmp`);
-  // TMPREAD and RUNUP (the read denials): the temp root given through the link reaches the profile resolved, and the chain runs down to the run's resolved dir, then down to the parent of the node's prefix where a denied place holds it.
+  // TMPREAD and RUNUP (the read denials): the temp root given through the link reaches the profile resolved, and the chain runs down to the run's resolved dir, then down to the node prefix's lib/node_modules where a denied place holds it.
   assert.deepEqual({ OMELETTE_REPRO_TMPREAD: s.env.OMELETTE_REPRO_TMPREAD, OMELETTE_REPRO_RUNUP: s.env.OMELETTE_REPRO_RUNUP },
     readEnv({ tmproot: real, run: s.resolved.OMELETTE_REPRO_RUN }));
 });
@@ -367,8 +367,9 @@ test('a repro hard kill\'s marker names mistral.reproTimeoutS', { skip: !DARWIN 
   assert.equal(w.spawns().length, 1);
 });
 
-// The release review's finding B: NODE re-allows a prefix outside the home whole, and the read deny spares it, so a
-// prefix holding a denied place (here the temp root) would void the deny there. process.execPath names a node of ours.
+// The release review's finding B: NODE re-allows node's own directories at the top of its prefix, and the read deny
+// spares them, so a prefix that is or holds a denied place (here the temp root) would open directories inside that
+// place. process.execPath names a node of ours.
 test('a node prefix that is or holds a denied place is refused before the home is rendered, the clone made or any spawn', { skip: !DARWIN }, async () => {
   const w = world();
   const prefix = join(w.root, 'node-prefix');
