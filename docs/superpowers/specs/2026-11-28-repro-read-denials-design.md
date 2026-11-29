@@ -63,6 +63,8 @@ The clone and tmp re-allow that follows stays the last word on reading. No write
 
 Changed in the build, 2026-11-28 (the tester's finding, the session's ruling): RUNUP also holds the directories down to the parent of the node's prefix — a node outside the home under a denied place could not start a script under its own prefix otherwise. And gemini_test's appendix went in the same plan, as the calls below say.
 
+Changed after the reviews, 2026-11-28 (the operator's rulings): the deny also covers every per-user temp area /private/var/folders/<a>/<b> by a static rule, whatever the temp root; and a node whose prefix is or holds a denied place is refused before any run (assertNodeReach). gemini_test's profile A keeps a temp denial that follows TMPDIR.
+
 Both are computed from resolved paths, the regex through `regexLiteral`. The functions that compute them today for `gemini_test` (`tempReadRoot`, `readDenied`, the chain in `renderProfileB`) move to `core/seatbelt.mjs`, beside `nodeReach`.
 
 **Who passes them.**
