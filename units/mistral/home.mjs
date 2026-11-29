@@ -48,7 +48,15 @@
  *   repro.sb     repro only: units/mistral/repro.sb, byte for byte — the probe
  *                skeleton with no read of HOME — the adapter's node prefix
  *                (NODE) excepted — the work tree (SRC) or the fleet home
- *                (FLEET), which OMELETTE_HOME may move out of `$HOME`; no other
+ *                (FLEET), which OMELETTE_HOME may move out of `$HOME`; no read
+ *                of other programs' temp files or of the shared places — the OS
+ *                temp root (TMPREAD; on the per-user layout its parent), every
+ *                per-user temp area `/private/var/folders/<a>/<b>` by a static
+ *                regex whatever the temp root, `/private/tmp`,
+ *                `/private/var/tmp`, `/Volumes`, `/Users/Shared` — but what
+ *                NODE and NODEUP re-allow, the directories from the outermost
+ *                of them down to the run and to the node prefix's parent
+ *                stat-able (RUNUP), none listable; no other
  *                terminal; no hand-off to a process outside
  *                the profile (Apple events, open / osascript / launchctl /
  *                automator / security / pbpaste / pbcopy, LaunchServices,

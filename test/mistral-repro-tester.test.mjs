@@ -628,6 +628,7 @@ test('cloneDiff names a file under a directory holding a .git entry however deep
   }
 });
 
+// Its fixture now lies under a place the read denials cover; the HOME rule is isolated by the row «profile: the operator's real HOME is unreadable…» in test/review-fix-tester.test.mjs.
 test('the profile refuses /usr/bin/automator, and denies $HOME/.omelette on its own line when the fleet home lives elsewhere', { skip: !KERNEL }, () => {
   const base = realpathSync(mkdtempSync(join(BASE, 'sb-')));
   const fleet = join(base, 'elsewhere-fleet');

@@ -298,6 +298,7 @@ test('the repro wrapper stops before sandbox-exec when OMELETTE_REPRO_CLONE, _TM
   }
 });
 
+// Its fixture now lies under a place the read denials cover; the rule is isolated by the row «SRC, FLEET and OUT are each refused by their own rule…» in test/tester-repro-read-t1.test.mjs.
 test('the repro profile read-denies the fleet home wherever OMELETTE_HOME put it; the clone stays readable', { skip: process.platform !== 'darwin' || !existsSync('/usr/bin/sandbox-exec') }, () => {
   // sandbox-exec cannot nest: inside a sandbox even an allow-everything profile fails, and only then is this skipped.
   if (spawnSync('/usr/bin/sandbox-exec', ['-p', '(version 1)(allow default)', '/usr/bin/true']).status !== 0) return;

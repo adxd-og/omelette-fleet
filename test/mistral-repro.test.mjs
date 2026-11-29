@@ -290,7 +290,7 @@ test('every path in the child\'s env is resolved; TMPROOT is the resolved temp r
   assert.ok(s.env.OMELETTE_FLEET_HOME.startsWith('/private/tmp/'), s.env.OMELETTE_FLEET_HOME);
   // The profile reads TMPROOT inside a regex: the `.` of real.tmp reaches it escaped.
   assert.equal(s.env.OMELETTE_REPRO_TMPROOT, `${regexLiteral(BASE)}/real\\.tmp`);
-  // TMPREAD and RUNUP (the read denials): the temp root given through the link reaches the profile resolved, and the chain ends at the run's resolved dir.
+  // TMPREAD and RUNUP (the read denials): the temp root given through the link reaches the profile resolved, and the chain runs down to the run's resolved dir, then down to the parent of the node's prefix where a denied place holds it.
   assert.deepEqual({ OMELETTE_REPRO_TMPREAD: s.env.OMELETTE_REPRO_TMPREAD, OMELETTE_REPRO_RUNUP: s.env.OMELETTE_REPRO_RUNUP },
     readEnv({ tmproot: real, run: s.resolved.OMELETTE_REPRO_RUN }));
 });
@@ -1018,6 +1018,7 @@ test('NODE and NODEUP under the home: bin, npm and corepack readable, the other 
 });
 
 // The repro read denials: what NODE re-allows is spared by the deny wherever it lies — a prefix under the temp root here, the home elsewhere.
+// It runs a shell tool under the prefix, so it pins the NODE carve-out; the chain down to a node's prefix is pinned in test/tester-repro-read-t1.test.mjs.
 test('a node under a denied place still runs: its prefix under the temp root is read and executed, a file beside the prefix is not read, its parent not listed', { skip: !KERNEL }, () => {
   const home = realpathSync(mkdtempSync(join(HOMES, 'omelette-mistral-t3-nodetmp-')));
   const where = realpathSync(mkdtempSync(join(tmpdir(), 'node-install-')));

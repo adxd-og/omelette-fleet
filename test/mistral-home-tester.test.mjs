@@ -122,6 +122,7 @@ test('the repro wrapper answers the probe before any sandbox-exec: no clone or t
   assert.ok(out.endsWith('\0'));
 });
 
+// Its fixture now lies under a place the read denials cover; the HOME rule is isolated by the row «profile: the operator's real HOME is unreadable…» in test/review-fix-tester.test.mjs.
 test('the repro wrapper runs bash under the kernel profile: a write in the clone lands; a write outside, a connect to a live loopback listener and a read of ~/.ssh are refused, with a home path holding a space and a quote', { skip: process.platform !== 'darwin' || !existsSync('/usr/bin/sandbox-exec') }, async () => {
   // sandbox-exec cannot nest: when this process is already inside a sandbox, an
   // allow-everything profile fails too, and only then is the test skipped.

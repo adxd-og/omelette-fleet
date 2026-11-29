@@ -82,9 +82,6 @@ import { INVISIBLE_CHARS } from '../../core/log.mjs';
 import { NODEUP_NONE, SANDBOX_EXEC, SHARED_DENIED, nodeEnv, nodeUp, readDenied, readEnv, regexLiteral, tempReadRoot } from '../../core/seatbelt.mjs';
 import { locateBin } from '../../core/unit.mjs';
 
-// The places both profiles deny reading are core's: handed on under the names this module's readers import.
-export { readDenied, tempReadRoot };
-
 /** The name of gemini_test's runs root under the OS temp dir. */
 export const TEST_RUNS = 'omelette-gemini-test';
 
@@ -471,13 +468,14 @@ export const PROFILE_B = fileURLToPath(new URL('../mistral/repro.sb', import.met
  * sandbox-exec's arguments for profile B over this run: a `-D` for every param
  * repro.sb reads, then `-f` repro.sb itself (PROFILE_B). Every path is
  * resolved (Seatbelt matches real paths; a spelling through a link would deny
- * nothing): CLONE, TMP, OUT and
- * RUN from the run, RUNS the run dir's parent, HOME the operator's, FLEET the
- * fleet home, SRC the work tree's top, TMPROOT the OS temp root as a regex
- * literal; NODE and NODEUP are `reach`'s regexes (`{ node, up }`); TMPREAD and
- * RUNUP are core's readEnv for this run: the part of the temp root repro.sb
- * denies reading, and the directories stat-able down to the run and down to
- * the parent of the adapter's node prefix (nodeEnv's, toolchainReach's base).
+ * nothing): CLONE, TMP, OUT and RUN from the run, RUNS the run dir's parent,
+ * HOME the operator's, FLEET the fleet home, SRC the work tree's top, TMPROOT
+ * the OS temp root as a regex literal; NODE and NODEUP are `reach`'s regexes
+ * (`{ node, up }`); TMPREAD and RUNUP are core's readEnv for this run: the
+ * part of the temp root repro.sb denies reading, and the directories stat-able
+ * down to the run and down to the parent of the prefix of the node this server
+ * runs on (readEnv's default) — the node of toolchainReach's default `base`;
+ * a `reach` built on another base does not move this chain.
  * @param {{clone: string, tmp: string, out: string, runDir: string, top: string}} run
  * @param {{home: string, fleet: string, reach: {node: string, up: string}}} o
  * @returns {string[]}
@@ -596,7 +594,10 @@ export function readTail(path, bytes = 16384) {
  * replaced (assertDeps, called here so no caller can forget it); a test command
  * other than the run's first (the pin, below); profile B's
  * arguments that cannot be built (profileBArgs resolves the home and the fleet
- * home) — so a refusal leaves no file in tmp/ and `run.sandboxed` as it was.
+ * home) — so a refusal leaves no file in tmp/ and `run.sandboxed` as it was. A
+ * missing repro.sb is not among them: profileBArgs names it without reading
+ * it, and sandbox-exec refuses it at the spawn (exit 65; the command does not
+ * run).
  * THE PIN — the first call of a run records `run.pin`, frozen: `args`,
  * `pathDirs`, `reach.node`, `reach.up`, and for a program in the copy
  * (`args[0]` spelled under `run.clone`, or resolving into the run dir — another

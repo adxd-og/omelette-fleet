@@ -90,6 +90,7 @@ test('profile: the node prefix is re-allowed past the HOME deny, and nothing els
   } finally { s.cleanup(); }
 });
 
+// Its fixture now lies under a place the read denials cover; the rule is isolated by the row «SRC, FLEET and OUT are each refused by their own rule…» in test/tester-repro-read-t1.test.mjs.
 test('profile: the work tree under review (SRC) and the fleet home are unreadable where no other rule shadows them — outside the HOME and the omelette-* temp dirs', { skip: !KERNEL }, () => {
   const home = tempHome('h2');
   const src = gitRepo(join(tempHome('src'), 'repo'));

@@ -193,7 +193,8 @@ function profileWorld(over = {}) {
   const env = {
     PATH: '/usr/bin:/bin', HOME: home, OMELETTE_REPRO_CLONE: join(a, 'clone'), OMELETTE_REPRO_TMP: join(a, 'tmp'), OMELETTE_FLEET_HOME: fleet,
     OMELETTE_REPRO_OUT: join(a, 'out'), OMELETTE_REPRO_RUNS: root, OMELETTE_REPRO_RUN: a, OMELETTE_REPRO_TMPROOT: regexLiteral(base), OMELETTE_REPRO_SRC: join(base, 'src'), ...nodeEnv({ home }),
-    // The read denials (TMPREAD, RUNUP) point at nothing of this world: each row here measures one older deny on its own.
+    // TMPREAD and RUNUP point at nothing of this world; the four static places (/private/tmp, /private/var/tmp, /Volumes,
+    // /Users/Shared) and the per-user temp areas (/private/var/folders/<a>/<b>) still apply to it.
     ...readEnv({ tmproot: join(base, 'no-temp-root'), run: a }), T_HOME: home, ...over,
   };
   const run = (cmd) => spawnSync(join(dir, 'shell.sh'), ['-c', cmd], { env, encoding: 'utf8', cwd: join(a, 'clone') });

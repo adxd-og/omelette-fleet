@@ -1,9 +1,10 @@
 // 1.13.0 release-review fix round (2026-11-25), the clean-context tester's rows. Spec
-// docs/superpowers/specs/2026-11-23-neon-tester-design.md plus the round's twelve rulings: profile B derived from repro.sb
-// (reads of the temp places and the shared ones denied, the run's own re-allowed, no write re-allowed), profile A's two
-// more denied places, the ignored-names line and the untracked-guard rule, the link walk before every agy spawn (never a
-// chmod by the server's own process), deps entries holding .git or .omelette at any depth, the status marker, `specs`
-// no test directory, the copy's path cut from Neon's message, the capped envelope, the chmod before the diff, doctor.
+// docs/superpowers/specs/2026-11-23-neon-tester-design.md plus the round's twelve rulings: profile B's read rules (reads
+// of the temp places and the shared ones denied, the run's own re-allowed, no write re-allowed — since 1.14.1 stated by
+// repro.sb itself, which is profile B with nothing appended), profile A's two more denied places, the ignored-names line
+// and the untracked-guard rule, the link walk before every agy spawn (never a chmod by the server's own process), deps
+// entries holding .git or .omelette at any depth, the status marker, `specs` no test directory, the copy's path cut from
+// Neon's message, the capped envelope, the chmod before the diff, doctor.
 // Only rows the implementer's files do not already hold: a boundary they skip, or a sentence of a ruling they do not pin.
 // TMPDIR is this file's own `neon-test-` base. Fixtures under /private/tmp and /Users/Shared are removed by the row.
 import { after, test } from 'node:test';
@@ -295,13 +296,13 @@ test('8: cutCopyPath: every occurrence on a line and inside a fence, both spelli
   assert.equal(cutCopyPath('nothing here', clone), 'nothing here');
 });
 
-// ─── The kernel: profile B derived from repro.sb ─────────────────────────────
+// ─── The kernel: profile B, which is repro.sb itself ─────────────────────────
 
 let wn = 0;
 /**
  * One kernel row's world: HOME under HOMES (a fake home, `.ssh/id`, the fleet home), a work tree whose HEAD holds `files`,
- * the run, a runtime over a minimal unit whose CLI is node, and `exec(o)`: one runTestCommand over the run under the
- * profile's derived text, with `reach` (default: the adapter's node for this home).
+ * the run, a runtime over a minimal unit whose CLI is node, and `exec(o)`: one runTestCommand over the run under
+ * profile B (repro.sb as it is), with `reach` (default: the adapter's node for this home).
  */
 function kernelWorld({ files = {}, reachOf = null } = {}) {
   const home = keep(realpathSync(mkdtempSync(join(HOMES, 'neon-test-home-'))));
