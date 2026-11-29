@@ -60,7 +60,7 @@ const SB_LINES = [
   '(deny file-write* (subpath (param "OUT")))',
   '(deny file-read* (regex (string-append "^" (param "TMPROOT") "/omelette-")))',
   '(deny file-write* (regex (string-append "^" (param "TMPROOT") "/omelette-")))',
-  '(deny file-read* (require-all\n  (require-any (subpath (param "TMPREAD")) (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/Volumes") (subpath "/Users/Shared"))\n  (require-not (regex (param "NODE"))) (require-not (regex (param "NODEUP")))))',
+  '(deny file-read* (require-all\n  (require-any (subpath (param "TMPREAD")) (regex #"^/private/var/folders/[^/]+/[^/]+(/|$)") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/Volumes") (subpath "/Users/Shared"))\n  (require-not (regex (param "NODE"))) (require-not (regex (param "NODEUP")))))',
   '(deny file-read* (subpath (param "RUNS")))',
   '(deny file-write* (subpath (param "RUNS")))',
   '(allow file-read-metadata (literal (param "RUNS")) (literal (param "RUN")))',

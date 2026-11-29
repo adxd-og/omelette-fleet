@@ -98,23 +98,31 @@ export function tempReadRoot(tmproot) {
 /** Every place the profiles deny reading, for the OS temp root `tmproot` (resolved): tempReadRoot's, `/private/tmp`, `/private/var/tmp`, `/Volumes`, `/Users/Shared`. */
 export const readDenied = (tmproot) => [tempReadRoot(tmproot), '/private/tmp', '/private/var/tmp', ...SHARED_DENIED];
 
+/**
+ * A path at or under a per-user temp area, `/private/var/folders/<a>/<b>`, where every launchd-started program keeps
+ * its temp files (`T`) and caches (`C`): repro.sb denies reading every one of them by this same pattern, a static rule,
+ * whatever the temp root — a server started with another TMPDIR leaves TMPREAD elsewhere.
+ */
+const USER_TEMP_AREA = /^\/private\/var\/folders\/[^/]+\/[^/]+(\/|$)/;
+
 /** RUNUP when the run lies under no denied place: a regex no path matches. */
 export const RUNUP_NONE = '^$';
 
 /**
- * The directories from the outermost of readDenied(`tmproot`) that holds `run` down to `run` itself, and for each
- * path of `also` the same chain down to that path, as the one anchored regex the repro profile allows metadata on
- * (RUNUP): node and git lstat every component on their way to the clone, and node every component of its script's
- * path, and the profile denies reading those places. `run`'s chain first, then each of `also`'s, no directory twice.
- * Never listable, and nothing beside them: no sibling run, no other program's temp dir. RUNUP_NONE when no denied
- * place holds any of them. Every path comes resolved; one that is not absolute throws.
+ * The directories from the outermost of readDenied(`tmproot`) or per-user temp area (USER_TEMP_AREA, from its
+ * `/private/var/folders/<a>/<b>`) that holds `run` down to `run` itself, and for each path of `also` the same chain
+ * down to that path, as the one anchored regex the repro profile allows metadata on (RUNUP): node and git lstat every
+ * component on their way to the clone, and node every component of its script's path, and the profile denies reading
+ * those places. `run`'s chain first, then each of `also`'s, no directory twice. Never listable, and nothing beside
+ * them: no sibling run, no other program's temp dir. RUNUP_NONE when no denied place holds any of them. Every path
+ * comes resolved; one that is not absolute throws.
  */
 export function runUp({ tmproot, run, also = [] }) {
   for (const [name, path] of [['tmproot', tmproot], ['run', run], ...also.map((p, i) => [`also[${i}]`, p])]) {
     if (typeof path !== 'string' || !isAbsolute(path)) throw new Error(`seatbelt: runUp needs an absolute ${name} (got ${JSON.stringify(path)})`);
   }
   const denied = readDenied(tmproot);
-  const under = (dir) => denied.some((place) => dir === place || dir.startsWith(place.endsWith(sep) ? place : place + sep));
+  const under = (dir) => USER_TEMP_AREA.test(dir) || denied.some((place) => dir === place || dir.startsWith(place.endsWith(sep) ? place : place + sep));
   const chain = [];
   for (const end of [run, ...also]) {
     const down = [];

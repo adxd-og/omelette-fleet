@@ -48,3 +48,10 @@ test('readEnv: RUNUP also holds the directories from the outermost denied place 
 test('runUp: an also entry that is not absolute throws', () => {
   assert.throws(() => runUp({ tmproot: '/t', run: '/r', also: ['n/v20'] }), /absolute/);
 });
+test('runUp: a path in a per-user temp area is chained from that area down, whatever the temp root; one level, or a lookalike, is under no denied place', () => {
+  assert.equal(runUp({ tmproot: '/t', run: '/t/o/run-1', also: ['/private/var/folders/ab/cd0/T/n'] }),
+    '^(/t|/t/o|/t/o/run-1|/private/var/folders/ab/cd0|/private/var/folders/ab/cd0/T|/private/var/folders/ab/cd0/T/n)$');
+  assert.equal(runUp({ tmproot: '/t', run: '/private/var/folders/ab' }), '^$');
+  assert.equal(runUp({ tmproot: '/t', run: '/private/var/foldersx/ab/cd0' }), '^$');
+});
+

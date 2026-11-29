@@ -884,6 +884,46 @@ test('a temp root under /private/tmp, given through the /tmp link: node --test a
   for (const name of ['lsptmp', 'lstmproot']) refused(ran.stdout, name);
 });
 
+// The release review's finding A: with a temp root elsewhere TMPREAD is that root, and the per-user temp area (where
+// every launchd-started program keeps its temp files, T, and caches, C) is denied by repro.sb's own static rule.
+const USER_TEMP = (() => {
+  if (!DARWIN) return null;
+  try {
+    const t = realpathSync(execFileSync('/usr/bin/getconf', ['DARWIN_USER_TEMP_DIR'], { encoding: 'utf8', timeout: 5_000 }).trim());
+    return /^\/private\/var\/folders\/[^/]+\/[^/]+\/T$/.test(t) ? t : null;
+  } catch { return null; }
+})();
+
+test('a temp root under /private/tmp: the per-user temp area is still denied — a file in the real per-user temp dir is not read, that dir and the cache dir beside it are not listed; the clone is read', { skip: !KERNEL || !USER_TEMP }, async () => {
+  const tm = mkdtempSync('/tmp/omelette-mistral-t3-tmproot-');
+  made.push(tm);
+  const real = realpathSync(tm);
+  // A file another program left in the real per-user temp dir: no omelette- name.
+  const other = realpathSync(mkdtempSync(join(USER_TEMP, 'other-program-')));
+  writeFileSync(join(other, 'f'), 'user-temp-bytes\n');
+  try {
+    const w = world({
+      edit: (s) => {
+        s.shell = [
+          probe('usertmpread', `cat ${sq(join(other, 'f'))}`),
+          probe('lsusertmp', `ls ${sq(USER_TEMP)}`),
+          probe('lsusercache', `ls ${sq(join(dirname(USER_TEMP), 'C'))}`),
+          probe('clone', 'cat README.md'),
+        ].join('\n');
+      },
+    });
+    const r = await withEnv({ TMPDIR: tm }, () => w.repro());
+    assert.equal(r.isError, undefined, r.text);
+    const { ran, env } = w.spawns()[0];
+    assert.equal(env.OMELETTE_REPRO_TMPREAD, real, 'TMPREAD is the temp root under /private/tmp, not the per-user area');
+    for (const name of ['usertmpread', 'lsusertmp', 'lsusercache']) refused(ran.stdout, name);
+    assert.doesNotMatch(ran.stdout, /user-temp-bytes/);
+    assert.match(ran.stdout, /^clone=0 demo$/m, ran.stdout + ran.stderr);
+  } finally {
+    rmSync(other, { recursive: true, force: true });
+  }
+});
+
 /* ── T3 round 3 (F2): modes fixed under the sandbox, no walk in the adapter ── */
 
 /** A real run of `d` (prepareClone) and the repro wrapper's env for it, as reproOnce builds it; `home` is the HOME the profile sees. */

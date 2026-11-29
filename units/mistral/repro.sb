@@ -14,8 +14,10 @@
 ;     own clone and tmp, re-allowed last;
 ;   - no read of other programs' temp files or of the shared places: the OS
 ;     temp root (TMPREAD: on the per-user layout its parent, which also holds
-;     the cache dirs), /private/tmp, /private/var/tmp, /Volumes and
-;     /Users/Shared — but what NODE and NODEUP re-allow, wherever it lies, and
+;     the cache dirs), every per-user temp area /private/var/folders/<a>/<b>
+;     by a static regex, whatever the temp root (a server started with another
+;     TMPDIR leaves TMPREAD elsewhere), /private/tmp, /private/var/tmp, /Volumes
+;     and /Users/Shared — but what NODE and NODEUP re-allow, wherever it lies, and
 ;     the metadata of the directories from the outermost of those places down
 ;     to the run and down to the parent of the node's prefix (RUNUP), none of
 ;     them listable;
@@ -71,8 +73,9 @@
 (deny file-read* (regex (string-append "^" (param "TMPROOT") "/omelette-")))
 (deny file-write* (regex (string-append "^" (param "TMPROOT") "/omelette-")))
 ; other programs' temp files and the shared places are no command's to read: its output goes to a model with the network — but what NODE and NODEUP re-allow
+; the regex is every per-user temp area (/private/var/folders/<a>/<b>: launchd-started programs' T and C), whatever TMPREAD is
 (deny file-read* (require-all
-  (require-any (subpath (param "TMPREAD")) (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/Volumes") (subpath "/Users/Shared"))
+  (require-any (subpath (param "TMPREAD")) (regex #"^/private/var/folders/[^/]+/[^/]+(/|$)") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/Volumes") (subpath "/Users/Shared"))
   (require-not (regex (param "NODE"))) (require-not (regex (param "NODEUP")))))
 ; every run lives under RUNS: a command sees and writes its own clone and tmp (re-allowed last), never a sibling run's clone, tmp or out
 (deny file-read* (subpath (param "RUNS")))
