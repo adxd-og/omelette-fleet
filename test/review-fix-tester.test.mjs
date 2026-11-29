@@ -357,16 +357,16 @@ test('profile: a HOME spelled through a symlink is denied by its real path too',
   assert.deepEqual(rowsOf(ran.stdout), { via_real: 1, via_link: 1 }, ran.stdout + ran.stderr);
 });
 
-test('NODE: the install prefix is re-allowed when it is outside the operator\'s home; under it only its bin, npm and corepack; when it IS the home or an ancestor of it, the binary alone', { skip: !DARWIN }, async () => {
+test('NODE: outside the operator\'s home the install prefix\'s bin, npm and corepack, never the prefix whole; under it only its bin, npm and corepack; when it IS the home or an ancestor of it, the binary alone', { skip: !DARWIN }, async () => {
   const fakeNode = (dir) => { mkdirSync(dir, { recursive: true }); const p = join(dir, 'node'); writeFileSync(p, '#!/bin/sh\n'); chmodSync(p, 0o755); return p; };
   const top = realpathSync(mkdtempSync(join(BASE, 'np-')));
   // NODE is an anchored regex of subpaths (nodeReach): these paths and everything under them.
   const subpaths = (...paths) => `^(${paths.map(regexLiteral).join('|')})(/|$)`;
-  // A prefix elsewhere: the prefix.
+  // A prefix elsewhere: its bin, npm and corepack, never the prefix whole (the fix round on the release review's finding B).
   const elsewhere = join(top, 'elsewhere');
   const home = join(top, 'home');
   mkdirSync(home);
-  assert.equal(await nodeParamFor({ execPath: fakeNode(join(elsewhere, 'bin')), home }), subpaths(elsewhere));
+  assert.equal(await nodeParamFor({ execPath: fakeNode(join(elsewhere, 'bin')), home }), subpaths(join(elsewhere, 'bin'), join(elsewhere, 'lib', 'node_modules', 'npm'), join(elsewhere, 'lib', 'node_modules', 'corepack')));
   // A prefix inside the home (an nvm install): its bin, npm and corepack — never its other global packages.
   const nvm = join(home, '.nvm', 'v1');
   assert.equal(await nodeParamFor({ execPath: fakeNode(join(nvm, 'bin')), home }), subpaths(join(nvm, 'bin'), join(nvm, 'lib', 'node_modules', 'npm'), join(nvm, 'lib', 'node_modules', 'corepack')));

@@ -3,10 +3,12 @@
  * What a unit needs to run a command under macOS Seatbelt (`sandbox-exec`):
  * whether the binary is there, a path made a literal inside a profile's regex,
  * what a profile re-allows of the node the fleet runs on past its deny of the
- * operator's home (and the refusal of a node whose re-allowed prefix would
- * spare a whole denied place), and the temp and shared places a profile
+ * operator's home and of the temp places — node's own bin, npm and corepack,
+ * never a prefix whole (and the refusal of a node whose prefix outside the
+ * home is or holds a denied place), and the temp and shared places a profile
  * denies reading — the per-user temp areas among them — with the directories
- * that stay stat-able on the way down to a run.
+ * that stay stat-able on the way down to a run and to the node's
+ * lib/node_modules.
  *
  * Used by Mistral's repro (units/mistral/repro.mjs re-exports it; the profile
  * is units/mistral/repro.sb, handed these values by the wrapper of
@@ -58,24 +60,29 @@ export function nodeUp({ home, node }) {
 }
 
 /**
- * The paths nodeReach's NODE re-allows, each with everything under it, and the path whose chain from the home NODEUP
- * holds (null: none). nodeReach builds its regexes from it and assertNodeReach checks it, so the two cannot drift.
+ * What nodeReach re-allows of the node at `prefix` and what assertNodeReach checks of it, decided in one place so the
+ * two cannot drift: `paths`, which NODE re-allows, each with everything under it; `upTo`, the path whose chain from the
+ * home NODEUP holds (null: none); `checked`, the paths assertNodeReach refuses when one is or holds a denied place —
+ * `paths`, but outside the home the prefix itself.
  */
 function reachPaths({ home, prefix, binary }) {
   const covers = home === prefix || home.startsWith(prefix === sep ? sep : prefix + sep);
-  if (covers) return { paths: [binary], upTo: binary };
-  if (!prefix.startsWith(home === sep ? sep : home + sep)) return { paths: [prefix], upTo: null };
+  if (covers) return { paths: [binary], upTo: binary, checked: [binary] };
   const modules = join(prefix, 'lib', 'node_modules');
-  return { paths: [join(prefix, 'bin'), join(modules, 'npm'), join(modules, 'corepack')], upTo: join(modules, 'npm') };
+  const own = [join(prefix, 'bin'), join(modules, 'npm'), join(modules, 'corepack')];
+  if (!prefix.startsWith(home === sep ? sep : home + sep)) return { paths: own, upTo: null, checked: [prefix] };
+  return { paths: own, upTo: join(modules, 'npm'), checked: own };
 }
 
 /**
- * What the repro profile re-allows of the node the adapter runs on, past its HOME deny, as two anchored regexes:
- * `node` (NODE: these paths and everything under them) and `up` (NODEUP: nodeUp's chain, metadata only).
- *   - A prefix outside the home: the whole prefix; nothing in the home.
- *   - A prefix under the home (`~/.nvm/versions/node/v20`): its `bin`, `lib/node_modules/npm` and
- *     `lib/node_modules/corepack` only, so the operator's other global packages stay unreadable, and the directories
- *     from the home down to `lib/node_modules` stat-able, which node walks to npm's script.
+ * What the repro profile re-allows of the node the adapter runs on, past its HOME deny and its temp-places deny, as two
+ * anchored regexes: `node` (NODE: these paths and everything under them) and `up` (NODEUP: nodeUp's chain, metadata only).
+ *   - A prefix outside the home: its `bin`, `lib/node_modules/npm` and `lib/node_modules/corepack` only, never the
+ *     prefix whole — a prefix on a shared directory under a denied place (`/Volumes/Ext`, a cache dir) leaves the rest
+ *     of it denied — and no NODEUP chain: the directories down to `lib/node_modules` are RUNUP's (readEnv).
+ *   - A prefix under the home (`~/.nvm/versions/node/v20`): the same three, so the operator's other global packages
+ *     stay unreadable, and the directories from the home down to `lib/node_modules` stat-able, which node walks to
+ *     npm's script.
  *   - A prefix that is the home or an ancestor of it (a node in `~/bin`): the binary alone.
  * All three paths come resolved.
  */
@@ -123,18 +130,20 @@ const USER_TEMP_AREA = /^\/private\/var\/folders\/[^/]+\/[^/]+(\/|$)/;
 const holdsUserTemp = (p) => /^\/private\/var\/folders(\/[^/]+){0,2}$/.test(p);
 
 /**
- * Throws when what nodeReach re-allows as NODE for the node at `prefix` (`binary` its executable; all resolved, by
- * default the node this process runs on, as nodeEnv's) would spare a whole denied place: the read deny spares what NODE
- * matches, so a re-allowed path that is or holds one of readDenied(`tmproot`)'s places, the temp root itself (on the
- * per-user layout the denied place is its parent, and a prefix that is the temp root holds every program's temp
- * files) or a per-user temp area (`/private/tmp/bin/node`, prefix `/private/tmp`; `/private/bin/node`, prefix
- * `/private`) voids the deny there. A prefix under a place, or one NODE re-allows only part of (the binary alone, or
- * under the home its bin, npm and corepack), passes. The message names the prefix and the place.
+ * Throws when the node at `prefix` (`binary` its executable; all resolved, by default the node this process runs on, as
+ * nodeEnv's) has, outside the home, a prefix that is or holds one of readDenied(`tmproot`)'s places, the temp root
+ * itself (on the per-user layout the denied place is its parent, and a prefix that is the temp root holds every
+ * program's temp files) or a per-user temp area (`/private/tmp/bin/node`, prefix `/private/tmp`; `/private/bin/node`,
+ * prefix `/private`). The read deny spares what NODE matches, and NODE re-allows node's own directories at the top of
+ * such a prefix — inside the denied place itself when the prefix is one (`/private/tmp/bin`). Outside the home the check
+ * is on the prefix itself, not on those directories (reachPaths' `checked`), so a prefix that holds a place stays
+ * refused. A prefix under a place (`/Volumes/Ext/node/v20`), one under the home, and one that is the home or an
+ * ancestor of it (the binary alone) pass. The message names the prefix and the place.
  */
 export function assertNodeReach({ home, prefix = realpathSync(dirname(dirname(process.execPath))), binary = realpathSync(process.execPath), tmproot }) {
   const places = [...new Set([...readDenied(tmproot), tmproot])];
   const holds = (p, place) => p === place || place.startsWith(p === sep ? sep : p + sep);
-  for (const p of reachPaths({ home, prefix, binary }).paths) {
+  for (const p of reachPaths({ home, prefix, binary }).checked) {
     const place = places.find((d) => holds(p, d)) ?? (holdsUserTemp(p) ? 'a per-user temp area (/private/var/folders/<a>/<b>)' : undefined);
     if (place !== undefined) {
       throw new Error(`the node this server runs on has its prefix at ${JSON.stringify(prefix)}, which is or holds ${place} — a place the sandbox profile denies reading; run the fleet on a node installed elsewhere`);
@@ -176,8 +185,9 @@ export function runUp({ tmproot, run, also = [] }) {
  * The wrapper's OMELETTE_REPRO_TMPREAD and OMELETTE_REPRO_RUNUP for a run at `run` under the OS temp root `tmproot`
  * and the node at `prefix` (all resolved; by default the node this process runs on, as nodeEnv's): the part of the
  * temp root the profile denies reading, a path (tempReadRoot), and the directories that stay stat-able down to the
- * run and down to the parent of the node's prefix (the prefix itself is NODE's), a regex (runUp).
+ * run and down to the prefix's `lib/node_modules` — the prefix, `lib` and `lib/node_modules` included, which node
+ * lstats on its way to npm's script and which NODE does not re-allow (only bin, npm and corepack) — a regex (runUp).
  */
 export function readEnv({ tmproot, run, prefix = realpathSync(dirname(dirname(process.execPath))) }) {
-  return { OMELETTE_REPRO_TMPREAD: tempReadRoot(tmproot), OMELETTE_REPRO_RUNUP: runUp({ tmproot, run, also: [dirname(prefix)] }) };
+  return { OMELETTE_REPRO_TMPREAD: tempReadRoot(tmproot), OMELETTE_REPRO_RUNUP: runUp({ tmproot, run, also: [join(prefix, 'lib', 'node_modules')] }) };
 }

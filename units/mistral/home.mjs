@@ -36,8 +36,9 @@
  *                OMELETTE_REPRO_NODEUP, the part of the OS temp root the
  *                profile denies reading from OMELETTE_REPRO_TMPREAD and the
  *                regex of the directories from the outermost denied place
- *                down to the run and down to the parent of the node's prefix
- *                (metadata only, none listable) from OMELETTE_REPRO_RUNUP.
+ *                down to the run and down to the node prefix's
+ *                lib/node_modules (metadata only, none listable) from
+ *                OMELETTE_REPRO_RUNUP.
  *                Any of these or
  *                HOME unset or empty stops
  *                the wrapper before sandbox-exec (`${…:?}`): an empty HOME or
@@ -46,8 +47,9 @@
  *                HOME; the sandboxed bash gets the run's tmp as its HOME, so
  *                git, node and python3 find no operator config to trip on.
  *   repro.sb     repro only: units/mistral/repro.sb, byte for byte — the probe
- *                skeleton with no read of HOME — the adapter's node prefix
- *                (NODE) excepted — the work tree (SRC) or the fleet home
+ *                skeleton with no read of HOME — the adapter's node (NODE:
+ *                its prefix's bin, npm and corepack, never the prefix whole)
+ *                excepted — the work tree (SRC) or the fleet home
  *                (FLEET), which OMELETTE_HOME may move out of `$HOME`; no read
  *                of other programs' temp files or of the shared places — the OS
  *                temp root (TMPREAD; on the per-user layout its parent), every
@@ -55,8 +57,8 @@
  *                regex whatever the temp root, `/private/tmp`,
  *                `/private/var/tmp`, `/Volumes`, `/Users/Shared` — but what
  *                NODE and NODEUP re-allow, the directories from the outermost
- *                of them down to the run and to the node prefix's parent
- *                stat-able (RUNUP), none listable; no other
+ *                of them down to the run and to the node prefix's
+ *                lib/node_modules stat-able (RUNUP), none listable; no other
  *                terminal; no hand-off to a process outside
  *                the profile (Apple events, open / osascript / launchctl /
  *                automator / security / pbpaste / pbcopy, LaunchServices,

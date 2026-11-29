@@ -4,7 +4,7 @@
 // reading, and RUNUP, the directories that stay stat-able on the way down to the run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assertNodeReach, readDenied, readEnv, runUp } from '../core/seatbelt.mjs';
+import { assertNodeReach, nodeReach, readDenied, readEnv, runUp } from '../core/seatbelt.mjs';
 
 // Moved from gemini_test's renderProfileB row (Task 2): the places TMPREAD and repro.sb's fixed subpaths name, in order.
 test('readDenied: the per-user temp root by its parent, then /private/tmp, /private/var/tmp, /Volumes, /Users/Shared', () => {
@@ -31,18 +31,31 @@ test('readEnv: the denied part of the temp root as a path, the chain as a regex'
 });
 
 // T1-F1: node lstats every component of its script's path, so a node whose prefix lies under a denied place needs
-// the directories down to the prefix's parent stat-able (the prefix itself is NODE's).
-test('readEnv: RUNUP also holds the directories from the outermost denied place down to the parent of the node\'s prefix', () => {
+// the directories down to the prefix's lib/node_modules stat-able (bin, npm and corepack are NODE's; the prefix, lib and
+// lib/node_modules are not, since the fix round on finding B).
+test('readEnv: RUNUP also holds the directories from the outermost denied place down to the node prefix\'s lib/node_modules', () => {
   const tmproot = '/private/var/folders/ab/cd0/T';
   const run = '/private/var/folders/ab/cd0/T/o/run-1';
   const runChain = '/private/var/folders/ab/cd0|/private/var/folders/ab/cd0/T|/private/var/folders/ab/cd0/T/o|/private/var/folders/ab/cd0/T/o/run-1';
   assert.equal(readEnv({ tmproot, run, prefix: '/Volumes/Ext/node/v20' }).OMELETTE_REPRO_RUNUP,
-    '^(/private/var/folders/ab/cd0|/private/var/folders/ab/cd0/T|/private/var/folders/ab/cd0/T/o|/private/var/folders/ab/cd0/T/o/run-1|/Volumes|/Volumes/Ext|/Volumes/Ext/node)$');
+    '^(/private/var/folders/ab/cd0|/private/var/folders/ab/cd0/T|/private/var/folders/ab/cd0/T/o|/private/var/folders/ab/cd0/T/o/run-1|/Volumes|/Volumes/Ext|/Volumes/Ext/node|/Volumes/Ext/node/v20|/Volumes/Ext/node/v20/lib|/Volumes/Ext/node/v20/lib/node_modules)$');
   // a prefix under no denied place adds nothing to the run's chain
   assert.equal(readEnv({ tmproot, run, prefix: '/usr/local' }).OMELETTE_REPRO_RUNUP, `^(${runChain})$`);
   // a prefix under the same place as the run adds only what the run's chain lacks: no directory twice
   assert.equal(readEnv({ tmproot, run, prefix: '/private/var/folders/ab/cd0/T/n/v20' }).OMELETTE_REPRO_RUNUP,
-    `^(${runChain}|/private/var/folders/ab/cd0/T/n)$`);
+    `^(${runChain}|/private/var/folders/ab/cd0/T/n|/private/var/folders/ab/cd0/T/n/v20|/private/var/folders/ab/cd0/T/n/v20/lib|/private/var/folders/ab/cd0/T/n/v20/lib/node_modules)$`);
+});
+
+// The fix round on the release review's finding: outside the home NODE re-allowed the node's prefix whole, so a node on a
+// shared directory under a denied place (a volume, a cache dir) made all of it readable. NODE now re-allows the node's
+// own three directories there, as under the home, and NODEUP stays empty: the chain outside the home is RUNUP's.
+test('nodeReach: a prefix outside the home re-allows its bin, npm and corepack only, never the whole prefix, with no NODEUP chain', () => {
+  assert.deepEqual(nodeReach({ home: '/Users/x', prefix: '/Volumes/Ext', binary: '/Volumes/Ext/bin/node' }), {
+    node: '^(/Volumes/Ext/bin|/Volumes/Ext/lib/node_modules/npm|/Volumes/Ext/lib/node_modules/corepack)(/|$)', up: '^$',
+  });
+  assert.deepEqual(nodeReach({ home: '/Users/x', prefix: '/private/var/folders/ab/cd0/C', binary: '/private/var/folders/ab/cd0/C/bin/node' }), {
+    node: '^(/private/var/folders/ab/cd0/C/bin|/private/var/folders/ab/cd0/C/lib/node_modules/npm|/private/var/folders/ab/cd0/C/lib/node_modules/corepack)(/|$)', up: '^$',
+  });
 });
 
 test('runUp: an also entry that is not absolute throws', () => {

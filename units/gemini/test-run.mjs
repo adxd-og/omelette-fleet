@@ -473,9 +473,9 @@ export const PROFILE_B = fileURLToPath(new URL('../mistral/repro.sb', import.met
  * the OS temp root as a regex literal; NODE and NODEUP are `reach`'s regexes
  * (`{ node, up }`); TMPREAD and RUNUP are core's readEnv for this run: the
  * part of the temp root repro.sb denies reading, and the directories stat-able
- * down to the run and down to the parent of the prefix of the node this server
- * runs on (readEnv's default) — the node of toolchainReach's default `base`;
- * a `reach` built on another base does not move this chain.
+ * down to the run and down to the lib/node_modules of the prefix of the node
+ * this server runs on (readEnv's default) — the node of toolchainReach's
+ * default `base`; a `reach` built on another base does not move this chain.
  * @param {{clone: string, tmp: string, out: string, runDir: string, top: string}} run
  * @param {{home: string, fleet: string, reach: {node: string, up: string}}} o
  * @returns {string[]}

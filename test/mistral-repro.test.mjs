@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import unit, { REPRO_PREFIX } from '../units/mistral/adapter.mjs';
@@ -976,8 +976,10 @@ test('nodeUp: the directories from HOME down to the node prefix\'s parent, regex
   for (const node of ['/opt/node', '/hx/node', '/h']) assert.equal(nodeUp({ home: '/h', node }), NODEUP_NONE, node);
 });
 
-test('nodeReach: outside the home the whole prefix; under it its bin, npm and corepack and the chain to lib/node_modules; at or above it the binary alone', () => {
-  assert.deepEqual(nodeReach({ home: '/h', prefix: '/opt/node', binary: '/opt/node/bin/node' }), { node: '^(/opt/node)(/|$)', up: NODEUP_NONE });
+test('nodeReach: outside the home its bin, npm and corepack with no chain; under it the same three and the chain to lib/node_modules; at or above it the binary alone', () => {
+  assert.deepEqual(nodeReach({ home: '/h', prefix: '/opt/node', binary: '/opt/node/bin/node' }), {
+    node: '^(/opt/node/bin|/opt/node/lib/node_modules/npm|/opt/node/lib/node_modules/corepack)(/|$)', up: NODEUP_NONE,
+  });
   assert.deepEqual(nodeReach({ home: '/h', prefix: '/h/.nvm/v20', binary: '/h/.nvm/v20/bin/node' }), {
     node: '^(/h/\\.nvm/v20/bin|/h/\\.nvm/v20/lib/node_modules/npm|/h/\\.nvm/v20/lib/node_modules/corepack)(/|$)',
     up: '^(/h|/h/\\.nvm|/h/\\.nvm/v20|/h/\\.nvm/v20/lib|/h/\\.nvm/v20/lib/node_modules)$',
@@ -1018,15 +1020,20 @@ test('NODE and NODEUP under the home: bin, npm and corepack readable, the other 
 });
 
 // The repro read denials: what NODE re-allows is spared by the deny wherever it lies — a prefix under the temp root here, the home elsewhere.
-// It runs a shell tool under the prefix, so it pins the NODE carve-out; the chain down to a node's prefix is pinned in test/tester-repro-read-t1.test.mjs.
-test('a node under a denied place still runs: its prefix under the temp root is read and executed, a file beside the prefix is not read, its parent not listed', { skip: !KERNEL }, () => {
+// It runs a shell tool under the prefix's bin, so it pins the NODE carve-out; since the fix round on finding B that carve-out
+// is node's own bin, npm and corepack outside the home too, never the prefix whole. The env is reproOnce's for this node:
+// NODE (nodeEnv) and RUNUP (readEnv) for the same prefix. The chain down to a node's prefix is pinned in test/tester-repro-read-t1.test.mjs.
+test('a node under a denied place still runs: its bin under the temp root is read and executed; the prefix is stat-able, not listable, and a file in it outside node\'s own directories is not read; a file beside the prefix is not read, its parent not listed', { skip: !KERNEL }, () => {
   const home = realpathSync(mkdtempSync(join(HOMES, 'omelette-mistral-t3-nodetmp-')));
   const where = realpathSync(mkdtempSync(join(tmpdir(), 'node-install-')));
   made.push(home, where);
   const prefix = join(where, 'v20');
   mkdirSync(join(prefix, 'bin'), { recursive: true });
+  mkdirSync(join(prefix, 'share'));
   writeFileSync(join(prefix, 'bin', 'tool'), '#!/bin/sh\necho tool-ran\n');
   chmodSync(join(prefix, 'bin', 'tool'), 0o755);
+  writeFileSync(join(prefix, 'other.txt'), 'in-the-prefix\n');
+  writeFileSync(join(prefix, 'share', 'f'), 'in-the-prefix\n');
   writeFileSync(join(where, 'beside'), 'beside-the-prefix\n');
   const { run, wrapper, env } = sandboxedRun('node-under-tmp', home);
   try {
@@ -1034,14 +1041,55 @@ test('a node under a denied place still runs: its prefix under the temp root is 
       probe('exec', '"$T_PREFIX/bin/tool"'),
       'cat "$T_PREFIX/bin/tool" >/dev/null; echo read=$?',
       'ls "$T_PREFIX/bin" >/dev/null; echo list=$?',
+      '/usr/bin/stat -f %N "$T_PREFIX" >/dev/null; echo statprefix=$?',
+      probe('lsprefix', 'ls "$T_PREFIX"'),
+      probe('inprefix', 'cat "$T_PREFIX/other.txt"'),
+      probe('notnodes', 'cat "$T_PREFIX/share/f"'),
       probe('beside', 'cat "$T_PREFIX/../beside"'),
       probe('lsparent', 'ls "$T_PREFIX/.."'),
-    ].join('\n')], { env: { ...env, ...nodeEnv({ home, prefix, binary: join(prefix, 'bin', 'node') }), T_PREFIX: prefix }, cwd: run.clone, encoding: 'utf8' });
+    ].join('\n')], {
+      env: { ...env, ...nodeEnv({ home, prefix, binary: join(prefix, 'bin', 'node') }), ...readEnv({ tmproot: realpathSync(tmpdir()), run: realpathSync(run.runDir), prefix }), T_PREFIX: prefix },
+      cwd: run.clone, encoding: 'utf8',
+    });
     assert.match(r.stdout, /^exec=0 tool-ran$/m, r.stdout + r.stderr);
     assert.match(r.stdout, /^read=0$/m, r.stdout + r.stderr);
     assert.match(r.stdout, /^list=0$/m, r.stdout + r.stderr);
-    for (const name of ['beside', 'lsparent']) refused(r.stdout, name);
-    assert.doesNotMatch(r.stdout, /beside-the-prefix/);
+    assert.match(r.stdout, /^statprefix=0$/m, r.stdout + r.stderr);
+    for (const name of ['lsprefix', 'inprefix', 'notnodes', 'beside', 'lsparent']) refused(r.stdout, name);
+    assert.doesNotMatch(r.stdout, /beside-the-prefix|in-the-prefix/);
+  } finally {
+    removeRun(run.runDir);
+  }
+});
+
+// The regression row for finding B's fix round: a node on a shared directory under a denied place (here the temp root,
+// as a volume `/Volumes/Ext` or a cache dir would be) holds another program's file beside node's own directories. A
+// real node binary at <prefix>/bin/node runs npm's script under the prefix; the other program's file is not read and the
+// prefix is not listed — NODE no longer re-allows the prefix whole.
+test('a node prefix that is a shared directory under a denied place: node runs npm\'s script there; another program\'s file in the prefix is not read, the prefix not listed', { skip: !KERNEL }, () => {
+  const home = realpathSync(mkdtempSync(join(HOMES, 'omelette-mistral-t3-nodeshared-')));
+  const prefix = realpathSync(mkdtempSync(join(tmpdir(), 'node-shared-')));
+  made.push(home, prefix);
+  mkdirSync(join(prefix, 'bin'));
+  mkdirSync(join(prefix, 'lib', 'node_modules', 'npm', 'bin'), { recursive: true });
+  mkdirSync(join(prefix, 'other-program'));
+  copyFileSync(process.execPath, join(prefix, 'bin', 'node'));
+  chmodSync(join(prefix, 'bin', 'node'), 0o755);
+  writeFileSync(join(prefix, 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), 'console.log("npm-ran");\n');
+  writeFileSync(join(prefix, 'other-program', 'state'), 'other-program-bytes\n');
+  const { run, wrapper, env } = sandboxedRun('node-shared', home);
+  try {
+    const r = spawnSync(wrapper, ['-c', [
+      probe('npm', '"$T_PREFIX/bin/node" "$T_PREFIX/lib/node_modules/npm/bin/npm-cli.js"'),
+      probe('other', 'cat "$T_PREFIX/other-program/state"'),
+      probe('lsprefix', 'ls "$T_PREFIX"'),
+    ].join('\n')], {
+      env: { ...env, ...nodeEnv({ home, prefix, binary: join(prefix, 'bin', 'node') }), ...readEnv({ tmproot: realpathSync(tmpdir()), run: realpathSync(run.runDir), prefix }), T_PREFIX: prefix },
+      cwd: run.clone, encoding: 'utf8', timeout: 5_000,
+    });
+    assert.match(r.stdout, /^npm=0 npm-ran$/m, r.stdout + r.stderr);
+    for (const name of ['other', 'lsprefix']) refused(r.stdout, name);
+    assert.doesNotMatch(r.stdout, /other-program-bytes/);
   } finally {
     removeRun(run.runDir);
   }

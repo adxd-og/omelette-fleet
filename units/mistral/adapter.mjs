@@ -503,7 +503,7 @@ async function reproOnce(ctx, { prompt, cwd, requested }) {
       OMELETTE_REPRO_TMPROOT: regexLiteral(realpathSync(tmpdir())),
       // What the profile re-allows of the adapter's node past the HOME deny, and the directories stat-able on the way.
       ...nodeEnv({ home }),
-      // The part of the temp root the profile denies reading (TMPREAD), and the directories stat-able down to this run and to the parent of nodeEnv's node prefix (RUNUP).
+      // The part of the temp root the profile denies reading (TMPREAD), and the directories stat-able down to this run and to the lib/node_modules of nodeEnv's node prefix (RUNUP).
       ...readEnv({ tmproot: realpathSync(tmpdir()), run: realpathSync(run.runDir) }),
     };
     // The env of the wrapper's chmod -R and rm -rf: the spawn's (HOME is the operator's), so the same profile stands.
@@ -666,8 +666,8 @@ export default defineUnit({
         const c = checkCwd(args.cwd);
         if (c.error) return { text: c.error, isError: true };
         if (ctx.cfg.reproTimeoutS <= 15) return { text: `Error: mistral.reproTimeoutS must be above 15 — Vibe's --time-limit is reproTimeoutS − 15 s (configured: ${ctx.cfg.reproTimeoutS})`, isError: true };
-        // A node prefix NODE re-allows whole that is or holds a denied place would void the read deny there: refused
-        // before the home is rendered, the clone made or anything spawned.
+        // A node prefix outside the home that is or holds a denied place (assertNodeReach): refused before the home is
+        // rendered, the clone made or anything spawned.
         try { assertNodeReach({ home: operatorHome(), tmproot: realpathSync(tmpdir()) }); } catch (e) { throw new Error(`mistral: ${e.message}`); }
         const requested = pickAlias(ctx);
         // No ctx.retry: a second run would execute the model's commands again.
