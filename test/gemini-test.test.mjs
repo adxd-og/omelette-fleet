@@ -618,8 +618,8 @@ test('a program whose interpreter is in the work tree is refused before any spaw
   assert.deepEqual(runs(), before);
 });
 
-// The release review's finding B: profile B's NODE re-allows the server's node prefix whole when it lies outside the
-// home, and the read deny spares it, so a prefix holding a denied place (here the temp root) would void the deny there.
+// The release review's finding B: a server node whose prefix outside the home holds a denied place (here the temp root)
+// is refused (assertNodeReach) — since its fix round before checkDeps, so a refused call makes nothing at all.
 test('a node prefix that is or holds a denied place is refused before the run is made and before any spawn', STUB_ROW, async () => {
   const before = runs();
   const w = toolWorld({ stub: () => { throw new Error('no spawn may happen'); } });
@@ -639,8 +639,8 @@ test('a node prefix that is or holds a denied place is refused before the run is
   assert.equal(r.isError, true);
   assert.equal(r.text, `Gemini error: gemini: the node this server runs on has its prefix at ${JSON.stringify(prefix)}, which is or holds ${tm} — a place the sandbox profile denies reading; run the fleet on a node installed elsewhere`);
   assert.equal(w.spawns.length, 0);
-  const left = join(tm, 'omelette-gemini-test');
-  assert.deepEqual(existsSync(left) ? readdirSync(left).filter((d) => d.startsWith('run-')) : [], []);
+  // Refused before the deps are checked: not even the empty runs root is made under the call's temp root.
+  assert.equal(existsSync(join(tm, 'omelette-gemini-test')), false);
   assert.deepEqual(runs(), before);
 });
 

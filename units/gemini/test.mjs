@@ -9,15 +9,15 @@
  * home, the test command under profile B, the diff, the cleanup.
  *
  * THE ORDER — the gate (OMELETTE_ALLOW_REPRO), macOS, the arguments, the model
- * (gemini.testModel unless the call names one; a Gemini id only), the deps
+ * (gemini.testModel unless the call names one; a Gemini id only), a server
+ * node whose prefix outside the home is or holds a denied place
+ * (assertNodeReach, before anything is made, the runs root included), the deps
  * entries — all before any run dir exists. Then the budget clock starts
  * (gemini.testTimeoutS), the run is made (prepareTestRun), the deps copied, and
  * the test program, its PATH directories and its reach are resolved ONCE, with
  * one env, before agy first runs: from the second round on a dependency copy
  * is the test command's to write, so nothing derived from it may change what
- * the kernel allows (runTestCommand pins them). Before the run is made, a
- * server node whose prefix the reach would re-allow whole while that prefix is
- * or holds a denied place is refused (assertNodeReach).
+ * the kernel allows (runTestCommand pins them).
  *
  * A ROUND — before its spawns the run's dirs are checked to be the ones made
  * (assertRun) and the clone's and tmp's own modes put back to 0700 (a test can
@@ -569,16 +569,17 @@ export async function runGeminiTest(args, ctx) {
   if (entry && entry.family === 'claude') return refuse(`Error: gemini_test does not run on a Claude model ("${ctx.model}"): a call is up to five agy runs on Antigravity's small, separate Claude quota`);
   if (entry && entry.family !== 'gemini') return refuse(`Error: gemini_test does not run on a non-Gemini model ("${ctx.model}"): it runs on Gemini models only`);
   if (args.deps !== undefined && !Array.isArray(args.deps)) return refuse('Error: "deps" must be an array of paths relative to cwd');
+  const home = operatorHome();
+  // toolchainReach's base is this server's node: a prefix outside the home that is or holds a denied place is refused
+  // (assertNodeReach). It is a property of the server, not of the call: refused before checkDeps makes the runs root,
+  // so a refused call leaves nothing behind.
+  try { assertNodeReach({ home, tmproot: realpathSync(tmpdir()) }); } catch (e) { throw new Error(`gemini: ${e.message}`); }
   const deps = checkDeps({ top: c.cwd, deps: args.deps || [], root: testRunsRoot() });
 
   const start = Date.now();
   const deadline = start + ctx.cfg.testTimeoutS * 1000;
-  const home = operatorHome();
   const fleet = ctx.home;
   const keep = ctx.cfg.testKeep === true;
-  // toolchainReach's base is this server's node: a prefix NODE re-allows whole that is or holds a denied place would
-  // void profile B's read deny there. It is a property of the server, not of the call: refused before the run is made.
-  try { assertNodeReach({ home, tmproot: realpathSync(tmpdir()) }); } catch (e) { throw new Error(`gemini: ${e.message}`); }
   const run = prepareTestRun({ cwd: c.cwd, patch: args.patch, home, log: ctx.log });
   let reach = null;
   try {
