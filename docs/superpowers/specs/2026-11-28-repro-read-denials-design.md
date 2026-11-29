@@ -65,6 +65,8 @@ Changed in the build, 2026-11-28 (the tester's finding, the session's ruling): R
 
 Changed after the reviews, 2026-11-28 (the operator's rulings): the deny also covers every per-user temp area /private/var/folders/<a>/<b> by a static rule, whatever the temp root; and a node whose prefix is or holds a denied place is refused before any run (assertNodeReach). gemini_test's profile A keeps a temp denial that follows TMPDIR.
 
+Changed after the re-review, 2026-11-28 (the session's ruling on its finding, told to the operator before the fix): outside the home NODE re-allows the three directories only (`bin`, `lib/node_modules/npm`, `lib/node_modules/corepack`), never the prefix whole; RUNUP also chains down to `<prefix>/lib/node_modules`; `assertNodeReach` checks the prefix itself outside the home; `gemini_test` makes the check before anything is created.
+
 Both are computed from resolved paths, the regex through `regexLiteral`. The functions that compute them today for `gemini_test` (`tempReadRoot`, `readDenied`, the chain in `renderProfileB`) move to `core/seatbelt.mjs`, beside `nodeReach`.
 
 **Who passes them.**
