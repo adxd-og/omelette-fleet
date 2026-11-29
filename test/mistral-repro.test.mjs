@@ -367,6 +367,32 @@ test('a repro hard kill\'s marker names mistral.reproTimeoutS', { skip: !DARWIN 
   assert.equal(w.spawns().length, 1);
 });
 
+// The release review's finding B: NODE re-allows a prefix outside the home whole, and the read deny spares it, so a
+// prefix holding a denied place (here the temp root) would void the deny there. process.execPath names a node of ours.
+test('a node prefix that is or holds a denied place is refused before the home is rendered, the clone made or any spawn', { skip: !DARWIN }, async () => {
+  const w = world();
+  const prefix = join(w.root, 'node-prefix');
+  const tm = join(prefix, 'tmp');
+  mkdirSync(join(prefix, 'bin'), { recursive: true });
+  mkdirSync(tm);
+  writeFileSync(join(prefix, 'bin', 'node'), '');
+  const saved = Object.getOwnPropertyDescriptor(process, 'execPath');
+  Object.defineProperty(process, 'execPath', { ...saved, value: join(prefix, 'bin', 'node') });
+  let r;
+  try {
+    r = await withEnv({ TMPDIR: tm }, () => w.repro());
+  } finally {
+    Object.defineProperty(process, 'execPath', saved);
+  }
+  assert.deepEqual(r, {
+    text: `Mistral error: mistral: the node this server runs on has its prefix at ${JSON.stringify(prefix)}, which is or holds ${tm} — a place the sandbox profile denies reading; run the fleet on a node installed elsewhere`,
+    isError: true,
+  });
+  assert.equal(w.spawns().length, 0);
+  assert.equal(existsSync(join(tm, 'omelette-mistral-repro')), false, 'no runs root, no run dir');
+  assert.equal(existsSync(join(w.fleet, 'vibe')), false, 'refused before ensureHome');
+});
+
 // Global Constraints: reproTimeoutS <= 15 is refused the way timeoutS <= 15 is for review.
 test('reproTimeoutS <= 15 is refused before any spawn, naming mistral.reproTimeoutS', { skip: !DARWIN }, async () => {
   const w = world({ config: { reproTimeoutS: 15 } });

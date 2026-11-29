@@ -618,6 +618,32 @@ test('a program whose interpreter is in the work tree is refused before any spaw
   assert.deepEqual(runs(), before);
 });
 
+// The release review's finding B: profile B's NODE re-allows the server's node prefix whole when it lies outside the
+// home, and the read deny spares it, so a prefix holding a denied place (here the temp root) would void the deny there.
+test('a node prefix that is or holds a denied place is refused before the run is made and before any spawn', STUB_ROW, async () => {
+  const before = runs();
+  const w = toolWorld({ stub: () => { throw new Error('no spawn may happen'); } });
+  const prefix = realpathSync(mkdtempSync(join(BASE, 'node-prefix-')));
+  const tm = join(prefix, 'tmp');
+  mkdirSync(join(prefix, 'bin'));
+  mkdirSync(tm);
+  writeFileSync(join(prefix, 'bin', 'node'), '');
+  const saved = Object.getOwnPropertyDescriptor(process, 'execPath');
+  Object.defineProperty(process, 'execPath', { ...saved, value: join(prefix, 'bin', 'node') });
+  let r;
+  try {
+    r = await w.call({}, { TMPDIR: tm });
+  } finally {
+    Object.defineProperty(process, 'execPath', saved);
+  }
+  assert.equal(r.isError, true);
+  assert.equal(r.text, `Gemini error: gemini: the node this server runs on has its prefix at ${JSON.stringify(prefix)}, which is or holds ${tm} — a place the sandbox profile denies reading; run the fleet on a node installed elsewhere`);
+  assert.equal(w.spawns.length, 0);
+  const left = join(tm, 'omelette-gemini-test');
+  assert.deepEqual(existsSync(left) ? readdirSync(left).filter((d) => d.startsWith('run-')) : [], []);
+  assert.deepEqual(runs(), before);
+});
+
 test('a test command the runner refuses ends the round saying why, and the diff is still taken', STUB_ROW, async () => {
   const { renameSync } = await import('node:fs');
   const w = toolWorld({

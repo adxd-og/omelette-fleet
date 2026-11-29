@@ -100,7 +100,7 @@ import { readRegularFile } from '../../core/status.mjs';
 import { ensureHome, resolveAlias } from './home.mjs';
 import { EFFORTS, GUIDE, MISTRAL_MODELS } from './models.js';
 import {
-  appendPatch, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, outsideLinks, prepareClone, readEnv, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot,
+  appendPatch, assertNodeReach, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, outsideLinks, prepareClone, readEnv, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot,
 } from './repro.mjs';
 
 export const catalog = makeCatalog({
@@ -666,6 +666,9 @@ export default defineUnit({
         const c = checkCwd(args.cwd);
         if (c.error) return { text: c.error, isError: true };
         if (ctx.cfg.reproTimeoutS <= 15) return { text: `Error: mistral.reproTimeoutS must be above 15 — Vibe's --time-limit is reproTimeoutS − 15 s (configured: ${ctx.cfg.reproTimeoutS})`, isError: true };
+        // A node prefix NODE re-allows whole that is or holds a denied place would void the read deny there: refused
+        // before the home is rendered, the clone made or anything spawned.
+        try { assertNodeReach({ home: operatorHome(), tmproot: realpathSync(tmpdir()) }); } catch (e) { throw new Error(`mistral: ${e.message}`); }
         const requested = pickAlias(ctx);
         // No ctx.retry: a second run would execute the model's commands again.
         return reproOnce(ctx, { prompt, cwd: c.cwd || process.cwd(), requested });

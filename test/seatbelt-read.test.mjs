@@ -4,7 +4,7 @@
 // reading, and RUNUP, the directories that stay stat-able on the way down to the run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readDenied, readEnv, runUp } from '../core/seatbelt.mjs';
+import { assertNodeReach, readDenied, readEnv, runUp } from '../core/seatbelt.mjs';
 
 // Moved from gemini_test's renderProfileB row (Task 2): the places TMPREAD and repro.sb's fixed subpaths name, in order.
 test('readDenied: the per-user temp root by its parent, then /private/tmp, /private/var/tmp, /Volumes, /Users/Shared', () => {
@@ -48,6 +48,9 @@ test('readEnv: RUNUP also holds the directories from the outermost denied place 
 test('runUp: an also entry that is not absolute throws', () => {
   assert.throws(() => runUp({ tmproot: '/t', run: '/r', also: ['n/v20'] }), /absolute/);
 });
+
+// The release review's finding A: repro.sb denies every per-user temp area (/private/var/folders/<a>/<b>) whatever the
+// temp root, so a path in one is chained from that area down, like a path under any other denied place.
 test('runUp: a path in a per-user temp area is chained from that area down, whatever the temp root; one level, or a lookalike, is under no denied place', () => {
   assert.equal(runUp({ tmproot: '/t', run: '/t/o/run-1', also: ['/private/var/folders/ab/cd0/T/n'] }),
     '^(/t|/t/o|/t/o/run-1|/private/var/folders/ab/cd0|/private/var/folders/ab/cd0/T|/private/var/folders/ab/cd0/T/n)$');
@@ -55,3 +58,33 @@ test('runUp: a path in a per-user temp area is chained from that area down, what
   assert.equal(runUp({ tmproot: '/t', run: '/private/var/foldersx/ab/cd0' }), '^$');
 });
 
+// The release review's finding B: NODE re-allows a node prefix outside the home whole, and the read deny spares what
+// NODE matches, so a prefix that is or holds a denied place would void the deny there.
+test('assertNodeReach: a node prefix the profile re-allows whole that is or holds a denied place, or a per-user temp area, throws naming both; one under a place, or one NODE re-allows only part of, does not', () => {
+  const home = '/Users/x';
+  const T = '/private/var/folders/ab/cd0/T';
+  const check = (prefix, tmproot = T) => assertNodeReach({ home, prefix, binary: `${prefix}/bin/node`, tmproot });
+  for (const [prefix, tmproot, place] of [
+    ['/private/tmp', T, '/private/tmp'],
+    ['/Users/Shared', T, '/Users/Shared'],
+    ['/Volumes', T, '/Volumes'],
+    ['/private/var/tmp', T, '/private/var/tmp'],
+    ['/private', T, '/private/var/folders/ab/cd0'],
+    ['/private/var/folders/ab/cd0', T, '/private/var/folders/ab/cd0'],
+    ['/private/var/folders/zz/yy', '/t', 'a per-user temp area (/private/var/folders/<a>/<b>)'],
+    ['/private/var/folders/ab', T, '/private/var/folders/ab/cd0'],
+    ['/private/var/folders/ab', '/t', 'a per-user temp area (/private/var/folders/<a>/<b>)'],
+    ['/private/var/folders', T, '/private/var/folders/ab/cd0'],
+    ['/private/var/folders', '/t', 'a per-user temp area (/private/var/folders/<a>/<b>)'],
+    ['/t', '/t/tmp', '/t/tmp'],
+    // the temp root itself: on the per-user layout it lies under the denied parent, and as a prefix it holds every program's temp files
+    [T, T, T],
+  ]) {
+    assert.throws(() => check(prefix, tmproot), {
+      message: `the node this server runs on has its prefix at ${JSON.stringify(prefix)}, which is or holds ${place} — a place the sandbox profile denies reading; run the fleet on a node installed elsewhere`,
+    }, `${prefix} (tmproot ${tmproot})`);
+  }
+  for (const prefix of ['/private/tmp/node/v20', '/usr/local', '/opt/homebrew', '/Volumes/Ext/node/v20', '/Users/x/.nvm/versions/node/v20', '/Users']) {
+    assert.equal(check(prefix), undefined, prefix);
+  }
+});

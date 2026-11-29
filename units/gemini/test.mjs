@@ -15,7 +15,9 @@
  * the test program, its PATH directories and its reach are resolved ONCE, with
  * one env, before agy first runs: from the second round on a dependency copy
  * is the test command's to write, so nothing derived from it may change what
- * the kernel allows (runTestCommand pins them).
+ * the kernel allows (runTestCommand pins them). Before the run is made, a
+ * server node whose prefix the reach would re-allow whole while that prefix is
+ * or holds a denied place is refused (assertNodeReach).
  *
  * A ROUND — before its spawns the run's dirs are checked to be the ones made
  * (assertRun) and the clone's and tmp's own modes put back to 0700 (a test can
@@ -60,13 +62,13 @@
  */
 import { spawnSync } from 'node:child_process';
 import { chmodSync, closeSync, existsSync, openSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { appendDiff, assertRun, longestRun, neutraliseModelText, removeRun } from '../../core/clone.mjs';
 import { reproAllowed } from '../../core/config.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
 import { INVISIBLE_CHARS } from '../../core/log.mjs';
-import { SANDBOX_EXEC, sandboxExecFound } from '../../core/seatbelt.mjs';
+import { SANDBOX_EXEC, assertNodeReach, sandboxExecFound } from '../../core/seatbelt.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { EXHAUSTED_PATTERNS, HARD_KILL_GRACE_MS, parseAgyResult } from './agy.mjs';
 import {
@@ -574,6 +576,9 @@ export async function runGeminiTest(args, ctx) {
   const home = operatorHome();
   const fleet = ctx.home;
   const keep = ctx.cfg.testKeep === true;
+  // toolchainReach's base is this server's node: a prefix NODE re-allows whole that is or holds a denied place would
+  // void profile B's read deny there. It is a property of the server, not of the call: refused before the run is made.
+  try { assertNodeReach({ home, tmproot: realpathSync(tmpdir()) }); } catch (e) { throw new Error(`gemini: ${e.message}`); }
   const run = prepareTestRun({ cwd: c.cwd, patch: args.patch, home, log: ctx.log });
   let reach = null;
   try {
