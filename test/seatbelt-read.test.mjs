@@ -58,6 +58,14 @@ test('nodeReach: a prefix outside the home re-allows its bin, npm and corepack o
   });
 });
 
+// Proposed by gemini_test (Gemini 4 Neon) on the narrowing round, the one case of its file that killed a mutant no
+// other row did: `covers` comparing the home and the prefix with no separator after the shorter path.
+test('nodeReach: a prefix the home only begins like (/Users/x, home /Users/x2) does not hold the home: the three directories, not the binary alone', () => {
+  assert.deepEqual(nodeReach({ home: '/Users/x2', prefix: '/Users/x', binary: '/Users/x/bin/node' }), {
+    node: '^(/Users/x/bin|/Users/x/lib/node_modules/npm|/Users/x/lib/node_modules/corepack)(/|$)', up: '^$',
+  });
+});
+
 test('runUp: an also entry that is not absolute throws', () => {
   assert.throws(() => runUp({ tmproot: '/t', run: '/r', also: ['n/v20'] }), /absolute/);
 });
