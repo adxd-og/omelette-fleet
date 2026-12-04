@@ -59,9 +59,10 @@
  * and withholds the answer when it is not the home's alias of the requested id
  * (vibeAlias, home.mjs; the plain id would be Vibe's own entry); it then checks
  * that the run carried the unit's policy (`outside_workdir`, MCP, connectors,
- * `tools.bash.shell` = the home's wrapper, `enabled_tools` = the profile's
- * list, and for review `enable_auto_approve` = false), the proof that `VIBE_HOME` was
- * honoured. A project `.vibe/` in the reviewed tree would override that
+ * `tools.bash.shell` = the home's wrapper, and for review `enable_auto_approve`
+ * = false), the proof that `VIBE_HOME` was honoured, and the tool list the
+ * argv passed (`enabled_tools` = the profile's list, refused with its own
+ * text). A project `.vibe/` in the reviewed tree would override that
  * policy before the run (Vibe ranks a project config over its home), so review
  * refuses such a `cwd` before any spawn; repro drops it from its clone. Both
  * refusals are deterministic: no retry. A session record (`<output dir>/session/meta.json`, whose
@@ -272,9 +273,9 @@ export function writeExport({ home, exportJson, keep = 50 }) {
 
 /**
  * What Vibe's text must not carry into a message, the footer or a log line: C0 and C1 controls (DEL among them),
- * U+2028, U+2029 and the bidi controls.
+ * U+2028, U+2029, the bidi controls, the left-to-right, right-to-left and Arabic letter marks, and the byte-order mark.
  */
-const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u{2028}\u{2029}\u{202a}-\u{202e}\u{2066}-\u{2069}]/gu;
+const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u{2028}\u{2029}\u{202a}-\u{202e}\u{2066}-\u{2069}\u{200e}\u{200f}\u{061c}\u{feff}]/gu;
 /** The most of Vibe's text one value prints. */
 const VIBE_TEXT_MAX = 200;
 const isHighSurrogate = (code) => code >= 0xd800 && code <= 0xdbff;
