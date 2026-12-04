@@ -384,7 +384,7 @@ test('the 2 s deadline is passed only past 2000 ms: a clock exactly 2 s on does 
   assert.deepEqual(sweep(p, { clock: () => (++calls === 1 ? 0 : 2000) }).lines, ['reports: removed 2 (4 B), kept 0 named by an open ledger']);
 });
 
-test('a bad value in the hygiene block is a warning and the default, never a longer or shorter keep; a broken config file is the defaults', () => {
+test('a bad value in the hygiene block is a warning and the default, never a longer or shorter keep; with a broken config file the sweep removes nothing and says why', () => {
   const fleet = (text) => {
     const home = mkdtempSync(join(tmpdir(), 'omelette-home-'));
     writeFileSync(join(home, 'fleet.config.json'), text);
@@ -408,7 +408,7 @@ test('a bad value in the hygiene block is a warning and the default, never a lon
   dated(p, `${R}month.md`, 30 * DAY);
   assert.deepEqual(sweepLedgers(p.dir, { now: NOW, env: fleet('{"version":1,"hygiene":{"reportsKeepDays":1.5}}') }).lines, []);
   assert.equal(there(p, `${R}month.md`), true);
-  // A config that is not JSON: the defaults apply, and the sweep still runs.
+  // A config that is not JSON: silent while nothing is past the default keep; past it, nothing is removed and the line says why.
   assert.equal(sweepLedgers(p.dir, { now: NOW, env: fleet('{not json') }).lines.length, 0, 'a 30-day report is inside the 60-day default');
   dated(p, `${R}year.md`, 400 * DAY);
   assert.match(sweepLedgers(p.dir, { now: NOW, env: fleet('{not json') }).lines.join('\n'), /^reports: the hygiene settings could not be read whole \(fleet config: [^\n]+\) — nothing removed$/);

@@ -9,7 +9,7 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
-  closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync,
+  closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync,
   unlinkSync, writeFileSync, writeSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -412,13 +412,17 @@ function readRegister(path) {
   }
 }
 
-/** `data` through `<target>.<pid>.<12 hex>.tmp`, opened `wx`, renamed over the target. Throws. */
-function replaceFile(target, data, mode) {
+/**
+ * `data` through `<target>.<pid>.<12 hex>.tmp`, opened `wx`, renamed over the
+ * target; `sync` flushes the tmp to disk before the rename. Throws.
+ */
+function replaceFile(target, data, mode, { sync = false } = {}) {
   const tmp = `${target}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   const fd = openSync(tmp, 'wx', mode); // a failed open: the tmp is not ours, nothing to clean
   let open = true;
   try {
     writeFileSync(fd, data);
+    if (sync) fsyncSync(fd);
     closeSync(fd);
     open = false;
     renameSync(tmp, target);
@@ -471,8 +475,19 @@ const FUTURE_SLACK_MS = 60 * 1000;
 const NAMES_READ_MAX = 4 * 1024 * 1024;
 /** How many left entries the reports line names before it counts the rest. */
 const LEFT_SHOWN = 5;
-/** How much of a hygiene warning the reports line shows, in characters. */
+/** How much of a hygiene warning the reports and lane lines show, in characters. */
 const WARNING_SHOWN = 200;
+
+/**
+ * The first warning `hygiene` carries, made visible and cut to WARNING_SHOWN
+ * characters — '' when the settings were read whole. With one, the values are
+ * partly the defaults, not what the operator wrote (a 0 for never would read as
+ * 60 days, or 64 KB), so neither the reports step nor the lane cut acts on them.
+ */
+function hygieneWarning(hygiene) {
+  const warning = hygiene && hygiene.warnings && hygiene.warnings[0];
+  return warning ? Array.from(visible(warning)).slice(0, WARNING_SHOWN).join('') : '';
+}
 
 /** A byte count as the sweep's line and doctor's row print it: `999 B`, `2 KB`, `9.6 MB`. */
 export function sizeLabel(bytes) {
@@ -585,8 +600,8 @@ function sweepReports(dir, { names, now, hygiene, dryRun, deadlineMs, clock }) {
   if (ahead) return `reports: ${visible(ahead.name)} is dated after now — the clock may have jumped; nothing removed`;
   const candidates = seen.filter((e) => isPastKeep(e.name, e.st.mtimeMs, nowMs, hygiene));
   if (!candidates.length) return null;
-  const warning = hygiene.warnings && hygiene.warnings[0];
-  if (warning) return `reports: the hygiene settings could not be read whole (${Array.from(visible(warning)).slice(0, WARNING_SHOWN).join('')}) — nothing removed`;
+  const warning = hygieneWarning(hygiene);
+  if (warning) return `reports: the hygiene settings could not be read whole (${warning}) — nothing removed`;
   const held = names();
   if (held.error) return `reports: ${held.error} — nothing removed`;
 
@@ -625,6 +640,207 @@ function sweepReports(dir, { names, now, hygiene, dryRun, deadlineMs, clock }) {
     + (stopped ? `; ${stopped}` : '');
 }
 
+/** A standing ledger is read for the cut at most this far; a larger one is named and left. */
+const LANE_READ_MAX = 16 * 1024 * 1024;
+/** The handoff heading as the guard's print reads it (`^##[ \t]+handoff\b`, any case), a line at a time. */
+const HANDOFF_HEADING = /^##[ \t]+handoff\b/i;
+/** The date a handoff heading opens its parenthesis with — `(2026-12-04 — …)`, `(2026-12-04 14:05 — …)` — as the mod's STAMP reads it. */
+const HANDOFF_DATE = /^##[ \t]+handoff[ \t]*\([ \t]*(\d{4}-\d{2}-\d{2})(?!\d)/i;
+/** Where a ledger line ends for the handoff headings: the guard's HANDOFF_LINE_BREAK. */
+const HANDOFF_BREAK = /\r\n|[\n\r\u2028\u2029]/g;
+
+/**
+ * Where each handoff heading's line starts in `text`, in order — read the way
+ * the guard's lastHandoffBlock reads it: the same line breaks, and a heading
+ * inside a fenced block (``` or ~~~, closed by the same character at least as
+ * long) is text, not a heading.
+ * @returns {number[]} string offsets
+ */
+export function handoffOffsets(text) {
+  const out = [];
+  const re = new RegExp(HANDOFF_BREAK.source, 'g');
+  let fence = '';
+  let start = 0;
+  for (;;) {
+    const m = re.exec(text);
+    const line = text.slice(start, m ? m.index : text.length);
+    const f = FENCE.exec(line);
+    if (f) {
+      if (!fence) fence = f[1];
+      else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = '';
+    } else if (!fence && HANDOFF_HEADING.test(line)) {
+      out.push(start);
+    }
+    if (!m) return out;
+    start = m.index + m[0].length;
+  }
+}
+
+/** The offset just past the line break that ends the `branch:` line parseLedgerHeader reads, or -1. */
+function branchLineEnd(text) {
+  const re = /\r?\n/g;
+  let start = 0;
+  for (let i = 0; i < HEADER_LINES; i++) {
+    const m = re.exec(text);
+    if (text.slice(start, m ? m.index : text.length).startsWith('branch:')) return m ? m.index + m[0].length : -1;
+    if (!m) return -1;
+    start = m.index + m[0].length;
+  }
+  return -1;
+}
+
+/** Where a cut ledger's lines go: `ledger-lane.md` cut on a handoff of 2026-12-04 → `ledger-lane-2026-12-04.md`. */
+export const laneArchiveName = (name, date) => `${name.replace(/\.md$/, '')}-${date}.md`;
+
+/** A regular file's bytes through its own O_NOFOLLOW | O_NONBLOCK fd, with that fd's fstat. Throws. */
+function readBytes(path) {
+  if (!lstatSync(path).isFile()) throw coded('EINVAL');
+  const fd = openSync(path, READ_FLAGS);
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) throw coded('EINVAL');
+    return { buf: readFileSync(fd), st };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Whether `.omelette/archive` may be written into: a real directory, or none yet. */
+function archiveUsable(archive) {
+  try {
+    const a = lstatSync(archive);
+    return a.isDirectory() && !a.isSymbolicLink();
+  } catch (e) {
+    return !!e && e.code === 'ENOENT';
+  }
+}
+
+/**
+ * Spec B, one standing ledger. Past `maxKB` KiB and holding two handoff blocks
+ * or more, everything above its last handoff heading goes to
+ * `.omelette/archive/<name>-<date>.md` (laneArchiveName; the date the heading
+ * carries, else the sweep's day). In order: (1) the archive is created new
+ * with O_EXCL — never over a file, never by two sweeps at once — written
+ * whole, synced and read back byte for byte; (2) the ledger is read again and
+ * must be the same file with the same bytes; (3) it is rewritten as its header
+ * up to the `branch:` line, `earlier lines: archive/<file>` and the last
+ * handoff with what follows it, through a new file synced and renamed over its
+ * name; (4) bytes another writer appended to the old file between (2) and (3)
+ * are read from the descriptor still open on it and appended to the new one.
+ * A ledger that would be cut is not when `warning` (hygieneWarning) says the
+ * settings were not read whole: the line names it, and the limit it would have
+ * been cut at may be a default the operator never chose.
+ * Before any of it, the rewrite must still read its last handoff where the
+ * kept part starts (a fence opened in the header lines would hide it from the
+ * guard's print), and `.omelette` must still be a directory, not a link. A
+ * step that fails removes the archive file this call created and leaves the
+ * ledger whole. The sanctioned exception to "curated files are appended to,
+ * never rewritten" — the sweep's alone.
+ * @returns {{line:string, cut:boolean}|null} null when there is nothing to say
+ */
+function cutLane(dir, ledger, { maxKB, now, dryRun, warning }) {
+  if (!maxKB) return null;
+  const src = join(dir, ledger.name);
+  const label = visible(ledger.name);
+  const no = (why) => ({ line: `lane: ${label} not cut — ${why}`, cut: false });
+  const code = (e) => (e && e.code) || 'error';
+  let fd;
+  try {
+    if (!lstatSync(src).isFile()) return null;
+    fd = openSync(src, READ_FLAGS);
+  } catch {
+    return null;
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size <= maxKB * 1024) return null;
+    if (!PLAN_NAME.test(ledger.plan)) return no('its name is not a plan name');
+    if (st.nlink !== 1) return no('not a single regular file');
+    if (st.size > LANE_READ_MAX) return no('over 16 MiB — cut it by hand');
+    const buf = readFileSync(fd);
+    const text = buf.toString('utf8');
+    if (!Buffer.from(text, 'utf8').equals(buf)) return no('not valid UTF-8');
+    const heads = handoffOffsets(text);
+    if (heads.length < 2) return null;
+    if (warning) return no(`the hygiene settings could not be read whole (${warning})`);
+    const at = heads[heads.length - 1];
+    const headerEnd = branchLineEnd(text);
+    if (headerEnd < 0 || headerEnd > at) return no('its branch: line is not above its last handoff');
+    const date = (HANDOFF_DATE.exec(text.slice(at, at + 200)) || [])[1] || now.toISOString().slice(0, 10);
+    const file = laneArchiveName(ledger.name, date);
+    const rewritten = `${text.slice(0, headerEnd)}\nearlier lines: archive/${file}\n\n${text.slice(at)}`;
+    const headsAfter = handoffOffsets(rewritten);
+    if (headsAfter[headsAfter.length - 1] !== rewritten.length - (text.length - at)) return no('its last handoff would not read as one after the cut (a fence opens in its header)');
+    const archive = join(dir, 'archive');
+    const target = join(archive, file);
+    const shown = `.omelette/archive/${visible(file)}`;
+    const exists = no(`${shown} exists; left in place`);
+    // `.omelette` again: the ledger step's git calls and the reports step lie between listLedgers' lstat of it and this cut.
+    let ost;
+    try { ost = lstatSync(dir); } catch (e) { return no(`.omelette cannot be read (${code(e)})`); }
+    if (ost.isSymbolicLink() || !ost.isDirectory()) return no('.omelette is not a directory of this project');
+    if (!archiveUsable(archive)) return no('.omelette/archive is not a directory');
+    if (taken(target)) return exists;
+    const done = { line: `lane: ${label} cut at its last handoff — the lines above it → ${shown}`, cut: true };
+    if (dryRun) return done;
+
+    const head = Buffer.from(text.slice(0, at), 'utf8');
+    // (1) The archive: new, whole, synced, read back.
+    try { mkdirSync(archive); } catch (e) { if (!e || e.code !== 'EEXIST') return no(`.omelette/archive cannot be made (${code(e)})`); }
+    if (!archiveUsable(archive)) return no('.omelette/archive is not a directory');
+    let afd;
+    try {
+      afd = openSync(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW | NONBLOCK, 0o644);
+    } catch (e) {
+      return e && e.code === 'EEXIST' ? exists : no(`${shown} cannot be created (${code(e)})`);
+    }
+    const drop = (why) => {
+      try { unlinkSync(target); } catch { /* gone */ }
+      return no(why);
+    };
+    try {
+      writeFileSync(afd, head);
+      fsyncSync(afd);
+    } catch (e) {
+      try { closeSync(afd); } catch { /* gone */ }
+      return drop(`${shown} could not be written (${code(e)})`);
+    }
+    closeSync(afd);
+    try {
+      if (!readBytes(target).buf.equals(head)) return drop(`${shown} did not read back whole`);
+    } catch (e) {
+      return drop(`${shown} could not be read back (${code(e)})`);
+    }
+    // (2) The ledger read again: the same file, the same bytes.
+    try {
+      const again = readBytes(src);
+      if (again.st.dev !== st.dev || again.st.ino !== st.ino || !again.buf.equals(buf)) return drop('it changed while it was being cut; the next sweep tries again');
+    } catch (e) {
+      return drop(`it could not be read again (${code(e)})`);
+    }
+    // (3) The rewrite: a new file, synced, renamed over the name.
+    try {
+      replaceFile(src, rewritten, st.mode & 0o777, { sync: true });
+    } catch (e) {
+      return drop(`it could not be rewritten (${code(e)})`);
+    }
+    // (4) What another writer appended to the old file meanwhile follows it.
+    try {
+      const grown = fstatSync(fd).size;
+      if (grown > buf.length) {
+        const extra = Buffer.alloc(grown - buf.length);
+        const n = readSync(fd, extra, 0, extra.length, buf.length);
+        appendToLedger(src, extra.subarray(0, n));
+      }
+    } catch (e) {
+      return { line: `${done.line}; bytes appended during the cut were not carried over (${code(e)})`, cut: true };
+    }
+    return done;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /**
  * `ledger sweep`: every closed root ledger's binding rulings go to the
  * register (dated, with the plan), the ledger gets a `closed` line and moves
@@ -634,9 +850,10 @@ function sweepReports(dir, { names, now, hygiene, dryRun, deadlineMs, clock }) {
  * adds nothing; a move never overwrites. Then the reports step
  * (sweepReports): what `.omelette/reports/` holds past `hygiene`'s keeps goes,
  * unless a ledger left in the root or the backlog names it — one line, or
- * none. A stopped ledger step stops the whole sweep. `dryRun` returns the same
- * lines and writes nothing; `hygiene`, `deadlineMs` and `clock` are the
- * reports step's, which a test hands in.
+ * none; then the lane cut (cutLane) of each standing ledger left in the root.
+ * A stopped ledger step stops the whole sweep. `dryRun` returns the same
+ * lines and writes nothing; `hygiene` (both steps'), `deadlineMs` and
+ * `clock` (the reports step's) are what a test hands in.
  * @returns {{lines:string[], error:string|null, ledgers:object[], archived:number,
  *   register:{path:string, rel:string, via:string|null}|{error:string}|null}}
  */
@@ -738,7 +955,15 @@ export function sweepLedgers(projectDir, { dryRun = false, now = new Date(), env
   const lines = slots.filter(Boolean);
   const reports = sweepReports(dir, { names: () => heldNames(dir, remaining, moved), now, hygiene, dryRun, deadlineMs, clock });
   if (reports) lines.push(reports);
-  return { lines, error: null, ledgers: remaining, archived: listed.archived + moved.size, register };
+  let cuts = 0;
+  for (const l of remaining) {
+    if (l.state !== 'standing') continue;
+    const cut = cutLane(dir, l, { maxKB: hygiene.laneMaxKB, now, dryRun, warning: hygieneWarning(hygiene) });
+    if (!cut) continue;
+    lines.push(cut.line);
+    if (cut.cut) cuts++;
+  }
+  return { lines, error: null, ledgers: remaining, archived: listed.archived + moved.size + cuts, register };
 }
 
 /**
