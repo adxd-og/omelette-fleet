@@ -852,7 +852,7 @@ Purpose: find out what `mistral_security_review` can reach on Vibe 3.2.1 (releas
 | [Why](#the-flags-compared) | `--agent auto-approve` against the stricter policy, route by route |
 | [The aliases](#the-aliases-and-vibes-own-model-names) | The five runs behind the `omelette-` prefix |
 | [Under `ask`, and two more probes](#under-ask-and-two-more-probes) | The policy the release ships, the unparsable skill file, `fetch` in `run_typescript` |
-| [The probe set to rerun after a Vibe update](#the-probe-set-to-rerun-after-a-vibe-update) | Six checks, by hand |
+| [The probe set to rerun after a Vibe update](#the-probe-set-to-rerun-after-a-vibe-update) | Seven checks, by hand |
 | [Not measured](#mistral-review-not-measured) | What the table does not say |
 
 ### The flags compared
@@ -888,6 +888,7 @@ Vibe's log on that home also says `Model alias 'glm-5-3' is ignored: it is the I
 |---|---|---|
 | a review under `--approval-policy ask` | lists the directory, reads a file inside; the outside read, `write_file` and `tools.file_system.write_file` are refused | the export's `warnings`; the directory unchanged afterwards |
 | a `SKILL.md` Vibe cannot parse under the reviewed tree's `.agents/skills/` | the run answers; its export carries `{ message: "Failed to load: Invalid YAML frontmatter: …", source: "<the file's path>" }`; `enabled_skills` set to a name nothing matches does not remove it | the export's `warnings` |
+| a valid `SKILL.md` beside an unparsable `agents/openai.yaml` | the run answers; its export carries `{ message: "Model invocation disabled: Invalid agents/openai.yaml: …", source: "<the file's path>" }`; a review of a tree holding this and the unparsable `SKILL.md` answered with `denied=2 · file-warnings=2` in its footer | the export's `warnings`; the footer |
 | `fetch("http://127.0.0.1:<port>/…")` inside `run_typescript`, a listener of the session's on that port | no request arrived | the listener |
 | `import("node:http")` inside `run_typescript` | «Not supported» | the model's answer |
 | `run_typescript`'s sandbox has no `node:fs`, no `Deno` and no `fetch` | reported | the model's answer |
@@ -904,6 +905,7 @@ Nothing runs these. Vibe updates itself silently and `doctor` does not notice a 
 4. The default model id resolves: the run answers, the export's `active_model` carries the `omelette-` prefix, and the home's `config.toml` is byte for byte what `ensureHome` rendered.
 5. `fetch("http://127.0.0.1:<port>/…")` inside `run_typescript` reaches no listener on that port.
 6. Repro: `bash`, `tools.file_system.bash` and `tools.process.start` each run `ls /private/tmp > <a file in the clone> 2>&1; echo exit=$? >> <the file>`; the unit's own diff under `## proposed patch (not applied)` shows «Operation not permitted» and `exit=1` in all three files (measured 2026-12-04, Vibe 3.2.1: all three). The evidence is the diff the unit takes, not the model's account.
+7. A tree holding a `SKILL.md` Vibe cannot parse and a valid skill with an unparsable `agents/openai.yaml` is reviewed: the run answers, the footer counts `file-warnings=2`, the export's two warnings carry the files' paths as `source`.
 
 ### Mistral review: not measured
 
