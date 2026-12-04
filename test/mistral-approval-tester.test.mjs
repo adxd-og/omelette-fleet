@@ -142,3 +142,209 @@ test('ensureHome: the review home on disk forbids auto-approve, the repro home d
     assert.ok(aliases.every((a) => a.startsWith('omelette-')), profile);
   }
 });
+
+/* ── amendment 2, second round: what the text from Vibe may carry, and which refusals are re-run ─────────────────────── */
+
+const policyRefusal = (key, shown) => `mistral: the run did not carry the unit's policy (${key}=${shown}) — VIBE_HOME was not honoured`;
+const warningRefusal = (shown) => `mistral: Vibe reported a warning this unit does not know (${shown}) — the answer is withheld; a setting the unit passed may have been ignored, and the installed Vibe may be newer than this unit knows`;
+const withWarning = (message) => finished({ warnings: [{ message, source: null }] });
+
+test('vibeText, every BMP code unit: exactly C0, DEL, C1, U+2028/2029, U+202A-202E and U+2066-2069 become a space; no other is touched', () => {
+  const unsafe = (c) => c <= 0x1f || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029 || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069);
+  for (let from = 0; from < 0x10000; from += 190) {
+    const units = [];
+    for (let c = from; c < Math.min(from + 190, 0x10000); c++) units.push(c);
+    const sent = 'm' + String.fromCharCode(...units);
+    const want = 'm' + String.fromCharCode(...units.map((c) => (unsafe(c) ? 0x20 : c)));
+    assert.throws(() => run(withWarning(sent)), { message: warningRefusal(want) }, `from U+${from.toString(16)}`);
+  }
+});
+
+test('vibeText: a message of exactly 200 units is printed whole, of 201 cut to 200; 10 MB is cut to 200 whether it is text, controls or an object holding it', () => {
+  assert.throws(() => run(withWarning('z'.repeat(200))), { message: warningRefusal('z'.repeat(200)) });
+  assert.throws(() => run(withWarning('z'.repeat(201))), { message: warningRefusal('z'.repeat(200)) });
+  // 200 units ending in a whole pair: nothing to drop; 201 with the pair across the cut: one unit dropped, the head kept.
+  assert.throws(() => run(withWarning('z'.repeat(198) + '\u{1F600}')), { message: warningRefusal('z'.repeat(198) + '\u{1F600}') });
+  assert.throws(() => run(withWarning('z'.repeat(199) + '\u{1F600}')), { message: warningRefusal('z'.repeat(199)) });
+  const big = 10 * 1024 * 1024;
+  for (const [sent, shown] of [['y'.repeat(big), 'y'.repeat(200)], ['\u0000'.repeat(big), ' '.repeat(200)], ['\u{1F600}'.repeat(big / 4), '\u{1F600}'.repeat(100)]]) {
+    assert.throws(() => run(withWarning(sent)), { message: warningRefusal(shown) });
+  }
+  const exp = finished();
+  exp.config.enable_mcp = { a: 'x'.repeat(big) };
+  assert.throws(() => run(exp), { message: policyRefusal('enable_mcp', `{"a":"${'x'.repeat(194)}`) });
+});
+
+test('vibeText on a policy value: a number, null, a boolean, an array and an object as their JSON, the JSON itself made safe; what JSON cannot say is non-text value', () => {
+  const cases = [
+    ['enable_mcp', 0, '0'],
+    ['enable_mcp', 1.5, '1.5'],
+    ['enable_mcp', null, 'null'],
+    ['enable_mcp', true, 'true'],
+    ['enable_connectors', [1, 'a\nb'], '[1,"a\\nb"]'],
+    // JSON.stringify leaves U+2028 and the bidi controls raw (it escapes C0): they go after it, in keys and values.
+    ['enable_connectors', { ['k' + String.fromCharCode(0x2028)]: 'p' + String.fromCharCode(0x2029) + 'q' + String.fromCharCode(0x202e) + 'R' }, '{"k ":"p q R"}'],
+    ['outside_workdir', '', ''],
+    ['outside_workdir', {}, '{}'],
+    ['enable_auto_approve', 'false', 'false'],
+    ['enable_mcp', 10n, 'non-text value'],
+    ['enable_mcp', Symbol('s'), 'non-text value'],
+    ['enable_mcp', () => 1, 'non-text value'],
+    ['enable_mcp', { toJSON: () => undefined }, 'non-text value'],
+    ['enable_mcp', { toJSON() { throw new Error('boom'); } }, 'non-text value'],
+    ['enable_mcp', { get g() { throw new Error('boom'); } }, 'non-text value'],
+    ['enable_mcp', { toString() { throw new Error('boom'); }, valueOf() { throw new Error('boom'); }, a: 1 }, '{"a":1}'],
+  ];
+  for (const [key, value, shown] of cases) {
+    const exp = finished();
+    exp.config[key] = value;
+    assert.throws(() => run(exp), { message: policyRefusal(key, shown) }, `${key}=${typeof value}`);
+  }
+});
+
+test('the policy echo: an absent, null, mis-cased or repeated enabled_tools is refused for both profiles, absent said as absent', () => {
+  const cases = [[undefined, 'absent'], [null, 'null'], [['Read_file'], '["Read_file"]'], [[['read_file']], '[["read_file"]]'], [['read_file', 'read_file'], '["read_file","read_file"]']];
+  for (const [value, shown] of cases) {
+    const exp = finished();
+    if (value === undefined) delete exp.config.enabled_tools; else exp.config.enabled_tools = value;
+    assert.throws(() => run(exp), { message: policyRefusal('enabled_tools', shown) }, `review ${shown}`);
+  }
+  const repro = finished();
+  delete repro.config.enable_auto_approve;
+  repro.config.enabled_tools = ['bash'];
+  assert.match(run(repro, 'repro').text, /^finding: a\.js:1/);
+  delete repro.config.enabled_tools;
+  assert.throws(() => run(repro, 'repro'), { message: policyRefusal('enabled_tools', 'absent') });
+  repro.config.enabled_tools = ['bash', 'bash'];
+  assert.throws(() => run(repro, 'repro'), { message: policyRefusal('enabled_tools', '["bash","bash"]') });
+});
+
+test('three kinds of warning: one unknown among denied and unloaded ones refuses, naming it, whatever its place; the same list without it counts both kinds', () => {
+  const denied = { message: 'Tool call denied: file_system.bash (Tool execution denied by approval policy)', source: 'file_system.bash' };
+  const unloaded = { message: 'Failed to load: Invalid YAML frontmatter', source: '/p/.agents/skills/x/SKILL.md' };
+  const unknown = { message: 'Failed to load but not as Vibe says', source: '/p/x' };
+  for (const at of [0, 2, 4]) {
+    const warnings = [denied, unloaded, denied, unloaded];
+    warnings.splice(at, 0, unknown);
+    assert.throws(() => run(finished({ warnings })), { message: warningRefusal(unknown.message) }, `at ${at}`);
+  }
+  const r = run(finished({ warnings: [unloaded, denied, denied, unloaded, unloaded] }));
+  assert.match(r.footer, / · est\. \$0\.00 · denied=2 · unloaded=3 · export=\/k\/e\.json\)_$/);
+  // The opening is the whole test: a leading space or another case is an unknown warning; nothing after the colon is also one kind.
+  assert.throws(() => run(finished({ warnings: [{ ...unloaded, message: ' Failed to load: x' }] })), { message: warningRefusal(' Failed to load: x') });
+  assert.throws(() => run(finished({ warnings: [{ ...unloaded, message: 'FAILED TO LOAD: x' }] })), { message: warningRefusal('FAILED TO LOAD: x') });
+  assert.match(run(finished({ warnings: [{ message: 'Failed to load:', source: ' ' }] })).footer, / · unloaded=1 · export=/);
+});
+
+/* ── through the tool: which refusals are re-run ──────────────────────────────────────────────────────────────────── */
+
+const BASE2 = mkdtempSync(join(tmpdir(), 'omelette-mistral-approval-t2-'));
+const FAKE2 = join(BASE2, 'fake-vibe.mjs');
+writeFileSync(FAKE2, [
+  'import { appendFileSync, readFileSync, writeFileSync } from "node:fs";',
+  'import { join } from "node:path";',
+  'const [scenarioPath, ...argv] = process.argv.slice(2);',
+  'const sc = JSON.parse(readFileSync(scenarioPath, "utf8"));',
+  'const opt = (f) => argv[argv.indexOf(f) + 1];',
+  'appendFileSync(sc.record, "spawn\\n");',
+  'if (sc.export) writeFileSync(join(opt("--output-dir"), "export.json"), JSON.stringify(sc.export).replaceAll("$MODEL", opt("--model")));',
+  'if (sc.stderr) process.stderr.write(sc.stderr);',
+  'process.stdout.write(sc.answer ?? "");',
+  'process.exitCode = sc.code ?? 0;',
+].join('\n'));
+
+let n2 = 0;
+/** `edit(exp)` changes the default export (a finished, policy-carrying review); `extra` adds scenario fields (a null `export`, stderr, code, answer). */
+function world2(edit = () => {}, extra = {}) {
+  const root = join(BASE2, `w${++n2}`);
+  const home = join(root, 'home');
+  const fleet = join(home, '.omelette');
+  const work = join(root, 'work');
+  mkdirSync(fleet, { recursive: true });
+  mkdirSync(work);
+  writeFileSync(join(work, 'auth.js'), 'module.exports = 1;\n');
+  const record = join(root, 'record');
+  const exp = finished({ session_id: null });
+  exp.config.active_model = '$MODEL';
+  exp.config.tools.bash.shell = join(fleet, 'vibe', 'review', 'shell.sh');
+  edit(exp);
+  const scenarioPath = join(root, 'scenario.json');
+  writeFileSync(scenarioPath, JSON.stringify({ record, export: exp, answer: 'finding: auth.js:1', ...extra }));
+  const logs = [];
+  const rt = createUnitRuntime({
+    ...unit,
+    tools: unit.tools.map((t) => (t.run ? { ...t, run: (a, ctx) => t.run(a, { ...ctx, log: (m) => logs.push(m), spawn: (o) => ctx.spawn({ ...o, args: [FAKE2, scenarioPath, ...o.args] }) }) } : t)),
+  }, { env: { PATH: process.env.PATH, HOME: home, OMELETTE_HOME: fleet, VIBE_BIN: process.execPath } });
+  return {
+    logs,
+    spawns: () => (existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean).length : 0),
+    review: () => rt.callTool('mistral_security_review', { prompt: 'find the auth bug', cwd: work }),
+  };
+}
+
+const BACKEND_OPENING = "mistral: Vibe's backend failed";
+const NEVER_RERUN_PHRASES = ['did not start the run', 'instead of the requested', "instead of the home's alias", "did not carry the unit's policy",
+  'reported a warning this unit does not know', 'produced no answer', 'left no record', 'sign in through the browser', 'not found in PATH',
+  'output capped', 'output exceeded', 'hard-killed', 'cancelled by the client'];
+
+test('through the tool: a backend failure whose message holds every never-re-run phrase is still run twice, its text kept', async () => {
+  // The message is cut to 200 characters in the refusal: the phrases go in two runs.
+  for (const phrases of [NEVER_RERUN_PHRASES.slice(0, 6), NEVER_RERUN_PHRASES.slice(6)]) {
+    const message = phrases.join(' / ');
+    assert.ok(message.length <= 200);
+    const w = world2((e) => { e.outcome = 'infrastructure_failure'; e.error = { code: 'backend_error', message }; });
+    const r = await w.review();
+    assert.equal(r.isError, true);
+    assert.equal(r.text, `Mistral error: ${BACKEND_OPENING} (${message}) — retried`);
+    assert.equal(w.spawns(), 2, message);
+  }
+});
+
+test('through the tool: a never-re-run refusal whose Vibe text holds the backend opening is run once — a warning, a model, an empty answer\'s outcome, a no-record stderr', async () => {
+  const bait = `${BACKEND_OPENING} (x) — retried`;
+  const cases = [
+    ['warning', (e) => { e.warnings = [{ message: bait, source: null }]; }, {}, warningRefusal(bait)],
+    ['model', (e) => { e.config.active_model = bait; }, {}, `mistral: Vibe ran ${bait} instead of the requested ${REQUESTED} — the home's models list is stale or the alias is unknown; the answer is withheld`],
+    ['no answer', (e) => { e.outcome = bait; }, { answer: '' }, `mistral: produced no answer (outcome=${bait}, exit=0)`],
+    ['no record', () => {}, { export: null, stderr: bait, code: 1 }, null],
+  ];
+  for (const [label, edit, extra, text] of cases) {
+    const w = world2(edit, extra);
+    const r = await w.review();
+    assert.equal(r.isError, true, label);
+    if (text) assert.equal(r.text, `Mistral error: ${text}`, label);
+    else assert.ok(r.text.endsWith(`; stderr: ${bait}`), r.text);
+    assert.equal(w.spawns(), 1, `${label}: not re-run`);
+  }
+});
+
+test('through the tool: stderr of exactly 200 units is printed whole, of 201 its last 200; a pair ending the stderr is kept; the backend opening in it is no retry', async () => {
+  const tail = async (stderr) => {
+    const w = world2(() => {}, { export: null, stderr, code: 1 });
+    const r = await w.review();
+    assert.equal(w.spawns(), 1);
+    return r.text.slice(r.text.indexOf('; stderr: ') + '; stderr: '.length);
+  };
+  assert.equal(await tail('a'.repeat(200)), 'a'.repeat(200));
+  assert.equal(await tail('b' + 'a'.repeat(200)), 'a'.repeat(200));
+  assert.equal(await tail('b'.repeat(300) + '\u{1F600}'), 'b'.repeat(198) + '\u{1F600}');
+  assert.equal(await tail('b'.repeat(200) + '\u{1F600}'), 'b'.repeat(198) + '\u{1F600}');
+  assert.equal(await tail(`${'b'.repeat(300)}\u{1F600}${'c'.repeat(198)}`), `\u{1F600}${'c'.repeat(198)}`);
+  assert.equal(await tail(`${'b'.repeat(300)}\u{1F600}${'c'.repeat(199)}`), 'c'.repeat(199));
+  assert.equal(await tail(`\u0000${'e'.repeat(198)}\u001f`), ` ${'e'.repeat(198)} `);
+});
+
+test('through the tool: the log line of a run prints the cost and the token counts as it prints steps — a finite number as it is, anything else made safe; Infinity is no number', async () => {
+  const w = world2((e) => {
+    e.cost_usd = 'c\u001b[2J';
+    e.steps = 0.5;
+    e.usage = { input_tokens: 'i\u0085', cached_input_tokens: { toString: 'x' }, output_tokens: null };
+  });
+  assert.equal((await w.review()).isError, undefined);
+  assert.equal(w.logs.find((l) => l.startsWith('vibe done · ')), 'vibe done · outcome=finished · exit=0 · steps=0.5 · est. $c [2J · tokens in=i  (cached {"toString":"x"}) out=null');
+  const ok = world2((e) => { e.cost_usd = 0.25; e.usage = { input_tokens: 7, cached_input_tokens: 3, output_tokens: 1 }; });
+  await ok.review();
+  assert.match(ok.logs.find((l) => l.startsWith('vibe done · ')), /· est\. \$0\.25 · tokens in=7 \(cached 3\) out=1$/);
+  // JSON can carry 1e999, which parses to Infinity: not a number to print as it is.
+  assert.match(run(finished({ steps: Infinity })).footer, / · steps=null · /);
+});
