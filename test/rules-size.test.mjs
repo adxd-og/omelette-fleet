@@ -75,10 +75,11 @@ const DUTIES = [
 // 1.10.0: 19 403 -> 20 468 — the hard coders: the coder line's two Fable routes, the tester flow's third round to hard then one to xhard, then the operator, one fix round on each Fable rung and a new finding after it to the operator, the same round in the superpowers paragraph, six definitions with claude-fable-5-2, six guarded names (+1065: 20 318 / 20 286), plus headroom.
 // 1.10.1: 20 468 -> 20 788 — three sentences (operator, 2026-11-10 and 11): a report with the same finding standing and a new one goes to the operator whole, no `xhard` round meanwhile; a release-review finding in code a Fable coder built or fixed goes to the operator; the branch is pushed and seen green on CI before the merge (+349: 20 667 / 20 635 — the CI sentence reworded at the release review so that it holds where pushing waits for approval), plus headroom.
 // 1.14.1: 20 788 -> 20 900 — the `hard` bucket's clause (operator, 2026-11-28): the bucket is what a task leaves the coder to work out, never its topic (+157: 20 829 / 20 797), plus headroom.
-test('the rendered rules file is at most 20 900 characters under either merge policy', () => {
+// keep-clean: 20 900 -> 21 900 — the ledger line's 400 characters, the sweep's housekeeping (reports past their keep, the lane cut, the one rewrite of a curated file) and what the session removes at a plan's close and at a release (+943: 21 772 / 21 740), plus headroom.
+test('the rendered rules file is at most 21 900 characters under either merge policy', () => {
   for (const merge of ['session', 'pr']) {
     const text = renderRulesFile('1.2.0', { merge });
-    assert.ok(text.length <= 20900, `${merge}: ${text.length} characters`);
+    assert.ok(text.length <= 21900,`${merge}: ${text.length} characters`);
   }
 });
 
