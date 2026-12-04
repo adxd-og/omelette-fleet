@@ -14,7 +14,7 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { gitChildEnv, readBoundedFile } from './check.mjs';
-import { fleetHome } from './config.mjs';
+import { fleetHome, hygieneSettings } from './config.mjs';
 import { visible } from './log.mjs';
 
 export const LEDGER_FILE = /^ledger-(.+)\.md$/;
@@ -458,18 +458,181 @@ function gitLine(error, timeoutMs) {
   return 'sweep: git show-ref failed — nothing swept';
 }
 
+/** The reports step's one deadline (spec A): past it the step stops and says how many are left. */
+export const REPORTS_DEADLINE_MS = 2000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * How far past the sweep's `now` a file's mtime may lie before the step reads
+ * the clock as jumped: a record another session writes while this sweep runs
+ * is milliseconds ahead of `now`, never a minute.
+ */
+const FUTURE_SLACK_MS = 60 * 1000;
+/** A ledger or the backlog is read at most this far for the names it holds; a longer one stops the step. */
+const NAMES_READ_MAX = 4 * 1024 * 1024;
+/** How many left entries the reports line names before it counts the rest. */
+const LEFT_SHOWN = 5;
+
+/** A byte count as the sweep's line and doctor's row print it: `999 B`, `2 KB`, `9.6 MB`. */
+export function sizeLabel(bytes) {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+/**
+ * Whether the report `name`, modified at `mtimeMs`, is past its keep at
+ * `nowMs`: `touched-*.md` by `touchedKeepDays`, any other by
+ * `reportsKeepDays`, strictly older; 0 keeps it for ever.
+ */
+export function isPastKeep(name, mtimeMs, nowMs, hygiene) {
+  const days = name.startsWith('touched-') && name.endsWith('.md') ? hygiene.touchedKeepDays : hygiene.reportsKeepDays;
+  return days > 0 && nowMs - mtimeMs > days * DAY_MS;
+}
+
+/** A text as names are looked up in it: NFC, lower case — a name in another case is the same name. */
+const fold = (s) => String(s).normalize('NFC').toLowerCase();
+
+/**
+ * The text the reports step looks a name up in: every ledger the sweep left
+ * in the root (open, standing, untracked, a closed one a collision held) and
+ * `.omelette/backlog.md`, folded — or why one could not be read whole, and the
+ * step then removes nothing. A `ledger-*.md` in the root that is neither among
+ * `ledgers` nor one the sweep `moved` (unreadable, a link, not a regular file:
+ * the listing dropped it) may name a report too, so it stops the step the same way.
+ * @returns {{text:string}|{error:string}}
+ */
+function heldNames(dir, ledgers, moved) {
+  let unread;
+  try {
+    const read = new Set(ledgers.map((l) => l.name));
+    unread = readdirSync(dir).filter((n) => LEDGER_FILE.test(n) && !read.has(n) && !moved.has(n)).sort();
+  } catch (e) {
+    return { error: `.omelette could not be listed for its ledgers (${(e && e.code) || 'error'})` };
+  }
+  if (unread.length) return { error: `${unread.length} ledger file(s) in .omelette could not be read (${visible(unread[0])})` };
+  const texts = [];
+  for (const l of ledgers) {
+    try {
+      texts.push(readRegular(join(dir, l.name), { maxBytes: NAMES_READ_MAX }).text);
+    } catch (e) {
+      return { error: `${visible(l.name)} could not be read for the names it holds (${(e && e.code) || 'error'})` };
+    }
+  }
+  try {
+    texts.push(readRegular(join(dir, 'backlog.md'), { maxBytes: NAMES_READ_MAX }).text);
+  } catch (e) {
+    if (!e || e.code !== 'ENOENT') return { error: `backlog.md could not be read for the names it holds (${(e && e.code) || 'error'})` };
+  }
+  return { text: fold(texts.join('\n')) };
+}
+
+/**
+ * Spec A, the reports step, in `.omelette/reports/` only. Pass 1 lstats every
+ * entry before anything is removed; a file dated more than FUTURE_SLACK_MS
+ * after `now` stops the step there. Pass 2 takes each entry past its keep, in
+ * name order: what is not a single regular file (a link, a directory, a file
+ * with another hard link) is left and named; one whose name `names()` holds is
+ * kept; any other is removed — unless `.omelette`, `reports/` or the file
+ * changed since pass 1. `clock` is read once to start and once before each
+ * entry of either pass; past `deadlineMs` the step stops.
+ * @returns {string|null} the step's one line, or null when there is nothing to say
+ */
+function sweepReports(dir, { names, now, hygiene, dryRun, deadlineMs, clock }) {
+  const reports = join(dir, 'reports');
+  const unreadable = (e) => `reports: .omelette/reports cannot be read (${(e && e.code) || 'error'}) — nothing removed`;
+  // `.omelette` itself again: the ledger step's git calls and moves lie between
+  // listLedgers' lstat of it and this one, and `reports` is reached through it.
+  let ost;
+  try {
+    ost = lstatSync(dir);
+  } catch (e) {
+    return e && e.code === 'ENOENT' ? null : unreadable(e);
+  }
+  if (ost.isSymbolicLink() || !ost.isDirectory()) return 'reports: .omelette is not a directory of this project — nothing removed';
+  let rst;
+  try {
+    rst = lstatSync(reports);
+  } catch (e) {
+    return e && e.code === 'ENOENT' ? null : unreadable(e);
+  }
+  if (rst.isSymbolicLink() || !rst.isDirectory()) return 'reports: .omelette/reports is not a directory (a symlink is refused) — nothing removed';
+  let entries;
+  try {
+    entries = readdirSync(reports).sort();
+  } catch (e) {
+    return unreadable(e);
+  }
+  const started = clock();
+  const late = () => clock() - started > deadlineMs;
+  const seconds = `${deadlineMs / 1000} s`;
+  const nowMs = now.getTime();
+
+  // Pass 1, read only: every entry is looked at before anything is removed.
+  const seen = [];
+  for (const name of entries) {
+    if (late()) return `reports: stopped at ${seconds} before every file was looked at — nothing removed`;
+    try {
+      seen.push({ name, st: lstatSync(join(reports, name)) });
+    } catch { /* gone since the listing */ }
+  }
+  const ahead = seen.find((e) => e.st.mtimeMs > nowMs + FUTURE_SLACK_MS);
+  if (ahead) return `reports: ${visible(ahead.name)} is dated after now — the clock may have jumped; nothing removed`;
+  const candidates = seen.filter((e) => isPastKeep(e.name, e.st.mtimeMs, nowMs, hygiene));
+  if (!candidates.length) return null;
+  const held = names();
+  if (held.error) return `reports: ${held.error} — nothing removed`;
+
+  // Pass 2: each entry past its keep, in name order.
+  const same = (a, b) => a.dev === b.dev && a.ino === b.ino;
+  let removed = 0;
+  let bytes = 0;
+  let kept = 0;
+  const left = [];
+  let stopped = '';
+  for (let k = 0; k < candidates.length; k++) {
+    if (late()) { stopped = `stopped at ${seconds} — ${candidates.length - k} left`; break; }
+    const { name, st } = candidates[k];
+    if (!st.isFile() || st.nlink !== 1) { left.push(name); continue; }
+    if (held.text.includes(fold(name))) { kept++; continue; }
+    if (!dryRun) {
+      const path = join(reports, name);
+      try {
+        const o = lstatSync(dir);
+        const d = lstatSync(reports);
+        if (o.isSymbolicLink() || !same(o, ost) || d.isSymbolicLink() || !d.isDirectory() || !same(d, rst)) { stopped = 'stopped — .omelette/reports changed under the sweep'; break; }
+        const f = lstatSync(path);
+        if (!f.isFile() || f.nlink !== 1 || !same(f, st) || f.size !== st.size || f.mtimeMs !== st.mtimeMs) continue;
+        unlinkSync(path);
+      } catch {
+        continue; // gone already — another sweep took it — or not ours to remove
+      }
+    }
+    removed++;
+    bytes += st.size;
+  }
+  if (!removed && !kept && !left.length && !stopped) return null;
+  const shown = left.slice(0, LEFT_SHOWN).map((n) => visible(n)).join(', ') + (left.length > LEFT_SHOWN ? `, +${left.length - LEFT_SHOWN} more` : '');
+  return `reports: removed ${removed} (${sizeLabel(bytes)}), kept ${kept} named by an open ledger`
+    + (left.length ? `; left ${left.length} not single regular files: ${shown}` : '')
+    + (stopped ? `; ${stopped}` : '');
+}
+
 /**
  * `ledger sweep`: every closed root ledger's binding rulings go to the
  * register (dated, with the plan), the ledger gets a `closed` line and moves
  * to `.omelette/archive/`. Every precondition is settled before the first
  * write; the register never gains a line it already holds, whatever that
  * line's date, so a second run, or one cut short and retried on another day,
- * adds nothing; a move never overwrites. `dryRun` returns the same lines and
- * writes nothing.
+ * adds nothing; a move never overwrites. Then the reports step
+ * (sweepReports): what `.omelette/reports/` holds past `hygiene`'s keeps goes,
+ * unless a ledger left in the root or the backlog names it — one line, or
+ * none. A stopped ledger step stops the whole sweep. `dryRun` returns the same
+ * lines and writes nothing; `hygiene`, `deadlineMs` and `clock` are the
+ * reports step's, which a test hands in.
  * @returns {{lines:string[], error:string|null, ledgers:object[], archived:number,
  *   register:{path:string, rel:string, via:string|null}|{error:string}|null}}
  */
-export function sweepLedgers(projectDir, { dryRun = false, now = new Date(), env = process.env, timeoutMs = GIT_TIMEOUT_MS } = {}) {
+export function sweepLedgers(projectDir, { dryRun = false, now = new Date(), env = process.env, timeoutMs = GIT_TIMEOUT_MS, hygiene = hygieneSettings(env), deadlineMs = REPORTS_DEADLINE_MS, clock = Date.now } = {}) {
   const listed = listLedgers(projectDir, { env, timeoutMs });
   if (listed.absent) return { lines: [], error: null, ledgers: [], archived: 0, register: readRegisterPath(projectDir), absent: true };
   if (listed.error === 'not-a-directory') {
@@ -563,13 +726,11 @@ export function sweepLedgers(projectDir, { dryRun = false, now = new Date(), env
     slots[p.i] = `${head}, moved to .omelette/archive/`;
     moved.add(p.name);
   }
-  return {
-    lines: slots.filter(Boolean),
-    error: null,
-    ledgers: listed.ledgers.filter((l) => !moved.has(l.name)),
-    archived: listed.archived + moved.size,
-    register,
-  };
+  const remaining = listed.ledgers.filter((l) => !moved.has(l.name));
+  const lines = slots.filter(Boolean);
+  const reports = sweepReports(dir, { names: () => heldNames(dir, remaining, moved), now, hygiene, dryRun, deadlineMs, clock });
+  if (reports) lines.push(reports);
+  return { lines, error: null, ledgers: remaining, archived: listed.archived + moved.size, register };
 }
 
 /**
