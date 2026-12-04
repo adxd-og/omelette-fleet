@@ -131,17 +131,19 @@ function world({ config, edit = () => {}, hardKillMs } = {}) {
 
 const exportsDir = (fleet) => join(fleet, 'results', 'mistral', 'exports');
 
-test('review argv: --prompt-file, no -p, read_file+grep only, --time-limit 1485, VIBE_HOME is the review home', async () => {
+// vibe-approval Task 1: on Vibe 3.2.1 `--agent auto-approve` overrode `outside_workdir = "deny"`; `grep` is no tool any more.
+test('review argv: --approval-policy accept-edits and no --agent, --prompt-file, no -p, read_file only, --time-limit 1485, VIBE_HOME is the review home', async () => {
   const w = world();
   const r = await w.review();
   assert.equal(r.isError, undefined, r.text);
   const [s] = w.spawns();
   assert.deepEqual(s.argv, [
-    '--workdir', w.work, '--trust', '--agent', 'auto-approve',
-    '--enabled-tools', 'read_file', '--enabled-tools', 'grep',
+    '--workdir', w.work, '--trust', '--approval-policy', 'accept-edits',
+    '--enabled-tools', 'read_file',
     '--model', 'mistral-large-4-0-3', '--max-turns', '150', '--max-price', '1', '--time-limit', '1485',
     '--output', 'text', '--output-dir', s.outDir, '--prompt-file', join(s.outDir, 'prompt.md'),
   ]);
+  assert.ok(w.logs.some((l) => l.includes(' · tools=read_file · ')), w.logs.join('\n'));
   assert.ok(!s.argv.includes('-p'));
   assert.equal(s.cwd, realpathSync(w.work));
   assert.equal(s.env.VIBE_HOME, realpathSync(join(w.fleet, 'vibe', 'review')));
@@ -149,6 +151,16 @@ test('review argv: --prompt-file, no -p, read_file+grep only, --time-limit 1485,
   assert.equal(s.promptMode, 0o600);
   assert.equal(existsSync(s.outDir), false, 'the spool tmp — prompt file and output dir — is gone after the call');
   assert.throws(() => buildArgs({ profile: 'review', workdir: '/w', model: 'm', tools: ['read_file', 'bash'], maxTurns: 1, maxPrice: 1, timeLimitS: 1, outDir: '/o', promptFile: '/o/p' }), /review profile/);
+  assert.throws(() => buildArgs({ profile: 'review', workdir: '/w', model: 'm', tools: ['read_file', 'grep'], maxTurns: 1, maxPrice: 1, timeLimitS: 1, outDir: '/o', promptFile: '/o/p' }),
+    { message: 'mistral: the review profile runs read_file only — refusing grep' });
+});
+
+// vibe-approval Task 1: repro keeps `--agent auto-approve` and bash only — the literal is 1.14.1's buildArgs output.
+test('repro argv is byte for byte what it was: --agent auto-approve, bash only', () => {
+  assert.deepEqual(
+    buildArgs({ profile: 'repro', workdir: '/runs/r1/clone', model: 'mistral-large-4-0-3', tools: ['bash'], maxTurns: 150, maxPrice: 3, timeLimitS: 2385, outDir: '/runs/r1/out', promptFile: '/runs/r1/out/prompt.md' }),
+    ['--workdir', '/runs/r1/clone', '--trust', '--agent', 'auto-approve', '--enabled-tools', 'bash', '--model', 'mistral-large-4-0-3', '--max-turns', '150', '--max-price', '3', '--time-limit', '2385', '--output', 'text', '--output-dir', '/runs/r1/out', '--prompt-file', '/runs/r1/out/prompt.md'],
+  );
 });
 
 test('usage comes from export.json and the footer carries outcome, steps and est. cost', async () => {

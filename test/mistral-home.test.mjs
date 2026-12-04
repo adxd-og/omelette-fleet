@@ -25,7 +25,6 @@ const POLICY = [
   'enable_mcp = false',
   'enable_connectors = false',
   'outside_workdir = "deny"',
-  'show_greeting = false',
 ];
 /**
  * The repro profile, verbatim. The probe-4 skeleton (2026-11-06, probes 4 and 7), then every change since: the 1.9.0
@@ -113,6 +112,39 @@ test('renderVibeConfig carries the policy block, every alias and the wrapper pat
     assert.equal(l[at + 1], 'enabled = false', `${profile}: logging off, inside its table`);
     assert.ok(at < l.indexOf('[tools.bash]'), `${profile}: before [tools.bash]`);
   }
+});
+
+// vibe-approval Task 1: the review home forbids auto-approve; in the repro home the key would make `--agent auto-approve` a
+// usage error. `show_greeting` is retired in Vibe 3.2 and leaves both.
+test('the review config holds enable_auto_approve = false before its first table; the repro config does not; neither holds show_greeting', () => {
+  for (const profile of ['review', 'repro']) {
+    const lines = renderVibeConfig({ models: MISTRAL_MODELS, profile, home: '/fleet-home', version: '9.9.9' }).split('\n');
+    const keyed = lines.filter((l) => /^\s*enable_auto_approve\b/.test(l));
+    if (profile === 'review') {
+      assert.deepEqual(keyed, ['enable_auto_approve = false']);
+      const firstTable = lines.findIndex((l) => l.startsWith('['));
+      assert.ok(firstTable > 0, 'the config has a table');
+      assert.ok(lines.indexOf('enable_auto_approve = false') < firstTable, 'a top-level key, before the first table');
+    } else {
+      assert.deepEqual(keyed, [], 'repro: no enable_auto_approve');
+    }
+    assert.ok(!lines.some((l) => /^\s*show_greeting\b/.test(l)), `${profile}: no show_greeting`);
+  }
+});
+
+// Review focus: a home rendered by 1.14.1 — show_greeting, no enable_auto_approve — is rewritten before the next spawn.
+test('a review home holding 1.14.1\'s policy lines is rewritten by ensureHome', () => {
+  const fleet = mkdtempSync(join(tmpdir(), 'omelette-mistral-1141-'));
+  const { dir } = ensureHome({ home: fleet, profile: 'review', models: MISTRAL_MODELS, version: '9.9.9' });
+  const now = renderVibeConfig({ models: MISTRAL_MODELS, profile: 'review', home: fleet, version: '9.9.9' });
+  const old = now.replace('enable_auto_approve = false\n', '').replace('outside_workdir = "deny"\n', 'outside_workdir = "deny"\nshow_greeting = false\n');
+  assert.notEqual(old, now);
+  writeFileSync(join(dir, 'config.toml'), old);
+  assert.equal(ensureHome({ home: fleet, profile: 'review', models: MISTRAL_MODELS, version: '9.9.9' }).rendered, true);
+  const after = readFileSync(join(dir, 'config.toml'), 'utf8');
+  assert.equal(after, now);
+  assert.ok(after.split('\n').includes('enable_auto_approve = false'));
+  assert.ok(!after.includes('show_greeting'));
 });
 
 test('ensureHome renders wx, re-renders on change, never follows a symlink', () => {

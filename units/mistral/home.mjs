@@ -7,7 +7,12 @@
  *
  * Each home holds:
  *   config.toml  the policy block (telemetry, update checks, auto-update,
- *                subagents, MCP, connectors off; `outside_workdir = "deny"`),
+ *                subagents, MCP, connectors off; `outside_workdir = "deny"`;
+ *                the review home only: `enable_auto_approve = false` — on Vibe
+ *                3.2.1 the auto-approve mode overrode the deny, and with the
+ *                key a `--agent auto-approve` run ends as a usage error before
+ *                any model call, which is why the repro home, run under that
+ *                flag, cannot carry it),
  *                `active_model` = the catalog head, the catalog as Vibe
  *                `models` entries, session logging off (`[session_logging]
  *                enabled = false`: Vibe would otherwise keep every session —
@@ -95,7 +100,7 @@ import { MISTRAL_MODELS } from './models.js';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PROFILES = ['review', 'repro'];
 
-/** The policy lines of the probe-6 home, verbatim. */
+/** The policy lines of both homes: the probe-6 home's, less `show_greeting` (retired in Vibe 3.2, «with no effect»). */
 const POLICY = [
   'enable_telemetry = false',
   'enable_update_checks = false',
@@ -104,8 +109,10 @@ const POLICY = [
   'enable_mcp = false',
   'enable_connectors = false',
   'outside_workdir = "deny"',
-  'show_greeting = false',
 ];
+
+/** The review home's own policy line: no auto-approve mode, so no flag can override the outside-workdir deny. */
+const REVIEW_POLICY = ['enable_auto_approve = false'];
 
 /**
  * Vibe's own session log, off in both homes (SessionLoggingConfig.enabled,
@@ -159,6 +166,7 @@ export function renderVibeConfig({ models, profile, home, version }) {
     `# omelette-fleet mistral/${profile} home v${version} — rendered from units/mistral/models.js; edits are overwritten`,
     `active_model = ${tomlString(models[0].id)}`,
     ...POLICY,
+    ...(profile === 'review' ? REVIEW_POLICY : []),
     'models = [',
     ...models.map(entry),
     ']',
@@ -181,7 +189,7 @@ export function renderWrapper({ profile, home }) {
       + `-D FLEET="\${OMELETTE_FLEET_HOME:?}" -D OUT="\${OMELETTE_REPRO_OUT:?}" -D RUNS="\${OMELETTE_REPRO_RUNS:?}" -D RUN="\${OMELETTE_REPRO_RUN:?}" `
       + `-D TMPROOT="\${OMELETTE_REPRO_TMPROOT:?}" -D SRC="\${OMELETTE_REPRO_SRC:?}" -D NODE="\${OMELETTE_REPRO_NODE:?}" -D NODEUP="\${OMELETTE_REPRO_NODEUP:?}" `
       + `-D TMPREAD="\${OMELETTE_REPRO_TMPREAD:?}" -D RUNUP="\${OMELETTE_REPRO_RUNUP:?}" -f ${shWord(join(homeDir(home, 'repro'), 'repro.sb'))} /bin/bash "$@"`
-    // Review has no shell tool by policy (`--enabled-tools read_file grep`): a
+    // Review has no shell tool by policy (`--enabled-tools read_file`): a
     // command reaching this wrapper is an anomaly, refused, never run unsandboxed.
     : 'echo "omelette-fleet mistral/review: the review profile has no shell — command refused" >&2; exit 126';
   return [

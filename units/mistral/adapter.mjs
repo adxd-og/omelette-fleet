@@ -6,8 +6,11 @@
  * lives in the Keychain).
  *
  * READ-ONLY POSTURE (review) — policy, not a kernel, the same class as
- * Gemini's: `--enabled-tools read_file --enabled-tools grep` and nothing else
- * (no shell, no web, no write tool), and the home's `outside_workdir = "deny"`.
+ * Gemini's: `--enabled-tools read_file` and nothing else (no shell, no web, no
+ * write tool), and the home's `outside_workdir = "deny"`, held by
+ * `--approval-policy accept-edits` — on Vibe 3.2.1 `--agent auto-approve`
+ * overrode the deny, and the review home's `enable_auto_approve = false`
+ * forbids that mode.
  * The model reads what the operator can read under `--workdir`; the answer is
  * the only way out. Never passed: `-p` (the brief goes through
  * `--prompt-file`, a file this unit owns, 0600, `wx` — no argv limit, nothing
@@ -111,14 +114,16 @@ export const catalog = makeCatalog({
   vendorDefaultNote: 'omit `model` for the fleet default, mistral-large-4-0-3 — the unit runs Vibe under its own home, never ~/.vibe; `effort` moves within the model\'s family',
 });
 
-/** The only tools a review run hands Vibe. */
-const REVIEW_TOOLS = ['read_file', 'grep'];
-/** The only tool a repro run hands Vibe: its read_file and grep run outside the sandbox and follow links out of the clone. */
+/** The only tool a review run hands Vibe: on 3.2 it reads a file and lists a directory; there is no search tool outside bash. */
+const REVIEW_TOOLS = ['read_file'];
+/** The only tool a repro run hands Vibe: its read_file runs in Vibe's own process, outside the sandbox, and follows links out of the clone. */
 const REPRO_TOOLS = ['bash'];
 
 export const REVIEW_PREFIX =
-  'You are a read-only security reviewer. You read files with read_file and grep inside the directory you are ' +
-  'pointed at; you have no shell, no web and no write tool. Do NOT try to modify files, run commands, deploy, or ' +
+  'You are a read-only security reviewer. You have one tool, read_file, inside the directory you are pointed at: ' +
+  'on a file it returns the file, on a directory it lists it — start from the directory itself. There is no search ' +
+  'tool, no shell, no web and no write tool; other tools you may see listed are refused when called. ' +
+  'Do NOT try to modify files, run commands, deploy, or ' +
   'publish. For each finding say what an attacker gains, in four parts — location · scenario · consequence · how ' +
   'to confirm — with the location as a path:line pointer relative to the working directory. Answer in plain text, ' +
   'findings only, no praise, and end with a `total: <n> findings` line.\n\n';
@@ -142,14 +147,18 @@ const AUTH_HELP = 'run `vibe` once in a terminal and sign in through the browser
 
 /**
  * The `vibe` argv (spec §1), one `--enabled-tools` per tool in `tools` order.
- * The review profile refuses any tool but read_file and grep.
+ * The review profile refuses any tool but read_file and runs under
+ * `--approval-policy accept-edits`, which holds the home's outside-workdir
+ * deny; repro keeps `--agent auto-approve` — its boundary is the kernel
+ * profile under every bash command.
  */
 export function buildArgs({ profile, workdir, model, tools, maxTurns, maxPrice, timeLimitS, outDir, promptFile }) {
   if (profile !== 'review' && profile !== 'repro') throw new Error(`mistral: unknown profile "${profile}" (review | repro)`);
   const extra = profile === 'review' ? tools.filter((t) => !REVIEW_TOOLS.includes(t)) : [];
   if (extra.length) throw new Error(`mistral: the review profile runs ${REVIEW_TOOLS.join(' and ')} only — refusing ${extra.join(', ')}`);
+  const approval = profile === 'review' ? ['--approval-policy', 'accept-edits'] : ['--agent', 'auto-approve'];
   return [
-    '--workdir', workdir, '--trust', '--agent', 'auto-approve',
+    '--workdir', workdir, '--trust', ...approval,
     ...tools.flatMap((t) => ['--enabled-tools', t]),
     '--model', model,
     '--max-turns', String(maxTurns), '--max-price', String(maxPrice), '--time-limit', String(timeLimitS),
@@ -567,7 +576,7 @@ const EFFORT_PROP = {
 export default defineUnit({
   name: 'mistral',
   label: 'Mistral',
-  instructions: 'This unit: Mistral via the vibe CLI, Large 4 at thinking high by default. Security review that reads the tree with read_file and grep only (mistral_security_review, absolute cwd) and, behind its own gate OMELETTE_ALLOW_REPRO=1, the same brief executed in a disposable clone under a kernel sandbox (mistral_security_repro). Large 4 and GLM-5.3 Flash cost $0 on the operator\'s plan; the paid rows are named routes only, capped by maxPrice. Never a sole source: every finding is a candidate until the session has checked it.',
+  instructions: 'This unit: Mistral via the vibe CLI, Large 4 at thinking high by default. Security review that reads the tree with read_file only (it lists directories; Vibe 3.2 has no search tool outside bash) (mistral_security_review, absolute cwd) and, behind its own gate OMELETTE_ALLOW_REPRO=1, the same brief executed in a disposable clone under a kernel sandbox (mistral_security_repro). Large 4 and GLM-5.3 Flash cost $0 on the operator\'s plan; the paid rows are named routes only, capped by maxPrice. Never a sole source: every finding is a candidate until the session has checked it.',
   bin: { env: 'VIBE_BIN', default: 'vibe' },
   riskEnv: ['MISTRAL_API_KEY'],
   envPassthrough: [],
@@ -589,8 +598,10 @@ export default defineUnit({
       description:
         'Ask Mistral Large 4 (local vibe CLI, the operator\'s plan) for a security review of a directory: what an ' +
         'attacker gains, findings in four parts with path:line pointers. READ-ONLY by policy, not by a kernel: Vibe ' +
-        'gets read_file and grep only — no shell, no web, no write tool. Its home\'s outside-workdir deny is policy too, ' +
-        'and Vibe\'s read_file follows symlinks, so the tool refuses a `cwd` holding a symlink that resolves outside it; ' +
+        'gets read_file only (it lists directories; Vibe 3.2 has no search tool outside bash) — no shell, no web, no ' +
+        'write tool. Its home\'s outside-workdir deny is policy too, held by the approval policy the unit passes ' +
+        '(`accept-edits`); the home forbids auto-approve. Vibe\'s read_file follows symlinks, so the tool refuses a ' +
+        '`cwd` holding a symlink that resolves outside it; ' +
         'the run can read what the operator\'s user can read under `cwd`, and nothing it reads can leave except in ' +
         'its answer. The answer ends with a footer naming the outcome, the steps, Vibe\'s est. cost (not ' +
         'the bill) and the kept export.json. A run Vibe answered with another model than the one asked is refused, ' +
