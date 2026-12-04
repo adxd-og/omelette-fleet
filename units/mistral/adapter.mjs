@@ -57,7 +57,8 @@
  * and withholds the answer when it is not the home's alias of the requested id
  * (vibeAlias, home.mjs; the plain id would be Vibe's own entry); it then checks
  * that the run carried the unit's policy (`outside_workdir`, MCP, connectors,
- * `tools.bash.shell` = the home's wrapper), the proof that `VIBE_HOME` was
+ * `tools.bash.shell` = the home's wrapper, and for review `enable_auto_approve`
+ * = false), the proof that `VIBE_HOME` was
  * honoured. A project `.vibe/` in the reviewed tree would override that
  * policy before the run (Vibe ranks a project config over its home), so review
  * refuses such a `cwd` before any spawn; repro drops it from its clone. Both
@@ -75,7 +76,7 @@
  * the call. `export.json` is the record of the run: missing or unparsable, the
  * call fails naming the output dir; otherwise it is kept, byte for byte, under
  * `<fleet home>/results/mistral/exports/` (the newest `resultsKeep`), and the
- * answer's footer names it and the alias that ran. The spool tmp is removed
+ * answer's footer names it and the model id that ran. The spool tmp is removed
  * after the call. A hard kill (the run outlived its own `--time-limit`) is
  * never re-run.
  * `--time-limit` sits 15 s inside `timeoutS`, so Vibe stops itself (exit 3,
@@ -345,7 +346,7 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
   if (!answer) throw new Error(`mistral: produced no answer (outcome=${exp.outcome}, exit=${res.code})`);
 
   const cost = exp.cost_usd; // Number(null) is 0: a missing estimate must not print as $0.00
-  // The alias that ran: the spool record keeps the configured model, not an effort's move.
+  // The unit id that ran, after an effort's move: the spool record keeps the configured model.
   const footer = `_(vibe: model=${requested} · outcome=${exp.outcome} · steps=${exp.steps} · est. $${Number.isFinite(cost) ? cost.toFixed(2) : '?'}${denied ? ` · denied=${denied}` : ''} · export=${exportPath || '(not kept)'})_`;
   const u = exp.usage && typeof exp.usage === 'object' ? exp.usage : null;
   const usage = u ? { input: u.input_tokens ?? null, output: u.output_tokens ?? null, cachedInput: u.cached_input_tokens ?? null, reasoning: null } : null;

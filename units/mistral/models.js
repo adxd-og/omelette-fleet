@@ -36,7 +36,7 @@
 
 /**
  * @typedef {Object} MistralModel
- * @property {string} id          Vibe alias, the `--model` value
+ * @property {string} id          the unit's model id; Vibe sees it behind a prefix (vibeAlias, home.mjs)
  * @property {string} label       rendered as `display_name`
  * @property {'large'|'glm-flash'|'glm'|'medium'} family
  * @property {'low'|'medium'|'high'|'max'|'off'} effort
