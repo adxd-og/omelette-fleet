@@ -16,6 +16,8 @@ const CODER_LAST = "then the report's last line: `left behind: none`, or `left b
 const T1 = "Before each report — the first, and the second pass's — remove every scratch file and directory your run made outside your report and your own test file, the second pass's plain copy of the repository included, and never anything your run did not create. Each report's last line is `left behind: none`, or `left behind:` with each one that stays and why.";
 const R1 = "Should a run of yours leave a scratch file or directory anyway — a suite run's output, a temp file — remove it before reporting, and only what your run created.";
 const R2 = "then the verdict line, then the report's last line: `left behind: none`, or `left behind:` with what your run left and why.";
+const R3 = "5. Close with one verdict line: `ship`, `do not ship` or `needs-check` — with `needs-check`, name what must be checked. The verdict ends the review; the report's last line, `left behind:`, follows it.";
+const R4 = 'so never use either to create, change, move or delete anything else, save removing what your own run created outside the report.';
 
 /** One Markdown section: its heading line up to the next heading of the same or a higher level. */
 function section(md, heading) {
@@ -50,4 +52,6 @@ test('the four coders, the tester and the reviewer clear their own scratch and e
   const reviewer = renderAgentFile('omelette-reviewer.md', '1.2.0');
   assert.ok(reviewer.includes(R1), 'the reviewer removes only what its run made');
   assert.ok(reviewer.includes(R2), 'the left-behind line follows the verdict');
+  assert.ok(reviewer.split('\n').includes(R3), 'step 5: the verdict ends the review, the left-behind line follows it');
+  assert.ok(reviewer.includes(R4), 'the rule against deleting names its one exception');
 });
