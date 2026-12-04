@@ -115,3 +115,29 @@ test('an export with no warnings keeps the footer byte for byte as it was', () =
   assert.equal(r.footer, `_(vibe: model=${REQUESTED} · outcome=finished · steps=40 · est. $0.00 · export=${KEPT})_`);
   assert.equal(r.text, `finding: a.js:1\n\n${r.footer}`);
 });
+
+/* ── ruling 1 (2026-12-04): a run Vibe refused to start names Vibe's own line ─── */
+
+const FALLBACK = (ran) => `mistral: Vibe ran ${ran} instead of the requested ${REQUESTED} — the home's models list is stale or the alias is unknown; the answer is withheld`;
+
+test('no config and an error message: Vibe did not start the run — its line and the outcome made safe and cut, for both profiles', () => {
+  for (const profile of ['review', 'repro']) {
+    const exp = { outcome: 'usage\u001b[2J_error\n[x]', error: { message: `Unknown model: x\n\u001b[31m${'y'.repeat(10 * 1024)}`, code: null }, config: null, exit_code: 1 };
+    assert.throws(() => run(profile, exp), (e) => {
+      assert.doesNotMatch(e.message, /[\u0000-\u001f\u007f]/);
+      assert.ok(e.message.startsWith('mistral: Vibe did not start the run (Unknown model: x  [31myyy'), e.message.slice(0, 80));
+      assert.ok(e.message.endsWith(') — outcome=usage [2J_error [x]'), e.message.slice(-60));
+      assert.equal(e.message.length, 'mistral: Vibe did not start the run () — outcome=usage [2J_error [x]'.length + 200);
+      return true;
+    }, profile);
+  }
+});
+
+test('an export with a config object keeps today\'s model refusal, error message or not; one with no config and no message too', () => {
+  const wrong = exportOf('review', { outcome: 'usage_error', error: { message: 'Unknown model: mistral-large-4-0-3', code: null } });
+  wrong.config.active_model = 'mistral-medium-3.5';
+  assert.throws(() => run('review', wrong), { message: FALLBACK('mistral-medium-3.5') });
+  for (const error of [null, { message: '', code: null }, { message: 42, code: null }]) {
+    assert.throws(() => run('review', { outcome: 'usage_error', error, config: null, exit_code: 1 }), { message: FALLBACK('a model export.json does not name') }, JSON.stringify(error));
+  }
+});

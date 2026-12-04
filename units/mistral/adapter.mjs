@@ -276,9 +276,11 @@ function ignoredWarning(warnings) {
 
 /**
  * Turn a finished run and its export into `{ text, usage, partial?, footer }`,
- * or throw a refusal: the fallback (export or session record names another
- * model), the policy echo (the run did not carry the home's policy, the
- * home's wrapper as the bash shell included, and for review the home's
+ * or throw a refusal: a run Vibe did not start (no `config`, Vibe's own line
+ * in `error.message`: a usage error such as an unknown model), the fallback
+ * (export or session record names another model), the policy echo (the run
+ * did not carry the home's policy, the home's wrapper as the bash shell
+ * included, and for review the home's
  * `enable_auto_approve = false`), an ignored setting (an export warning that
  * is not a denied tool call: Vibe went without part of what the unit asked
  * for), a backend failure (`outcome: infrastructure_failure` or `error.code:
@@ -292,7 +294,13 @@ function ignoredWarning(warnings) {
  *          journal?:{model:string}|null, exportPath?:string, outputCap?:number}} o
  */
 export function extractResult(res, exp, { requested, profile = 'review', timeoutS, wrapper = '', journal = null, exportPath = '', outputCap } = {}) {
-  const config = (exp.config && typeof exp.config === 'object') ? exp.config : {};
+  const hasConfig = !!exp.config && typeof exp.config === 'object';
+  const config = hasConfig ? exp.config : {};
+  const error = exp.error && typeof exp.error === 'object' ? exp.error : {};
+  // Vibe refused to start (a usage error — an unknown model, an unavailable approval policy): no config, its own line.
+  if (!hasConfig && typeof error.message === 'string' && error.message) {
+    throw new Error(`mistral: Vibe did not start the run (${safeLine(error.message)}) — outcome=${safeLine(exp.outcome)}`);
+  }
   const vendorName = (catalog.find(requested) || {}).vendorName;
   const active = config.active_model;
   const journalOff = !!journal && journal.model !== requested && journal.model !== vendorName;
@@ -315,7 +323,7 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
   for (const [key, value, want] of policy) {
     if (value !== want) throw new Error(`mistral: the run did not carry the unit's policy (${key}=${show(value)}) — VIBE_HOME was not honoured`);
   }
-  // After the model check, which refuses a usage error's export (`config: null`) first: that message stays its own.
+  // After the start check, which refuses a usage error's export (`config: null`) first: that message stays its own.
   const ignored = ignoredWarning(exp.warnings);
   if (ignored) {
     const { entry } = ignored;
@@ -324,7 +332,6 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
   }
   const denied = Array.isArray(exp.warnings) ? exp.warnings.length : 0;
   // Vibe's backend, not the run, failed: review runs it once more (not isDeterministic); repro never does.
-  const error = exp.error && typeof exp.error === 'object' ? exp.error : {};
   if (exp.outcome === 'infrastructure_failure' || error.code === 'backend_error') {
     const why = safeLine(error.message || exp.outcome);
     throw new Error(`mistral: Vibe's backend failed (${why}) — ${profile === 'repro' ? 'not retried: a repro run is never re-run' : 'retried'}`);
@@ -373,13 +380,13 @@ function answerFrom(ctx, res, { outDir, requested, profile, timeoutS, wrapper })
   return extractResult(res, exp, { requested, profile, timeoutS, wrapper, journal, exportPath, outputCap: ctx.cfg.outputCap });
 }
 
-// The refusals (fallback, policy, an ignored setting, no answer), a run that
-// left no usable export.json, auth, a missing
+// The refusals (a run Vibe did not start, fallback, policy, an ignored setting,
+// no answer), a run that left no usable export.json, auth, a missing
 // binary, the cap, a hard kill and a cancel: a second run cannot end differently,
 // and every one is paid for — a hard kill is a run that outlived its own
 // --time-limit, and would again (codex skips it too); a crash that left no
 // record is for the operator to read, not a second 25-minute run.
-const isDeterministic = (e) => /instead of the requested|did not carry the unit's policy|ignored part of the unit's settings|produced no answer|left no record|sign in through the browser|not found in PATH|output (?:capped|exceeded)|hard-killed|cancelled by the client/i.test((e && e.message) || '');
+const isDeterministic = (e) => /did not start the run|instead of the requested|did not carry the unit's policy|ignored part of the unit's settings|produced no answer|left no record|sign in through the browser|not found in PATH|output (?:capped|exceeded)|hard-killed|cancelled by the client/i.test((e && e.message) || '');
 
 /**
  * The alias the run asks for: the named (or configured) model, moved within its
@@ -643,7 +650,8 @@ export default defineUnit({
         'the run can read what the operator\'s user can read under `cwd`, and nothing it reads can leave except in ' +
         'its answer. The answer ends with a footer naming the outcome, the steps, Vibe\'s est. cost (not ' +
         'the bill) and the kept export.json. A run Vibe answered with another model than the one asked is refused, ' +
-        'not returned. A run that hit its time limit comes back marked partial. Verify every finding.',
+        'not returned. A run in which Vibe ignored one of the unit\'s settings is refused too; tool calls Vibe denied ' +
+        'are counted in the footer. A run that hit its time limit comes back marked partial. Verify every finding.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -686,7 +694,7 @@ export default defineUnit({
       description:
         'Ask Mistral Large 4 to REPRODUCE its security findings: the same brief as mistral_security_review, executed ' +
         'in a disposable HEAD-only clone of `cwd` (uncommitted changes are not in it, the answer says so; LFS files ' +
-        'are pointers, not content). Vibe gets bash only (its read_file and grep run outside the kernel sandbox and ' +
+        'are pointers, not content). Vibe gets bash only (its in-process file tools run outside the kernel sandbox and ' +
         'follow symlinks out of the clone, so they are not given); every bash command runs under a macOS kernel ' +
         'sandbox (Seatbelt) that refuses the network, writes outside the clone and its temp dir, and reads of the ' +
         'operator\'s home, your work tree and the fleet home. Closed unless the unit\'s registration sets OMELETTE_ALLOW_REPRO=1 (OMELETTE_ALLOW_WRITE does not ' +

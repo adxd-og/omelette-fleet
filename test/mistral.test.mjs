@@ -436,7 +436,7 @@ test('review: an export naming a backend failure is retried, and the second run\
 /* ── vibe-approval Task 2: what the adapter refuses after a run ─────────────── */
 
 // The real export of a usage error (Vibe 3.2.1, `--agent auto-approve` under `enable_auto_approve = false`, 2026-12-04):
-// exit 1, no session, `config: null`. answerFrom reads it and extractResult's model check refuses it first.
+// exit 1, no session, `config: null`, Vibe's own line in `error.message`.
 const USAGE_ERROR = {
   outcome: 'usage_error', stop_reason: null,
   error: { message: "Approval policy 'auto-approve' is unavailable: the auto-approve mode is disabled ('enable_auto_approve' is false).", code: null },
@@ -444,14 +444,21 @@ const USAGE_ERROR = {
   started_at: '2026-12-04T13:30:43.182291Z', ended_at: '2026-12-04T13:30:44.366399Z',
   limits: { max_turns: 12, max_price: 1.0, max_tokens: null, time_limit_s: 100.0 }, exit_code: 1,
 };
+// The same export of the plain alias on Vibe 3.2.1 (spec amendment E, 2026-12-04): 352 characters, cut to 200.
+const UNKNOWN_MODEL = 'Unknown model: mistral-large-4-0-3. Available: deepseek-v4-1-flash-1017, glm-5-3, glm-5-3-low, glm-5-3-max, mistral-large-4-0, '
+  + 'mistral-large-4-0-3-low, mistral-large-4-0-3-medium, mistral-medium-3.5, mistral-medium-3.5-off, mistral-medium-latest, zai-glm-5-3, '
+  + 'zai-glm-5-3-flash, zai-glm-5-3-flash-low, zai-glm-5-3-flash-max, zai-glm-5-3-flash-vibe-free';
 
-test('a run that ended in Vibe\'s usage error keeps today\'s refusal — a warning in it changes nothing — and is not re-run', async () => {
-  for (const warnings of [undefined, [{ message: 'an ignored setting', source: null }]]) {
-    const w = world({ edit: (s) => { s.export = { ...USAGE_ERROR, ...(warnings ? { warnings } : {}) }; s.meta = null; s.answer = ''; s.code = 1; } });
-    const r = await w.review();
-    assert.equal(r.isError, true);
-    assert.equal(r.text, "Mistral error: mistral: Vibe ran a model export.json does not name instead of the requested mistral-large-4-0-3 — the home's models list is stale or the alias is unknown; the answer is withheld");
-    assert.equal(w.spawns().length, 1);
+// Ruling 1 (2026-12-04): today's «Vibe ran a model export.json does not name…» sent two sessions after a model fallback.
+test('a run Vibe refused to start is refused naming Vibe\'s own line and the outcome — a warning in it changes nothing — and is not re-run', async () => {
+  for (const message of [USAGE_ERROR.error.message, UNKNOWN_MODEL]) {
+    for (const warnings of [undefined, [{ message: 'an ignored setting', source: null }]]) {
+      const w = world({ edit: (s) => { s.export = { ...USAGE_ERROR, error: { message, code: null }, ...(warnings ? { warnings } : {}) }; s.meta = null; s.answer = ''; s.code = 1; } });
+      const r = await w.review();
+      assert.equal(r.isError, true);
+      assert.equal(r.text, `Mistral error: mistral: Vibe did not start the run (${message.slice(0, 200)}) — outcome=usage_error`);
+      assert.equal(w.spawns().length, 1);
+    }
   }
 });
 
