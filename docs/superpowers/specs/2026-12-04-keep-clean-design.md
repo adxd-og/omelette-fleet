@@ -1,6 +1,6 @@
 # `.omelette/` does not pile up
 
-Status: **draft, waits for the operator's approval.** His word that opened it, 2026-12-04: «сделаем обнову, чтобы агенты чистили старые файлы, не то мусорка получается». Under the feature freeze of the same day this is cleanup with a rule behind it, not a new tool. Proposed as a release of its own after 1.14.2.
+Status: **approved by the operator, 2026-12-04** — «Супер. Погнали», the session's three calls left as they are. His word that opened it, the same day: «сделаем обнову, чтобы агенты чистили старые файлы, не то мусорка получается». Under the feature freeze of the same day this is cleanup with a rule behind it, not a new tool. Proposed as a release of its own after 1.14.2.
 
 | Section | Answers |
 |---|---|
