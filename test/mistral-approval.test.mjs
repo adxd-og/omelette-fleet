@@ -5,7 +5,11 @@
 // the keys it reads; the amendment 2 rows at the end also run buildArgs and, for the retry, the tool through a fake vibe.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildArgs, extractResult } from '../units/mistral/adapter.mjs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import unit, { buildArgs, extractResult } from '../units/mistral/adapter.mjs';
+import { createUnitRuntime } from '../core/unit.mjs';
 
 const REQUESTED = 'mistral-large-4-0-3';
 /** What Vibe echoes back as `active_model`: the home's alias of the requested id (Task 2b, spec amendment E). */
@@ -52,7 +56,8 @@ test('review: an export whose enable_auto_approve is true or absent is refused n
   assert.throws(() => run('review', on), { message: "mistral: the run did not carry the unit's policy (enable_auto_approve=true) — VIBE_HOME was not honoured" });
   const absent = exportOf('review');
   delete absent.config.enable_auto_approve;
-  assert.throws(() => run('review', absent), { message: "mistral: the run did not carry the unit's policy (enable_auto_approve=undefined) — VIBE_HOME was not honoured" });
+  // Absent has no JSON: amendment 2 prints it as `non-text value`.
+  assert.throws(() => run('review', absent), { message: "mistral: the run did not carry the unit's policy (enable_auto_approve=non-text value) — VIBE_HOME was not honoured" });
   const repro = exportOf('repro');
   assert.equal('enable_auto_approve' in repro.config, false);
   assert.equal(run('repro', repro).text.split('\n')[0], 'finding: a.js:1');
@@ -247,4 +252,140 @@ test('an unknown warning refuses with exactly the text that claims no more than 
     assert.throws(() => run(profile, exportOf(profile, { warnings: [{ message: 'something new', source: 'x' }] })),
       { message: "mistral: Vibe reported a warning this unit does not know (something new) — the answer is withheld; a setting the unit passed may have been ignored, and the installed Vibe may be newer than this unit knows" }, profile);
   }
+});
+
+// D: every string taken from Vibe goes through one function before it is printed — C0 and C1 controls, U+2028, U+2029
+// and the bidi controls become spaces, the result is cut to 200 characters without splitting a surrogate pair, and a
+// value that is not a string prints as its JSON (never through its own toString), or as `non-text value`.
+const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u{2028}\u{2029}\u{202a}-\u{202e}\u{2066}-\u{2069}]/u;
+const OBJ = { toString: 'x' }; // what JSON can carry: String() and a template literal throw a TypeError on it
+const policyRefusal = (key, shown) => `mistral: the run did not carry the unit's policy (${key}=${shown}) — VIBE_HOME was not honoured`;
+
+test('the model Vibe ran, from the export or the session record, is printed made safe and cut to 200', () => {
+  const exp = exportOf('review');
+  exp.config.active_model = 'evil\u001b[31m\u0085\u{2028}\u{202e}' + 'm'.repeat(300);
+  const shown = 'evil [31m   ' + 'm'.repeat(188);
+  assert.equal(shown.length, 200);
+  assert.throws(() => run('review', exp), { message: FALLBACK(shown) });
+  assert.throws(() => extractResult({ stdout: 'a', stderr: '', code: 0, killed: false }, exportOf('review'),
+    { requested: REQUESTED, profile: 'review', timeoutS: 1500, wrapper: WRAPPER, journal: { model: 'j\u{2029}\u{2067}k' } }), { message: FALLBACK('j  k') });
+});
+
+test('the policy refusal\'s value: a string made safe, anything else its JSON — an object with a toString key too — or non-text value', () => {
+  const cyclic = {};
+  cyclic.self = cyclic;
+  const cases = [
+    ['enable_mcp', OBJ, '{"toString":"x"}'],
+    ['outside_workdir', 'deny\u001b[0m\u009b\u{2069}', 'deny [0m  '],
+    ['enable_connectors', cyclic, 'non-text value'],
+    ['enable_auto_approve', undefined, 'non-text value'],
+    ['enabled_tools', Array(40).fill('read_file'), JSON.stringify(Array(40).fill('read_file')).slice(0, 200)],
+  ];
+  for (const [key, value, shown] of cases) {
+    const exp = exportOf('review');
+    exp.config[key] = value;
+    assert.throws(() => run('review', exp), { message: policyRefusal(key, shown) }, key);
+  }
+});
+
+test('outcome and steps: made safe in «produced no answer» and in the footer; a finite steps prints as it is', () => {
+  const empty = (outcome) => extractResult({ stdout: '', stderr: '', code: 0, killed: false }, exportOf('review', { outcome }),
+    { requested: REQUESTED, profile: 'review', timeoutS: 1500, wrapper: WRAPPER, exportPath: KEPT });
+  assert.throws(() => empty(OBJ), { message: 'mistral: produced no answer (outcome={"toString":"x"}, exit=0)' });
+  assert.throws(() => empty('fin\u001b[2J\u{202e}ished'), { message: 'mistral: produced no answer (outcome=fin [2J ished, exit=0)' });
+  assert.throws(() => empty(undefined), { message: 'mistral: produced no answer (outcome=non-text value, exit=0)' });
+  const footer = (extra) => run('review', exportOf('review', extra)).footer;
+  for (const [steps, shown] of [[40, '40'], [2.5, '2.5'], ['4\u001b2', '4 2'], [null, 'null'], [undefined, 'non-text value'], [OBJ, '{"toString":"x"}'], ['9'.repeat(300), '9'.repeat(200)]]) {
+    assert.equal(footer({ steps }), `_(vibe: model=${REQUESTED} · outcome=finished · steps=${shown} · est. $0.00 · export=${KEPT})_`, JSON.stringify(steps));
+  }
+  assert.equal(footer({ outcome: OBJ }), `_(vibe: model=${REQUESTED} · outcome={"toString":"x"} · steps=40 · est. $0.00 · export=${KEPT})_`);
+  assert.equal(footer({ outcome: 'fin\u{2028}ished' }), `_(vibe: model=${REQUESTED} · outcome=fin ished · steps=40 · est. $0.00 · export=${KEPT})_`);
+});
+
+test('the backend failure and the start refusal print Vibe\'s message and outcome made safe, an object as its JSON', () => {
+  const backend = (message) => exportOf('review', { outcome: 'infrastructure_failure', error: { code: 'backend_error', message } });
+  assert.throws(() => run('review', backend('upstream\u001b[31m 503\u{2028}')), { message: "mistral: Vibe's backend failed (upstream [31m 503 ) — retried" });
+  assert.throws(() => run('review', backend(OBJ)), { message: "mistral: Vibe's backend failed ({\"toString\":\"x\"}) — retried" });
+  const start = (outcome) => ({ outcome, error: { message: 'bad\u{202e}\u0090', code: null }, config: null, exit_code: 1 });
+  assert.throws(() => run('review', start(OBJ)), { message: 'mistral: Vibe did not start the run (bad  ) — outcome={"toString":"x"}' });
+  assert.throws(() => run('review', start(undefined)), { message: 'mistral: Vibe did not start the run (bad  ) — outcome=non-text value' });
+});
+
+test('the warning refusal: C1, line and paragraph separators, bidi controls to spaces; the cut never splits a surrogate pair', () => {
+  const withMessage = (message) => exportOf('review', { warnings: [{ message, source: null }] });
+  assert.throws(() => run('review', withMessage('a\u0085\u{2028}\u{2029}\u{202a}\u{202e}\u{2066}\u{2069}\u009fb')), { message: refusal('a        b') });
+  assert.throws(() => run('review', withMessage('x'.repeat(199) + '\u{1F600}z')), { message: refusal('x'.repeat(199)) });
+  assert.throws(() => run('review', withMessage('x'.repeat(198) + '\u{1F600}z')), { message: refusal('x'.repeat(198) + '\u{1F600}') });
+});
+
+/* ── the tool, through a fake vibe ────────────────────────────────────────────── */
+
+const BASE = mkdtempSync(join(tmpdir(), 'omelette-mistral-approval-'));
+const FAKE = join(BASE, 'fake-vibe.mjs');
+writeFileSync(FAKE, [
+  'import { appendFileSync, readFileSync, writeFileSync } from "node:fs";',
+  'import { join } from "node:path";',
+  'const [scenarioPath, ...argv] = process.argv.slice(2);',
+  'const sc = JSON.parse(readFileSync(scenarioPath, "utf8"));',
+  'appendFileSync(sc.record, "spawn\\n");',
+  'if (sc.export) writeFileSync(join(argv[argv.indexOf("--output-dir") + 1], "export.json"), JSON.stringify(sc.export));',
+  'if (sc.stderr) process.stderr.write(sc.stderr);',
+  'process.stdout.write(sc.answer || "");',
+  'process.exitCode = sc.code || 0;',
+].join('\n'));
+
+let n = 0;
+/** A review through the runtime with the fake vibe; `scenario(shell)` gets the review home's wrapper, which the export must name. */
+function world(scenario) {
+  const root = join(BASE, `w${++n}`);
+  const fleet = join(root, 'home', '.omelette');
+  const work = join(root, 'work');
+  mkdirSync(fleet, { recursive: true });
+  mkdirSync(work);
+  writeFileSync(join(work, 'auth.js'), 'module.exports = 1;\n');
+  const record = join(root, 'record');
+  const scenarioPath = join(root, 'scenario.json');
+  writeFileSync(scenarioPath, JSON.stringify({ record, ...scenario(join(fleet, 'vibe', 'review', 'shell.sh')) }));
+  const logs = [];
+  const rt = createUnitRuntime({
+    ...unit,
+    tools: unit.tools.map((t) => (t.run ? { ...t, run: (a, ctx) => t.run(a, { ...ctx, log: (m) => logs.push(m), spawn: (o) => ctx.spawn({ ...o, args: [FAKE, scenarioPath, ...o.args] }) }) } : t)),
+  }, { env: { PATH: process.env.PATH, HOME: join(root, 'home'), OMELETTE_HOME: fleet, VIBE_BIN: process.execPath } });
+  return {
+    logs,
+    spawns: () => (existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean).length : 0),
+    review: () => rt.callTool('mistral_security_review', { prompt: 'find the auth bug', cwd: work }),
+  };
+}
+
+/** The review export the fake writes: exportOf's, its shell the world's wrapper. */
+const toolExport = (shell, extra = {}) => {
+  const exp = exportOf('review', extra);
+  exp.config.tools.bash.shell = shell;
+  return exp;
+};
+
+test('through the tool: the no-export error ends with the last 200 characters of Vibe\'s stderr, made safe, never cutting a pair', async () => {
+  const stderr = 'HEAD-' + 'a'.repeat(400) + '\u001b[2J\u{2028}\u{202e}' + 'b'.repeat(150) + 'TAIL\n';
+  const w = world(() => ({ export: null, stderr, code: 1 }));
+  const r = await w.review();
+  assert.equal(r.isError, true);
+  assert.doesNotMatch(r.text, UNSAFE);
+  // ESC, U+2028 and U+202E each become one space: 40 + ' [2J  ' (6) + 150 + 4 = 200.
+  assert.ok(r.text.endsWith(`; stderr: ${'a'.repeat(40)} [2J  ${'b'.repeat(150)}TAIL`), r.text.slice(-260));
+  assert.equal(w.spawns(), 1);
+  // The last 200 units would open with the low half of the pair: it goes, and 199 are printed.
+  const pair = world(() => ({ export: null, stderr: `x\u{1F600}${'y'.repeat(199)}`, code: 1 }));
+  assert.ok((await pair.review()).text.endsWith(`; stderr: ${'y'.repeat(199)}`));
+});
+
+test('through the tool: the run\'s log line prints the export\'s outcome and steps made safe, an object as its JSON', async () => {
+  const w = world((shell) => ({ export: toolExport(shell, { outcome: 'done\u0085\u{2066}x', steps: OBJ }), answer: 'finding: auth.js:1' }));
+  const r = await w.review();
+  assert.equal(r.isError, undefined, r.text);
+  assert.match(r.text, /· outcome=done {2}x · steps=\{"toString":"x"\} · /);
+  const line = w.logs.find((l) => l.startsWith('vibe done · '));
+  assert.ok(line, w.logs.join('\n'));
+  assert.doesNotMatch(line, UNSAFE);
+  assert.match(line, /^vibe done · outcome=done {2}x · exit=0 · steps=\{"toString":"x"\} · /);
 });

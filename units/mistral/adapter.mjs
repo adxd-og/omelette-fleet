@@ -270,9 +270,42 @@ export function writeExport({ home, exportJson, keep = 50 }) {
   return path;
 }
 
-const show = (v) => (typeof v === 'string' ? v : String(JSON.stringify(v)));
-/** Vibe's text as one line of a refusal: control characters to spaces, cut to 200 characters. */
-const safeLine = (s) => String(s).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200);
+/**
+ * What Vibe's text must not carry into a message, the footer or a log line: C0 and C1 controls (DEL among them),
+ * U+2028, U+2029 and the bidi controls.
+ */
+const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u{2028}\u{2029}\u{202a}-\u{202e}\u{2066}-\u{2069}]/gu;
+/** The most of Vibe's text one value prints. */
+const VIBE_TEXT_MAX = 200;
+const isHighSurrogate = (code) => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code) => code >= 0xdc00 && code <= 0xdfff;
+
+/**
+ * A value taken from Vibe — the export, the session record, its stderr — as text for a refusal, the footer or a log
+ * line (spec amendment 2): a string as it is, anything else as its JSON, never through its own `toString` (JSON can
+ * carry `{"toString":"x"}`, on which `String()` throws), and `non-text value` when it has none (absent, a cycle); the
+ * unsafe characters become spaces, and the result is cut to VIBE_TEXT_MAX characters — its head, or with `tail` its
+ * end — never between the halves of a surrogate pair. The model's answer is not this function's:
+ * neutraliseModelText (repro.mjs) has it.
+ */
+function vibeText(value, { tail = false } = {}) {
+  let text = value;
+  if (typeof text !== 'string') {
+    try { text = JSON.stringify(value); } catch { text = undefined; }
+    if (typeof text !== 'string') text = 'non-text value';
+  }
+  text = text.replace(UNSAFE_TEXT, ' ');
+  if (text.length <= VIBE_TEXT_MAX) return text;
+  if (tail) {
+    text = text.slice(-VIBE_TEXT_MAX);
+    return isLowSurrogate(text.charCodeAt(0)) ? text.slice(1) : text;
+  }
+  text = text.slice(0, VIBE_TEXT_MAX);
+  return isHighSurrogate(text.charCodeAt(text.length - 1)) ? text.slice(0, -1) : text;
+}
+
+/** A count from the export (`steps`, the cost, the tokens): a finite number as it is, anything else through vibeText. */
+const vibeCount = (value) => (typeof value === 'number' && Number.isFinite(value) ? String(value) : vibeText(value));
 
 /** An export `warnings` entry whose message is a string opening `opening` and whose source is a non-empty string. */
 const warningOf = (w, opening) => !!w && typeof w === 'object' && typeof w.message === 'string'
@@ -330,7 +363,7 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
   const error = exp.error && typeof exp.error === 'object' ? exp.error : {};
   // Vibe refused to start (a usage error — an unknown model, an unavailable approval policy): no config, its own line.
   if (!hasConfig && typeof error.message === 'string' && error.message) {
-    throw new Error(`mistral: Vibe did not start the run (${safeLine(error.message)}) — outcome=${safeLine(exp.outcome)}`);
+    throw new Error(`mistral: Vibe did not start the run (${vibeText(error.message)}) — outcome=${vibeText(exp.outcome)}`);
   }
   const vendorName = (catalog.find(requested) || {}).vendorName;
   // The home's own entry: the requested id behind the prefix. The plain id would be Vibe's own entry of that name.
@@ -340,8 +373,8 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
   const journalOff = !!journal && journal.model !== alias && journal.model !== vendorName;
   if (active !== alias || journalOff) {
     // Probe 5's export named no model at all; the session record then says which one ran.
-    const ran = typeof active === 'string' && active && active !== alias ? active
-      : journalOff ? journal.model : 'a model export.json does not name';
+    const ran = typeof active === 'string' && active && active !== alias ? vibeText(active)
+      : journalOff ? vibeText(journal.model) : 'a model export.json does not name';
     throw new Error(`mistral: Vibe ran ${ran} instead of the requested ${requested} — the home's models list is stale or the alias is unknown; the answer is withheld`);
   }
   const shell = config.tools && config.tools.bash ? config.tools.bash.shell : undefined;
@@ -358,14 +391,14 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
   if (profile === 'review') policy.push(['enable_auto_approve', config.enable_auto_approve, false]);
   for (const [key, value, want] of policy) {
     if (Array.isArray(want) ? !sameList(value, want) : value !== want) {
-      throw new Error(`mistral: the run did not carry the unit's policy (${key}=${show(value)}) — VIBE_HOME was not honoured`);
+      throw new Error(`mistral: the run did not carry the unit's policy (${key}=${vibeText(value)}) — VIBE_HOME was not honoured`);
     }
   }
   // After the start check, which refuses a usage error's export (`config: null`) first: that message stays its own.
   const unknown = unknownWarning(exp.warnings);
   if (unknown) {
     const { entry } = unknown;
-    const what = entry && typeof entry === 'object' && typeof entry.message === 'string' ? safeLine(entry.message) : 'a warning with no message';
+    const what = entry && typeof entry === 'object' && typeof entry.message === 'string' ? vibeText(entry.message) : 'a warning with no message';
     throw new Error(`mistral: Vibe reported a warning this unit does not know (${what}) — the answer is withheld; a setting the unit passed may have been ignored, and the installed Vibe may be newer than this unit knows`);
   }
   const warnings = Array.isArray(exp.warnings) ? exp.warnings : [];
@@ -373,15 +406,15 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
   const unloaded = warnings.filter(isUnloadedFile).length;
   // Vibe's backend, not the run, failed: review runs it once more (not isDeterministic); repro never does.
   if (exp.outcome === 'infrastructure_failure' || error.code === 'backend_error') {
-    const why = safeLine(error.message || exp.outcome);
+    const why = vibeText(error.message || exp.outcome);
     throw new Error(`mistral: Vibe's backend failed (${why}) — ${profile === 'repro' ? 'not retried: a repro run is never re-run' : 'retried'}`);
   }
   const answer = String(res.stdout || '').trim();
-  if (!answer) throw new Error(`mistral: produced no answer (outcome=${exp.outcome}, exit=${res.code})`);
+  if (!answer) throw new Error(`mistral: produced no answer (outcome=${vibeText(exp.outcome)}, exit=${res.code})`);
 
   const cost = exp.cost_usd; // Number(null) is 0: a missing estimate must not print as $0.00
   // The unit id that ran, after an effort's move: the spool record keeps the configured model.
-  const footer = `_(vibe: model=${requested} · outcome=${exp.outcome} · steps=${exp.steps} · est. $${Number.isFinite(cost) ? cost.toFixed(2) : '?'}${denied ? ` · denied=${denied}` : ''}${unloaded ? ` · unloaded=${unloaded}` : ''} · export=${exportPath || '(not kept)'})_`;
+  const footer = `_(vibe: model=${requested} · outcome=${vibeText(exp.outcome)} · steps=${vibeCount(exp.steps)} · est. $${Number.isFinite(cost) ? cost.toFixed(2) : '?'}${denied ? ` · denied=${denied}` : ''}${unloaded ? ` · unloaded=${unloaded}` : ''} · export=${exportPath || '(not kept)'})_`;
   const u = exp.usage && typeof exp.usage === 'object' ? exp.usage : null;
   const usage = u ? { input: u.input_tokens ?? null, output: u.output_tokens ?? null, cachedInput: u.cached_input_tokens ?? null, reasoning: null } : null;
   let r = { text: `${answer}\n\n${footer}`, usage, footer };
@@ -406,7 +439,8 @@ function answerFrom(ctx, res, { outDir, requested, profile, timeoutS, wrapper })
   if (!got.ok) {
     if (res.cancelled) throw new Error('mistral cancelled by the client');
     const how = res.killed ? `hard-killed after ${timeoutS}s` : `exit ${res.code}`;
-    const tail = String(res.stderr || '').trim().slice(-300);
+    // The last of what Vibe wrote, made safe: its own text, not the unit's.
+    const tail = vibeText(String(res.stderr || '').trim(), { tail: true });
     throw new Error(`mistral: ${got.reason} (${how}) — the run left no record, so no answer is returned${tail ? `; stderr: ${tail}` : ''}`);
   }
   const exp = got.export;
@@ -416,7 +450,7 @@ function answerFrom(ctx, res, { outDir, requested, profile, timeoutS, wrapper })
   const journal = readJournal({ outDir, sessionId: exp.session_id });
   if (!journal) ctx.log(`no session record under ${join(outDir, 'session')} (session logging is off in the unit's home) — the fallback check rests on export.json alone`);
   const u = exp.usage || {};
-  ctx.log(`vibe done · outcome=${exp.outcome} · exit=${res.code} · steps=${exp.steps} · est. $${exp.cost_usd} · tokens in=${u.input_tokens} (cached ${u.cached_input_tokens}) out=${u.output_tokens}`);
+  ctx.log(`vibe done · outcome=${vibeText(exp.outcome)} · exit=${res.code} · steps=${vibeCount(exp.steps)} · est. $${vibeCount(exp.cost_usd)} · tokens in=${vibeCount(u.input_tokens)} (cached ${vibeCount(u.cached_input_tokens)}) out=${vibeCount(u.output_tokens)}`);
   return extractResult(res, exp, { requested, profile, timeoutS, wrapper, journal, exportPath, outputCap: ctx.cfg.outputCap });
 }
 
