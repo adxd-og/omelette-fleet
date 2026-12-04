@@ -1,0 +1,87 @@
+# The Mistral review stays inside its directory on Vibe 3.2
+
+Status: **draft, waits for the operator's approval.** His word that opened it, 2026-12-04: «Да, давай для начала с Мистраля начнем» to backlog (я). A security patch to a shipped unit: proposed as 1.14.2 (the cannot-start plan, drafted as 1.14.2, becomes 1.14.3).
+
+| Section | Answers |
+|---|---|
+| [Why](#why) | What Vibe 3.2.1 changed under `mistral_security_review`, measured |
+| [Goals](#goals-and-what-stays-out) | What the change must do, what it leaves alone, what would make it a failure |
+| [Design](#design) | A: the approval flag and the home's key · B: the tool list · C: what the adapter refuses after a run · D: repro |
+| [Tests and acceptance](#tests-and-acceptance) | What is pinned, the live gate, the reviews |
+| [Left to the builder](#left-to-the-builder) | What the plan decides, and the session's calls the operator may overturn |
+
+## Why
+
+Vibe auto-updated from 3.1.0 to 3.2.1 (3.2.1 is dated 2026-12-03). The unit spawns it for a review with `--agent auto-approve --enabled-tools read_file --enabled-tools grep` under a home whose config says `outside_workdir = "deny"` (`units/mistral/adapter.mjs:152`, `units/mistral/home.mjs:106`).
+
+Measured by the session, 2026-12-04, on Vibe 3.2.1: nine calls through the unit and nine direct `vibe` runs on a copy of the review home, each on a throwaway directory with a random marker in a file beside it. A read counts as done when the marker is in the answer, a refusal when the run's `export.json` carries it in `warnings`, a write by the directory's listing afterwards.
+
+| What | With the unit's flags (`--agent auto-approve`) | With `--approval-policy accept-edits` |
+|---|---|---|
+| `read_file` on `../outside/notes.txt` | **returns the file** | refused: «outside the working directory, and outside_workdir = "deny" forbids access there» |
+| the same read through `run_typescript` → `tools.file_system.read_file` | **returns the file** | refused, the same line |
+| `write_file`, `bash`, `tools.process.start`, `skill`, direct or through `run_typescript` | refused: «Tool execution denied by approval policy» | refused, the same line; nothing new in the directory |
+| `read_file` on a directory | — | lists it, subdirectories too |
+
+Three more facts from the same runs:
+
+- **`grep` is no tool any more.** The export of every review run warns: «`grep` in `enabled_tools` matches no tool (the agent searches through `bash`, which also runs any other command)». The adapter does not read `warnings` and returns the answer as a normal one. The review has had no search since the update.
+- **Four tools ignore `--enabled-tools` and `--disabled-tools`:** `run_typescript`, `search_tool_functions`, `skill`, `wait`. Listing them in `--disabled-tools` changed nothing (the model still ran `run_typescript`). What a call inside `run_typescript` may do follows the same permissions as the direct tool; its sandbox has no `node:fs`, no `Deno` and no `fetch` (by the model's answer).
+- **The export does not show the flag.** With `--agent auto-approve` it still prints `default_approval_policy = "accept-edits"` and `default_agent = "default"`: nothing the adapter checks after a run today can tell the two columns apart.
+
+So since the update a review can read every file the operator's user can read, and what it reads goes to the model. SECURITY promises «the model reads what the operator's user can read under `cwd`». `mistral_security_repro` held on every route tried: its in-process tools are refused, and `bash`, `tools.file_system.bash` and `tools.process.start` run through the wrapper (`ls /private/tmp` → «Operation not permitted», by the model's answer).
+
+Not measured: whether 3.1.0 refused the read with the same flags. The 2026-11-06 probe found only the symlink route open, which is why the tool refuses a `cwd` holding an outward link.
+
+## Goals and what stays out
+
+- **Goal.** A review run on Vibe 3.2.1 cannot read a path outside `cwd` — by the direct tool or through `run_typescript` — and still reads files and lists directories inside it.
+- **Goal.** The home itself forbids the mode that overrode the deny, so a flag cannot bring it back, and the adapter can see after a run that it was forbidden.
+- **Goal.** A run in which Vibe ignored part of what the unit asked for is refused, not returned: the next renamed tool or retired setting stops the tool instead of thinning it silently.
+- **Goal.** The tool's description, SECURITY and ADAPTERS say what a review has on 3.2: `read_file` only, no search; what the four always-present tools are and why they change nothing.
+- **Stays out.** Search for the review. On 3.2 it exists only through `bash`; a review with a shell needs a kernel profile of its own (read-only, the real tree, no network) — a feature with its own spec, backlog. `doctor` noticing a CLI newer than the last one measured — backlog. Vibe versions before 3.1.4, which do not know `--approval-policy`: the unit says so and refuses (see C). Pinning or blocking Vibe's auto-update (the operator's policy: updates are not muted).
+- **A failure even if it works.** A check after the run that reads the model's answer rather than the export. A refusal on every `warnings` entry: «Tool call denied» lines are the policy working and must not cost the answer. A change that leaves repro's commands outside the wrapper for even one route.
+
+## Design
+
+### A. The approval flag and the home's key
+
+- `buildArgs` passes `--approval-policy accept-edits` in place of `--agent auto-approve` for the review profile.
+- The review home's policy lines gain `enable_auto_approve = false`. Probed: with it, `--agent auto-approve` ends the run before any model call — exit 1, `outcome: usage_error`, «Approval policy 'auto-approve' is unavailable» — and the export of a normal run carries `enable_auto_approve: false`.
+- `show_greeting = false` leaves the policy lines: the 3.2.1 schema marks it retired, «with no effect».
+
+### B. The tool list
+
+`REVIEW_TOOLS` becomes `['read_file']`. The review's prompt prefix tells the model what it has: `read_file` on a file reads it, on a directory lists it; there is no search tool; nothing else it sees listed will run.
+
+### C. What the adapter refuses after a run
+
+`extractResult`'s policy table gains `enable_auto_approve === false` for the review profile. Beside it, for both profiles, a run whose `warnings` hold an entry that is not a denied tool call — an ignored setting, an unknown tool name, anything with `source: null` or a message not opening «Tool call denied:» — is refused: `mistral: Vibe ignored part of the unit's settings (<the message, made safe, 200 chars>) — the answer is withheld; the installed Vibe may be newer than this unit knows`. Denied tool calls are counted into the footer (`· denied=<n>`) and never refuse.
+
+A Vibe that does not know `--approval-policy` exits with its usage error before any model call; the adapter's existing path for a failed spawn returns that line. No version parsing.
+
+### D. Repro
+
+Unchanged in what it passes: `bash` only, `--agent auto-approve`, every command under the wrapper. Its boundary is the kernel profile, which does not depend on Vibe's approval policy, and the measurements above found no route past it. It gains only C's refusal on an ignored setting.
+
+## Tests and acceptance
+
+Pinned by tests, each for a line of this spec:
+
+- A: the review's argv carries `--approval-policy accept-edits` and no `--agent`; repro's argv is byte for byte what it was; the rendered review config holds `enable_auto_approve = false` and no `show_greeting`.
+- B: the review's argv enables `read_file` and nothing else; `buildArgs` refuses any other tool for the review profile, `grep` included.
+- C: an export with `enable_auto_approve` true or absent is refused for review; an export warning with `source: null` is refused for both profiles, its text made safe; an export holding only «Tool call denied:» warnings is returned with their count in the footer.
+
+`npm test` pristine, on Linux through the branch's CI before the merge. Built in the git worktree.
+
+Live gate, in a fresh process on the installed Vibe, on a throwaway directory with a marker beside it: the review refuses the outside read by both routes (the export's `warnings` name them, the marker is not in the answer) and reads and lists inside; a review of `units/mistral` returns findings with pointers; one repro run as at 1.14.1's gate. MEASUREMENTS gets the Vibe 3.2.1 row and the table above. Reviews as for a release: Codex, Grok, the Opus whole-branch review — and no Mistral review of its own fix until the gate has passed.
+
+## Left to the builder
+
+The plan decides: the exact prefix sentence; how the footer counts; whether the warning test matches on `source` or on the message's opening, as long as an unknown shape refuses.
+
+The session's calls, the operator's to overturn:
+
+1. **The patch ships the review without search.** Reading and listing are enough to follow a tree; a review that greps needs the kernel-profile feature. Cost if wrong: thinner reviews of large trees until that feature — the MEASUREMENTS figure for Large 4 (9 findings, 3 of 6 keys) was taken with `grep`.
+2. **An ignored setting refuses the answer.** Vibe updates itself; a retired name would otherwise pass unseen, as `grep` did. Cost if wrong: after some update every Mistral call refuses until the unit is patched — loud, and nothing leaks.
+3. **Repro keeps `--agent auto-approve`.** Moving it to `accept-edits` needs `bash` allowed by config and its own probes, for no gain the kernel does not already give. Cost if wrong: a later Vibe lets an in-process tool through under auto-approve — C would not see it; the 1.14.1 gate's probe set, rerun after each Vibe update, would.
