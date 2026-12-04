@@ -1,7 +1,8 @@
 // vibe-approval Task 2 (plan docs/superpowers/plans/2026-12-04-vibe-approval.md; spec
 // docs/superpowers/specs/2026-12-04-vibe-approval-design.md §C): what extractResult refuses after a run on Vibe 3.2 —
-// a review export without the home's `enable_auto_approve = false`, and any export warning that is not a denied tool
-// call — and the footer's count of the denied ones. Pure: extractResult with an export cut to the keys it reads.
+// a review export without the home's `enable_auto_approve = false`, and any export warning that is neither a denied tool
+// call nor a file Vibe could not load — and the footer's counts of those two. Pure: extractResult with an export cut to
+// the keys it reads; the amendment 2 rows at the end also run buildArgs and, for the retry, the tool through a fake vibe.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildArgs, extractResult } from '../units/mistral/adapter.mjs';
@@ -11,8 +12,9 @@ const REQUESTED = 'mistral-large-4-0-3';
 const ALIAS = 'omelette-mistral-large-4-0-3';
 const WRAPPER = '/fleet/vibe/review/shell.sh';
 const KEPT = '/fleet/results/mistral/exports/20261204T120000Z-1-1.export.json';
-const REFUSAL_TAIL = ') — the answer is withheld; the installed Vibe may be newer than this unit knows';
-const refusal = (text) => `mistral: Vibe ignored part of the unit's settings (${text}${REFUSAL_TAIL}`;
+// Amendment 2, Design C: the text claims no more than is known.
+const REFUSAL_TAIL = ') — the answer is withheld; a setting the unit passed may have been ignored, and the installed Vibe may be newer than this unit knows';
+const refusal = (text) => `mistral: Vibe reported a warning this unit does not know (${text}${REFUSAL_TAIL}`;
 
 /** A finished run's export under the profile's home: the review home's carries `enable_auto_approve: false`, repro's does not. */
 function exportOf(profile, extra = {}) {
@@ -66,7 +68,7 @@ test('a warning with source null is refused for review and for repro, Vibe\'s me
   }
 });
 
-test('every warning but a denied tool call refuses: another opening, a source null, empty, absent or not a string, a non-object entry, a non-array warnings', () => {
+test('every warning but a denied tool call or a file Vibe could not load refuses: another opening, a source null, empty, absent or not a string, a non-object entry, a non-array warnings', () => {
   const cases = [
     ['another opening', [{ message: 'Tool call allowed: file_system.read_file', source: 'file_system.read_file' }], 'Tool call allowed: file_system.read_file'],
     ['the opening not at the start', [{ message: 'note: Tool call denied: x', source: 'file_system.read_file' }], 'note: Tool call denied: x'],
@@ -97,7 +99,7 @@ test('a 10 KB warning holding a newline and an ESC: the refusal holds no control
   const message = 'line one\nline two \u001b[2J\u0007\u007f' + 'x'.repeat(10 * 1024);
   assert.throws(() => run('review', exportOf('review', { warnings: [{ message, source: null }] })), (e) => {
     assert.doesNotMatch(e.message, /[\u0000-\u001f\u007f]/);
-    assert.ok(e.message.startsWith("mistral: Vibe ignored part of the unit's settings (line one line two  [2J  xxx"), e.message.slice(0, 120));
+    assert.ok(e.message.startsWith('mistral: Vibe reported a warning this unit does not know (line one line two  [2J  xxx'), e.message.slice(0, 120));
     assert.ok(e.message.endsWith(REFUSAL_TAIL));
     const shown = e.message.slice(refusal('').length - REFUSAL_TAIL.length, -REFUSAL_TAIL.length);
     assert.equal(shown.length, 200);
@@ -208,4 +210,41 @@ test('the policy echo: the export\'s enabled_tools must be the profile\'s list, 
     assert.throws(() => run(profile, exp), { message: policy(shown) }, `${profile} ${shown}`);
   }
   for (const profile of ['review', 'repro']) assert.match(run(profile, exportOf(profile)).text, /^finding: a\.js:1\n\n_\(vibe: /, profile);
+});
+
+// C: a file Vibe could not load — on 3.2.1 a SKILL.md it cannot parse under the reviewed tree's .agents/skills/ — is
+// counted, never refused; a tree must not opt out of review with one broken file.
+const UNLOADED = { message: 'Failed to load: Invalid YAML frontmatter: mapping values are not allowed here', source: '/p/proj/.agents/skills/x/SKILL.md' };
+
+test('a file Vibe could not load is never refused: " · unloaded=<n>" after " · denied=<n>" and before " · export=", for both profiles', () => {
+  const second = { ...UNLOADED, source: '/home/op/.agents/skills/y/SKILL.md' };
+  for (const profile of ['review', 'repro']) {
+    const only = run(profile, exportOf(profile, { warnings: [UNLOADED] }));
+    assert.equal(only.footer, `_(vibe: model=${REQUESTED} · outcome=finished · steps=40 · est. $0.00 · unloaded=1 · export=${KEPT})_`, profile);
+    assert.equal(only.text, `finding: a.js:1\n\n${only.footer}`, profile);
+    const mixed = run(profile, exportOf(profile, { warnings: [UNLOADED, DENIED_OUTSIDE, second, DENIED_POLICY, DENIED_POLICY] }));
+    assert.equal(mixed.footer, `_(vibe: model=${REQUESTED} · outcome=finished · steps=40 · est. $0.00 · denied=3 · unloaded=2 · export=${KEPT})_`, profile);
+  }
+});
+
+test('a load failure is only a message opening "Failed to load:" with a non-empty string source; anything else of its look refuses', () => {
+  const cases = [
+    ['source null', { ...UNLOADED, source: null }, UNLOADED.message],
+    ['source empty', { ...UNLOADED, source: '' }, UNLOADED.message],
+    ['source absent', { message: UNLOADED.message }, UNLOADED.message],
+    ['source not a string', { ...UNLOADED, source: ['/p/x'] }, UNLOADED.message],
+    ['the opening not at the start', { ...UNLOADED, message: 'note: Failed to load: x' }, 'note: Failed to load: x'],
+    ['another case', { ...UNLOADED, message: 'failed to load: x' }, 'failed to load: x'],
+    ['message not a string', { ...UNLOADED, message: ['Failed to load: x'] }, 'a warning with no message'],
+  ];
+  for (const [label, entry, shown] of cases) {
+    assert.throws(() => run('review', exportOf('review', { warnings: [UNLOADED, DENIED_POLICY, entry] })), { message: refusal(shown) }, label);
+  }
+});
+
+test('an unknown warning refuses with exactly the text that claims no more than is known, for both profiles', () => {
+  for (const profile of ['review', 'repro']) {
+    assert.throws(() => run(profile, exportOf(profile, { warnings: [{ message: 'something new', source: 'x' }] })),
+      { message: "mistral: Vibe reported a warning this unit does not know (something new) — the answer is withheld; a setting the unit passed may have been ignored, and the installed Vibe may be newer than this unit knows" }, profile);
+  }
 });

@@ -466,13 +466,13 @@ test('a run Vibe refused to start is refused naming Vibe\'s own line and the out
   }
 });
 
-test('review: an export warning that is not a denied tool call withholds the answer, once — never re-run', async () => {
+test('review: an export warning the unit does not know withholds the answer, once — never re-run', async () => {
   // The warning every review run carried on Vibe 3.2.1 while the unit still enabled grep.
   const grep = { message: "Settings in this session's overrides (--enabled-tools / --disabled-tools) that Vibe ignores: `grep` in `enabled_tools` matches no tool (the agent searches through `bash`, which also runs any other command). Remove them, or fix the spelling.", source: null };
   const w = world({ edit: (s) => { s.export.warnings = [grep]; } });
   const r = await w.review();
   assert.equal(r.isError, true);
-  assert.match(r.text, /^Mistral error: mistral: Vibe ignored part of the unit's settings \(Settings in this session's overrides /);
+  assert.match(r.text, /^Mistral error: mistral: Vibe reported a warning this unit does not know \(Settings in this session's overrides /);
   assert.ok(!r.text.includes('finding: auth.js'), 'the answer is withheld');
   assert.equal(w.spawns().length, 1);
 });

@@ -274,24 +274,32 @@ const show = (v) => (typeof v === 'string' ? v : String(JSON.stringify(v)));
 /** Vibe's text as one line of a refusal: control characters to spaces, cut to 200 characters. */
 const safeLine = (s) => String(s).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200);
 
-/**
- * A denied tool call (Vibe 3.2's export `warnings`): its message a string
- * opening `Tool call denied:`, its source a non-empty string. The policy
- * working — counted into the footer, never refused.
- */
-const isDeniedCall = (w) => !!w && typeof w === 'object' && typeof w.message === 'string'
-  && w.message.startsWith('Tool call denied:') && typeof w.source === 'string' && w.source !== '';
+/** An export `warnings` entry whose message is a string opening `opening` and whose source is a non-empty string. */
+const warningOf = (w, opening) => !!w && typeof w === 'object' && typeof w.message === 'string'
+  && w.message.startsWith(opening) && typeof w.source === 'string' && w.source !== '';
+
+/** A denied tool call (Vibe 3.2's export `warnings`): the policy working — counted into the footer, never refused. */
+const isDeniedCall = (w) => warningOf(w, 'Tool call denied:');
 
 /**
- * The first entry of an export's `warnings` that is not a denied tool call —
- * the whole value when `warnings` is present and not an array — or null when
- * there is none (an absent `warnings` is no warning).
+ * A file Vibe could not load — on 3.2.1 a `SKILL.md` it cannot parse, under
+ * the reviewed tree's `.agents/skills/` or the operator's `~/.agents/skills`,
+ * its path in `source`. Not one of the unit's settings: counted into the
+ * footer, never refused, or a tree could opt out of review with one broken file.
+ */
+const isUnloadedFile = (w) => warningOf(w, 'Failed to load:');
+
+/**
+ * The first entry of an export's `warnings` that is neither a denied tool
+ * call nor a file Vibe could not load — the whole value when `warnings` is
+ * present and not an array — or null when there is none (an absent
+ * `warnings` is no warning).
  * @returns {{entry:unknown}|null}
  */
-function ignoredWarning(warnings) {
+function unknownWarning(warnings) {
   if (warnings === undefined) return null;
   if (!Array.isArray(warnings)) return { entry: warnings };
-  const i = warnings.findIndex((w) => !isDeniedCall(w));
+  const i = warnings.findIndex((w) => !isDeniedCall(w) && !isUnloadedFile(w));
   return i === -1 ? null : { entry: warnings[i] };
 }
 
@@ -302,11 +310,13 @@ function ignoredWarning(warnings) {
  * (export or session record names another model), the policy echo (the run
  * did not carry the home's policy, the home's wrapper as the bash shell and
  * the profile's tool list as `enabled_tools` included, and for review the home's
- * `enable_auto_approve = false`), an ignored setting (an export warning that
- * is not a denied tool call: Vibe went without part of what the unit asked
- * for), a backend failure (`outcome: infrastructure_failure` or `error.code:
- * backend_error`, the one refusal review retries), then an empty answer.
- * Denied tool calls are counted into the footer (`denied=<n>`). `text` is
+ * `enable_auto_approve = false`), a warning the unit does not know (an export
+ * warning that is neither a denied tool call nor a file Vibe could not load:
+ * a setting the unit passed may have been ignored), a backend failure
+ * (`outcome: infrastructure_failure` or `error.code: backend_error`, the one
+ * refusal review retries), then an empty answer. Denied tool calls and files
+ * Vibe could not load are counted into the footer (`denied=<n>`,
+ * `unloaded=<n>`). `text` is
  * the answer, the footer after a blank line, then any marker
  * (core/partial.mjs). Pure; exported for tests and the repro profile.
  * @param {{stdout:string, code:number|null, killed:boolean, capped?:boolean, cancelled?:boolean}} res
@@ -352,13 +362,15 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
     }
   }
   // After the start check, which refuses a usage error's export (`config: null`) first: that message stays its own.
-  const ignored = ignoredWarning(exp.warnings);
-  if (ignored) {
-    const { entry } = ignored;
+  const unknown = unknownWarning(exp.warnings);
+  if (unknown) {
+    const { entry } = unknown;
     const what = entry && typeof entry === 'object' && typeof entry.message === 'string' ? safeLine(entry.message) : 'a warning with no message';
-    throw new Error(`mistral: Vibe ignored part of the unit's settings (${what}) — the answer is withheld; the installed Vibe may be newer than this unit knows`);
+    throw new Error(`mistral: Vibe reported a warning this unit does not know (${what}) — the answer is withheld; a setting the unit passed may have been ignored, and the installed Vibe may be newer than this unit knows`);
   }
-  const denied = Array.isArray(exp.warnings) ? exp.warnings.length : 0;
+  const warnings = Array.isArray(exp.warnings) ? exp.warnings : [];
+  const denied = warnings.filter(isDeniedCall).length;
+  const unloaded = warnings.filter(isUnloadedFile).length;
   // Vibe's backend, not the run, failed: review runs it once more (not isDeterministic); repro never does.
   if (exp.outcome === 'infrastructure_failure' || error.code === 'backend_error') {
     const why = safeLine(error.message || exp.outcome);
@@ -369,7 +381,7 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
 
   const cost = exp.cost_usd; // Number(null) is 0: a missing estimate must not print as $0.00
   // The unit id that ran, after an effort's move: the spool record keeps the configured model.
-  const footer = `_(vibe: model=${requested} · outcome=${exp.outcome} · steps=${exp.steps} · est. $${Number.isFinite(cost) ? cost.toFixed(2) : '?'}${denied ? ` · denied=${denied}` : ''} · export=${exportPath || '(not kept)'})_`;
+  const footer = `_(vibe: model=${requested} · outcome=${exp.outcome} · steps=${exp.steps} · est. $${Number.isFinite(cost) ? cost.toFixed(2) : '?'}${denied ? ` · denied=${denied}` : ''}${unloaded ? ` · unloaded=${unloaded}` : ''} · export=${exportPath || '(not kept)'})_`;
   const u = exp.usage && typeof exp.usage === 'object' ? exp.usage : null;
   const usage = u ? { input: u.input_tokens ?? null, output: u.output_tokens ?? null, cachedInput: u.cached_input_tokens ?? null, reasoning: null } : null;
   let r = { text: `${answer}\n\n${footer}`, usage, footer };
@@ -408,13 +420,13 @@ function answerFrom(ctx, res, { outDir, requested, profile, timeoutS, wrapper })
   return extractResult(res, exp, { requested, profile, timeoutS, wrapper, journal, exportPath, outputCap: ctx.cfg.outputCap });
 }
 
-// The refusals (a run Vibe did not start, fallback, policy, an ignored setting,
-// no answer), a run that left no usable export.json, auth, a missing
+// The refusals (a run Vibe did not start, fallback, policy, a warning the unit
+// does not know, no answer), a run that left no usable export.json, auth, a missing
 // binary, the cap, a hard kill and a cancel: a second run cannot end differently,
 // and every one is paid for — a hard kill is a run that outlived its own
 // --time-limit, and would again (codex skips it too); a crash that left no
 // record is for the operator to read, not a second 25-minute run.
-const isDeterministic = (e) => /did not start the run|instead of the requested|did not carry the unit's policy|ignored part of the unit's settings|produced no answer|left no record|sign in through the browser|not found in PATH|output (?:capped|exceeded)|hard-killed|cancelled by the client/i.test((e && e.message) || '');
+const isDeterministic = (e) => /did not start the run|instead of the requested|did not carry the unit's policy|reported a warning this unit does not know|produced no answer|left no record|sign in through the browser|not found in PATH|output (?:capped|exceeded)|hard-killed|cancelled by the client/i.test((e && e.message) || '');
 
 /**
  * The alias the run asks for: the named (or configured) model, moved within its
@@ -679,8 +691,9 @@ export default defineUnit({
         'the run can read what the operator\'s user can read under `cwd`, and nothing it reads can leave except in ' +
         'its answer. The answer ends with a footer naming the outcome, the steps, Vibe\'s est. cost (not ' +
         'the bill) and the kept export.json. A run Vibe answered with another model than the one asked is refused, ' +
-        'not returned. A run in which Vibe ignored one of the unit\'s settings is refused too; tool calls Vibe denied ' +
-        'are counted in the footer. A run that hit its time limit comes back marked partial. Verify every finding.',
+        'not returned. A run whose export holds a warning the unit does not know is refused too; tool calls Vibe ' +
+        'denied and files it could not load are counted in the footer. A run that hit its time limit comes back ' +
+        'marked partial. Verify every finding.',
       inputSchema: {
         type: 'object',
         properties: {
