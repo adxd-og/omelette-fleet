@@ -11,6 +11,7 @@
  *                 "tester": { model, effort, maxTurns }, "reviewer": { model, effort } },
  *     "handoff": { enabled },
  *     "workflow": { merge },
+ *     "hygiene": { touchedKeepDays, reportsKeepDays, laneMaxKB },
  *     "defaults": { ...keys applied to every unit... },
  *     "units": { "<unit>": { enabled, mode, model, effort, timeoutS, maxTurns,
  *                            outputCap, webSearch, status, cancel, ... } } }
@@ -393,6 +394,55 @@ export function workflowSettings(env = process.env) {
   }
   for (const key of Object.keys(block)) {
     if (!(key in WORKFLOW_SCHEMA)) warnings.push(`fleet config: workflow.${key} is not a known key — ignored`);
+  }
+  return { ...values, sources, warnings, configPath: path };
+}
+
+/**
+ * THE SWEEP'S HOUSEKEEPING, as config: a fifth top-level block, beside
+ * `handoff` and `workflow`. Nothing renders it: `ledger sweep` — and the
+ * guard's and doctor's runs of it — read it at every run (core/ledger.mjs,
+ * sweepLedgers), so a change reaches the next sweep with nothing to re-render.
+ * Whole numbers from 0, and 0 is never: `touchedKeepDays` and
+ * `reportsKeepDays` are the days a file in `.omelette/reports/` is kept
+ * (`touched-*.md`, any other), `laneMaxKB` the size past which a standing
+ * ledger holding two handoffs or more is cut at its last one.
+ */
+export const HYGIENE_SCHEMA = {
+  touchedKeepDays: { type: 'nonneg', default: 14 },
+  reportsKeepDays: { type: 'nonneg', default: 60 },
+  laneMaxKB: { type: 'nonneg', default: 64 },
+};
+
+/**
+ * The `hygiene` block, validated, with where every value came from — the same
+ * contract `workflowSettings` has and never fatal for the same reason: the
+ * sweep runs at every session start, and a typo in this block is a warning and
+ * the built-in default, never a sweep that stops.
+ *
+ * @returns {{touchedKeepDays:number, reportsKeepDays:number, laneMaxKB:number, sources:object, warnings:string[], configPath:string}}
+ */
+export function hygieneSettings(env = process.env) {
+  const { config, error, path } = loadFleetConfig(env);
+  const warnings = [];
+  if (error) warnings.push(`fleet config: ${error}`);
+
+  const raw = isObj(config) ? config.hygiene : undefined;
+  if (raw !== undefined && !isObj(raw)) warnings.push('fleet config: hygiene is not an object — ignored');
+  const block = isObj(raw) ? raw : {};
+
+  const values = {};
+  const sources = {};
+  for (const [key, spec] of Object.entries(HYGIENE_SCHEMA)) {
+    values[key] = spec.default;
+    sources[key] = 'default';
+    if (block[key] === undefined) continue;
+    const c = coerce(spec, block[key]);
+    if (c.ok) { values[key] = c.value; sources[key] = 'file'; }
+    else warnings.push(`fleet config: hygiene.${key} = ${JSON.stringify(block[key])} is invalid — ignored`);
+  }
+  for (const key of Object.keys(block)) {
+    if (!(key in HYGIENE_SCHEMA)) warnings.push(`fleet config: hygiene.${key} is not a known key — ignored`);
   }
   return { ...values, sources, warnings, configPath: path };
 }
