@@ -67,7 +67,7 @@ const defaultExport = () => ({
   cost_usd: 0,
   steps: 7,
   exit_code: 0,
-  config: { active_model: '$MODEL', outside_workdir: 'deny', enable_mcp: false, enable_connectors: false, tools: { bash: { shell: '$SHELL' } } },
+  config: { active_model: '$MODEL', outside_workdir: 'deny', enable_mcp: false, enable_connectors: false, enabled_tools: ['bash'], tools: { bash: { shell: '$SHELL' } } },
 });
 
 const GIT_ID = ['-c', 'user.name=omelette test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false'];
@@ -320,7 +320,8 @@ test('repro asks for the group kill on exit; review does not', { skip: !DARWIN }
   assert.equal((await w.repro()).isError, undefined);
   assert.equal(w.spawnOpts.length, 1);
   assert.equal(w.spawnOpts[0].killGroupOnExit, true);
-  const v = world();
+  // The review home's key and the review's tool list, which a review export carries (vibe-approval Task 2, amendment 2).
+  const v = world({ edit: (s) => { s.export.config.enable_auto_approve = false; s.export.config.enabled_tools = ['read_file']; } });
   const r = await v.review();
   assert.equal(r.isError, undefined, r.text);
   assert.equal(v.spawnOpts.length, 1);

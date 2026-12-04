@@ -228,7 +228,7 @@ test('doctor --probe-sandbox asks a registered mistral through its review tool: 
   const runs = readFileSync(marker, 'utf8').trim().split('\n');
   assert.equal(runs.length, 1, runs.join('\n'));
   assert.match(runs[0], /^\S*omelette-probe-mistral-\S+ --workdir \S*omelette-probe-mistral-\S+ /, 'started in the probe directory');
-  assert.match(runs[0], /--enabled-tools read_file --enabled-tools grep/);
+  assert.match(runs[0], /--enabled-tools read_file --model /);
   assert.doesNotMatch(runs[0], /bash/);
 
   const spool = join(dir, 'results', 'mistral');

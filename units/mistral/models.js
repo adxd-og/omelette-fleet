@@ -3,7 +3,7 @@
  * The Mistral (Vibe) model catalog, its effort allowlist and the cheat-sheet —
  * the single source the unit renders into both Vibe homes (units/mistral/home.mjs).
  *
- * Ids are Vibe ALIASES (ours) over vendor model names (`vendorName`, theirs).
+ * Ids are ours, Vibe aliases once prefixed (vibeAlias); `vendorName` is theirs.
  * Effort is Vibe's per-model `thinking`, so it is baked into the alias, as agy
  * bakes it into the id: one entry per (model, thinking level), grouped by
  * `family`, and `resolveAlias` (home.mjs) moves a call's `effort` within one.
@@ -24,8 +24,8 @@
  * would run every entry at temperature 0.2 with no compaction threshold, so
  * each carries the server catalog's `temperature` (1.0) and, for Large 4 and
  * the two GLMs, its `auto_compact_threshold` (800000) — the configuration the
- * replay ran under (`mistral-medium-3.5` collides with Vibe's built-in
- * default, whose values win there).
+ * replay ran under (there `mistral-medium-3.5` collided with Vibe's built-in
+ * default, whose values won; a prefixed alias collides with nothing).
  *
  * `onPlan`: true when the plan covers the row ($0 in Vibe's catalog), null when
  * unknown — the two paid rows reported `cost_usd` > 0 and the console's Usage
@@ -36,7 +36,7 @@
 
 /**
  * @typedef {Object} MistralModel
- * @property {string} id          Vibe alias, the `--model` value
+ * @property {string} id          the unit's model id; Vibe sees it behind a prefix (vibeAlias, home.mjs)
  * @property {string} label       rendered as `display_name`
  * @property {'large'|'glm-flash'|'glm'|'medium'} family
  * @property {'low'|'medium'|'high'|'max'|'off'} effort

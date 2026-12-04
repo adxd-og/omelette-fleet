@@ -30,9 +30,12 @@ test('resolveAlias keeps the alias for an unknown id, an unknown effort or a lev
   assert.equal(resolveAlias('mistral-medium-3.5', 'low'), 'mistral-medium-3.5');
 });
 
-test('the repro and review configs differ only in the marker line and the wrapper path', () => {
+// vibe-approval Task 1: the review config also holds `enable_auto_approve = false`, which the repro config must not.
+test('the repro and review configs differ only in the marker line, the wrapper path and the review\'s enable_auto_approve = false', () => {
   const home = '/fleet-home';
-  const review = renderVibeConfig({ models: MISTRAL_MODELS, profile: 'review', home, version: '1.2.3' }).split('\n');
+  const all = renderVibeConfig({ models: MISTRAL_MODELS, profile: 'review', home, version: '1.2.3' }).split('\n');
+  const review = all.filter((l) => l !== 'enable_auto_approve = false');
+  assert.equal(all.length - review.length, 1, 'the review config holds the key once');
   const repro = renderVibeConfig({ models: MISTRAL_MODELS, profile: 'repro', home, version: '1.2.3' }).split('\n');
   assert.equal(review.length, repro.length);
   const diff = review.map((l, i) => [l, repro[i]]).filter(([a, b]) => a !== b);

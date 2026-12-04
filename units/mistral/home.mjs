@@ -7,9 +7,17 @@
  *
  * Each home holds:
  *   config.toml  the policy block (telemetry, update checks, auto-update,
- *                subagents, MCP, connectors off; `outside_workdir = "deny"`),
+ *                subagents, MCP, connectors off; `outside_workdir = "deny"`;
+ *                the review home only: `enable_auto_approve = false` — on Vibe
+ *                3.2.1 the auto-approve mode overrode the deny, and with the
+ *                key a `--agent auto-approve` run ends as a usage error before
+ *                any model call, which is why the repro home, run under that
+ *                flag, cannot carry it),
  *                `active_model` = the catalog head, the catalog as Vibe
- *                `models` entries, session logging off (`[session_logging]
+ *                `models` entries — every alias (`active_model` too) the unit's
+ *                id behind VIBE_ALIAS_PREFIX (vibeAlias): on Vibe 3.2.1 a plain
+ *                id that is also one of Vibe's model names is dropped or
+ *                replaced by Vibe's own entry — session logging off (`[session_logging]
  *                enabled = false`: Vibe would otherwise keep every session —
  *                the caller's prompt and what the model read — under this
  *                home's logs/), and `[tools.bash] shell` = this home's
@@ -95,7 +103,7 @@ import { MISTRAL_MODELS } from './models.js';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PROFILES = ['review', 'repro'];
 
-/** The policy lines of the probe-6 home, verbatim. */
+/** The policy lines of both homes: the probe-6 home's, less `show_greeting` (retired in Vibe 3.2, «with no effect»). */
 const POLICY = [
   'enable_telemetry = false',
   'enable_update_checks = false',
@@ -104,8 +112,10 @@ const POLICY = [
   'enable_mcp = false',
   'enable_connectors = false',
   'outside_workdir = "deny"',
-  'show_greeting = false',
 ];
+
+/** The review home's own policy line: no auto-approve mode, so no flag can override the outside-workdir deny. */
+const REVIEW_POLICY = ['enable_auto_approve = false'];
 
 /**
  * Vibe's own session log, off in both homes (SessionLoggingConfig.enabled,
@@ -117,7 +127,24 @@ const POLICY = [
 const SESSION_LOGGING_OFF = ['[session_logging]', 'enabled = false'];
 
 /**
- * The alias of the same family at `effort`, else `modelId` unchanged (the
+ * What every alias a home renders opens with (spec amendment E). On Vibe 3.2.1
+ * the plain id `mistral-large-4-0-3` was taken for a name of Vibe's own and
+ * dropped (the default call ended `Unknown model`), and `glm-5-3`,
+ * `zai-glm-5-3-flash` and `mistral-medium-3.5` were replaced by Vibe's own
+ * entries of that name, with Vibe's settings. No alias behind the prefix is
+ * one of Vibe's names.
+ */
+export const VIBE_ALIAS_PREFIX = 'omelette-';
+
+/**
+ * The Vibe alias of a unit model id: what the home renders as `alias` and
+ * `active_model`, what `--model` carries and what the export echoes back. The
+ * tools, the catalog, the footer and the spool keep the plain id.
+ */
+export const vibeAlias = (id) => `${VIBE_ALIAS_PREFIX}${id}`;
+
+/**
+ * The unit id of the same family at `effort`, else `modelId` unchanged (the
  * caller logs the miss).
  */
 export function resolveAlias(modelId, effort) {
@@ -146,7 +173,7 @@ export function renderVibeConfig({ models, profile, home, version }) {
     const keys = [
       `name = ${tomlString(m.vendorName)}`,
       'provider = "mistral"',
-      `alias = ${tomlString(m.id)}`,
+      `alias = ${tomlString(vibeAlias(m.id))}`,
       `display_name = ${tomlString(m.label)}`,
       `temperature = ${tomlFloat(m.temperature)}`,
     ];
@@ -157,8 +184,9 @@ export function renderVibeConfig({ models, profile, home, version }) {
   };
   return [
     `# omelette-fleet mistral/${profile} home v${version} — rendered from units/mistral/models.js; edits are overwritten`,
-    `active_model = ${tomlString(models[0].id)}`,
+    `active_model = ${tomlString(vibeAlias(models[0].id))}`,
     ...POLICY,
+    ...(profile === 'review' ? REVIEW_POLICY : []),
     'models = [',
     ...models.map(entry),
     ']',
@@ -181,7 +209,7 @@ export function renderWrapper({ profile, home }) {
       + `-D FLEET="\${OMELETTE_FLEET_HOME:?}" -D OUT="\${OMELETTE_REPRO_OUT:?}" -D RUNS="\${OMELETTE_REPRO_RUNS:?}" -D RUN="\${OMELETTE_REPRO_RUN:?}" `
       + `-D TMPROOT="\${OMELETTE_REPRO_TMPROOT:?}" -D SRC="\${OMELETTE_REPRO_SRC:?}" -D NODE="\${OMELETTE_REPRO_NODE:?}" -D NODEUP="\${OMELETTE_REPRO_NODEUP:?}" `
       + `-D TMPREAD="\${OMELETTE_REPRO_TMPREAD:?}" -D RUNUP="\${OMELETTE_REPRO_RUNUP:?}" -f ${shWord(join(homeDir(home, 'repro'), 'repro.sb'))} /bin/bash "$@"`
-    // Review has no shell tool by policy (`--enabled-tools read_file grep`): a
+    // Review has no shell tool by policy (`--enabled-tools read_file`): a
     // command reaching this wrapper is an anomaly, refused, never run unsandboxed.
     : 'echo "omelette-fleet mistral/review: the review profile has no shell — command refused" >&2; exit 126';
   return [
