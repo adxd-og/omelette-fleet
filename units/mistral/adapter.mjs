@@ -307,6 +307,9 @@ function vibeText(value, { tail = false } = {}) {
 /** A count from the export (`steps`, the cost, the tokens): a finite number as it is, anything else through vibeText. */
 const vibeCount = (value) => (typeof value === 'number' && Number.isFinite(value) ? String(value) : vibeText(value));
 
+/** How the backend-failure refusal opens: isDeterministic knows it by this before it reads its never-re-run list. */
+const BACKEND_FAILED = "mistral: Vibe's backend failed";
+
 /** An export `warnings` entry whose message is a string opening `opening` and whose source is a non-empty string. */
 const warningOf = (w, opening) => !!w && typeof w === 'object' && typeof w.message === 'string'
   && w.message.startsWith(opening) && typeof w.source === 'string' && w.source !== '';
@@ -404,10 +407,11 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
   const warnings = Array.isArray(exp.warnings) ? exp.warnings : [];
   const denied = warnings.filter(isDeniedCall).length;
   const unloaded = warnings.filter(isUnloadedFile).length;
-  // Vibe's backend, not the run, failed: review runs it once more (not isDeterministic); repro never does.
+  // Vibe's backend, not the run, failed: review runs it once more (isDeterministic knows it by BACKEND_FAILED, before
+  // its list); repro never does.
   if (exp.outcome === 'infrastructure_failure' || error.code === 'backend_error') {
     const why = vibeText(error.message || exp.outcome);
-    throw new Error(`mistral: Vibe's backend failed (${why}) — ${profile === 'repro' ? 'not retried: a repro run is never re-run' : 'retried'}`);
+    throw new Error(`${BACKEND_FAILED} (${why}) — ${profile === 'repro' ? 'not retried: a repro run is never re-run' : 'retried'}`);
   }
   const answer = String(res.stdout || '').trim();
   if (!answer) throw new Error(`mistral: produced no answer (outcome=${vibeText(exp.outcome)}, exit=${res.code})`);
@@ -460,7 +464,13 @@ function answerFrom(ctx, res, { outDir, requested, profile, timeoutS, wrapper })
 // and every one is paid for — a hard kill is a run that outlived its own
 // --time-limit, and would again (codex skips it too); a crash that left no
 // record is for the operator to read, not a second 25-minute run.
-const isDeterministic = (e) => /did not start the run|instead of the requested|did not carry the unit's policy|reported a warning this unit does not know|produced no answer|left no record|sign in through the browser|not found in PATH|output (?:capped|exceeded)|hard-killed|cancelled by the client/i.test((e && e.message) || '');
+const NEVER_RERUN = /did not start the run|instead of the requested|did not carry the unit's policy|reported a warning this unit does not know|produced no answer|left no record|sign in through the browser|not found in PATH|output (?:capped|exceeded)|hard-killed|cancelled by the client/i;
+// A backend failure is not on that list whatever Vibe's message in it says («produced no answer» included): it is
+// known by its own opening first, and review runs it once more.
+const isDeterministic = (e) => {
+  const message = String((e && e.message) || '');
+  return !message.startsWith(BACKEND_FAILED) && NEVER_RERUN.test(message);
+};
 
 /**
  * The alias the run asks for: the named (or configured) model, moved within its

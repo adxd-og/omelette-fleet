@@ -389,3 +389,12 @@ test('through the tool: the run\'s log line prints the export\'s outcome and ste
   assert.doesNotMatch(line, UNSAFE);
   assert.match(line, /^vibe done · outcome=done {2}x · exit=0 · steps=\{"toString":"x"\} · /);
 });
+
+// E: a backend failure is recognised by its own opening before the never-re-run list is read, whatever Vibe's text holds.
+test('through the tool: a backend failure whose message is «produced no answer» is still run twice for review', async () => {
+  const w = world((shell) => ({ export: toolExport(shell, { outcome: 'infrastructure_failure', error: { code: 'backend_error', message: 'produced no answer' } }) }));
+  const r = await w.review();
+  assert.equal(r.isError, true);
+  assert.equal(r.text, "Mistral error: mistral: Vibe's backend failed (produced no answer) — retried");
+  assert.equal(w.spawns(), 2);
+});
