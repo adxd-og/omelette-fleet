@@ -395,13 +395,16 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
   // The session record names the alias (`active_model`) or the vendor name Vibe sent (`model_name`).
   const journalOff = !!journal && journal.model !== alias && journal.model !== vendorName;
   if (active !== alias || journalOff) {
-    // The plain id: Vibe resolved its own entry of that name, not the home's alias (amendment E's collision).
-    if (active === requested) {
+    // The model the refusal names: the export's when it names one other than the alias; else the session record's —
+    // probe 5's export named no model at all, and the session record then says which one ran.
+    const named = typeof active === 'string' && active && active !== alias ? { model: active }
+      : journalOff ? { model: journal.model } : null;
+    // The plain id, from either source: Vibe resolved its own entry of that name, not the home's alias (amendment E's
+    // collision; amendment 3 for the session record).
+    if (named && named.model === requested) {
       throw new Error(`mistral: Vibe ran its own model entry ${requested} instead of the home's alias for it — the home's models list is stale or the alias is unknown; the answer is withheld`);
     }
-    // Probe 5's export named no model at all; the session record then says which one ran.
-    const ran = typeof active === 'string' && active && active !== alias ? vibeText(active)
-      : journalOff ? vibeText(journal.model) : 'a model export.json does not name';
+    const ran = named ? vibeText(named.model) : 'a model export.json does not name';
     throw new Error(`mistral: Vibe ran ${ran} instead of the requested ${requested} — the home's models list is stale or the alias is unknown; the answer is withheld`);
   }
   const shell = config.tools && config.tools.bash ? config.tools.bash.shell : undefined;

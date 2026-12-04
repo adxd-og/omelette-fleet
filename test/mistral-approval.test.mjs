@@ -174,7 +174,8 @@ test('the session record: the prefixed alias or the vendor name is the model ask
   const withJournal = (model) => extractResult({ stdout: 'finding: a.js:1', stderr: '', code: 0, killed: false }, exportOf('review'),
     { requested: REQUESTED, profile: 'review', timeoutS: 1500, wrapper: WRAPPER, exportPath: KEPT, journal: { model } });
   for (const model of [ALIAS, 'mistral-large-4-0']) assert.match(withJournal(model).text, /^finding: a\.js:1/, model);
-  assert.throws(() => withJournal('mistral-large-4-0-3'), { message: FALLBACK('mistral-large-4-0-3') });
+  // Amendment 3: the own-entry text applies on the session-record path too.
+  assert.throws(() => withJournal('mistral-large-4-0-3'), { message: OWN_ENTRY });
 });
 
 /* ── Amendment 2 (2026-12-04), after the release reviews ─────────────────────── */
@@ -550,4 +551,24 @@ test('through the tool: an export whose enabled_tools is not the profile\'s list
   const s = await shell.review();
   assert.match(s.text, /mistral: the run did not carry the unit's policy \(tools\.bash\.shell=\S+shell\.sh\.other\) — VIBE_HOME was not honoured$/);
   assert.equal(shell.spawns(), 1);
+});
+
+// C: the session record names the requested plain id — Vibe ran its own entry of that name, whichever source says so.
+test('the session record naming the plain id gets the own-entry text when the export names no other model; every other mismatch keeps its text', () => {
+  const withJournal = (active, model) => {
+    const exp = exportOf('review');
+    exp.config.active_model = active;
+    return extractResult({ stdout: 'finding: a.js:1', stderr: '', code: 0, killed: false }, exp,
+      { requested: REQUESTED, profile: 'review', timeoutS: 1500, wrapper: WRAPPER, exportPath: KEPT, journal: { model } });
+  };
+  // The export is fine, or names no model at all (probe 5): the session record is the one that names the model.
+  for (const active of [ALIAS, '', null, 7]) {
+    assert.throws(() => withJournal(active, REQUESTED), { message: OWN_ENTRY }, JSON.stringify(active));
+    assert.throws(() => withJournal(active, 'mistral-medium-3.5'), { message: FALLBACK('mistral-medium-3.5') }, JSON.stringify(active));
+  }
+  // The export names a model: its name comes first, from either side of the plain id.
+  assert.throws(() => withJournal('mistral-medium-3.5', REQUESTED), { message: FALLBACK('mistral-medium-3.5') });
+  assert.throws(() => withJournal(REQUESTED, 'mistral-medium-3.5'), { message: OWN_ENTRY });
+  // The vendor name Vibe sent is the model asked: no refusal from the record.
+  assert.match(withJournal(ALIAS, 'mistral-large-4-0').text, /^finding: a\.js:1/);
 });
