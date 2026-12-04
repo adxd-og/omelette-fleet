@@ -825,7 +825,8 @@ export default defineUnit({
       name: 'mistral_models',
       kind: 'catalog',
       description:
-        'List the Mistral models (Vibe aliases) you can pass as `model` to mistral_security_review, the allowed ' +
+        'List the Mistral models (the unit\'s ids; Vibe sees each behind a prefix) you can pass as `model` to ' +
+        'mistral_security_review, the allowed ' +
         '`effort` levels, the prices, what the plan covers, and a "route to / route AWAY" cheat-sheet. No ' +
         'arguments, no spawn — local catalog read.',
       inputSchema: { type: 'object', properties: {} },
