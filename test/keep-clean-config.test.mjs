@@ -23,6 +23,13 @@ test('hygiene: 14 days for touched records, 60 for any other report, 64 KB for t
   assert.deepEqual(s.warnings, []);
 });
 
+test('hygiene: a key named like an Object.prototype member is still an unknown key', () => {
+  for (const key of ['toString', 'constructor']) {
+    const s = hygieneSettings({ OMELETTE_HOME: home({ hygiene: { [key]: 1 } }) });
+    assert.deepEqual(s.warnings, [`fleet config: hygiene.${key} is not a known key — ignored`], key);
+  }
+});
+
 test('hygiene: 0 is a value the file can hold (never), read with its source', () => {
   const s = hygieneSettings({ OMELETTE_HOME: home({ version: 1, hygiene: { touchedKeepDays: 0, reportsKeepDays: 0, laneMaxKB: 0 } }) });
   assert.deepEqual([s.touchedKeepDays, s.reportsKeepDays, s.laneMaxKB], [0, 0, 0]);

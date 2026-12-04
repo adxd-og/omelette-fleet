@@ -442,7 +442,7 @@ export function hygieneSettings(env = process.env) {
     else warnings.push(`fleet config: hygiene.${key} = ${JSON.stringify(block[key])} is invalid — ignored`);
   }
   for (const key of Object.keys(block)) {
-    if (!(key in HYGIENE_SCHEMA)) warnings.push(`fleet config: hygiene.${key} is not a known key — ignored`);
+    if (!Object.hasOwn(HYGIENE_SCHEMA, key)) warnings.push(`fleet config: hygiene.${key} is not a known key — ignored`);
   }
   return { ...values, sources, warnings, configPath: path };
 }
