@@ -52,7 +52,7 @@ import { absolutePathEntries, runProcess } from '../core/spawn.mjs';
 import { readRegularFile } from '../core/status.mjs';
 import { visible } from '../core/log.mjs';
 import { callUnitServer } from '../core/client.mjs';
-import { AGENT_SETTINGS_SCHEMA, HANDOFF_SCHEMA, KEY_SCHEMA, SETTINGS_SCHEMA, WORKFLOW_SCHEMA, coerce, configPath, fleetHome, fleetSettings, handoffSettings, unitConfig, workflowSettings, writeFleetConfig } from '../core/config.mjs';
+import { AGENT_SETTINGS_SCHEMA, HANDOFF_SCHEMA, HYGIENE_SCHEMA, KEY_SCHEMA, SETTINGS_SCHEMA, WORKFLOW_SCHEMA, coerce, configPath, fleetHome, fleetSettings, handoffSettings, hygieneSettings, unitConfig, workflowSettings, writeFleetConfig } from '../core/config.mjs';
 import { changedSince, checkPointers, parseCommit, parsePointers, readBoundedFile } from '../core/check.mjs';
 import { PLAN_NAME, openLedger, registerStats, sweepLedgers } from '../core/ledger.mjs';
 import { createResultStore, formatEntry, isValidResultId, renderResultHeader } from '../core/results.mjs';
@@ -208,18 +208,19 @@ const COMMANDS = {
     ],
   },
   show: {
-    args: '[<unit> | fleet | agents | handoff | workflow]',
+    args: '[<unit> | fleet | agents | handoff | workflow | hygiene]',
     body: [
       'Every config key for one unit or all of them: value, where it came',
       'from (default / file:defaults / file / env:NAME), and the ceiling.',
       '`fleet` is the top-level block (`contract`, `updateCheck`), `agents`',
       'the sub-agent block `rules --agents` renders from, `handoff` the',
-      '`handoff` block (`enabled`) `rules --hooks` renders into the guard, and',
-      '`workflow` the merge policy `rules` renders into the rules file.',
+      '`handoff` block (`enabled`) `rules --hooks` renders into the guard,',
+      '`workflow` the merge policy `rules` renders into the rules file, and',
+      '`hygiene` what the ledger sweep keeps, read at every sweep.',
     ],
   },
   set: {
-    args: '<key>=<value> | <unit>.<key>=<value> | agents.<agent>.<key>=<value> | handoff.<key>=<value> | workflow.<key>=<value> [...]',
+    args: '<key>=<value> | <unit>.<key>=<value> | agents.<agent>.<key>=<value> | handoff.<key>=<value> | workflow.<key>=<value> | hygiene.<key>=<value> [...]',
     body: [
       'Change keys in <home>/fleet.config.json. Unknown units, agents,',
       'unknown keys and invalid values are refused; the rest of the file',
@@ -228,7 +229,7 @@ const COMMANDS = {
       'setting reaches a session on the next `omelette-fleet rules',
       '--agents`, a handoff setting on the next `omelette-fleet rules',
       '--hooks`, and the merge policy on the next `omelette-fleet rules`,',
-      'which re-render those files.',
+      'which re-render those files; a hygiene setting reaches the next sweep.',
     ],
   },
   call: {
@@ -1251,6 +1252,20 @@ function fleetRows(settings, indent = '  ') {
  */
 function workflowRows(settings, indent = '  ') {
   const rows = Object.keys(WORKFLOW_SCHEMA).map((key) => [key, fmtValue(settings[key]), settings.sources[key]]);
+  const w = Math.max(...rows.map((r) => r[0].length), 5);
+  const vw = Math.max(...rows.map((r) => r[1].length), 5);
+  return [
+    `${indent}${pad('KEY', w)}  ${pad('VALUE', vw)}  SOURCE`,
+    ...rows.map(([key, value, source]) => `${indent}${pad(key, w)}  ${pad(value, vw)}  ${source}`),
+  ];
+}
+
+/**
+ * The `hygiene` block for `show`, in the same `key value source` shape as the
+ * rest of this file's tables.
+ */
+function hygieneRows(settings, indent = '  ') {
+  const rows = Object.keys(HYGIENE_SCHEMA).map((key) => [key, fmtValue(settings[key]), settings.sources[key]]);
   const w = Math.max(...rows.map((r) => r[0].length), 5);
   const vw = Math.max(...rows.map((r) => r[1].length), 5);
   return [
@@ -3255,9 +3270,9 @@ function cmdShow(argv) {
   const { positional, errors } = parseArgv(argv, {});
   if (positional.length > 1) errors.push(`unexpected argument: ${positional[1]}`);
   const only = positional[0];
-  const BLOCKS = ['fleet', 'agents', 'handoff', 'workflow'];
+  const BLOCKS = ['fleet', 'agents', 'handoff', 'workflow', 'hygiene'];
   if (only && !BLOCKS.includes(only) && !UNITS[only]) {
-    errors.push(`unknown unit "${only}" — known units: ${UNIT_ORDER.join(', ')} (or "fleet" / "agents" / "handoff" / "workflow" for the top-level blocks)`);
+    errors.push(`unknown unit "${only}" — known units: ${UNIT_ORDER.join(', ')} (or "fleet" / "agents" / "handoff" / "workflow" / "hygiene" for the top-level blocks)`);
   }
   if (errors.length) { errors.forEach((e) => err(`omelette-fleet show: ${e}`)); return 1; }
 
@@ -3322,11 +3337,21 @@ function cmdShow(argv) {
     out('  note     `omelette-fleet rules` renders this into .claude/rules/omelette-fleet.md.');
     out();
   }
+  // The sweep's housekeeping is config too, and the one block nothing
+  // renders: the sweep reads it at every run.
+  if (!only || only === 'hygiene') {
+    const settings = hygieneSettings();
+    out('hygiene');
+    for (const line of hygieneRows(settings, '  ')) out(line);
+    for (const w of settings.warnings) out(`  warning  ${visible(w)}`);
+    out('  note     read by the ledger sweep at every run (`ledger sweep`, doctor, the guard) — nothing to re-render; 0 is never.');
+    out();
+  }
   return 0;
 }
 
 /** Both dotted forms `set` accepts, in one place: the usage line and every refusal quote it. */
-const SET_SHAPE = '<key>=<value>, <unit>.<key>=<value>, agents.<agent>.<key>=<value>, handoff.<key>=<value> or workflow.<key>=<value>';
+const SET_SHAPE = '<key>=<value>, <unit>.<key>=<value>, agents.<agent>.<key>=<value>, handoff.<key>=<value>, workflow.<key>=<value> or hygiene.<key>=<value>';
 
 const describeSpec = (spec) => {
   const range = spec.min !== undefined && spec.max !== undefined ? ` from ${spec.min} to ${spec.max}` : '';
@@ -3374,6 +3399,7 @@ function cmdSet(argv) {
   const agentAssignments = []; // agents.<role>.<key>
   const handoffAssignments = []; // handoff.<key>
   const workflowAssignments = []; // workflow.<key>
+  const hygieneAssignments = []; // hygiene.<key>
   const fleetAssignments = []; // <key>, at the top level
   for (const a of positional) {
     const eq = a.indexOf('=');
@@ -3419,6 +3445,16 @@ function cmdSet(argv) {
       const c = coerce(WORKFLOW_SCHEMA[key], raw);
       if (!c.ok) { errors.push(`invalid value for workflow.${key}: ${JSON.stringify(raw)} — expected ${describeSpec(WORKFLOW_SCHEMA[key])}`); continue; }
       workflowAssignments.push({ key, value: c.value });
+      continue;
+    }
+    // `hygiene` is shaped like `workflow`: one block, the sweep's settings.
+    if (parts[0].toLowerCase() === 'hygiene') {
+      if (parts.length !== 2 || parts.some((p) => !p)) { errors.push(`"${a}" is not hygiene.<key>=<value>`); continue; }
+      const key = parts[1];
+      if (!Object.hasOwn(HYGIENE_SCHEMA, key)) { errors.push(`unknown key "${key}" for the hygiene block — known keys: ${Object.keys(HYGIENE_SCHEMA).join(', ')}`); continue; }
+      const c = coerce(HYGIENE_SCHEMA[key], raw);
+      if (!c.ok) { errors.push(`invalid value for hygiene.${key}: ${JSON.stringify(raw)} — expected ${describeSpec(HYGIENE_SCHEMA[key])}`); continue; }
+      hygieneAssignments.push({ key, value: c.value });
       continue;
     }
     // A bare `<key>=<value>` is one of the fleet-wide keys — the ones that
@@ -3492,6 +3528,9 @@ function cmdSet(argv) {
   if (workflowAssignments.length && file.config.workflow !== undefined && !isObj(file.config.workflow)) {
     shape.push(`"workflow" is ${jsonKind(file.config.workflow)}, not an object`);
   }
+  if (hygieneAssignments.length && file.config.hygiene !== undefined && !isObj(file.config.hygiene)) {
+    shape.push(`"hygiene" is ${jsonKind(file.config.hygiene)}, not an object`);
+  }
   if (shape.length) {
     for (const m of shape) err(`omelette-fleet set: ${file.path}: ${m}`);
     err('omelette-fleet set: fix the file by hand first — refusing to replace it.');
@@ -3503,6 +3542,7 @@ function cmdSet(argv) {
   const beforeAgents = agentAssignments.length ? agentSettings() : null;
   const beforeHandoff = handoffAssignments.length ? handoffSettings() : null;
   const beforeWorkflow = workflowAssignments.length ? workflowSettings() : null;
+  const beforeHygiene = hygieneAssignments.length ? hygieneSettings() : null;
   const beforeFleet = fleetAssignments.length ? fleetSettings() : null;
   const next = JSON.parse(JSON.stringify(file.config));
   if (assignments.length) {
@@ -3526,6 +3566,10 @@ function cmdSet(argv) {
   if (workflowAssignments.length) {
     next.workflow = isObj(next.workflow) ? next.workflow : {};
     for (const a of workflowAssignments) next.workflow[a.key] = a.value;
+  }
+  if (hygieneAssignments.length) {
+    next.hygiene = isObj(next.hygiene) ? next.hygiene : {};
+    for (const a of hygieneAssignments) next.hygiene[a.key] = a.value;
   }
   // A scalar at the top level: there is no block to merge into and so no
   // shape to refuse — the key is either replaced or added.
@@ -3569,6 +3613,9 @@ function cmdSet(argv) {
   // The rules file on disk was rendered from the OLD value: until it is written
   // again, the sentence the session reads is the other one.
   if (workflowAssignments.length) out('  note: `omelette-fleet rules` re-renders the rules file with the new value.');
+  for (const a of hygieneAssignments) {
+    out(`hygiene.${a.key}  ${fmtValue(beforeHygiene[a.key])} [${beforeHygiene.sources[a.key]}] → ${fmtValue(a.value)} [file]`);
+  }
   for (const a of fleetAssignments) {
     out(`${a.key}  ${fmtValue(beforeFleet[a.key])} [${beforeFleet.sources[a.key]}] → ${fmtValue(a.value)} [file]`);
   }
