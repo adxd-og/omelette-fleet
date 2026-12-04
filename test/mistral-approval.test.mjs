@@ -129,6 +129,8 @@ test('an export with no warnings keeps the footer byte for byte as it was', () =
 /* ── ruling 1 (2026-12-04): a run Vibe refused to start names Vibe's own line ─── */
 
 const FALLBACK = (ran) => `mistral: Vibe ran ${ran} instead of the requested ${REQUESTED} — the home's models list is stale or the alias is unknown; the answer is withheld`;
+/** Amendment 2, «The fallback's text»: the export names the requested plain id — Vibe resolved its own entry of that name. */
+const OWN_ENTRY = `mistral: Vibe ran its own model entry ${REQUESTED} instead of the home's alias for it — the home's models list is stale or the alias is unknown; the answer is withheld`;
 
 test('no config and an error message: Vibe did not start the run — its line and the outcome made safe and cut, for both profiles', () => {
   for (const profile of ['review', 'repro']) {
@@ -158,11 +160,13 @@ test('an export naming the prefixed alias is returned with the plain id in the f
   const r = run('review', exportOf('review'));
   assert.match(r.footer, /^_\(vibe: model=mistral-large-4-0-3 · /);
   // A Vibe that resolved its own entry of the plain id, or ran its catalog model under its own name: not the home's entry.
-  for (const ran of ['mistral-large-4-0-3', 'mistral-large-4-0']) {
-    const exp = exportOf('review');
-    exp.config.active_model = ran;
-    assert.throws(() => run('review', exp), { message: FALLBACK(ran) }, ran);
-  }
+  // Amendment 2: the plain id has its own text (OWN_ENTRY, below); Vibe's catalog name keeps this one.
+  const own = exportOf('review');
+  own.config.active_model = REQUESTED;
+  assert.throws(() => run('review', own), { message: OWN_ENTRY });
+  const vendor = exportOf('review');
+  vendor.config.active_model = 'mistral-large-4-0';
+  assert.throws(() => run('review', vendor), { message: FALLBACK('mistral-large-4-0') });
 });
 
 test('the session record: the prefixed alias or the vendor name is the model asked; the plain id is Vibe\'s own entry, refused', () => {
@@ -397,4 +401,17 @@ test('through the tool: a backend failure whose message is «produced no answer�
   assert.equal(r.isError, true);
   assert.equal(r.text, "Mistral error: mistral: Vibe's backend failed (produced no answer) — retried");
   assert.equal(w.spawns(), 2);
+});
+
+// F: the export names the requested plain id — the refusal says Vibe ran its own entry of that name; never re-run.
+test('through the tool: an export whose active_model is the requested plain id is refused naming Vibe\'s own entry, once', async () => {
+  const w = world((shell) => {
+    const exp = toolExport(shell);
+    exp.config.active_model = REQUESTED;
+    return { export: exp, answer: 'finding: auth.js:1' };
+  });
+  const r = await w.review();
+  assert.equal(r.isError, true);
+  assert.equal(r.text, `Mistral error: ${OWN_ENTRY}`);
+  assert.equal(w.spawns(), 1);
 });

@@ -375,6 +375,10 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
   // The session record names the alias (`active_model`) or the vendor name Vibe sent (`model_name`).
   const journalOff = !!journal && journal.model !== alias && journal.model !== vendorName;
   if (active !== alias || journalOff) {
+    // The plain id: Vibe resolved its own entry of that name, not the home's alias (amendment E's collision).
+    if (active === requested) {
+      throw new Error(`mistral: Vibe ran its own model entry ${requested} instead of the home's alias for it — the home's models list is stale or the alias is unknown; the answer is withheld`);
+    }
     // Probe 5's export named no model at all; the session record then says which one ran.
     const ran = typeof active === 'string' && active && active !== alias ? vibeText(active)
       : journalOff ? vibeText(journal.model) : 'a model export.json does not name';
@@ -464,7 +468,7 @@ function answerFrom(ctx, res, { outDir, requested, profile, timeoutS, wrapper })
 // and every one is paid for — a hard kill is a run that outlived its own
 // --time-limit, and would again (codex skips it too); a crash that left no
 // record is for the operator to read, not a second 25-minute run.
-const NEVER_RERUN = /did not start the run|instead of the requested|did not carry the unit's policy|reported a warning this unit does not know|produced no answer|left no record|sign in through the browser|not found in PATH|output (?:capped|exceeded)|hard-killed|cancelled by the client/i;
+const NEVER_RERUN = /did not start the run|instead of the requested|instead of the home's alias|did not carry the unit's policy|reported a warning this unit does not know|produced no answer|left no record|sign in through the browser|not found in PATH|output (?:capped|exceeded)|hard-killed|cancelled by the client/i;
 // A backend failure is not on that list whatever Vibe's message in it says («produced no answer» included): it is
 // known by its own opening first, and review runs it once more.
 const isDeterministic = (e) => {
