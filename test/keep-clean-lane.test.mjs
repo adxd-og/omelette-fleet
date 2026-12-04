@@ -8,7 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sweepLedgers } from '../core/ledger.mjs';
@@ -199,4 +199,54 @@ test('after the guard\'s own sweep cuts the lane ledger, its SessionStart print 
   assert.equal(r.stderr, '');
   assert.equal(p.read('.omelette/archive/ledger-lane-2026-12-03.md'), LANE.slice(0, LAST));
   assert.equal(printed(r.stdout), `--- ledger-lane.md · last handoff ---\n${TAIL.join('\n')}\n`);
+});
+
+test('a cut is not a new event in the ledger: the rewritten ledger keeps the original\'s modification time', () => {
+  const p = project({ git: false });
+  const path = p.write('.omelette/ledger-lane.md', LANE);
+  const old = new Date('2026-11-01T00:00:00.000Z'); // whole seconds: the time survives the round trip exactly
+  utimesSync(path, old, old);
+  const before = statSync(path).mtimeMs;
+  assert.deepEqual(sweep(p).lines, [CUT]);
+  assert.equal(p.read('.omelette/ledger-lane.md'), `# ledger\nbranch: main\n\nearlier lines: archive/ledger-lane-2026-12-03.md\n\n${LANE.slice(LAST)}`, 'the ledger was rewritten');
+  assert.equal(Math.trunc(statSync(path).mtimeMs), Math.trunc(before));
+});
+
+test('after the guard\'s own sweep cuts an old lane ledger, its print still reserves the newer open plan\'s handoff, exactly as with laneMaxKB 0', { skip: GIT_SKIP }, () => {
+  const guard = join(mkdtempSync(join(tmpdir(), 'omelette-guard-')), HOOK_FILES[0]);
+  writeFileSync(guard, renderHookFile(HOOK_FILES[0], '1.7.3', { enabled: true }));
+  const print = (dir, laneMaxKB) => {
+    const home = mkdtempSync(join(tmpdir(), 'omelette-home-'));
+    writeFileSync(join(home, 'fleet.config.json'), JSON.stringify({ version: 1, hygiene: { laneMaxKB } }));
+    const r = spawnSync(process.execPath, [guard], {
+      input: JSON.stringify({ cwd: dir, hook_event_name: 'SessionStart', source: 'compact' }),
+      encoding: 'utf8', cwd: dir, timeout: 20000, env: { PATH: process.env.PATH, HOME: home, OMELETTE_HOME: home },
+    });
+    assert.equal(r.signal, null, `the guard hung: ${r.stdout}${r.stderr}`);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stderr, '');
+    return printed(r.stdout);
+  };
+  // Each last handoff at lastHandoffBlock's own bound (40 lines, just under 4 KB) and a register past its 6 KB:
+  // the print reserves the newest open ledger's handoff and has no room left for the other.
+  const block = (tag) => [`## Handoff (2026-12-03 — ${tag})`, ...Array.from({ length: 39 }, (_, i) => `${tag[0].repeat(99)}${i % 10}`)];
+  const lane = ledger('main', '## Handoff (2026-12-01 — first)', FILL, ...block('lane'));
+  const p = project();
+  p.git(['branch', 'feat/plan']);
+  p.write('.omelette/decisions.md', `${Array.from({ length: 80 }, (_, i) => `- 2026-11-01 · p · Ruling(binding): ${String(i).padStart(2, '0')} ${'r'.repeat(80)}`).join('\n')}\n`);
+  const lanePath = p.write('.omelette/ledger-lane.md', lane);
+  const planPath = p.write('.omelette/ledger-plan.md', ledger('feat/plan', ...block('plan')));
+  const older = new Date('2026-11-01T00:00:00.000Z');
+  const newer = new Date('2026-11-02T00:00:00.000Z');
+  utimesSync(lanePath, older, older);
+  utimesSync(planPath, newer, newer);
+
+  const uncut = print(p.dir, 0);
+  assert.equal(p.read('.omelette/ledger-lane.md'), lane, 'laneMaxKB 0 cuts nothing');
+  assert.ok(uncut.startsWith(`--- ledger-plan.md · last handoff ---\n${block('plan').join('\n')}\n`), uncut.slice(0, 200));
+  assert.equal(uncut.includes('ledger-lane.md'), false, 'the older handoff is dropped whole');
+
+  const cut = print(p.dir, 64);
+  assert.equal(p.read('.omelette/archive/ledger-lane-2026-12-03.md'), lane.slice(0, lane.lastIndexOf('## Handoff')), 'the guard\'s sweep cut the lane ledger');
+  assert.equal(cut, uncut);
 });

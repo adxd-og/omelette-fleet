@@ -9,7 +9,7 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
-  closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync,
+  closeSync, constants, fstatSync, fsyncSync, futimesSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync,
   unlinkSync, writeFileSync, writeSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -414,14 +414,17 @@ function readRegister(path) {
 
 /**
  * `data` through `<target>.<pid>.<12 hex>.tmp`, opened `wx`, renamed over the
- * target; `sync` flushes the tmp to disk before the rename. Throws.
+ * target; `sync` flushes the tmp to disk before the rename. `times`, a Stats,
+ * gives the tmp its atime and mtime before the rename, so the name never
+ * carries a fresh time. Throws.
  */
-function replaceFile(target, data, mode, { sync = false } = {}) {
+function replaceFile(target, data, mode, { sync = false, times = null } = {}) {
   const tmp = `${target}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   const fd = openSync(tmp, 'wx', mode); // a failed open: the tmp is not ours, nothing to clean
   let open = true;
   try {
     writeFileSync(fd, data);
+    if (times) futimesSync(fd, times.atimeMs / 1000, times.mtimeMs / 1000);
     if (sync) fsyncSync(fd);
     closeSync(fd);
     open = false;
@@ -724,9 +727,12 @@ function archiveUsable(archive) {
  * whole, synced and read back byte for byte; (2) the ledger is read again and
  * must be the same file with the same bytes; (3) it is rewritten as its header
  * up to the `branch:` line, `earlier lines: archive/<file>` and the last
- * handoff with what follows it, through a new file synced and renamed over its
- * name; (4) bytes another writer appended to the old file between (2) and (3)
- * are read from the descriptor still open on it and appended to the new one.
+ * handoff with what follows it, through a new file given the original's atime
+ * and mtime (a cut is not an event in the ledger: the guard's print reserves
+ * the newest open ledger by mtime), synced and renamed over its name; (4)
+ * bytes another writer appended to the old file between (2) and (3) are read
+ * from the descriptor still open on it and appended to the new one — they are
+ * an event, and the append dates the ledger as any append does.
  * A ledger that would be cut is not when `warning` (hygieneWarning) says the
  * settings were not read whole: the line names it, and the limit it would have
  * been cut at may be a default the operator never chose.
@@ -818,9 +824,9 @@ function cutLane(dir, ledger, { maxKB, now, dryRun, warning }) {
     } catch (e) {
       return drop(`it could not be read again (${code(e)})`);
     }
-    // (3) The rewrite: a new file, synced, renamed over the name.
+    // (3) The rewrite: a new file with the original's times, synced, renamed over the name.
     try {
-      replaceFile(src, rewritten, st.mode & 0o777, { sync: true });
+      replaceFile(src, rewritten, st.mode & 0o777, { sync: true, times: st });
     } catch (e) {
       return drop(`it could not be rewritten (${code(e)})`);
     }
