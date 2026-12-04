@@ -85,7 +85,7 @@ test('a name in another Unicode form than the ledger writes it is the same name,
   const lines = sweep(p, { dryRun: true }).lines;
   assert.ok(lines.includes('reports: removed 1 (2 B), kept 2 named by an open ledger'), lines.join(' | '));
   sweep(p);
-  assert.deepEqual([there(p, R + nfc), there(p, R + nfd), there(p, `${R}cafe-review.md`)].sort(), [false, true, true]);
+  assert.deepEqual([there(p, R + nfc), there(p, R + nfd), there(p, `${R}cafe-review.md`)], [true, true, false]);
 });
 
 test('a name with a newline or a control character is removed like any other and printed on one line, left or refused', { skip: POSIX }, () => {
