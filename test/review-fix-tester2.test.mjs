@@ -199,7 +199,7 @@ writeFileSync(FAKE, [
   'const ran = sc.shell ? spawnSync(shell, ["-c", sc.shell], { cwd: opt("--workdir"), env: process.env, encoding: "utf8" }) : null;',
   'appendFileSync(sc.record, JSON.stringify({ home: process.env.HOME, node: process.env.OMELETTE_REPRO_NODE, nodeup: process.env.OMELETTE_REPRO_NODEUP, ran: ran && { stdout: ran.stdout, stderr: ran.stderr } }) + "\\n");',
   'writeFileSync(join(opt("--output-dir"), "export.json"), JSON.stringify({ outcome: "finished", error: null, session_id: "s", usage: { input_tokens: 1, output_tokens: 1 }, cost_usd: 0, steps: 1, exit_code: 0,',
-  '  config: { active_model: opt("--model"), outside_workdir: "deny", enable_mcp: false, enable_connectors: false, tools: { bash: { shell } } } }));',
+  '  config: { active_model: opt("--model"), outside_workdir: "deny", enable_mcp: false, enable_connectors: false, enabled_tools: ["bash"], tools: { bash: { shell } } } }));',
   'process.stdout.write("finding: x");',
 ].join('\n'));
 

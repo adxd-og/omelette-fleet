@@ -59,8 +59,8 @@
  * and withholds the answer when it is not the home's alias of the requested id
  * (vibeAlias, home.mjs; the plain id would be Vibe's own entry); it then checks
  * that the run carried the unit's policy (`outside_workdir`, MCP, connectors,
- * `tools.bash.shell` = the home's wrapper, and for review `enable_auto_approve`
- * = false), the proof that `VIBE_HOME` was
+ * `tools.bash.shell` = the home's wrapper, `enabled_tools` = the profile's
+ * list, and for review `enable_auto_approve` = false), the proof that `VIBE_HOME` was
  * honoured. A project `.vibe/` in the reviewed tree would override that
  * policy before the run (Vibe ranks a project config over its home), so review
  * refuses such a `cwd` before any spawn; repro drops it from its clone. Both
@@ -118,10 +118,16 @@ export const catalog = makeCatalog({
   vendorDefaultNote: 'omit `model` for the fleet default, mistral-large-4-0-3 — the unit runs Vibe under its own home, never ~/.vibe; `effort` moves within the model\'s family',
 });
 
-/** The only tool a review run hands Vibe: on 3.2 it reads a file and lists a directory; there is no search tool outside bash. */
-const REVIEW_TOOLS = ['read_file'];
-/** The only tool a repro run hands Vibe: its read_file runs in Vibe's own process, outside the sandbox, and follows links out of the clone. */
-const REPRO_TOOLS = ['bash'];
+/**
+ * The only tool a review run hands Vibe: on 3.2 it reads a file and lists a directory; there is no search tool outside
+ * bash. buildArgs and the export's echo (`config.enabled_tools`, extractResult) both read it.
+ */
+export const REVIEW_TOOLS = Object.freeze(['read_file']);
+/**
+ * The only tool a repro run hands Vibe: its read_file runs in Vibe's own process, outside the sandbox, and follows
+ * links out of the clone. The export's echo is checked against it too.
+ */
+export const REPRO_TOOLS = Object.freeze(['bash']);
 
 export const REVIEW_PREFIX =
   'You are a read-only security reviewer. You have one tool, read_file, inside the directory you are pointed at: ' +
@@ -294,8 +300,8 @@ function ignoredWarning(warnings) {
  * or throw a refusal: a run Vibe did not start (no `config`, Vibe's own line
  * in `error.message`: a usage error such as an unknown model), the fallback
  * (export or session record names another model), the policy echo (the run
- * did not carry the home's policy, the home's wrapper as the bash shell
- * included, and for review the home's
+ * did not carry the home's policy, the home's wrapper as the bash shell and
+ * the profile's tool list as `enabled_tools` included, and for review the home's
  * `enable_auto_approve = false`), an ignored setting (an export warning that
  * is not a denied tool call: Vibe went without part of what the unit asked
  * for), a backend failure (`outcome: infrastructure_failure` or `error.code:
@@ -334,12 +340,16 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
     ['enable_mcp', config.enable_mcp, false],
     ['enable_connectors', config.enable_connectors, false],
     ['tools.bash.shell', shell, wrapper],
+    // The tool list Vibe ran with, as it echoes it: the profile's list exactly, no more, no fewer.
+    ['enabled_tools', config.enabled_tools, profile === 'repro' ? REPRO_TOOLS : REVIEW_TOOLS],
   ];
   // The review home forbids auto-approve, the mode that overrode the outside-workdir deny on Vibe 3.2.1; the repro
   // home cannot carry the key (its `--agent auto-approve` would be a usage error).
   if (profile === 'review') policy.push(['enable_auto_approve', config.enable_auto_approve, false]);
   for (const [key, value, want] of policy) {
-    if (value !== want) throw new Error(`mistral: the run did not carry the unit's policy (${key}=${show(value)}) — VIBE_HOME was not honoured`);
+    if (Array.isArray(want) ? !sameList(value, want) : value !== want) {
+      throw new Error(`mistral: the run did not carry the unit's policy (${key}=${show(value)}) — VIBE_HOME was not honoured`);
+    }
   }
   // After the start check, which refuses a usage error's export (`config: null`) first: that message stays its own.
   const ignored = ignoredWarning(exp.warnings);

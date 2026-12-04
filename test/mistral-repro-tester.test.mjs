@@ -71,7 +71,7 @@ const defaultExport = () => ({
   cost_usd: 0,
   steps: 7,
   exit_code: 0,
-  config: { active_model: '$MODEL', outside_workdir: 'deny', enable_mcp: false, enable_connectors: false, tools: { bash: { shell: '$SHELL' } } },
+  config: { active_model: '$MODEL', outside_workdir: 'deny', enable_mcp: false, enable_connectors: false, enabled_tools: ['bash'], tools: { bash: { shell: '$SHELL' } } },
 });
 
 const GIT_ID = ['-c', 'user.name=omelette test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false'];

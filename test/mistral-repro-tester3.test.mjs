@@ -41,7 +41,7 @@ writeFileSync(FAKE, [
   'appendFileSync(sc.record, JSON.stringify({ workdir, ran: ran && { status: ran.status, stdout: ran.stdout, stderr: ran.stderr } }) + "\\n");',
   'writeFileSync(join(outDir, "export.json"), JSON.stringify({ outcome: "finished", stop_reason: null, error: null, session_id: "b7c1e2d0-0000-4000-8000-000000000003",',
   '  usage: { input_tokens: 1, output_tokens: 1, cached_input_tokens: 0, total_tokens: 2 }, cost_usd: 0, steps: 1, exit_code: 0,',
-  '  config: { active_model: opt("--model"), outside_workdir: "deny", enable_mcp: false, enable_connectors: false, tools: { bash: { shell } } } }));',
+  '  config: { active_model: opt("--model"), outside_workdir: "deny", enable_mcp: false, enable_connectors: false, enabled_tools: ["bash"], tools: { bash: { shell } } } }));',
   'process.stdout.write("finding: x");',
   // The clone swapped for a link from outside the sandbox (what the kernel refuses a command): the adapter must still catch it.
   'if (sc.swap) { rmSync(workdir, { recursive: true, force: true }); symlinkSync(sc.swap, workdir); }',

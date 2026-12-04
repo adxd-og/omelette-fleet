@@ -42,6 +42,7 @@ const realExport = (fleet) => ({
   cost_usd: 0, steps: 40, exit_code: 0,
   config: {
     active_model: '$MODEL', outside_workdir: 'deny', enable_mcp: false, enable_connectors: false, enable_auto_approve: false,
+    enabled_tools: ['read_file'],
     tools: { bash: { shell: join(fleet, 'vibe', 'review', 'shell.sh') } },
   },
 });
@@ -259,7 +260,9 @@ test('extractResult: cancelled wins over killed, carries no hard-kill marker, an
   assert.match(c.text, /\[mistral: cancelled by the client — treat the answer as partial\]$/);
   assert.doesNotMatch(c.text, /hard-killed/);
   const dl = { ...exp, outcome: 'deadline' };
-  const d = extractResult({ ...base, code: 3, killed: false }, dl, { requested: 'mistral-large-4-0-3', timeoutS: 2400, profile: 'repro', wrapper: exp.config.tools.bash.shell });
+  // A repro export echoes repro's tool list (amendment 2).
+  const dlRepro = { ...dl, config: { ...exp.config, enabled_tools: ['bash'] } };
+  const d = extractResult({ ...base, code: 3, killed: false }, dlRepro, { requested: 'mistral-large-4-0-3', timeoutS: 2400, profile: 'repro', wrapper: exp.config.tools.bash.shell });
   assert.ok(d.text.endsWith('[mistral: stopped at the 2385s time limit — treat the answer as partial; raise mistral.reproTimeoutS in the fleet config]'), d.text);
   // a capped deadline run carries both marks, the cap last
   const both = extractResult({ ...base, code: 3, killed: false, capped: true }, dl, { requested: 'mistral-large-4-0-3', timeoutS: 1500, outputCap: 1000, wrapper: exp.config.tools.bash.shell });

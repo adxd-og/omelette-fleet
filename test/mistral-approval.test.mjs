@@ -21,6 +21,7 @@ function exportOf(profile, extra = {}) {
     usage: { input_tokens: 10, output_tokens: 2, cached_input_tokens: 0, total_tokens: 12 },
     config: {
       active_model: ALIAS, outside_workdir: 'deny', enable_mcp: false, enable_connectors: false,
+      enabled_tools: profile === 'review' ? ['read_file'] : ['bash'],
       ...(profile === 'review' ? { enable_auto_approve: false } : {}),
       tools: { bash: { shell: WRAPPER } },
     },
@@ -183,4 +184,28 @@ test('buildArgs refuses a review not handed exactly read_file: no list or an emp
   }
   assert.throws(() => buildArgs({ ...ARGS, profile: 'review', tools: ['grep'] }), { message: 'mistral: the review profile runs read_file only — refusing grep' });
   assert.throws(() => buildArgs({ ...ARGS, profile: 'review', tools: ['read_file', 'read_file'] }), { message: 'mistral: the review profile runs read_file only — refusing read_file' });
+});
+
+// B: the export echoes the tool list Vibe ran with — review `["read_file"]`, repro `["bash"]` on Vibe 3.2.1.
+test('the policy echo: the export\'s enabled_tools must be the profile\'s list, an array of the same length and members', async () => {
+  const { REVIEW_TOOLS, REPRO_TOOLS } = await import('../units/mistral/adapter.mjs');
+  assert.deepEqual([...REVIEW_TOOLS], ['read_file']);
+  assert.deepEqual([...REPRO_TOOLS], ['bash']);
+  const policy = (shown) => `mistral: the run did not carry the unit's policy (enabled_tools=${shown}) — VIBE_HOME was not honoured`;
+  const cases = [
+    ['review', ['read_file', 'grep'], '["read_file","grep"]'],
+    ['review', ['read_file', 'read_file'], '["read_file","read_file"]'],
+    ['review', [], '[]'],
+    ['review', ['bash'], '["bash"]'],
+    ['review', 'read_file', 'read_file'],
+    ['review', { 0: 'read_file', length: 1 }, '{"0":"read_file","length":1}'],
+    ['repro', ['read_file'], '["read_file"]'],
+    ['repro', ['bash', 'read_file'], '["bash","read_file"]'],
+  ];
+  for (const [profile, value, shown] of cases) {
+    const exp = exportOf(profile);
+    exp.config.enabled_tools = value;
+    assert.throws(() => run(profile, exp), { message: policy(shown) }, `${profile} ${shown}`);
+  }
+  for (const profile of ['review', 'repro']) assert.match(run(profile, exportOf(profile)).text, /^finding: a\.js:1\n\n_\(vibe: /, profile);
 });

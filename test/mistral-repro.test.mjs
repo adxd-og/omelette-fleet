@@ -84,7 +84,7 @@ const defaultExport = () => ({
   cost_usd: 0,
   steps: 7,
   exit_code: 0,
-  config: { active_model: '$MODEL', outside_workdir: 'deny', enable_mcp: false, enable_connectors: false, tools: { bash: { shell: '$SHELL' } } },
+  config: { active_model: '$MODEL', outside_workdir: 'deny', enable_mcp: false, enable_connectors: false, enabled_tools: ['bash'], tools: { bash: { shell: '$SHELL' } } },
 });
 
 const GIT_ID = ['-c', 'user.name=omelette test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false'];
@@ -184,8 +184,9 @@ test('the gate: closed without OMELETTE_ALLOW_REPRO, and OMELETTE_ALLOW_WRITE=mi
 test('repro refuses with the macOS-only reason; review still runs', async () => {
   assert.deepEqual(reproSupported({ platform: 'linux' }), { ok: false, reason: 'repro: macOS only (1.9.0) — sandbox-exec is not available on linux' });
   assert.equal(reproSupported({ platform: 'darwin', sandboxExec: join(BASE, 'no-sandbox-exec') }).ok, false);
-  // The review home's key, which a review export carries (vibe-approval Task 2); repro's export never does.
-  const w = world({ edit: (s) => { s.export.config.enable_auto_approve = false; } });
+  // The review home's key, which a review export carries (vibe-approval Task 2); repro's export never does. The review's
+  // tool list too (amendment 2): the repro call is refused before any spawn, so only the review reads this export.
+  const w = world({ edit: (s) => { s.export.config.enable_auto_approve = false; s.export.config.enabled_tools = ['read_file']; } });
   const saved = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { value: 'linux', configurable: true, enumerable: true, writable: false });
   try {

@@ -19,7 +19,7 @@ const FALLBACK = (ran) => `mistral: Vibe ran ${ran} instead of the requested ${R
 const finished = (extra = {}) => ({
   outcome: 'finished', stop_reason: null, error: null, session_id: 's', cost_usd: 0, steps: 3, exit_code: 0,
   usage: { input_tokens: 1, output_tokens: 1, cached_input_tokens: 0, total_tokens: 2 },
-  config: { active_model: `omelette-${REQUESTED}`, outside_workdir: 'deny', enable_mcp: false, enable_connectors: false, enable_auto_approve: false, tools: { bash: { shell: WRAPPER } } },
+  config: { active_model: `omelette-${REQUESTED}`, outside_workdir: 'deny', enable_mcp: false, enable_connectors: false, enable_auto_approve: false, enabled_tools: ['read_file'], tools: { bash: { shell: WRAPPER } } },
   ...extra,
 });
 const run = (exp, profile = 'review') => extractResult({ stdout: 'finding: a.js:1', stderr: '', code: 0, killed: false }, exp,
@@ -75,7 +75,7 @@ function world(editExport = () => {}) {
   const record = join(root, 'record.jsonl');
   const exp = {
     outcome: 'finished', stop_reason: null, error: null, session_id: null, usage: null, cost_usd: 0, steps: 2, exit_code: 0,
-    config: { active_model: '$MODEL', outside_workdir: 'deny', enable_mcp: false, enable_connectors: false, enable_auto_approve: false, tools: { bash: { shell: join(fleet, 'vibe', 'review', 'shell.sh') } } },
+    config: { active_model: '$MODEL', outside_workdir: 'deny', enable_mcp: false, enable_connectors: false, enable_auto_approve: false, enabled_tools: ['read_file'], tools: { bash: { shell: join(fleet, 'vibe', 'review', 'shell.sh') } } },
   };
   editExport(exp);
   const scenarioPath = join(root, 'scenario.json');

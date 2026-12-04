@@ -77,6 +77,8 @@ function realExport(fleet) {
       enable_connectors: false,
       // vibe-approval Task 2: the review home's own key, in the export of every run under it (Vibe 3.2.1).
       enable_auto_approve: false,
+      // Amendment 2: the tool list the run had, as Vibe 3.2.1 echoes it.
+      enabled_tools: ['read_file'],
       tools: { bash: { shell: join(fleet, 'vibe', 'review', 'shell.sh') } },
       session_logging: { save_dir: join(fleet, 'vibe', 'review', 'logs', 'session'), session_prefix: 'session', enabled: true, generate_titles: true },
     },
