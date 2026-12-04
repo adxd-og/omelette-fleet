@@ -381,7 +381,7 @@ function unknownWarning(warnings, homes) {
  * @param {{requested:string, profile?:'review'|'repro', timeoutS:number, wrapper:string,
  *          journal?:{model:string}|null, exportPath?:string, outputCap?:number}} o
  */
-export function extractResult(res, exp, { requested, profile = 'review', timeoutS, wrapper = '', realHome = '', journal = null, exportPath = '', outputCap } = {}) {
+export function extractResult(res, exp, { requested, profile = 'review', timeoutS, wrapper = '', realHome = '', ownDirs = [], journal = null, exportPath = '', outputCap } = {}) {
   const hasConfig = !!exp.config && typeof exp.config === 'object';
   const config = hasConfig ? exp.config : {};
   const error = exp.error && typeof exp.error === 'object' ? exp.error : {};
@@ -432,7 +432,8 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
   // After the start check, which refuses a usage error's export (`config: null`) first: that message stays its own.
   // The home as the wrapper spells it and, when the caller resolved it, as the file system does: Vibe is handed the
   // resolved VIBE_HOME and names its own files by that spelling.
-  const homes = [homeOf(wrapper), isPath(realHome) ? resolve(realHome) : null].filter(Boolean);
+  // …and the run's own directory (the prompt file, the output dir, TMPDIR): the unit passed those too.
+  const homes = [homeOf(wrapper), isPath(realHome) ? resolve(realHome) : null, ...ownDirs.filter(isPath).map((d) => resolve(d))].filter(Boolean);
   const unknown = unknownWarning(exp.warnings, homes);
   if (unknown) {
     const { entry } = unknown;
@@ -492,7 +493,9 @@ function answerFrom(ctx, res, { outDir, requested, profile, timeoutS, wrapper })
   ctx.log(`vibe done · outcome=${vibeText(exp.outcome)} · exit=${res.code} · steps=${vibeCount(exp.steps)} · est. $${vibeCount(exp.cost_usd)} · tokens in=${vibeCount(u.input_tokens)} (cached ${vibeCount(u.cached_input_tokens)}) out=${vibeCount(u.output_tokens)}`);
   let realHome = '';
   try { realHome = realpathSync(dirname(wrapper)); } catch { /* the wrapper's spelling alone */ }
-  return extractResult(res, exp, { requested, profile, timeoutS, wrapper, realHome, journal, exportPath, outputCap: ctx.cfg.outputCap });
+  const ownDirs = [outDir];
+  try { ownDirs.push(realpathSync(outDir)); } catch { /* its given spelling alone */ }
+  return extractResult(res, exp, { requested, profile, timeoutS, wrapper, realHome, ownDirs, journal, exportPath, outputCap: ctx.cfg.outputCap });
 }
 
 // The refusals (a run Vibe did not start, fallback, policy, the tool list, a

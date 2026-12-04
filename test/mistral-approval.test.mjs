@@ -603,3 +603,17 @@ test('a warning sourced under the resolved spelling of the unit\'s home is refus
   // A sibling of the resolved home is still outside it.
   assert.match(at('/real/fleet/vibe/review-x/f', '/real/fleet/vibe/review')().footer, / · file-warnings=1 · export=/);
 });
+
+// What the unit hands Vibe besides its home: the run's own directory (the prompt file, the output dir, TMPDIR).
+test('a warning sourced under the run\'s own directory is refused; one beside it is counted', () => {
+  const warn = (source) => exportOf('review', { warnings: [{ message: 'Could not read: x', source }] });
+  const at = (source, ownDirs) => () => extractResult(
+    { stdout: 'finding: a.js:1', stderr: '', code: 0, killed: false }, warn(source),
+    { requested: REQUESTED, profile: 'review', timeoutS: 1500, wrapper: WRAPPER, exportPath: KEPT, ownDirs },
+  );
+  const refused = { message: /^mistral: Vibe reported a warning this unit does not know \(Could not read: x\)/ };
+  assert.throws(at('/runs/review-abc/prompt.md', ['/runs/review-abc']), refused);
+  assert.throws(at('/real/runs/review-abc/session/meta.json', ['/runs/review-abc', '/real/runs/review-abc']), refused);
+  assert.match(at('/runs/review-abcd/prompt.md', ['/runs/review-abc'])().footer, / · file-warnings=1 · export=/);
+  assert.match(at('/runs/review-abc/prompt.md', ['runs/review-abc', ''])().footer, / · file-warnings=1 · export=/);
+});
