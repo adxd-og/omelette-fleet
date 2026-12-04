@@ -471,6 +471,8 @@ const FUTURE_SLACK_MS = 60 * 1000;
 const NAMES_READ_MAX = 4 * 1024 * 1024;
 /** How many left entries the reports line names before it counts the rest. */
 const LEFT_SHOWN = 5;
+/** How much of a hygiene warning the reports line shows, in characters. */
+const WARNING_SHOWN = 200;
 
 /** A byte count as the sweep's line and doctor's row print it: `999 B`, `2 KB`, `9.6 MB`. */
 export function sizeLabel(bytes) {
@@ -534,7 +536,11 @@ function heldNames(dir, ledgers, moved) {
  * with another hard link) is left and named; one whose name `names()` holds is
  * kept; any other is removed — unless `.omelette`, `reports/` or the file
  * changed since pass 1. `clock` is read once to start and once before each
- * entry of either pass; past `deadlineMs` the step stops.
+ * entry of either pass; past `deadlineMs` the step stops. When `hygiene`
+ * carries a warning (a fleet config that is not JSON, a bad or unknown key),
+ * its values are partly the defaults, not what the operator wrote — a 0 for
+ * never would read as 60 days — so once an entry is past those keeps the step
+ * removes nothing and names the first warning instead.
  * @returns {string|null} the step's one line, or null when there is nothing to say
  */
 function sweepReports(dir, { names, now, hygiene, dryRun, deadlineMs, clock }) {
@@ -579,6 +585,8 @@ function sweepReports(dir, { names, now, hygiene, dryRun, deadlineMs, clock }) {
   if (ahead) return `reports: ${visible(ahead.name)} is dated after now — the clock may have jumped; nothing removed`;
   const candidates = seen.filter((e) => isPastKeep(e.name, e.st.mtimeMs, nowMs, hygiene));
   if (!candidates.length) return null;
+  const warning = hygiene.warnings && hygiene.warnings[0];
+  if (warning) return `reports: the hygiene settings could not be read whole (${Array.from(visible(warning)).slice(0, WARNING_SHOWN).join('')}) — nothing removed`;
   const held = names();
   if (held.error) return `reports: ${held.error} — nothing removed`;
 

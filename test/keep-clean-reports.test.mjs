@@ -203,3 +203,61 @@ test('past the 2 s deadline the step stops and says how many are left; before ev
   assert.deepEqual(sweep(q, { clock: () => (++early < 3 ? 0 : 5000) }).lines, ['reports: stopped at 2 s before every file was looked at — nothing removed']);
   assert.deepEqual([there(q, '.omelette/reports/a.md'), there(q, '.omelette/reports/b.md')], [true, true]);
 });
+
+/** A fleet home whose config file holds `text`, as the env a sweep reads it through. */
+function fleet(text) {
+  const home = mkdtempSync(join(tmpdir(), 'omelette-home-'));
+  writeFileSync(join(home, 'fleet.config.json'), text);
+  return { PATH: process.env.PATH, OMELETTE_HOME: home };
+}
+const unread = (warning) => `reports: the hygiene settings could not be read whole (${warning}) — nothing removed`;
+const fromConfig = (p, env, opts = {}) => sweepLedgers(p.dir, { now: NOW, env, ...opts });
+
+test('a fleet config that is not JSON: no report removed, one line names why, the same under --dry-run; the ledger step still moves a closed ledger', { skip: GIT_SKIP }, () => {
+  const p = project();
+  p.write('.omelette/ledger-gone.md', ledger('feat/gone', '- 2026-12-01 nothing to keep'));
+  aged(p, '.omelette/reports/old.md', 100);
+  const env = fleet('{not json');
+  let message;
+  try { JSON.parse('{not json'); } catch (e) { message = e.message; }
+  const lines = [
+    'closed: ledger-gone.md (feat/gone gone) — 0 binding rulings → .omelette/decisions.md, moved to .omelette/archive/',
+    unread(`fleet config: ${join(env.OMELETTE_HOME, 'fleet.config.json')}: ${message}`.slice(0, 200)),
+  ];
+  const before = p.snapshot();
+  assert.deepEqual(fromConfig(p, env, { dryRun: true }).lines, lines);
+  assert.deepEqual(p.snapshot(), before);
+  assert.deepEqual(fromConfig(p, env).lines, lines);
+  assert.equal(there(p, '.omelette/reports/old.md'), true);
+  assert.equal(there(p, '.omelette/archive/ledger-gone.md'), true, 'the ledger step is not held by the hygiene settings');
+});
+
+test('a hygiene value of -1 or "x", or a key nobody knows: nothing removed and the first warning named, made visible and cut to 200 characters; a valid config removes as before', () => {
+  for (const [block, warning] of [
+    [{ reportsKeepDays: -1 }, 'fleet config: hygiene.reportsKeepDays = -1 is invalid — ignored'],
+    [{ reportsKeepDays: 'x' }, 'fleet config: hygiene.reportsKeepDays = "x" is invalid — ignored'],
+    [{ [`k\u001b${'x'.repeat(300)}`]: 1 }, `fleet config: hygiene.k\\u001b${'x'.repeat(171)}`],
+  ]) {
+    const p = project({ git: false });
+    aged(p, '.omelette/reports/old.md', 100);
+    const env = fleet(JSON.stringify({ version: 1, hygiene: block }));
+    const before = p.snapshot();
+    assert.deepEqual(fromConfig(p, env, { dryRun: true }).lines, [unread(warning)], warning);
+    assert.deepEqual(fromConfig(p, env).lines, [unread(warning)], warning);
+    assert.deepEqual(p.snapshot(), before, warning);
+  }
+  const p = project({ git: false });
+  aged(p, '.omelette/reports/old.md', 100);
+  assert.deepEqual(fromConfig(p, fleet(JSON.stringify({ version: 1, hygiene: { reportsKeepDays: 30 } }))).lines, ['reports: removed 1 (2 B), kept 0 named by an open ledger']);
+  assert.equal(there(p, '.omelette/reports/old.md'), false);
+});
+
+test('a broken config says nothing while no report is past its keep, or there is no reports directory', () => {
+  const env = fleet('{not json');
+  const p = project({ git: false });
+  aged(p, '.omelette/reports/young.md', 59);
+  aged(p, '.omelette/reports/touched-young.md', 13);
+  assert.deepEqual(fromConfig(p, env).lines, []);
+  const q = project({ git: false });
+  assert.deepEqual(fromConfig(q, env).lines, []);
+});

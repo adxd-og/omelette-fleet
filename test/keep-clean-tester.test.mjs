@@ -411,7 +411,8 @@ test('a bad value in the hygiene block is a warning and the default, never a lon
   // A config that is not JSON: the defaults apply, and the sweep still runs.
   assert.equal(sweepLedgers(p.dir, { now: NOW, env: fleet('{not json') }).lines.length, 0, 'a 30-day report is inside the 60-day default');
   dated(p, `${R}year.md`, 400 * DAY);
-  assert.deepEqual(sweepLedgers(p.dir, { now: NOW, env: fleet('{not json') }).lines, ['reports: removed 1 (2 B), kept 0 named by an open ledger']);
+  assert.match(sweepLedgers(p.dir, { now: NOW, env: fleet('{not json') }).lines.join('\n'), /^reports: the hygiene settings could not be read whole \(fleet config: [^\n]+\) — nothing removed$/);
+  assert.equal(there(p, `${R}year.md`), true, 'a broken config removes nothing past the default keep (session ruling after Task 3)');
   // A huge value from the file keeps a file from 1970.
   const q = project({ git: false });
   utimesSync(q.write(`${R}old.md`, 'x\n'), new Date(0), new Date(0));
