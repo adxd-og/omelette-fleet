@@ -131,3 +131,13 @@ Three things the whole-branch review found, each probed by the session on Vibe 3
 **Docs.** SECURITY says «by the model's answer» where that is the evidence (repro's `tools.process.start` through the wrapper), states the `fetch` result as measured at a listener, and says the review is to be re-measured after a Vibe update by hand — nothing does it yet. MEASUREMENTS gets the probe tables of this spec.
 
 **The session's call, the operator's to overturn.** An unknown warning still refuses (the operator's approved call 2); only the one kind seen and understood — a file that failed to load — passes. Cost if wrong: a third benign kind of warning refuses every call until the unit learns it; loud, nothing leaks.
+
+## Amendment 3, 2026-12-04 — after the re-review
+
+The re-review found that counting only «Failed to load:» leaves the same door open one step further, and a probe confirmed it: a valid `SKILL.md` beside an `agents/openai.yaml` Vibe cannot parse, under the reviewed tree's `.agents/skills/x/`, puts `{ message: "Model invocation disabled: Invalid agents/openai.yaml: …", source: "<the yaml's path>" }` into the export of a run that otherwise answers. Vibe's skill loaders have more such messages; matching them one by one would trail every Vibe update.
+
+**Design C, the second kind, restated.** A warning is about a file that is not the unit's when its `source` is an absolute path that does not lie under the unit's own Vibe home (the directory of the home's wrapper), whatever its message says. It is counted into the footer as ` · file-warnings=<n>` (in place of ` · unloaded=<n>`), never refused. A warning whose `source` is a path under the unit's home — the home's own config or wrapper — refuses, as does one with no source, a source that is not an absolute path and not a denied tool call, or no string message. The reasoning: what the unit asked for reaches Vibe through its argv (warned about with no source, as `grep` was) and through its home; a file elsewhere — the reviewed tree's skills, the operator's `~/.agents/skills` — is not a setting of the unit's, and refusing on it lets one file in a tree turn the review off.
+
+**Two texts.** The tool-list echo's refusal does not blame the home: `mistral: the run did not carry the unit's tool list (enabled_tools=<value>) — Vibe ran with other tools than the unit passed; the installed Vibe may be newer than this unit knows`. The own-entry text of Amendment 2 applies on the session-record path too.
+
+**Cost if wrong (the session's call).** A warning that does mean «a setting of yours was ignored» and names a file outside the home passes, counted. None is known; the unit's settings do not live outside its home.
