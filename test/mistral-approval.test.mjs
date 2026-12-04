@@ -1,14 +1,14 @@
 // vibe-approval Task 2 (plan docs/superpowers/plans/2026-12-04-vibe-approval.md; spec
 // docs/superpowers/specs/2026-12-04-vibe-approval-design.md §C): what extractResult refuses after a run on Vibe 3.2 —
 // a review export without the home's `enable_auto_approve = false`, and any export warning that is neither a denied tool
-// call nor a file Vibe could not load — and the footer's counts of those two. Pure: extractResult with an export cut to
+// call nor about a file outside the unit's home — and the footer's counts of those two. Pure: extractResult with an export cut to
 // the keys it reads; the amendment 2 rows at the end also run buildArgs and, where answerFrom or the retry decides, the
 // tool through a fake vibe.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import unit, { buildArgs, extractResult } from '../units/mistral/adapter.mjs';
 import { createUnitRuntime } from '../core/unit.mjs';
 
@@ -74,7 +74,7 @@ test('a warning with source null is refused for review and for repro, Vibe\'s me
   }
 });
 
-test('every warning but a denied tool call or a file Vibe could not load refuses: another opening, a source null, empty, absent or not a string, a non-object entry, a non-array warnings', () => {
+test('every warning but a denied tool call or one about a file outside the unit\'s home refuses: another opening, a source null, empty, absent or not a string, a non-object entry, a non-array warnings', () => {
   const cases = [
     ['another opening', [{ message: 'Tool call allowed: file_system.read_file', source: 'file_system.read_file' }], 'Tool call allowed: file_system.read_file'],
     ['the opening not at the start', [{ message: 'note: Tool call denied: x', source: 'file_system.read_file' }], 'note: Tool call denied: x'],
@@ -223,33 +223,36 @@ test('the policy echo: the export\'s enabled_tools must be the profile\'s list, 
 });
 
 // C: a file Vibe could not load — on 3.2.1 a SKILL.md it cannot parse under the reviewed tree's .agents/skills/ — is
-// counted, never refused; a tree must not opt out of review with one broken file.
+// counted, never refused; a tree must not opt out of review with one broken file. Amendment 3: it is told by its source
+// (an absolute path outside the unit's home, here /fleet/vibe/review), not by its message.
 const UNLOADED = { message: 'Failed to load: Invalid YAML frontmatter: mapping values are not allowed here', source: '/p/proj/.agents/skills/x/SKILL.md' };
 
-test('a file Vibe could not load is never refused: " · unloaded=<n>" after " · denied=<n>" and before " · export=", for both profiles', () => {
+test('a file Vibe could not load is never refused: " · file-warnings=<n>" after " · denied=<n>" and before " · export=", for both profiles', () => {
   const second = { ...UNLOADED, source: '/home/op/.agents/skills/y/SKILL.md' };
   for (const profile of ['review', 'repro']) {
     const only = run(profile, exportOf(profile, { warnings: [UNLOADED] }));
-    assert.equal(only.footer, `_(vibe: model=${REQUESTED} · outcome=finished · steps=40 · est. $0.00 · unloaded=1 · export=${KEPT})_`, profile);
+    assert.equal(only.footer, `_(vibe: model=${REQUESTED} · outcome=finished · steps=40 · est. $0.00 · file-warnings=1 · export=${KEPT})_`, profile);
     assert.equal(only.text, `finding: a.js:1\n\n${only.footer}`, profile);
     const mixed = run(profile, exportOf(profile, { warnings: [UNLOADED, DENIED_OUTSIDE, second, DENIED_POLICY, DENIED_POLICY] }));
-    assert.equal(mixed.footer, `_(vibe: model=${REQUESTED} · outcome=finished · steps=40 · est. $0.00 · denied=3 · unloaded=2 · export=${KEPT})_`, profile);
+    assert.equal(mixed.footer, `_(vibe: model=${REQUESTED} · outcome=finished · steps=40 · est. $0.00 · denied=3 · file-warnings=2 · export=${KEPT})_`, profile);
   }
 });
 
-test('a load failure is only a message opening "Failed to load:" with a non-empty string source; anything else of its look refuses', () => {
+test('a «Failed to load:» warning is told by its source: none, not a string, not an absolute path or under the home refuses; a path outside the home is counted whatever the opening', () => {
   const cases = [
     ['source null', { ...UNLOADED, source: null }, UNLOADED.message],
     ['source empty', { ...UNLOADED, source: '' }, UNLOADED.message],
     ['source absent', { message: UNLOADED.message }, UNLOADED.message],
     ['source not a string', { ...UNLOADED, source: ['/p/x'] }, UNLOADED.message],
-    ['the opening not at the start', { ...UNLOADED, message: 'note: Failed to load: x' }, 'note: Failed to load: x'],
-    ['another case', { ...UNLOADED, message: 'failed to load: x' }, 'failed to load: x'],
+    ['source relative', { ...UNLOADED, source: 'p/proj/.agents/skills/x/SKILL.md' }, UNLOADED.message],
+    ['source under the home', { ...UNLOADED, source: '/fleet/vibe/review/config.toml' }, UNLOADED.message],
     ['message not a string', { ...UNLOADED, message: ['Failed to load: x'] }, 'a warning with no message'],
   ];
   for (const [label, entry, shown] of cases) {
     assert.throws(() => run('review', exportOf('review', { warnings: [UNLOADED, DENIED_POLICY, entry] })), { message: refusal(shown) }, label);
   }
+  const counted = [{ ...UNLOADED, message: 'note: Failed to load: x' }, { ...UNLOADED, message: 'failed to load: x' }];
+  assert.match(run('review', exportOf('review', { warnings: [UNLOADED, DENIED_POLICY, ...counted] })).footer, / · denied=1 · file-warnings=3 · export=/);
 });
 
 test('an unknown warning refuses with exactly the text that claims no more than is known, for both profiles', () => {
@@ -415,4 +418,112 @@ test('through the tool: an export whose active_model is the requested plain id i
   assert.equal(r.isError, true);
   assert.equal(r.text, `Mistral error: ${OWN_ENTRY}`);
   assert.equal(w.spawns(), 1);
+});
+
+/* ── Amendment 3 (2026-12-04), after the re-review ───────────────────────────── */
+
+// A: a warning that is not a denied tool call is about a file that is not the unit's when its message is a string and
+// its source an absolute path outside the unit's own Vibe home (the directory of the home's wrapper), whatever the
+// message says: counted as " · file-warnings=<n>", never refused. Under the home, no source, a source that is not an
+// absolute path, or no string message: refused.
+const HOMES = { review: '/fleet/vibe/review', repro: '/fleet/vibe/repro' };
+/** The session's probe on Vibe 3.2.1: a valid SKILL.md beside an agents/openai.yaml Vibe cannot parse, under the reviewed tree. */
+const MODEL_INVOCATION = {
+  message: "Model invocation disabled: Invalid agents/openai.yaml: while parsing a block mapping, expected <block end>, but found '<scalar>'",
+  source: '/p/proj/.agents/skills/x/agents/openai.yaml',
+};
+
+/** extractResult under the profile's own home: `wrapper` is passed and is the export's shell, so the policy echo holds. */
+function runHome(profile, warnings, wrapper = `${HOMES[profile]}/shell.sh`) {
+  const exp = exportOf(profile, { warnings });
+  exp.config.tools.bash.shell = wrapper;
+  return extractResult({ stdout: 'finding: a.js:1', stderr: '', code: 0, killed: false }, exp,
+    { requested: REQUESTED, profile, timeoutS: 1500, wrapper, exportPath: KEPT });
+}
+const footerWith = (counts) => `_(vibe: model=${REQUESTED} · outcome=finished · steps=40 · est. $0.00${counts} · export=${KEPT})_`;
+
+test('the probe\'s warning — «Model invocation disabled: …» from a file under the reviewed tree — is counted as " · file-warnings=1", for both profiles', () => {
+  for (const profile of ['review', 'repro']) {
+    const r = runHome(profile, [MODEL_INVOCATION]);
+    assert.equal(r.footer, footerWith(' · file-warnings=1'), profile);
+    assert.equal(r.text, `finding: a.js:1\n\n${r.footer}`, profile);
+  }
+});
+
+test('a source under the unit\'s own home refuses, whatever the message — the home itself, its config, its wrapper, a path that normalises into it — for both profiles', () => {
+  for (const profile of ['review', 'repro']) {
+    const home = HOMES[profile];
+    const sources = [`${home}/config.toml`, `${home}/shell.sh`, home, `${home}/`, `${home}/./config.toml`, `${home}/skills/../config.toml`, `/elsewhere/..${home}/config.toml`, `//elsewhere/../..${home}/config.toml`];
+    for (const source of sources) {
+      assert.throws(() => runHome(profile, [{ ...MODEL_INVOCATION, source }]), { message: refusal(MODEL_INVOCATION.message) }, `${profile} ${source}`);
+      assert.throws(() => runHome(profile, [{ ...UNLOADED, source }]), { message: refusal(UNLOADED.message) }, `${profile} ${source}`);
+    }
+  }
+});
+
+test('a source outside the home is counted, whatever the message: a sibling whose name begins like the home, a path that normalises out of it, its parent, the root', () => {
+  for (const profile of ['review', 'repro']) {
+    const home = HOMES[profile];
+    const sources = [`${home}-x/f`, `${home}x/config.toml`, `${home}/../../elsewhere/f`, `${home}/../${profile}-old/config.toml`, '/fleet/vibe', '/'];
+    const messages = [MODEL_INVOCATION.message, UNLOADED.message, 'failed to load: x', 'something new', ''];
+    const warnings = sources.flatMap((source) => messages.map((message) => ({ message, source })));
+    assert.equal(runHome(profile, warnings).footer, footerWith(` · file-warnings=${warnings.length}`), profile);
+  }
+});
+
+test('refused, for both profiles: no source, null, empty, a source that is not an absolute path and not a denied call, a message that is not a string', () => {
+  const cases = [
+    ['source absent', { message: MODEL_INVOCATION.message }, MODEL_INVOCATION.message],
+    ['source null', { ...MODEL_INVOCATION, source: null }, MODEL_INVOCATION.message],
+    ['source empty', { ...MODEL_INVOCATION, source: '' }, MODEL_INVOCATION.message],
+    ['source relative', { ...MODEL_INVOCATION, source: '.agents/skills/x/agents/openai.yaml' }, MODEL_INVOCATION.message],
+    ['source dot-relative', { ...MODEL_INVOCATION, source: './p/x' }, MODEL_INVOCATION.message],
+    ['source a tilde path', { ...MODEL_INVOCATION, source: '~/.agents/skills/x/SKILL.md' }, MODEL_INVOCATION.message],
+    ['source a tool name', { ...MODEL_INVOCATION, source: 'file_system.read_file' }, MODEL_INVOCATION.message],
+    ['source opening a space', { ...MODEL_INVOCATION, source: ' /p/x' }, MODEL_INVOCATION.message],
+    ['source an array', { ...MODEL_INVOCATION, source: ['/p/x'] }, MODEL_INVOCATION.message],
+    ['message not a string', { message: ['Model invocation disabled'], source: '/p/x' }, 'a warning with no message'],
+    ['message absent', { source: '/p/x' }, 'a warning with no message'],
+  ];
+  for (const profile of ['review', 'repro']) {
+    for (const [label, entry, shown] of cases) {
+      assert.throws(() => runHome(profile, [entry]), { message: refusal(shown) }, `${profile} ${label}`);
+    }
+  }
+});
+
+test('no absolute wrapper — empty or relative — leaves no path outside: every warning but a denied call refuses, a denied call is still counted', () => {
+  for (const wrapper of ['', 'fleet/vibe/review/shell.sh', 'shell.sh']) {
+    for (const entry of [MODEL_INVOCATION, UNLOADED, { message: 'x', source: '/' }]) {
+      assert.throws(() => runHome('review', [entry], wrapper), { message: refusal(entry.message) }, `${JSON.stringify(wrapper)} ${entry.source}`);
+    }
+    assert.equal(runHome('review', [DENIED_POLICY], wrapper).footer, footerWith(' · denied=1'), JSON.stringify(wrapper));
+  }
+});
+
+test('a mixed list: one unknown among denied calls and file warnings refuses naming it, wherever it stands; without it " · denied=<n> · file-warnings=<m>", for both profiles', () => {
+  for (const profile of ['review', 'repro']) {
+    const unknown = { message: 'Failed to load: Invalid config', source: `${HOMES[profile]}/config.toml` };
+    const other = { ...UNLOADED, source: '/home/op/.agents/skills/y/SKILL.md' };
+    const known = [DENIED_OUTSIDE, MODEL_INVOCATION, DENIED_POLICY, other, DENIED_POLICY];
+    for (const at of [0, 2, 5]) {
+      const warnings = [...known];
+      warnings.splice(at, 0, unknown);
+      assert.throws(() => runHome(profile, warnings), { message: refusal(unknown.message) }, `${profile} at ${at}`);
+    }
+    assert.equal(runHome(profile, known).footer, footerWith(' · denied=3 · file-warnings=2'), profile);
+  }
+});
+
+test('through the tool: the home is the review home\'s own — a warning sourced at its config.toml refuses, once; the probe\'s, from the reviewed tree, is counted', async () => {
+  const under = world((shell) => ({ export: toolExport(shell, { warnings: [{ ...MODEL_INVOCATION, source: join(dirname(shell), 'config.toml') }] }), answer: 'finding: auth.js:1' }));
+  const refused = await under.review();
+  assert.equal(refused.isError, true);
+  assert.equal(refused.text, `Mistral error: ${refusal(MODEL_INVOCATION.message)}`);
+  assert.equal(under.spawns(), 1);
+  const outside = world((shell) => ({ export: toolExport(shell, { warnings: [MODEL_INVOCATION, DENIED_POLICY] }), answer: 'finding: auth.js:1' }));
+  const r = await outside.review();
+  assert.equal(r.isError, undefined, r.text);
+  assert.match(r.text, /^finding: auth\.js:1\n\n_\(vibe: model=mistral-large-4-0-3 · outcome=finished · steps=40 · est\. \$0\.00 · denied=1 · file-warnings=1 · export=\S+\)_$/);
+  assert.equal(outside.spawns(), 1);
 });

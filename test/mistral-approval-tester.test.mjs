@@ -219,21 +219,23 @@ test('the policy echo: an absent, null, mis-cased or repeated enabled_tools is r
   assert.throws(() => run(repro, 'repro'), { message: policyRefusal('enabled_tools', '["bash","bash"]') });
 });
 
-test('three kinds of warning: one unknown among denied and unloaded ones refuses, naming it, whatever its place; the same list without it counts both kinds', () => {
+test('three kinds of warning: one unknown among denied and file warnings refuses, naming it, whatever its place; the same list without it counts both kinds', () => {
   const denied = { message: 'Tool call denied: file_system.bash (Tool execution denied by approval policy)', source: 'file_system.bash' };
   const unloaded = { message: 'Failed to load: Invalid YAML frontmatter', source: '/p/.agents/skills/x/SKILL.md' };
-  const unknown = { message: 'Failed to load but not as Vibe says', source: '/p/x' };
+  // Amendment 3: a warning is told by its source — this one names a file under the unit's home (WRAPPER's directory).
+  const unknown = { message: 'Failed to load but not as Vibe says', source: '/fleet/vibe/review/config.toml' };
   for (const at of [0, 2, 4]) {
     const warnings = [denied, unloaded, denied, unloaded];
     warnings.splice(at, 0, unknown);
     assert.throws(() => run(finished({ warnings })), { message: warningRefusal(unknown.message) }, `at ${at}`);
   }
   const r = run(finished({ warnings: [unloaded, denied, denied, unloaded, unloaded] }));
-  assert.match(r.footer, / · est\. \$0\.00 · denied=2 · unloaded=3 · export=\/k\/e\.json\)_$/);
-  // The opening is the whole test: a leading space or another case is an unknown warning; nothing after the colon is also one kind.
-  assert.throws(() => run(finished({ warnings: [{ ...unloaded, message: ' Failed to load: x' }] })), { message: warningRefusal(' Failed to load: x') });
-  assert.throws(() => run(finished({ warnings: [{ ...unloaded, message: 'FAILED TO LOAD: x' }] })), { message: warningRefusal('FAILED TO LOAD: x') });
-  assert.match(run(finished({ warnings: [{ message: 'Failed to load:', source: ' ' }] })).footer, / · unloaded=1 · export=/);
+  assert.match(r.footer, / · est\. \$0\.00 · denied=2 · file-warnings=3 · export=\/k\/e\.json\)_$/);
+  // The source is the whole test: a leading space or another case in the message is still a file warning; a source that
+  // is not an absolute path refuses, whatever the message opens with.
+  assert.match(run(finished({ warnings: [{ ...unloaded, message: ' Failed to load: x' }] })).footer, / · file-warnings=1 · export=/);
+  assert.match(run(finished({ warnings: [{ ...unloaded, message: 'FAILED TO LOAD: x' }] })).footer, / · file-warnings=1 · export=/);
+  assert.throws(() => run(finished({ warnings: [{ message: 'Failed to load:', source: ' ' }] })), { message: warningRefusal('Failed to load:') });
 });
 
 /* ── through the tool: which refusals are re-run ──────────────────────────────────────────────────────────────────── */

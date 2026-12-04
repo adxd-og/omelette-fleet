@@ -98,7 +98,7 @@
  */
 import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { defineUnit } from '../../core/unit.mjs';
 import { makeCatalog } from '../../core/catalog.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
@@ -318,25 +318,43 @@ const warningOf = (w, opening) => !!w && typeof w === 'object' && typeof w.messa
 /** A denied tool call (Vibe 3.2's export `warnings`): the policy working — counted into the footer, never refused. */
 const isDeniedCall = (w) => warningOf(w, 'Tool call denied:');
 
+/** An absolute path, as the export's `source` and the wrapper spell one: a string opening `/`. */
+const isPath = (v) => typeof v === 'string' && v.startsWith('/');
+
 /**
- * A file Vibe could not load — on 3.2.1 a `SKILL.md` it cannot parse, under
- * the reviewed tree's `.agents/skills/` or the operator's `~/.agents/skills`,
- * its path in `source`. Not one of the unit's settings: counted into the
- * footer, never refused, or a tree could opt out of review with one broken file.
+ * The unit's own Vibe home — the directory of the home's wrapper — normalised lexically (`.` and `..` resolved, no
+ * filesystem call), or null when the caller passed no absolute wrapper: then no path lies outside it.
  */
-const isUnloadedFile = (w) => warningOf(w, 'Failed to load:');
+const homeOf = (wrapper) => (isPath(wrapper) ? resolve(dirname(wrapper)) : null);
+
+/** `path` (absolute) is `home` or lies below it, both normalised lexically: `<home>-x/f` is not below `<home>`. */
+function underHome(path, home) {
+  const rel = relative(home, path);
+  return rel === '' || !(rel === '..' || rel.startsWith(`..${sep}`));
+}
+
+/**
+ * A warning about a file that is not the unit's (spec amendment 3): not a denied tool call, a string message, and a
+ * source that is an absolute path outside the unit's own Vibe home, whatever the message says — on 3.2.1 «Failed to
+ * load: …» for a `SKILL.md` Vibe cannot parse, «Model invocation disabled: …» for a skill's `agents/openai.yaml`
+ * it cannot, under the reviewed tree's `.agents/skills/` or the operator's `~/.agents/skills`. Not one of the unit's
+ * settings — those reach Vibe through its argv and its home: counted into the footer, never refused, or one file in a
+ * tree could turn the review off. A source under the home (its config, its wrapper) is not this kind.
+ */
+const isFileWarning = (w, home) => !!home && !!w && typeof w === 'object' && !isDeniedCall(w)
+  && typeof w.message === 'string' && isPath(w.source) && !underHome(w.source, home);
 
 /**
  * The first entry of an export's `warnings` that is neither a denied tool
- * call nor a file Vibe could not load — the whole value when `warnings` is
- * present and not an array — or null when there is none (an absent
- * `warnings` is no warning).
+ * call nor a warning about a file outside `home` — the whole value when
+ * `warnings` is present and not an array — or null when there is none (an
+ * absent `warnings` is no warning).
  * @returns {{entry:unknown}|null}
  */
-function unknownWarning(warnings) {
+function unknownWarning(warnings, home) {
   if (warnings === undefined) return null;
   if (!Array.isArray(warnings)) return { entry: warnings };
-  const i = warnings.findIndex((w) => !isDeniedCall(w) && !isUnloadedFile(w));
+  const i = warnings.findIndex((w) => !isDeniedCall(w) && !isFileWarning(w, home));
   return i === -1 ? null : { entry: warnings[i] };
 }
 
@@ -348,12 +366,13 @@ function unknownWarning(warnings) {
  * did not carry the home's policy, the home's wrapper as the bash shell and
  * the profile's tool list as `enabled_tools` included, and for review the home's
  * `enable_auto_approve = false`), a warning the unit does not know (an export
- * warning that is neither a denied tool call nor a file Vibe could not load:
- * a setting the unit passed may have been ignored), a backend failure
+ * warning that is neither a denied tool call nor about a file outside the
+ * unit's home, the directory of `wrapper`: a setting the unit passed may have
+ * been ignored), a backend failure
  * (`outcome: infrastructure_failure` or `error.code: backend_error`, the one
- * refusal review retries), then an empty answer. Denied tool calls and files
- * Vibe could not load are counted into the footer (`denied=<n>`,
- * `unloaded=<n>`). `text` is
+ * refusal review retries), then an empty answer. Denied tool calls and
+ * warnings about files outside the home are counted into the footer
+ * (`denied=<n>`, `file-warnings=<n>`). `text` is
  * the answer, the footer after a blank line, then any marker
  * (core/partial.mjs). Pure; exported for tests and the repro profile.
  * @param {{stdout:string, code:number|null, killed:boolean, capped?:boolean, cancelled?:boolean}} res
@@ -403,7 +422,8 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
     }
   }
   // After the start check, which refuses a usage error's export (`config: null`) first: that message stays its own.
-  const unknown = unknownWarning(exp.warnings);
+  const home = homeOf(wrapper);
+  const unknown = unknownWarning(exp.warnings, home);
   if (unknown) {
     const { entry } = unknown;
     const what = entry && typeof entry === 'object' && typeof entry.message === 'string' ? vibeText(entry.message) : 'a warning with no message';
@@ -411,7 +431,7 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
   }
   const warnings = Array.isArray(exp.warnings) ? exp.warnings : [];
   const denied = warnings.filter(isDeniedCall).length;
-  const unloaded = warnings.filter(isUnloadedFile).length;
+  const fileWarnings = warnings.filter((w) => isFileWarning(w, home)).length;
   // Vibe's backend, not the run, failed: review runs it once more (isDeterministic knows it by BACKEND_FAILED, before
   // its list); repro never does.
   if (exp.outcome === 'infrastructure_failure' || error.code === 'backend_error') {
@@ -423,7 +443,7 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
 
   const cost = exp.cost_usd; // Number(null) is 0: a missing estimate must not print as $0.00
   // The unit id that ran, after an effort's move: the spool record keeps the configured model.
-  const footer = `_(vibe: model=${requested} · outcome=${vibeText(exp.outcome)} · steps=${vibeCount(exp.steps)} · est. $${Number.isFinite(cost) ? cost.toFixed(2) : '?'}${denied ? ` · denied=${denied}` : ''}${unloaded ? ` · unloaded=${unloaded}` : ''} · export=${exportPath || '(not kept)'})_`;
+  const footer = `_(vibe: model=${requested} · outcome=${vibeText(exp.outcome)} · steps=${vibeCount(exp.steps)} · est. $${Number.isFinite(cost) ? cost.toFixed(2) : '?'}${denied ? ` · denied=${denied}` : ''}${fileWarnings ? ` · file-warnings=${fileWarnings}` : ''} · export=${exportPath || '(not kept)'})_`;
   const u = exp.usage && typeof exp.usage === 'object' ? exp.usage : null;
   const usage = u ? { input: u.input_tokens ?? null, output: u.output_tokens ?? null, cachedInput: u.cached_input_tokens ?? null, reasoning: null } : null;
   let r = { text: `${answer}\n\n${footer}`, usage, footer };
@@ -741,8 +761,8 @@ export default defineUnit({
         'its answer. The answer ends with a footer naming the outcome, the steps, Vibe\'s est. cost (not ' +
         'the bill) and the kept export.json. A run Vibe answered with another model than the one asked is refused, ' +
         'not returned. A run whose export holds a warning the unit does not know is refused too; tool calls Vibe ' +
-        'denied and files it could not load are counted in the footer. A run that hit its time limit comes back ' +
-        'marked partial. Verify every finding.',
+        'denied and warnings about files outside the unit\'s home are counted in the footer. A run that hit its ' +
+        'time limit comes back marked partial. Verify every finding.',
       inputSchema: {
         type: 'object',
         properties: {
