@@ -4,7 +4,7 @@
 // call — and the footer's count of the denied ones. Pure: extractResult with an export cut to the keys it reads.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { extractResult } from '../units/mistral/adapter.mjs';
+import { buildArgs, extractResult } from '../units/mistral/adapter.mjs';
 
 const REQUESTED = 'mistral-large-4-0-3';
 /** What Vibe echoes back as `active_model`: the home's alias of the requested id (Task 2b, spec amendment E). */
@@ -162,4 +162,25 @@ test('the session record: the prefixed alias or the vendor name is the model ask
     { requested: REQUESTED, profile: 'review', timeoutS: 1500, wrapper: WRAPPER, exportPath: KEPT, journal: { model } });
   for (const model of [ALIAS, 'mistral-large-4-0']) assert.match(withJournal(model).text, /^finding: a\.js:1/, model);
   assert.throws(() => withJournal('mistral-large-4-0-3'), { message: FALLBACK('mistral-large-4-0-3') });
+});
+
+/* ── Amendment 2 (2026-12-04), after the release reviews ─────────────────────── */
+
+// A: under accept-edits Vibe pre-approves file edits; under ask a write needs an approval a headless run cannot give.
+const ARGS = { workdir: '/w', model: REQUESTED, maxTurns: 1, maxPrice: 1, timeLimitS: 1, outDir: '/o', promptFile: '/o/p' };
+
+test('review argv: --approval-policy ask — never accept-edits, never --agent — then one --enabled-tools read_file', () => {
+  const argv = buildArgs({ ...ARGS, profile: 'review', tools: ['read_file'] });
+  assert.deepEqual(argv.slice(0, 7), ['--workdir', '/w', '--trust', '--approval-policy', 'ask', '--enabled-tools', 'read_file']);
+  assert.equal(argv.includes('accept-edits'), false);
+  assert.equal(argv.includes('--agent'), false);
+  assert.equal(argv.filter((a) => a === '--enabled-tools').length, 1);
+});
+
+test('buildArgs refuses a review not handed exactly read_file: no list or an empty one, an extra tool, read_file twice', () => {
+  for (const tools of [[], undefined, null, 'read_file']) {
+    assert.throws(() => buildArgs({ ...ARGS, profile: 'review', tools }), { message: 'mistral: the review profile runs read_file only — got no tool list' }, JSON.stringify(tools));
+  }
+  assert.throws(() => buildArgs({ ...ARGS, profile: 'review', tools: ['grep'] }), { message: 'mistral: the review profile runs read_file only — refusing grep' });
+  assert.throws(() => buildArgs({ ...ARGS, profile: 'review', tools: ['read_file', 'read_file'] }), { message: 'mistral: the review profile runs read_file only — refusing read_file' });
 });

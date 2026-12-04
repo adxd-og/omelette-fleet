@@ -134,13 +134,13 @@ function world({ config, edit = () => {}, hardKillMs } = {}) {
 const exportsDir = (fleet) => join(fleet, 'results', 'mistral', 'exports');
 
 // vibe-approval Task 1: on Vibe 3.2.1 `--agent auto-approve` overrode `outside_workdir = "deny"`; `grep` is no tool any more.
-test('review argv: --approval-policy accept-edits and no --agent, --prompt-file, no -p, read_file only, --time-limit 1485, VIBE_HOME is the review home', async () => {
+test('review argv: --approval-policy ask and no --agent, --prompt-file, no -p, read_file only, --time-limit 1485, VIBE_HOME is the review home', async () => {
   const w = world();
   const r = await w.review();
   assert.equal(r.isError, undefined, r.text);
   const [s] = w.spawns();
   assert.deepEqual(s.argv, [
-    '--workdir', w.work, '--trust', '--approval-policy', 'accept-edits',
+    '--workdir', w.work, '--trust', '--approval-policy', 'ask',
     '--enabled-tools', 'read_file',
     '--model', 'omelette-mistral-large-4-0-3', '--max-turns', '150', '--max-price', '1', '--time-limit', '1485',
     '--output', 'text', '--output-dir', s.outDir, '--prompt-file', join(s.outDir, 'prompt.md'),
