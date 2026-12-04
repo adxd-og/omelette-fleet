@@ -618,8 +618,9 @@ function sweepReports(dir, { names, now, hygiene, dryRun, deadlineMs, clock }) {
 
   // Pass 1, read only: every entry is looked at before anything is removed.
   const seen = [];
-  for (const name of entries) {
-    if (late()) return `reports: stopped at ${seconds} before every file was looked at — nothing removed`;
+  for (let k = 0; k < entries.length; k++) {
+    const name = entries[k];
+    if (late()) return `reports: stopped at ${seconds} before every file was looked at — ${entries.length - k} not looked at; nothing removed`;
     try {
       seen.push({ name, st: lstatSync(join(reports, name)) });
     } catch { /* gone since the listing */ }

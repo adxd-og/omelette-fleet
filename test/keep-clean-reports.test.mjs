@@ -200,7 +200,7 @@ test('past the 2 s deadline the step stops and says how many are left; before ev
   const q = project({ git: false });
   for (const n of ['a.md', 'b.md']) aged(q, `.omelette/reports/${n}`, 100);
   let early = 0;
-  assert.deepEqual(sweep(q, { clock: () => (++early < 3 ? 0 : 5000) }).lines, ['reports: stopped at 2 s before every file was looked at — nothing removed']);
+  assert.deepEqual(sweep(q, { clock: () => (++early < 3 ? 0 : 5000) }).lines, ['reports: stopped at 2 s before every file was looked at — 1 not looked at; nothing removed']);
   assert.deepEqual([there(q, '.omelette/reports/a.md'), there(q, '.omelette/reports/b.md')], [true, true]);
 });
 
