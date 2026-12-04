@@ -197,20 +197,23 @@ test('the rewrite keeps the ledger\'s mode', { skip: process.platform === 'win32
   assert.equal(statSync(path).mode & 0o777, 0o600);
 });
 
-test('master and trunk ledgers are cut too, each to its own archive, in name order; the returned archived count includes them', () => {
+test('master and trunk ledgers are cut too, each to its own archive, in name order, one a sweep; the returned archived count includes them', () => {
   const p = project({ git: false });
   for (const [name, branch] of [['a-main', 'main'], ['b-master', 'master'], ['c-trunk', 'trunk']]) {
     p.write(`.omelette/ledger-${name}.md`, ledger(branch, FIRST, X, '## Handoff (2026-12-03)', 'state'));
   }
-  const lines = ['a-main', 'b-master', 'c-trunk'].map((n) => cutLine(`ledger-${n}-2026-12-03.md`, `ledger-${n}.md`));
+  const cuts = ['a-main', 'b-master', 'c-trunk'].map((n) => cutLine(`ledger-${n}-2026-12-03.md`, `ledger-${n}.md`));
+  const more = (n) => `lane: ${n} more standing ledger(s) left for the next sweep`;
   const before = p.snapshot();
   const dry = sweep(p, { dryRun: true });
-  assert.deepEqual(dry.lines, lines);
-  assert.equal(dry.archived, 3, 'a dry run counts what a real run archives');
+  assert.deepEqual(dry.lines, [cuts[0], more(2)]);
+  assert.equal(dry.archived, 1, 'a dry run counts what a real run archives');
   assert.deepEqual(p.snapshot(), before);
-  const r = sweep(p);
-  assert.deepEqual(r.lines, lines);
-  assert.equal(r.archived, 3);
+  for (const [k, lines] of [[cuts[0], more(2)], [cuts[1], more(1)], [cuts[2]]].entries()) {
+    const r = sweep(p);
+    assert.deepEqual(r.lines, lines, `sweep ${k + 1}`);
+    assert.equal(r.archived, k + 1, `sweep ${k + 1}`);
+  }
   assert.deepEqual(readdirSync(join(p.dir, '.omelette', 'archive')).sort(), ['a-main', 'b-master', 'c-trunk'].map((n) => `ledger-${n}-2026-12-03.md`));
 });
 

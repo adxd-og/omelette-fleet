@@ -81,6 +81,31 @@ test('an archive name that exists is refused and nothing is written; --dry-run p
   assert.deepEqual(d.snapshot(), dBefore);
 });
 
+test('at most one cut a sweep: a refusal is not the one cut, the standing ledgers after the cut one wait and are counted, the same under --dry-run', () => {
+  const p = project({ git: false });
+  p.write('.omelette/ledger-a.md', LANE);
+  p.write('.omelette/archive/ledger-a-2026-12-03.md', 'an earlier cut\n');
+  p.write('.omelette/ledger-b.md', LANE);
+  p.write('.omelette/ledger-c.md', LANE);
+  p.write('.omelette/ledger-d.md', '# notes without a branch: header\n'); // untracked: not a standing ledger, not counted
+  const refusedA = 'lane: ledger-a.md not cut — .omelette/archive/ledger-a-2026-12-03.md exists; left in place';
+  const lines = [
+    'untracked: ledger-d.md (no branch: header — add one, or move it to archive/ by hand)',
+    refusedA,
+    'lane: ledger-b.md cut at its last handoff — the lines above it → .omelette/archive/ledger-b-2026-12-03.md',
+    'lane: 1 more standing ledger(s) left for the next sweep',
+  ];
+  const before = p.snapshot();
+  const dry = sweep(p, { dryRun: true });
+  assert.deepEqual(dry.lines, lines);
+  assert.deepEqual(p.snapshot(), before);
+  const r = sweep(p);
+  assert.deepEqual(r.lines, lines);
+  assert.equal(r.archived, dry.archived);
+  assert.equal(p.read('.omelette/ledger-c.md'), LANE, 'the standing ledger after the cut one waits whole');
+  assert.deepEqual(sweep(p).lines.slice(1), [refusedA, 'lane: ledger-c.md cut at its last handoff — the lines above it → .omelette/archive/ledger-c-2026-12-03.md']);
+});
+
 test('a heading without a date takes the sweep\'s day, and CRLF line ends are kept byte for byte', () => {
   const p = project({ git: false });
   const crlf = ['# ledger', 'branch: main', '', '## Handoff - first', FILL, '## Handoff - second', 'next', ''].join('\r\n');

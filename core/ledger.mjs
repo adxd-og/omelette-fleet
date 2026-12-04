@@ -856,7 +856,8 @@ function cutLane(dir, ledger, { maxKB, now, dryRun, warning }) {
  * adds nothing; a move never overwrites. Then the reports step
  * (sweepReports): what `.omelette/reports/` holds past `hygiene`'s keeps goes,
  * unless a ledger left in the root or the backlog names it — one line, or
- * none; then the lane cut (cutLane) of each standing ledger left in the root.
+ * none; then the lane cut (cutLane) of the standing ledgers left in the root,
+ * in name order, up to the first one cut: at most one cut a sweep.
  * A stopped ledger step stops the whole sweep. `dryRun` returns the same
  * lines and writes nothing; `hygiene` (both steps'), `deadlineMs` and
  * `clock` (the reports step's) are what a test hands in.
@@ -961,13 +962,20 @@ export function sweepLedgers(projectDir, { dryRun = false, now = new Date(), env
   const lines = slots.filter(Boolean);
   const reports = sweepReports(dir, { names: () => heldNames(dir, remaining, moved), now, hygiene, dryRun, deadlineMs, clock });
   if (reports) lines.push(reports);
+  // At most one cut a sweep: each reads, writes, syncs and reads back up to
+  // LANE_READ_MAX. A refusal is not the cut; the standing ledgers after the cut
+  // one wait for the next sweep.
   let cuts = 0;
-  for (const l of remaining) {
-    if (l.state !== 'standing') continue;
-    const cut = cutLane(dir, l, { maxKB: hygiene.laneMaxKB, now, dryRun, warning: hygieneWarning(hygiene) });
+  const standing = remaining.filter((l) => l.state === 'standing');
+  for (let k = 0; k < standing.length; k++) {
+    const cut = cutLane(dir, standing[k], { maxKB: hygiene.laneMaxKB, now, dryRun, warning: hygieneWarning(hygiene) });
     if (!cut) continue;
     lines.push(cut.line);
-    if (cut.cut) cuts++;
+    if (!cut.cut) continue;
+    cuts++;
+    const left = standing.length - k - 1;
+    if (left) lines.push(`lane: ${left} more standing ledger(s) left for the next sweep`);
+    break;
   }
   return { lines, error: null, ledgers: remaining, archived: listed.archived + moved.size + cuts, register };
 }
