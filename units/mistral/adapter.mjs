@@ -342,8 +342,8 @@ function underHome(path, home) {
  * settings — those reach Vibe through its argv and its home: counted into the footer, never refused, or one file in a
  * tree could turn the review off. A source under the home (its config, its wrapper) is not this kind.
  */
-const isFileWarning = (w, home) => !!home && !!w && typeof w === 'object' && !isDeniedCall(w)
-  && typeof w.message === 'string' && isPath(w.source) && !underHome(w.source, home);
+const isFileWarning = (w, homes) => homes.length > 0 && !!w && typeof w === 'object' && !isDeniedCall(w)
+  && typeof w.message === 'string' && isPath(w.source) && !homes.some((home) => underHome(w.source, home));
 
 /**
  * The first entry of an export's `warnings` that is neither a denied tool
@@ -352,10 +352,10 @@ const isFileWarning = (w, home) => !!home && !!w && typeof w === 'object' && !is
  * absent `warnings` is no warning).
  * @returns {{entry:unknown}|null}
  */
-function unknownWarning(warnings, home) {
+function unknownWarning(warnings, homes) {
   if (warnings === undefined) return null;
   if (!Array.isArray(warnings)) return { entry: warnings };
-  const i = warnings.findIndex((w) => !isDeniedCall(w) && !isFileWarning(w, home));
+  const i = warnings.findIndex((w) => !isDeniedCall(w) && !isFileWarning(w, homes));
   return i === -1 ? null : { entry: warnings[i] };
 }
 
@@ -381,7 +381,7 @@ function unknownWarning(warnings, home) {
  * @param {{requested:string, profile?:'review'|'repro', timeoutS:number, wrapper:string,
  *          journal?:{model:string}|null, exportPath?:string, outputCap?:number}} o
  */
-export function extractResult(res, exp, { requested, profile = 'review', timeoutS, wrapper = '', journal = null, exportPath = '', outputCap } = {}) {
+export function extractResult(res, exp, { requested, profile = 'review', timeoutS, wrapper = '', realHome = '', journal = null, exportPath = '', outputCap } = {}) {
   const hasConfig = !!exp.config && typeof exp.config === 'object';
   const config = hasConfig ? exp.config : {};
   const error = exp.error && typeof exp.error === 'object' ? exp.error : {};
@@ -430,8 +430,10 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
     }
   }
   // After the start check, which refuses a usage error's export (`config: null`) first: that message stays its own.
-  const home = homeOf(wrapper);
-  const unknown = unknownWarning(exp.warnings, home);
+  // The home as the wrapper spells it and, when the caller resolved it, as the file system does: Vibe is handed the
+  // resolved VIBE_HOME and names its own files by that spelling.
+  const homes = [homeOf(wrapper), isPath(realHome) ? resolve(realHome) : null].filter(Boolean);
+  const unknown = unknownWarning(exp.warnings, homes);
   if (unknown) {
     const { entry } = unknown;
     const what = entry && typeof entry === 'object' && typeof entry.message === 'string' ? vibeText(entry.message) : 'a warning with no message';
@@ -439,7 +441,7 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
   }
   const warnings = Array.isArray(exp.warnings) ? exp.warnings : [];
   const denied = warnings.filter(isDeniedCall).length;
-  const fileWarnings = warnings.filter((w) => isFileWarning(w, home)).length;
+  const fileWarnings = warnings.filter((w) => isFileWarning(w, homes)).length;
   // Vibe's backend, not the run, failed: review runs it once more (isDeterministic knows it by BACKEND_FAILED, before
   // its list); repro never does.
   if (exp.outcome === 'infrastructure_failure' || error.code === 'backend_error') {
@@ -488,7 +490,9 @@ function answerFrom(ctx, res, { outDir, requested, profile, timeoutS, wrapper })
   if (!journal) ctx.log(`no session record under ${join(outDir, 'session')} (session logging is off in the unit's home) — the fallback check rests on export.json alone`);
   const u = exp.usage || {};
   ctx.log(`vibe done · outcome=${vibeText(exp.outcome)} · exit=${res.code} · steps=${vibeCount(exp.steps)} · est. $${vibeCount(exp.cost_usd)} · tokens in=${vibeCount(u.input_tokens)} (cached ${vibeCount(u.cached_input_tokens)}) out=${vibeCount(u.output_tokens)}`);
-  return extractResult(res, exp, { requested, profile, timeoutS, wrapper, journal, exportPath, outputCap: ctx.cfg.outputCap });
+  let realHome = '';
+  try { realHome = realpathSync(dirname(wrapper)); } catch { /* the wrapper's spelling alone */ }
+  return extractResult(res, exp, { requested, profile, timeoutS, wrapper, realHome, journal, exportPath, outputCap: ctx.cfg.outputCap });
 }
 
 // The refusals (a run Vibe did not start, fallback, policy, the tool list, a

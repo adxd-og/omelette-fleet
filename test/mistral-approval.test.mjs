@@ -585,3 +585,21 @@ test('U+200E, U+200F, U+061C and U+FEFF become spaces in a warning refusal, the 
   exp.config.outside_workdir = `\u{feff}deny${marks}`;
   assert.throws(() => run('review', exp), { message: policyRefusal('outside_workdir', ' deny    ') });
 });
+
+// A fleet home reached through a link: the wrapper is spelled one way, Vibe names its own files by the resolved one.
+test('a warning sourced under the resolved spelling of the unit\'s home is refused, as under the wrapper\'s own', () => {
+  const warn = (source) => exportOf('review', { warnings: [{ message: 'Config setting ignored: x', source }] });
+  const at = (source, realHome) => () => extractResult(
+    { stdout: 'finding: a.js:1', stderr: '', code: 0, killed: false }, warn(source),
+    { requested: REQUESTED, profile: 'review', timeoutS: 1500, wrapper: WRAPPER, exportPath: KEPT, ...(realHome === undefined ? {} : { realHome }) },
+  );
+  const refused = { message: /^mistral: Vibe reported a warning this unit does not know \(Config setting ignored: x\)/ };
+  assert.throws(at('/real/fleet/vibe/review/config.toml', '/real/fleet/vibe/review'), refused);
+  assert.throws(at(`${dirname(WRAPPER)}/config.toml`, '/real/fleet/vibe/review'), refused);
+  // Without the resolved spelling the same source is a file elsewhere, counted; a relative or empty realHome adds nothing.
+  for (const realHome of [undefined, '', 'vibe/review']) {
+    assert.match(at('/real/fleet/vibe/review/config.toml', realHome)().footer, / · file-warnings=1 · export=/, String(realHome));
+  }
+  // A sibling of the resolved home is still outside it.
+  assert.match(at('/real/fleet/vibe/review-x/f', '/real/fleet/vibe/review')().footer, / · file-warnings=1 · export=/);
+});
