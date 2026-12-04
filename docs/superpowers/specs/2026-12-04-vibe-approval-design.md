@@ -109,3 +109,25 @@ Vibe's log on the home as rendered today also says `Model alias 'glm-5-3' is ign
 **Tests.** The rendered config's every alias opens `omelette-`; the argv's `--model` is the prefixed alias of the requested id, after `effort` moved it; an export naming the prefixed alias is returned and its footer prints the plain id; an export naming the plain id (a Vibe that resolved its own entry) is refused. Live gate: one default call (`mistral-large-4-0-3`, high), one `glm-5-3-low` — each answers, the export's active model carries the prefix, the home's `config.toml` is byte for byte what `ensureHome` rendered after the run.
 
 **The session's call, the operator's to overturn.** A prefix, not `--model mistral-large-4-0 --thinking <level>`: the second works today but rests on Vibe's catalog ids and lets Vibe rewrite the home; the prefix keeps the home the one source of what a model is. Cost if wrong: a later Vibe refuses unknown aliases outright — loud, one line to change.
+
+## Amendment 2, 2026-12-04 — after the release reviews
+
+Three things the whole-branch review found, each probed by the session on Vibe 3.2.1 before it was ruled (direct runs on a home rendered by this branch).
+
+| Probe | Result, and what shows it |
+|---|---|
+| a review under `--approval-policy ask` | lists the directory, reads a file inside; the outside read, `write_file` and `tools.file_system.write_file` refused — the export's `warnings`; the directory unchanged |
+| a `SKILL.md` Vibe cannot parse under the reviewed tree's `.agents/skills/` | the run answers, and its export carries `{ message: "Failed to load: Invalid YAML frontmatter: …", source: "<the file's path>" }`; `enabled_skills` set to a name nothing matches does not remove it |
+| `fetch("http://127.0.0.1:<port>/…")` inside `run_typescript`, a listener of the session's on that port | no request arrived at the listener; `import("node:http")` → «Not supported» (by the answer) |
+
+**Design A, changed.** The review passes `--approval-policy ask`, not `accept-edits`. `accept-edits` is the policy Vibe built to pre-approve file edits (its source sets `write_file` and `edit` to always-allowed under it); the review's «no write» then rested on `--enabled-tools` alone, the layer Vibe 3.2 already let four tools walk past. Under `ask` a write needs an approval that a headless run cannot give. `read_file` is always-allowed by its own default, so reading is unchanged.
+
+**Design C, changed.** A warning is one of three kinds: a denied tool call (as before: counted, ` · denied=<n>`); a file Vibe could not load — `message` a string opening `Failed to load:` and `source` a non-empty string — counted into the footer as ` · unloaded=<n>` after `denied`, never refused: a skill file in the reviewed tree or in the operator's `~/.agents/skills` is not one of the unit's settings, and refusing on it would let a tree opt out of review with one broken file; anything else refuses, with a text that claims no more than is known: `mistral: Vibe reported a warning this unit does not know (<the message, made safe, 200 chars>) — the answer is withheld; a setting the unit passed may have been ignored, and the installed Vibe may be newer than this unit knows`.
+
+**Text from Vibe in a message or the footer.** Every string taken from the export or the session record — `active_model`, the journal's model, a policy value, `outcome`, `steps`, an error or warning message — goes through one function before it is printed: C0 and C1 controls, DEL, U+2028, U+2029 and the bidi controls (U+202A–U+202E, U+2066–U+2069) become spaces, the result is cut to 200 characters, and a value that is not a string is printed as its JSON, never through its own `toString`. A backend failure is retried whatever its message says: it is recognised by its own opening before the list of never-re-run refusals is consulted.
+
+**The fallback's text.** When the export names the requested plain id, the refusal says so: `Vibe ran its own model entry <id> instead of the home's alias for it`.
+
+**Docs.** SECURITY says «by the model's answer» where that is the evidence (repro's `tools.process.start` through the wrapper), states the `fetch` result as measured at a listener, and says the review is to be re-measured after a Vibe update by hand — nothing does it yet. MEASUREMENTS gets the probe tables of this spec.
+
+**The session's call, the operator's to overturn.** An unknown warning still refuses (the operator's approved call 2); only the one kind seen and understood — a file that failed to load — passes. Cost if wrong: a third benign kind of warning refuses every call until the unit learns it; loud, nothing leaks.
