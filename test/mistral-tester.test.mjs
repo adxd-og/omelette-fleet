@@ -277,7 +277,7 @@ test('extractResult: both profiles refuse a run whose bash shell is not the home
   assert.doesNotThrow(() => extractResult(res, exp, { requested: 'mistral-large-4-0-3', timeoutS: 1500, profile: 'review', wrapper: exp.config.tools.bash.shell }));
   assert.throws(() => extractResult(res, exp, { requested: 'mistral-large-4-0-3', timeoutS: 1500, profile: 'review', wrapper: '/other' }), /policy \(tools\.bash\.shell=/);
   assert.throws(() => extractResult(res, exp, { requested: 'mistral-large-4-0-3', timeoutS: 1500, profile: 'repro', wrapper: '/other' }), /policy \(tools\.bash\.shell=/);
-  assert.throws(() => extractResult(res, { ...exp, config: { ...exp.config, tools: {} } }, { requested: 'mistral-large-4-0-3', timeoutS: 1500, profile: 'repro', wrapper: '/other' }), /tools\.bash\.shell=non-text value/);
+  assert.throws(() => extractResult(res, { ...exp, config: { ...exp.config, tools: {} } }, { requested: 'mistral-large-4-0-3', timeoutS: 1500, profile: 'repro', wrapper: '/other' }), /tools\.bash\.shell=absent/);
 });
 
 /* ── the cancelled path, through the runtime ───────────────────────────────── */

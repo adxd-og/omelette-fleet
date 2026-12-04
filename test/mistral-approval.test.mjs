@@ -57,8 +57,8 @@ test('review: an export whose enable_auto_approve is true or absent is refused n
   assert.throws(() => run('review', on), { message: "mistral: the run did not carry the unit's policy (enable_auto_approve=true) — VIBE_HOME was not honoured" });
   const absent = exportOf('review');
   delete absent.config.enable_auto_approve;
-  // Absent has no JSON: amendment 2 prints it as `non-text value`.
-  assert.throws(() => run('review', absent), { message: "mistral: the run did not carry the unit's policy (enable_auto_approve=non-text value) — VIBE_HOME was not honoured" });
+  // An absent key is said to be absent.
+  assert.throws(() => run('review', absent), { message: "mistral: the run did not carry the unit's policy (enable_auto_approve=absent) — VIBE_HOME was not honoured" });
   const repro = exportOf('repro');
   assert.equal('enable_auto_approve' in repro.config, false);
   assert.equal(run('repro', repro).text.split('\n')[0], 'finding: a.js:1');
@@ -283,7 +283,7 @@ test('the policy refusal\'s value: a string made safe, anything else its JSON �
     ['enable_mcp', OBJ, '{"toString":"x"}'],
     ['outside_workdir', 'deny\u001b[0m\u009b\u{2069}', 'deny [0m  '],
     ['enable_connectors', cyclic, 'non-text value'],
-    ['enable_auto_approve', undefined, 'non-text value'],
+    ['enable_auto_approve', undefined, 'absent'],
     ['enabled_tools', Array(40).fill('read_file'), JSON.stringify(Array(40).fill('read_file')).slice(0, 200)],
   ];
   for (const [key, value, shown] of cases) {
@@ -298,9 +298,9 @@ test('outcome and steps: made safe in «produced no answer» and in the footer; 
     { requested: REQUESTED, profile: 'review', timeoutS: 1500, wrapper: WRAPPER, exportPath: KEPT });
   assert.throws(() => empty(OBJ), { message: 'mistral: produced no answer (outcome={"toString":"x"}, exit=0)' });
   assert.throws(() => empty('fin\u001b[2J\u{202e}ished'), { message: 'mistral: produced no answer (outcome=fin [2J ished, exit=0)' });
-  assert.throws(() => empty(undefined), { message: 'mistral: produced no answer (outcome=non-text value, exit=0)' });
+  assert.throws(() => empty(undefined), { message: 'mistral: produced no answer (outcome=absent, exit=0)' });
   const footer = (extra) => run('review', exportOf('review', extra)).footer;
-  for (const [steps, shown] of [[40, '40'], [2.5, '2.5'], ['4\u001b2', '4 2'], [null, 'null'], [undefined, 'non-text value'], [OBJ, '{"toString":"x"}'], ['9'.repeat(300), '9'.repeat(200)]]) {
+  for (const [steps, shown] of [[40, '40'], [2.5, '2.5'], ['4\u001b2', '4 2'], [null, 'null'], [undefined, 'absent'], [OBJ, '{"toString":"x"}'], ['9'.repeat(300), '9'.repeat(200)]]) {
     assert.equal(footer({ steps }), `_(vibe: model=${REQUESTED} · outcome=finished · steps=${shown} · est. $0.00 · export=${KEPT})_`, JSON.stringify(steps));
   }
   assert.equal(footer({ outcome: OBJ }), `_(vibe: model=${REQUESTED} · outcome={"toString":"x"} · steps=40 · est. $0.00 · export=${KEPT})_`);
@@ -313,7 +313,7 @@ test('the backend failure and the start refusal print Vibe\'s message and outcom
   assert.throws(() => run('review', backend(OBJ)), { message: "mistral: Vibe's backend failed ({\"toString\":\"x\"}) — retried" });
   const start = (outcome) => ({ outcome, error: { message: 'bad\u{202e}\u0090', code: null }, config: null, exit_code: 1 });
   assert.throws(() => run('review', start(OBJ)), { message: 'mistral: Vibe did not start the run (bad  ) — outcome={"toString":"x"}' });
-  assert.throws(() => run('review', start(undefined)), { message: 'mistral: Vibe did not start the run (bad  ) — outcome=non-text value' });
+  assert.throws(() => run('review', start(undefined)), { message: 'mistral: Vibe did not start the run (bad  ) — outcome=absent' });
 });
 
 test('the warning refusal: C1, line and paragraph separators, bidi controls to spaces; the cut never splits a surrogate pair', () => {

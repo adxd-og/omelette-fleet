@@ -289,6 +289,7 @@ const isLowSurrogate = (code) => code >= 0xdc00 && code <= 0xdfff;
  * neutraliseModelText (repro.mjs) has it.
  */
 function vibeText(value, { tail = false } = {}) {
+  if (value === undefined) return 'absent';
   let text = value;
   if (typeof text !== 'string') {
     try { text = JSON.stringify(value); } catch { text = undefined; }
