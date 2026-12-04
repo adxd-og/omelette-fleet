@@ -484,7 +484,7 @@ const WARNING_SHOWN = 200;
  * partly the defaults, not what the operator wrote (a 0 for never would read as
  * 60 days, or 64 KB), so neither the reports step nor the lane cut acts on them.
  */
-function hygieneWarning(hygiene) {
+export function hygieneWarning(hygiene) {
   const warning = hygiene && hygiene.warnings && hygiene.warnings[0];
   return warning ? Array.from(visible(warning)).slice(0, WARNING_SHOWN).join('') : '';
 }
@@ -964,6 +964,76 @@ export function sweepLedgers(projectDir, { dryRun = false, now = new Date(), env
     if (cut.cut) cuts++;
   }
   return { lines, error: null, ledgers: remaining, archived: listed.archived + moved.size + cuts, register };
+}
+
+/** doctor warns past this: an `.omelette/` over 50 MB (spec D). */
+export const OMELETTE_WARN_BYTES = 50 * 1024 * 1024;
+
+/**
+ * Spec D, what doctor says about a project's `.omelette/`: its regular files
+ * and their bytes — a walk that follows no link, under the reports step's
+ * deadline (`partial` when it stopped) — the regular files in `reports/` and
+ * how many of them are past their keep, and the largest standing ledger. null
+ * where the sweep would not look: no `.omelette`, one that is a link or not a
+ * directory, the fleet home.
+ * @returns {null|{files:number, bytes:number, partial:boolean, reports:number, pastKeep:number,
+ *   lane:null|{name:string, bytes:number}, laneMaxKB:number}}
+ */
+export function omeletteStats(projectDir, { now = new Date(), env = process.env, hygiene = hygieneSettings(env), deadlineMs = REPORTS_DEADLINE_MS, clock = Date.now } = {}) {
+  const dir = join(projectDir, '.omelette');
+  try {
+    const st = lstatSync(dir);
+    if (st.isSymbolicLink() || !st.isDirectory()) return null;
+  } catch {
+    return null;
+  }
+  if (isFleetHome(dir, env)) return null;
+  const started = clock();
+  let files = 0;
+  let bytes = 0;
+  let partial = false;
+  const stack = [dir];
+  walk: while (stack.length) {
+    const at = stack.pop();
+    let names;
+    try { names = readdirSync(at); } catch { continue; }
+    for (const name of names) {
+      if (clock() - started > deadlineMs) { partial = true; break walk; }
+      let st;
+      try { st = lstatSync(join(at, name)); } catch { continue; }
+      if (st.isDirectory()) stack.push(join(at, name));
+      else if (st.isFile()) { files++; bytes += st.size; }
+    }
+  }
+  const nowMs = now.getTime();
+  let reports = 0;
+  let pastKeep = 0;
+  const reportsDir = join(dir, 'reports');
+  try {
+    const r = lstatSync(reportsDir);
+    if (r.isDirectory() && !r.isSymbolicLink()) {
+      for (const name of readdirSync(reportsDir)) {
+        let st;
+        try { st = lstatSync(join(reportsDir, name)); } catch { continue; }
+        if (!st.isFile()) continue;
+        reports++;
+        if (isPastKeep(name, st.mtimeMs, nowMs, hygiene)) pastKeep++;
+      }
+    }
+  } catch { /* no reports/ */ }
+  let lane = null;
+  let ledgerNames = [];
+  try { ledgerNames = readdirSync(dir).filter((n) => LEDGER_FILE.test(n)); } catch { /* read above */ }
+  for (const name of ledgerNames) {
+    const path = join(dir, name);
+    let st;
+    try { st = lstatSync(path); } catch { continue; }
+    if (!st.isFile()) continue;
+    const text = readBoundedFile(path, HEADER_READ_BYTES);
+    if (text === null || !STANDING_BRANCHES.includes(parseLedgerHeader(text))) continue;
+    if (!lane || st.size > lane.bytes) lane = { name, bytes: st.size };
+  }
+  return { files, bytes, partial, reports, pastKeep, lane, laneMaxKB: hygiene.laneMaxKB };
 }
 
 /**

@@ -54,7 +54,7 @@ import { visible } from '../core/log.mjs';
 import { callUnitServer } from '../core/client.mjs';
 import { AGENT_SETTINGS_SCHEMA, HANDOFF_SCHEMA, HYGIENE_SCHEMA, KEY_SCHEMA, SETTINGS_SCHEMA, WORKFLOW_SCHEMA, coerce, configPath, fleetHome, fleetSettings, handoffSettings, hygieneSettings, unitConfig, workflowSettings, writeFleetConfig } from '../core/config.mjs';
 import { changedSince, checkPointers, parseCommit, parsePointers, readBoundedFile } from '../core/check.mjs';
-import { PLAN_NAME, openLedger, registerStats, sweepLedgers } from '../core/ledger.mjs';
+import { OMELETTE_WARN_BYTES, PLAN_NAME, hygieneWarning, omeletteStats, openLedger, registerStats, sizeLabel, sweepLedgers } from '../core/ledger.mjs';
 import { createResultStore, formatEntry, isValidResultId, renderResultHeader } from '../core/results.mjs';
 import { cachedCheck, compareSemver, currentVersion, detectInstall, packageRoot, updateCheckEnabled } from '../core/update.mjs';
 import { HOOK_EVENTS, HOOK_FILES, KINDS, MERGE_SENTENCES, RETIRED_HOOK_EVENTS, agentSettings, contractFor, hookSettingsSnippet, parseHookHandoff, parseHookPackage, parseRulesMarker, readRulesFile, rulesTarget, settingsTarget, settingsTargets, shellWord } from '../core/rules.mjs';
@@ -172,7 +172,10 @@ const COMMANDS = {
       '(`handoff.enabled`), and how many ledgers there are — read back out',
       'of the script itself.',
       'With an .omelette/ here, doctor runs the ledger sweep (see `ledger`)',
-      'and prints a `ledgers` row — open ledgers with their branches,',
+      'and prints an `.omelette` row — its files and size, its reports and',
+      'how many are past their keep, the lane ledger\'s size, with a warning',
+      'when the lane ledger is over hygiene.laneMaxKB or the directory over',
+      '50 MB — then a `ledgers` row — open ledgers with their branches,',
       'untracked, archived — with the sweep\'s lines under it, and a',
       '`decisions` row: the register, its lines, the struck ones and the',
       'pointers `check` does not find ok. A',
@@ -298,10 +301,11 @@ const COMMANDS = {
       '.omelette/ or the backlog names it. A link, a directory or a',
       'hard-linked file is left and named; a file dated more than a minute',
       'after now stops the step, and so does its 2 s deadline.',
-      'A `branch: main` ledger over hygiene.laneMaxKB (64) KB holding two',
-      'handoffs or more is cut at its last one: the lines above it go to',
-      '.omelette/archive/<name>-<date>.md, never over a file, and the ledger',
-      'keeps its header, an `earlier lines:` line and that last handoff.',
+      'A `branch: main`, `master` or `trunk` ledger over hygiene.laneMaxKB',
+      '(64) KB holding two handoffs or more is cut at its last one: the',
+      'lines above it go to .omelette/archive/<name>-<date>.md, never over a',
+      'file, and the ledger keeps its header, an `earlier lines:` line and',
+      'that last handoff.',
       'With a fleet config that cannot be read whole, the sweep removes no',
       'report and cuts no ledger, and says so.',
       'One line per action, exit 0; --dry-run prints the same lines and',
@@ -2647,6 +2651,29 @@ function ledgerReport({ cwd = process.cwd(), env = process.env } = {}) {
 }
 
 /**
+ * doctor's `.omelette` row (spec D): what the project's `.omelette/` weighs
+ * after doctor's own sweep — files and size, the reports and how many are past
+ * their keep, the lane ledger — with a warning when the lane ledger is over
+ * `hygiene.laneMaxKB` or the directory over 50 MB, and one when the hygiene
+ * settings could not be read whole (the sweep then removes and cuts nothing).
+ * No `.omelette/` of this project, no row.
+ * @returns {string[]}
+ */
+function omeletteReport({ cwd = process.cwd(), env = process.env } = {}) {
+  const hygiene = hygieneSettings(env);
+  const s = omeletteStats(cwd, { env, hygiene });
+  if (!s) return [];
+  const more = s.partial ? '+' : '';
+  const lane = s.lane ? `${Math.ceil(s.lane.bytes / 1024)} KB` : 'none';
+  const rows = [`.omelette     ${s.files}${more} files, ${sizeLabel(s.bytes)}${more} · reports ${s.reports} (${s.pastKeep} past their keep) · lane ledger ${lane}`];
+  if (s.lane && s.laneMaxKB > 0 && s.lane.bytes > s.laneMaxKB * 1024) rows.push(`              warning: lane ledger ${lane} — over hygiene.laneMaxKB (${s.laneMaxKB})`);
+  if (s.bytes > OMELETTE_WARN_BYTES) rows.push(`              warning: .omelette is ${sizeLabel(s.bytes)}${more} — over 50 MB`);
+  const warning = hygieneWarning(hygiene);
+  if (warning) rows.push(`              warning: the hygiene settings could not be read whole (${warning}) — the sweep removes no report and cuts no ledger until it is fixed`);
+  return rows;
+}
+
+/**
  * The ONE thing to do next, or null when nothing is missing — the first-run
  * path in the order it has to happen: register the servers, write the project
  * files, wire the guard up. It is INFORMATIONAL and never a fault: a machine
@@ -3100,8 +3127,11 @@ async function cmdDoctor(argv) {
   const handoff = handoffReport();
   if (handoff) out(`handoff       ${handoff.line}`);
   // The ledger sweep runs here too (doctor writes what `ledger sweep` writes),
-  // then the ledgers it left and the decisions register are counted.
-  for (const line of ledgerReport()) out(line);
+  // then the ledgers it left and the decisions register are counted; the
+  // `.omelette` row above them is read after that sweep.
+  const ledgerRows = ledgerReport();
+  for (const line of omeletteReport()) out(line);
+  for (const line of ledgerRows) out(line);
   // WHICH CONTRACT a unit server started in this directory would send at
   // `initialize` — resolved exactly the way the server resolves it, from this
   // process's cwd and environment. It is not a fault in any direction: a
