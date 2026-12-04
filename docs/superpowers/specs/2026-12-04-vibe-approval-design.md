@@ -85,3 +85,27 @@ The session's calls, the operator's to overturn:
 1. **The patch ships the review without search.** Reading and listing are enough to follow a tree; a review that greps needs the kernel-profile feature. Cost if wrong: thinner reviews of large trees until that feature — the MEASUREMENTS figure for Large 4 (9 findings, 3 of 6 keys) was taken with `grep`.
 2. **An ignored setting refuses the answer.** Vibe updates itself; a retired name would otherwise pass unseen, as `grep` did. Cost if wrong: after some update every Mistral call refuses until the unit is patched — loud, and nothing leaks.
 3. **Repro keeps `--agent auto-approve`.** Moving it to `accept-edits` needs `bash` allowed by config and its own probes, for no gain the kernel does not already give. Cost if wrong: a later Vibe lets an in-process tool through under auto-approve — C would not see it; the 1.14.1 gate's probe set, rerun after each Vibe update, would.
+
+## Amendment, 2026-12-04 — the unit's aliases collide with Vibe's own model names
+
+Found the same day (reported by the operator's PopSesh session, reproduced by this one): on Vibe 3.2.1 the unit's default call fails in two seconds — `Unknown model: mistral-large-4-0-3. Available: … mistral-large-4-0, mistral-large-4-0-3-low, mistral-large-4-0-3-medium …` — and the tool answers «Vibe ran a model export.json does not name instead of the requested mistral-large-4-0-3». Every probe above ran at `effort: low`, whose alias survives.
+
+Measured, five direct runs on homes rendered by `ensureHome` (`.omelette/ledger-vibe-approval.md`):
+
+| The home | `--model` | Result |
+|---|---|---|
+| as rendered today | `mistral-large-4-0-3` | exit 1, `usage_error`, unknown model; **Vibe rewrote the home's `config.toml`** (`active_model` became `mistral-large-4-0`, the entry lost its name) |
+| + `enable_model_catalog = false` | the same | the same |
+| + `enable_builtin_models = false` as well | the same | the same; `mistral-large-4-0` gone from the list too |
+| aliases rendered with a prefix (`omf-<id>`) | `omf-mistral-large-4-0-3` | exit 0, answered, `thinking: high`, config **not** rewritten |
+| as rendered today | `mistral-large-4-0 --thinking high` | exit 0, answered; config rewritten |
+
+Vibe's log on the home as rendered today also says `Model alias 'glm-5-3' is ignored: it is the ID of model 'glm-5-3'`, the same for `zai-glm-5-3-flash` and `mistral-medium-3.5`: three more of the unit's aliases are dropped in favour of Vibe's own entries of that name, with Vibe's settings, not the home's. That warning is in Vibe's log only, not in the export's `warnings`.
+
+**Goal added.** Every model id the unit offers resolves on Vibe 3.2.1 to the home's own entry — its thinking level, its prices — and Vibe leaves the home's config as rendered.
+
+**Design E.** The alias the home renders for a model, and the one `--model` carries, is the unit's id behind a fixed prefix, `omelette-`: `omelette-mistral-large-4-0-3`. The ids the tools take, the catalog, the footer's `model=` and the spool record keep the plain id. `extractResult` compares the export's `active_model` with the prefixed alias and prints the plain id in its messages. No alias the home renders may equal a name of Vibe's — the prefix is what guarantees it.
+
+**Tests.** The rendered config's every alias opens `omelette-`; the argv's `--model` is the prefixed alias of the requested id, after `effort` moved it; an export naming the prefixed alias is returned and its footer prints the plain id; an export naming the plain id (a Vibe that resolved its own entry) is refused. Live gate: one default call (`mistral-large-4-0-3`, high), one `glm-5-3-low` — each answers, the export's active model carries the prefix, the home's `config.toml` is byte for byte what `ensureHome` rendered after the run.
+
+**The session's call, the operator's to overturn.** A prefix, not `--model mistral-large-4-0 --thinking <level>`: the second works today but rests on Vibe's catalog ids and lets Vibe rewrite the home; the prefix keeps the home the one source of what a model is. Cost if wrong: a later Vibe refuses unknown aliases outright — loud, one line to change.

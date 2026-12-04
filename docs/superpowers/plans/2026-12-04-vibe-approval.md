@@ -61,3 +61,17 @@ After Tasks 1 and 2 are committed; a docs dispatch. `docs/SECURITY.md` (the unit
 - Every Global constraint has a test row in Task 1 or 2.
 - The one decision left to the coder is Task 2 step 4's ordering, bounded by its test.
 - Not covered by any test, by design: that Vibe itself honours the deny under `accept-edits` — the live gate measures it.
+
+## Task 2b — the home's aliases carry a prefix (spec amendment E)
+
+Coder: `omelette-coder`. After Tasks 1 and 2, before Task 3. Docs (Task 3) then also say what the prefix is.
+
+Consumes: `renderVibeConfig` (`units/mistral/home.mjs` · `alias = ${tomlString(m.id)}` and `active_model`), `resolveAlias`, `buildArgs`'s `model`, `extractResult`'s `active !== requested` check and `readJournal`.
+Produces: `VIBE_ALIAS_PREFIX = 'omelette-'` and one function that maps a unit id to its Vibe alias, exported from `home.mjs`, used by the render and the adapter — no second spelling of the prefix anywhere.
+
+1. `renderVibeConfig`: every `alias` and `active_model` is the prefixed id. Nothing else in an entry moves (`name` stays Vibe's model name).
+2. The adapter passes the prefixed alias to `--model` (after `resolveAlias` moved the id by `effort`); the log line, the footer's `model=`, the spool record and every error message keep the plain id.
+3. `extractResult`: the export's `active_model` must equal the prefixed alias of `requested`; the «Vibe ran … instead of the requested …» message prints what the export named as it stands and the requested plain id. The journal check (`journal.model` against `requested` / `vendorName`) — read what the journal holds for a prefixed alias in the existing fixtures and keep its meaning: the model that ran is the one asked.
+4. A home rendered by 1.14.1 (plain aliases) is rewritten by `ensureHome` before the spawn — the byte compare already does it; no migration code.
+
+Tests: every alias in both rendered homes opens `omelette-` and `active_model` too; the argv's `--model` for `mistral-large-4-0-3` with `effort: low` is `omelette-mistral-large-4-0-3-low`; an export whose `active_model` is the prefixed alias is returned, footer `model=mistral-large-4-0-3`; an export naming the plain id, and one naming `mistral-large-4-0`, are refused; the fake vibe's fixtures move to prefixed aliases only where they stand for what Vibe echoes back.
