@@ -1001,7 +1001,7 @@ export function sweepLedgers(projectDir, { dryRun = false, now = new Date(), env
     if (!cut.cut) continue;
     cuts++;
     const left = standing.length - k - 1;
-    if (left) lines.push(`lane: ${left} more standing ledger(s) left for the next sweep`);
+    if (left) lines.push(`lane: ${left} more standing ledger(s) not looked at in this sweep`);
     break;
   }
   return { lines, error: null, ledgers: remaining, archived: listed.archived + moved.size + cuts, register };

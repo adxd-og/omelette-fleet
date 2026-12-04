@@ -351,7 +351,7 @@ Nothing is printed, and nothing is removed, when `.omelette` or `reports/` is ab
 |---|---|---|
 | `<name> cut at its last handoff — the lines above it → .omelette/archive/<file>` | A cut | Archive written, ledger rewritten |
 | `…; bytes appended during the cut were not carried over (<code>)` | Suffix on the line above: another writer appended to the old file during the cut and the append to the new one failed | Cut done; those bytes are in the old file only, which the rename replaced |
-| `<n> more standing ledger(s) left for the next sweep` | After a cut, when standing ledgers were not examined | Nothing; the next sweep tries them |
+| `<n> more standing ledger(s) not looked at in this sweep` | After a cut, when standing ledgers after it in name order were not examined — whether or not any of them is over its limit | Nothing; the next sweep looks at them |
 | `<name> not cut — its name is not a plan name` | The name after `ledger-` does not start with a letter or digit and hold only letters, digits, `.`, `_`, `-`, in 64 characters at most | Left whole |
 | `<name> not cut — not a single regular file` | The ledger has a second hard link | Left whole |
 | `<name> not cut — over 16 MiB — cut it by hand` | The ledger is over 16 MiB | Left whole |

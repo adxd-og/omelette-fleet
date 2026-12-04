@@ -93,7 +93,7 @@ test('at most one cut a sweep: a refusal is not the one cut, the standing ledger
     'untracked: ledger-d.md (no branch: header — add one, or move it to archive/ by hand)',
     refusedA,
     'lane: ledger-b.md cut at its last handoff — the lines above it → .omelette/archive/ledger-b-2026-12-03.md',
-    'lane: 1 more standing ledger(s) left for the next sweep',
+    'lane: 1 more standing ledger(s) not looked at in this sweep',
   ];
   const before = p.snapshot();
   const dry = sweep(p, { dryRun: true });

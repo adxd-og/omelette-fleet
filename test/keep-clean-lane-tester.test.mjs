@@ -203,7 +203,7 @@ test('master and trunk ledgers are cut too, each to its own archive, in name ord
     p.write(`.omelette/ledger-${name}.md`, ledger(branch, FIRST, X, '## Handoff (2026-12-03)', 'state'));
   }
   const cuts = ['a-main', 'b-master', 'c-trunk'].map((n) => cutLine(`ledger-${n}-2026-12-03.md`, `ledger-${n}.md`));
-  const more = (n) => `lane: ${n} more standing ledger(s) left for the next sweep`;
+  const more = (n) => `lane: ${n} more standing ledger(s) not looked at in this sweep`;
   const before = p.snapshot();
   const dry = sweep(p, { dryRun: true });
   assert.deepEqual(dry.lines, [cuts[0], more(2)]);
