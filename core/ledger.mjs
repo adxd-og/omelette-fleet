@@ -384,19 +384,23 @@ const APPEND_FLAGS = constants.O_WRONLY | constants.O_APPEND | NOFOLLOW | NONBLO
 
 /** An Error whose code goes into the line's parenthesis. */
 const coded = (code) => Object.assign(new Error(code), { code });
+/** readRegular's code for a file past the `room` its caller has left — not an errno, never printed. */
+const OVER_ROOM = 'OVER_ROOM';
 
 /**
  * A file read whole through its own fd: lstat, an O_NOFOLLOW | O_NONBLOCK open,
- * fstat on the fd. `single` also asks for one name (nlink 1). Throws.
+ * fstat on the fd. `single` also asks for one name (nlink 1); a file past
+ * `maxBytes` throws EFBIG, one past `room` OVER_ROOM, both before a byte is read. Throws.
  */
-function readRegular(path, { maxBytes = Infinity, single = false } = {}) {
+function readRegular(path, { maxBytes = Infinity, single = false, room = Infinity } = {}) {
   if (!lstatSync(path).isFile()) throw coded('EINVAL');
   const fd = openSync(path, READ_FLAGS);
   try {
     const st = fstatSync(fd);
     if (!st.isFile() || (single && st.nlink !== 1)) throw coded('EINVAL');
     if (st.size > maxBytes) throw coded('EFBIG');
-    return { text: readFileSync(fd, 'utf8'), mode: st.mode & 0o777 };
+    if (st.size > room) throw coded(OVER_ROOM);
+    return { text: readFileSync(fd, 'utf8'), mode: st.mode & 0o777, size: st.size };
   } finally {
     closeSync(fd);
   }
@@ -476,6 +480,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const FUTURE_SLACK_MS = 60 * 1000;
 /** A ledger or the backlog is read at most this far for the names it holds; a longer one stops the step. */
 const NAMES_READ_MAX = 4 * 1024 * 1024;
+/** What one sweep reads for names, the ledgers and the backlog together; past it the step stops. */
+const NAMES_TOTAL_MAX = 16 * 1024 * 1024;
+const MIB = 1024 * 1024;
+/** A byte bound as the reports line names it: `16 MiB`, or bytes when it is no whole MiB. */
+const boundLabel = (bytes) => (bytes % MIB === 0 ? `${bytes / MIB} MiB` : `${bytes} B`);
 /** How many left entries the reports line names before it counts the rest. */
 const LEFT_SHOWN = 5;
 /** How much of a hygiene warning the reports and lane lines show, in characters. */
@@ -519,9 +528,12 @@ const fold = (s) => String(s).normalize('NFC').toLowerCase();
  * step then removes nothing. A `ledger-*.md` in the root that is neither among
  * `ledgers` nor one the sweep `moved` (unreadable, a link, not a regular file:
  * the listing dropped it) may name a report too, so it stops the step the same way.
+ * The files are read in that order, at most `totalMax` bytes together (each
+ * file's size taken from its descriptor before it is read), and `late()` — the
+ * step's deadline — is asked before each; past either, the step stops too.
  * @returns {{text:string}|{error:string}}
  */
-function heldNames(dir, ledgers, moved) {
+function heldNames(dir, ledgers, moved, { totalMax, late, seconds }) {
   let unread;
   try {
     const read = new Set(ledgers.map((l) => l.name));
@@ -530,17 +542,29 @@ function heldNames(dir, ledgers, moved) {
     return { error: `.omelette could not be listed for its ledgers (${(e && e.code) || 'error'})` };
   }
   if (unread.length) return { error: `${unread.length} ledger file(s) in .omelette could not be read (${visible(unread[0])})` };
+  const stopped = { error: `stopped at ${seconds} reading the ledgers for names` };
+  const over = { error: `the ledgers and the backlog hold more than ${boundLabel(totalMax)} to read for names` };
   const texts = [];
+  let total = 0;
+  const readNames = (name) => {
+    const r = readRegular(join(dir, name), { maxBytes: NAMES_READ_MAX, room: totalMax - total });
+    texts.push(r.text);
+    total += r.size;
+  };
   for (const l of ledgers) {
+    if (late()) return stopped;
     try {
-      texts.push(readRegular(join(dir, l.name), { maxBytes: NAMES_READ_MAX }).text);
+      readNames(l.name);
     } catch (e) {
+      if (e && e.code === OVER_ROOM) return over;
       return { error: `${visible(l.name)} could not be read for the names it holds (${(e && e.code) || 'error'})` };
     }
   }
+  if (late()) return stopped;
   try {
-    texts.push(readRegular(join(dir, 'backlog.md'), { maxBytes: NAMES_READ_MAX }).text);
+    readNames('backlog.md');
   } catch (e) {
+    if (e && e.code === OVER_ROOM) return over;
     if (!e || e.code !== 'ENOENT') return { error: `backlog.md could not be read for the names it holds (${(e && e.code) || 'error'})` };
   }
   return { text: fold(texts.join('\n')) };
@@ -551,10 +575,11 @@ function heldNames(dir, ledgers, moved) {
  * entry before anything is removed; a file dated more than FUTURE_SLACK_MS
  * after `now` stops the step there. Pass 2 takes each entry past its keep, in
  * name order: what is not a single regular file (a link, a directory, a file
- * with another hard link) is left and named; one whose name `names()` holds is
- * kept; any other is removed — unless `.omelette`, `reports/` or the file
- * changed since pass 1. `clock` is read once to start and once before each
- * entry of either pass; past `deadlineMs` the step stops. When `hygiene`
+ * with another hard link) is left and named; one whose name `names(late,
+ * seconds)` holds is kept; any other is removed — unless `.omelette`,
+ * `reports/` or the file changed since pass 1. `clock` is read once to start,
+ * once before each entry of either pass and, between them, once before each
+ * file `names` reads; past `deadlineMs` the step stops. When `hygiene`
  * carries a warning (a fleet config that is not JSON, a bad or unknown key),
  * its values are partly the defaults, not what the operator wrote — a 0 for
  * never would read as 60 days — so once an entry is past those keeps the step
@@ -605,7 +630,7 @@ function sweepReports(dir, { names, now, hygiene, dryRun, deadlineMs, clock }) {
   if (!candidates.length) return null;
   const warning = hygieneWarning(hygiene);
   if (warning) return `reports: the hygiene settings could not be read whole (${warning}) — nothing removed`;
-  const held = names();
+  const held = names(late, seconds);
   if (held.error) return `reports: ${held.error} — nothing removed`;
 
   // Pass 2: each entry past its keep, in name order.
@@ -859,12 +884,12 @@ function cutLane(dir, ledger, { maxKB, now, dryRun, warning }) {
  * none; then the lane cut (cutLane) of the standing ledgers left in the root,
  * in name order, up to the first one cut: at most one cut a sweep.
  * A stopped ledger step stops the whole sweep. `dryRun` returns the same
- * lines and writes nothing; `hygiene` (both steps'), `deadlineMs` and
- * `clock` (the reports step's) are what a test hands in.
+ * lines and writes nothing; `hygiene` (both steps'), `deadlineMs`, `clock`
+ * and `namesTotalMax` (the reports step's) are what a test hands in.
  * @returns {{lines:string[], error:string|null, ledgers:object[], archived:number,
  *   register:{path:string, rel:string, via:string|null}|{error:string}|null}}
  */
-export function sweepLedgers(projectDir, { dryRun = false, now = new Date(), env = process.env, timeoutMs = GIT_TIMEOUT_MS, hygiene = hygieneSettings(env), deadlineMs = REPORTS_DEADLINE_MS, clock = Date.now } = {}) {
+export function sweepLedgers(projectDir, { dryRun = false, now = new Date(), env = process.env, timeoutMs = GIT_TIMEOUT_MS, hygiene = hygieneSettings(env), deadlineMs = REPORTS_DEADLINE_MS, clock = Date.now, namesTotalMax = NAMES_TOTAL_MAX } = {}) {
   const listed = listLedgers(projectDir, { env, timeoutMs });
   if (listed.absent) return { lines: [], error: null, ledgers: [], archived: 0, register: readRegisterPath(projectDir), absent: true };
   if (listed.error === 'not-a-directory') {
@@ -960,7 +985,8 @@ export function sweepLedgers(projectDir, { dryRun = false, now = new Date(), env
   }
   const remaining = listed.ledgers.filter((l) => !moved.has(l.name));
   const lines = slots.filter(Boolean);
-  const reports = sweepReports(dir, { names: () => heldNames(dir, remaining, moved), now, hygiene, dryRun, deadlineMs, clock });
+  const names = (late, seconds) => heldNames(dir, remaining, moved, { totalMax: namesTotalMax, late, seconds });
+  const reports = sweepReports(dir, { names, now, hygiene, dryRun, deadlineMs, clock });
   if (reports) lines.push(reports);
   // At most one cut a sweep: each reads, writes, syncs and reads back up to
   // LANE_READ_MAX. A refusal is not the cut; the standing ledgers after the cut

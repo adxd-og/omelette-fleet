@@ -262,7 +262,7 @@ test('the CLI: --dry-run prints the line and writes nothing, the real run remove
   assert.equal(there(q, `${R}old.md`), false);
 });
 
-/** A clock that runs `act` on its `n`th read (1 = the start; pass 1 reads once per entry, pass 2 once per candidate) and then stays at 0. */
+/** A clock that runs `act` on its `n`th read (1 = the start; pass 1 reads once per entry, then once per file read for names, pass 2 once per candidate) and then stays at 0. */
 const clockActing = (n, act) => {
   let calls = 0;
   return () => { if (++calls === n) act(); return 0; };
@@ -277,7 +277,7 @@ test('a report changed between the two passes is not removed: replaced by a newe
   const a = (p) => join(p.dir, R, 'a.md');
   const read = (p, rel) => p.read(rel);
 
-  // Two entries: pass 2's first clock read is the fourth.
+  // Two entries: the fourth clock read comes after pass 1 (before the backlog is read for names), before pass 2.
   const fresh = base(['a.md', 'b.md']);
   assert.deepEqual(sweep(fresh, { clock: clockActing(4, () => { writeFileSync(a(fresh), 'newer\n'); }) }).lines, ['reports: removed 1 (2 B), kept 0 named by an open ledger']);
   assert.deepEqual([there(fresh, `${R}a.md`), there(fresh, `${R}b.md`)], [true, false]);

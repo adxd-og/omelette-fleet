@@ -192,9 +192,9 @@ test('a file dated after now is kept, and while one is there the sweep removes n
 test('past the 2 s deadline the step stops and says how many are left; before every file was looked at, it removes nothing', () => {
   const p = project({ git: false });
   for (const n of ['a.md', 'b.md', 'c.md']) aged(p, `.omelette/reports/${n}`, 100);
-  // The clock is read once to start, once per entry while looking, once per entry while removing: the seventh read is past 2 s.
+  // The clock is read once to start, once per entry while looking, once before the backlog is read for names, once per entry while removing: the eighth read is past 2 s.
   let calls = 0;
-  assert.deepEqual(sweep(p, { clock: () => (++calls < 7 ? 0 : 5000) }).lines, ['reports: removed 2 (4 B), kept 0 named by an open ledger; stopped at 2 s — 1 left']);
+  assert.deepEqual(sweep(p, { clock: () => (++calls < 8 ? 0 : 5000) }).lines, ['reports: removed 2 (4 B), kept 0 named by an open ledger; stopped at 2 s — 1 left']);
   assert.deepEqual([there(p, '.omelette/reports/a.md'), there(p, '.omelette/reports/b.md'), there(p, '.omelette/reports/c.md')], [false, false, true]);
 
   const q = project({ git: false });
@@ -202,6 +202,43 @@ test('past the 2 s deadline the step stops and says how many are left; before ev
   let early = 0;
   assert.deepEqual(sweep(q, { clock: () => (++early < 3 ? 0 : 5000) }).lines, ['reports: stopped at 2 s before every file was looked at — nothing removed']);
   assert.deepEqual([there(q, '.omelette/reports/a.md'), there(q, '.omelette/reports/b.md')], [true, true]);
+});
+
+test('the deadline is looked at before each file read for names — each ledger, then the backlog: past it, nothing removed, the same under --dry-run', () => {
+  const p = project({ git: false });
+  aged(p, '.omelette/reports/old.md', 100);
+  p.write('.omelette/ledger-a.md', ledger('main', '- a'));
+  p.write('.omelette/ledger-b.md', ledger('main', '- b'));
+  const before = p.snapshot();
+  const stopped = ['reports: stopped at 2 s reading the ledgers for names — nothing removed'];
+  // The clock is read once to start, once for the one entry, then before ledger-a.md (3), ledger-b.md (4) and the backlog (5).
+  for (const late of [4, 5]) {
+    for (const dryRun of [true, false]) {
+      let calls = 0;
+      assert.deepEqual(sweep(p, { dryRun, clock: () => (++calls < late ? 0 : 5000) }).lines, stopped, `read ${late}`);
+    }
+  }
+  assert.deepEqual(p.snapshot(), before);
+});
+
+test('the ledgers and the backlog are read for names up to one total: at it they are read whole, one byte past it nothing is removed, the same under --dry-run', () => {
+  const MIB = 1024 * 1024;
+  const make = (extra) => {
+    const p = project({ git: false });
+    aged(p, '.omelette/reports/old.md', 100);
+    const text = ledger('main', 'a'.repeat(600 * 1024));
+    p.write('.omelette/ledger-a.md', text);
+    p.write('.omelette/backlog.md', 'b'.repeat(MIB - Buffer.byteLength(text) + extra));
+    return p;
+  };
+  const at = make(0);
+  assert.deepEqual(sweep(at, { namesTotalMax: MIB }).lines, ['reports: removed 1 (2 B), kept 0 named by an open ledger']);
+  const over = make(1);
+  const before = over.snapshot();
+  const refused = ['reports: the ledgers and the backlog hold more than 1 MiB to read for names — nothing removed'];
+  assert.deepEqual(sweep(over, { namesTotalMax: MIB, dryRun: true }).lines, refused);
+  assert.deepEqual(sweep(over, { namesTotalMax: MIB }).lines, refused);
+  assert.deepEqual(over.snapshot(), before);
 });
 
 /** A fleet home whose config file holds `text`, as the env a sweep reads it through. */
