@@ -852,7 +852,7 @@ Purpose: find out what `mistral_security_review` can reach on Vibe 3.2.1 (releas
 | [Why](#the-flags-compared) | `--agent auto-approve` against the stricter policy, route by route |
 | [The aliases](#the-aliases-and-vibes-own-model-names) | The five runs behind the `omelette-` prefix |
 | [Under `ask`, and two more probes](#under-ask-and-two-more-probes) | The policy the release ships, the unparsable skill file, `fetch` in `run_typescript` |
-| [The probe set to rerun after a Vibe update](#the-probe-set-to-rerun-after-a-vibe-update) | Five checks, by hand |
+| [The probe set to rerun after a Vibe update](#the-probe-set-to-rerun-after-a-vibe-update) | Six checks, by hand |
 | [Not measured](#mistral-review-not-measured) | What the table does not say |
 
 ### The flags compared
