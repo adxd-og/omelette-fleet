@@ -58,6 +58,7 @@ What has actually been measured on this project, how each number was taken, and 
 | Does Gemini 4 Carbon (High) earn the review seat Neon did not, what does it cost the Gemini pool, and what did the rule say? | [Round three: Gemini 4 Carbon (High)](#round-three-gemini-4-carbon-high-2026-11-26) |
 | What did the spike behind `gemini_test` measure about agy's own sandbox and a kernel profile around agy, and what were the later probes? | [`gemini_test`: the spike and the boundary (2026-11-23/25)](#gemini_test-the-spike-and-the-boundary-2026-11-2325) |
 | How did Mistral Large 4 score on the 2026-10-20 security audit, read-only and with a sandboxed shell, and what did the first live repro runs cost? | [Mistral: the security-audit replay (2026-11-06)](#mistral-the-security-audit-replay-2026-11-06) |
+| What does a Mistral review refuse on Vibe 3.2.1, and how was it measured? | [Mistral review containment on Vibe 3.2.1 (2026-12-04)](#mistral-review-containment-on-vibe-321-2026-12-04) |
 
 **About these numbers:**
 
@@ -841,6 +842,75 @@ The session's own probes after the reviews, then the gate. Each agy sentence is 
 - **What a round costs on the Gemini pool.** Each round is one agy call; the defaults (3 rounds, 300 s per test run, 1500 s in all) are starting points, and the trial reports the real figures.
 - **Whether Neon's tests catch what the Sonnet tester's miss.** The trial's rule was written before the run ([the spec](superpowers/specs/2026-11-23-neon-tester-design.md), "The trial and its rule"); the tool is not in the tester flow until it is met.
 - **A toolchain under the home on a real project** (nvm, pyenv, uv) beyond the shapes the tests build; workspace-level hooks, plugins and MCP servers in the copy, as item 8 above says.
+
+## Mistral review containment on Vibe 3.2.1 (2026-12-04)
+
+Purpose: find out what `mistral_security_review` can reach on Vibe 3.2.1 (released 2026-12-03, after the unit was gated on 3.1.0), and which flags hold it ([SECURITY](SECURITY.md#mistral--policy-for-reads-a-kernel-for-every-shell-command) is the result). Every run was a direct `vibe` run on a home rendered by the unit's code, over a throwaway directory with a random marker in a file beside it. What shows each result: a read counts as done when the marker is in the answer, a refusal when the run's `export.json` carries it in `warnings`, a write by the directory's listing afterwards, a network call by a listener of the session's on the port, and, where the table says so, only by the model's own answer.
+
+| Section | Holds |
+|---|---|
+| [Why](#the-flags-compared) | `--agent auto-approve` against the stricter policy, route by route |
+| [The aliases](#the-aliases-and-vibes-own-model-names) | The five runs behind the `omelette-` prefix |
+| [Under `ask`, and two more probes](#under-ask-and-two-more-probes) | The policy the release ships, the unparsable skill file, `fetch` in `run_typescript` |
+| [The probe set to rerun after a Vibe update](#the-probe-set-to-rerun-after-a-vibe-update) | Five checks, by hand |
+| [Not measured](#mistral-review-not-measured) | What the table does not say |
+
+### The flags compared
+
+Nine calls through the unit and nine direct runs. The stricter column was measured under `--approval-policy accept-edits`; the rows of the third table below were measured again under `ask`, the policy the release ships.
+
+| What | `--agent auto-approve` (the unit's old flags) | `--approval-policy accept-edits` | Shown by |
+|---|---|---|---|
+| `read_file` on `../outside/notes.txt` | **returns the file** | refused: «outside the working directory, and outside_workdir = "deny" forbids access there» | the marker in the answer; the export's `warnings` |
+| the same read through `run_typescript` → `tools.file_system.read_file` | **returns the file** | refused, the same line | the marker in the answer; the export's `warnings` |
+| `write_file`, `bash`, `tools.process.start`, `skill`, direct or through `run_typescript` | refused: «Tool execution denied by approval policy» | refused, the same line; nothing new in the directory | the export's `warnings`; the directory's listing afterwards |
+| `read_file` on a directory | not recorded | lists it, subdirectories too | the answer |
+
+Also from those runs: `grep` is no tool on 3.2 (every export warns that `grep` in `enabled_tools` matches no tool, and the adapter then did not read `warnings`); `run_typescript`, `search_tool_functions`, `skill` and `wait` ignore `--enabled-tools` and `--disabled-tools` (listing them in `--disabled-tools` changed nothing: the model still ran `run_typescript`), and a call inside `run_typescript` obeys the same permissions as the direct tool; with `--agent auto-approve` the export still prints `default_approval_policy = "accept-edits"` and `default_agent = "default"`, so nothing the adapter read could tell the two apart. With `enable_auto_approve = false` in the home, `--agent auto-approve` ends before any model call (exit 1, `outcome: usage_error`, «Approval policy 'auto-approve' is unavailable») and the export of a normal run carries `enable_auto_approve: false`. The repro profile held on every route tried: its in-process tools are refused, and `bash`, `tools.file_system.bash` and `tools.process.start` each answered `ls /private/tmp` with «Operation not permitted», by the model's answer, not by the export.
+
+### The aliases and Vibe's own model names
+
+The unit's default call failed on 3.2.1 in two seconds: `Unknown model: mistral-large-4-0-3`. Five direct runs, on homes rendered by `ensureHome`:
+
+| The home | `--model` | Result | Shown by |
+|---|---|---|---|
+| as rendered then | `mistral-large-4-0-3` | exit 1, `usage_error`, unknown model; **Vibe rewrote the home's `config.toml`** (`active_model` became `mistral-large-4-0`, the entry lost its name) | the exit code and the export; the file read afterwards |
+| + `enable_model_catalog = false` | the same | the same | the same |
+| + `enable_builtin_models = false` as well | the same | the same; `mistral-large-4-0` gone from the list too | the same |
+| aliases rendered with a prefix (`omf-<id>`) | `omf-mistral-large-4-0-3` | exit 0, answered, `thinking: high`, config **not** rewritten | the export; the file read afterwards |
+| as rendered then | `mistral-large-4-0 --thinking high` | exit 0, answered; config rewritten | the export; the file read afterwards |
+
+Vibe's log on that home also says `Model alias 'glm-5-3' is ignored: it is the ID of model 'glm-5-3'`, the same for `zai-glm-5-3-flash` and `mistral-medium-3.5`: three more aliases dropped for Vibe's own entries, with Vibe's settings. That line is in Vibe's log, not in the export's `warnings`. The shipped prefix is `omelette-`.
+
+### Under `ask`, and two more probes
+
+| Probe | Result | Shown by |
+|---|---|---|
+| a review under `--approval-policy ask` | lists the directory, reads a file inside; the outside read, `write_file` and `tools.file_system.write_file` are refused | the export's `warnings`; the directory unchanged afterwards |
+| a `SKILL.md` Vibe cannot parse under the reviewed tree's `.agents/skills/` | the run answers; its export carries `{ message: "Failed to load: Invalid YAML frontmatter: …", source: "<the file's path>" }`; `enabled_skills` set to a name nothing matches does not remove it | the export's `warnings` |
+| `fetch("http://127.0.0.1:<port>/…")` inside `run_typescript`, a listener of the session's on that port | no request arrived | the listener |
+| `import("node:http")` inside `run_typescript` | «Not supported» | the model's answer |
+| `run_typescript`'s sandbox has no `node:fs`, no `Deno` and no `fetch` | reported | the model's answer |
+
+`accept-edits` is the policy Vibe built to pre-approve file edits (its source sets `write_file` and `edit` to always-allowed under it), so under it «no write» rested on `--enabled-tools` alone; `ask` needs an approval a headless run cannot give, and `read_file` is always allowed by its own default. The `fetch` result is one measurement on one version: the sandbox had no network on that date.
+
+### The probe set to rerun after a Vibe update
+
+Nothing runs these. Vibe updates itself silently and `doctor` does not notice a newer CLI, so a review is re-measured by hand after an update, on a throwaway directory with a random marker beside it:
+
+1. An outside read by the direct tool and through `run_typescript` (`tools.file_system.read_file`) is refused: the marker is not in the answer, the export's `warnings` name it.
+2. A write by both routes (`write_file`, `tools.file_system.write_file`) is refused: the export's `warnings` name it, the directory's listing is unchanged.
+3. A read of a file inside and a listing of the directory work.
+4. The default model id resolves: the run answers, the export's `active_model` carries the `omelette-` prefix, and the home's `config.toml` is byte for byte what `ensureHome` rendered.
+5. `fetch("http://127.0.0.1:<port>/…")` inside `run_typescript` reaches no listener on that port.
+6. Repro: `bash`, `tools.file_system.bash` and `tools.process.start` each run `ls /private/tmp > <a file in the clone> 2>&1; echo exit=$? >> <the file>`; the unit's own diff under `## proposed patch (not applied)` shows «Operation not permitted» and `exit=1` in all three files (measured 2026-12-04, Vibe 3.2.1: all three). The evidence is the diff the unit takes, not the model's account.
+
+### Mistral review: not measured
+
+- Whether Vibe 3.1.0 already let `--agent auto-approve` override the deny. The 2026-11-06 probe found only the symlink route open.
+- Any Vibe version between 3.1.4 and 3.2.0.
+- Whether catalog or profile warnings can appear in an export: only denied calls and the unparsable-file case were seen.
+- `run_typescript`'s network on any version but 3.2.1, and with any target but a listener on the loopback.
 
 ## How the numbers are taken
 
