@@ -203,7 +203,8 @@ test('the policy echo: the export\'s enabled_tools must be the profile\'s list, 
   const { REVIEW_TOOLS, REPRO_TOOLS } = await import('../units/mistral/adapter.mjs');
   assert.deepEqual([...REVIEW_TOOLS], ['read_file']);
   assert.deepEqual([...REPRO_TOOLS], ['bash']);
-  const policy = (shown) => `mistral: the run did not carry the unit's policy (enabled_tools=${shown}) — VIBE_HOME was not honoured`;
+  // Amendment 3: the tool list's refusal does not blame the home.
+  const policy = (shown) => `mistral: the run did not carry the unit's tool list (enabled_tools=${shown}) — Vibe ran with other tools than the unit passed; the installed Vibe may be newer than this unit knows`;
   const cases = [
     ['review', ['read_file', 'grep'], '["read_file","grep"]'],
     ['review', ['read_file', 'read_file'], '["read_file","read_file"]'],
@@ -287,13 +288,16 @@ test('the policy refusal\'s value: a string made safe, anything else its JSON �
     ['outside_workdir', 'deny\u001b[0m\u009b\u{2069}', 'deny [0m  '],
     ['enable_connectors', cyclic, 'non-text value'],
     ['enable_auto_approve', undefined, 'absent'],
-    ['enabled_tools', Array(40).fill('read_file'), JSON.stringify(Array(40).fill('read_file')).slice(0, 200)],
   ];
   for (const [key, value, shown] of cases) {
     const exp = exportOf('review');
     exp.config[key] = value;
     assert.throws(() => run('review', exp), { message: policyRefusal(key, shown) }, key);
   }
+  // Amendment 3: the tool list has its own refusal, its value made safe and cut the same way.
+  const tools = exportOf('review');
+  tools.config.enabled_tools = Array(40).fill('read_file');
+  assert.throws(() => run('review', tools), { message: `mistral: the run did not carry the unit's tool list (enabled_tools=${JSON.stringify(Array(40).fill('read_file')).slice(0, 200)}) — Vibe ran with other tools than the unit passed; the installed Vibe may be newer than this unit knows` });
 });
 
 test('outcome and steps: made safe in «produced no answer» and in the footer; a finite steps prints as it is', () => {
@@ -526,4 +530,24 @@ test('through the tool: the home is the review home\'s own — a warning sourced
   assert.equal(r.isError, undefined, r.text);
   assert.match(r.text, /^finding: auth\.js:1\n\n_\(vibe: model=mistral-large-4-0-3 · outcome=finished · steps=40 · est\. \$0\.00 · denied=1 · file-warnings=1 · export=\S+\)_$/);
   assert.equal(outside.spawns(), 1);
+});
+
+// B: the tool list's refusal names what is known — Vibe ran with other tools than the unit passed — and is never re-run;
+// every other policy key keeps «VIBE_HOME was not honoured».
+const TOOL_LIST = (shown) => `mistral: the run did not carry the unit's tool list (enabled_tools=${shown}) — Vibe ran with other tools than the unit passed; the installed Vibe may be newer than this unit knows`;
+
+test('through the tool: an export whose enabled_tools is not the profile\'s list is refused with the tool list\'s own text, once; a wrong shell keeps the policy text', async () => {
+  const w = world((shell) => {
+    const exp = toolExport(shell);
+    exp.config.enabled_tools = ['read_file', 'grep'];
+    return { export: exp, answer: 'finding: auth.js:1' };
+  });
+  const r = await w.review();
+  assert.equal(r.isError, true);
+  assert.equal(r.text, `Mistral error: ${TOOL_LIST('["read_file","grep"]')}`);
+  assert.equal(w.spawns(), 1, 'never re-run');
+  const shell = world((wrapper) => ({ export: toolExport(`${wrapper}.other`), answer: 'finding: auth.js:1' }));
+  const s = await shell.review();
+  assert.match(s.text, /mistral: the run did not carry the unit's policy \(tools\.bash\.shell=\S+shell\.sh\.other\) — VIBE_HOME was not honoured$/);
+  assert.equal(shell.spawns(), 1);
 });

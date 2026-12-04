@@ -418,6 +418,10 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
   if (profile === 'review') policy.push(['enable_auto_approve', config.enable_auto_approve, false]);
   for (const [key, value, want] of policy) {
     if (Array.isArray(want) ? !sameList(value, want) : value !== want) {
+      // The tool list reaches Vibe through the argv, not the home: its echo does not say the home was ignored.
+      if (key === 'enabled_tools') {
+        throw new Error(`mistral: the run did not carry the unit's tool list (enabled_tools=${vibeText(value)}) — Vibe ran with other tools than the unit passed; the installed Vibe may be newer than this unit knows`);
+      }
       throw new Error(`mistral: the run did not carry the unit's policy (${key}=${vibeText(value)}) — VIBE_HOME was not honoured`);
     }
   }
@@ -483,13 +487,13 @@ function answerFrom(ctx, res, { outDir, requested, profile, timeoutS, wrapper })
   return extractResult(res, exp, { requested, profile, timeoutS, wrapper, journal, exportPath, outputCap: ctx.cfg.outputCap });
 }
 
-// The refusals (a run Vibe did not start, fallback, policy, a warning the unit
-// does not know, no answer), a run that left no usable export.json, auth, a missing
+// The refusals (a run Vibe did not start, fallback, policy, the tool list, a
+// warning the unit does not know, no answer), a run that left no usable export.json, auth, a missing
 // binary, the cap, a hard kill and a cancel: a second run cannot end differently,
 // and every one is paid for — a hard kill is a run that outlived its own
 // --time-limit, and would again (codex skips it too); a crash that left no
 // record is for the operator to read, not a second 25-minute run.
-const NEVER_RERUN = /did not start the run|instead of the requested|instead of the home's alias|did not carry the unit's policy|reported a warning this unit does not know|produced no answer|left no record|sign in through the browser|not found in PATH|output (?:capped|exceeded)|hard-killed|cancelled by the client/i;
+const NEVER_RERUN = /did not start the run|instead of the requested|instead of the home's alias|did not carry the unit's (?:policy|tool list)|reported a warning this unit does not know|produced no answer|left no record|sign in through the browser|not found in PATH|output (?:capped|exceeded)|hard-killed|cancelled by the client/i;
 // A backend failure is not on that list whatever Vibe's message in it says («produced no answer» included): it is
 // known by its own opening first, and review runs it once more.
 const isDeterministic = (e) => {

@@ -203,20 +203,22 @@ test('vibeText on a policy value: a number, null, a boolean, an array and an obj
 });
 
 test('the policy echo: an absent, null, mis-cased or repeated enabled_tools is refused for both profiles, absent said as absent', () => {
+  // Amendment 3: the tool list's refusal has its own text, which does not blame the home.
+  const toolListRefusal = (shown) => `mistral: the run did not carry the unit's tool list (enabled_tools=${shown}) — Vibe ran with other tools than the unit passed; the installed Vibe may be newer than this unit knows`;
   const cases = [[undefined, 'absent'], [null, 'null'], [['Read_file'], '["Read_file"]'], [[['read_file']], '[["read_file"]]'], [['read_file', 'read_file'], '["read_file","read_file"]']];
   for (const [value, shown] of cases) {
     const exp = finished();
     if (value === undefined) delete exp.config.enabled_tools; else exp.config.enabled_tools = value;
-    assert.throws(() => run(exp), { message: policyRefusal('enabled_tools', shown) }, `review ${shown}`);
+    assert.throws(() => run(exp), { message: toolListRefusal(shown) }, `review ${shown}`);
   }
   const repro = finished();
   delete repro.config.enable_auto_approve;
   repro.config.enabled_tools = ['bash'];
   assert.match(run(repro, 'repro').text, /^finding: a\.js:1/);
   delete repro.config.enabled_tools;
-  assert.throws(() => run(repro, 'repro'), { message: policyRefusal('enabled_tools', 'absent') });
+  assert.throws(() => run(repro, 'repro'), { message: toolListRefusal('absent') });
   repro.config.enabled_tools = ['bash', 'bash'];
-  assert.throws(() => run(repro, 'repro'), { message: policyRefusal('enabled_tools', '["bash","bash"]') });
+  assert.throws(() => run(repro, 'repro'), { message: toolListRefusal('["bash","bash"]') });
 });
 
 test('three kinds of warning: one unknown among denied and file warnings refuses, naming it, whatever its place; the same list without it counts both kinds', () => {
