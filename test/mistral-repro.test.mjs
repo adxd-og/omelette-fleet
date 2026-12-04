@@ -224,7 +224,7 @@ test('argv: bash only, --max-price 3, --time-limit 2385, workdir is the clone, V
   assert.deepEqual(s.argv, [
     '--workdir', clone, '--trust', '--agent', 'auto-approve',
     '--enabled-tools', 'bash',
-    '--model', 'mistral-large-4-0-3', '--max-turns', '150', '--max-price', '3', '--time-limit', '2385',
+    '--model', 'omelette-mistral-large-4-0-3', '--max-turns', '150', '--max-price', '3', '--time-limit', '2385',
     '--output', 'text', '--output-dir', out, '--prompt-file', join(out, 'prompt.md'),
   ]);
   assert.equal(s.cwd, clone);

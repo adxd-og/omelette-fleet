@@ -252,7 +252,7 @@ test('a session record naming the catalog\'s vendor name for the requested alias
 
 test('extractResult: cancelled wins over killed, carries no hard-kill marker, and the repro deadline names reproTimeoutS', () => {
   const exp = realExport('/f');
-  exp.config.active_model = 'mistral-large-4-0-3';
+  exp.config.active_model = 'omelette-mistral-large-4-0-3'; // what Vibe echoes: the home's prefixed alias (Task 2b)
   const base = { stdout: 'answer', stderr: '', code: null };
   const c = extractResult({ ...base, killed: true, cancelled: true }, exp, { requested: 'mistral-large-4-0-3', timeoutS: 1500, wrapper: exp.config.tools.bash.shell });
   assert.ok(c.partial);
@@ -269,7 +269,7 @@ test('extractResult: cancelled wins over killed, carries no hard-kill marker, an
 // T3 addendum 2: the review profile checks the shell too (it was "does not look" through T2).
 test('extractResult: both profiles refuse a run whose bash shell is not the home\'s wrapper', () => {
   const exp = realExport('/f');
-  exp.config.active_model = 'mistral-large-4-0-3';
+  exp.config.active_model = 'omelette-mistral-large-4-0-3'; // what Vibe echoes: the home's prefixed alias (Task 2b)
   const res = { stdout: 'a', stderr: '', code: 0, killed: false };
   assert.doesNotThrow(() => extractResult(res, exp, { requested: 'mistral-large-4-0-3', timeoutS: 1500, profile: 'review', wrapper: exp.config.tools.bash.shell }));
   assert.throws(() => extractResult(res, exp, { requested: 'mistral-large-4-0-3', timeoutS: 1500, profile: 'review', wrapper: '/other' }), /policy \(tools\.bash\.shell=/);
@@ -321,7 +321,7 @@ test('an effort the family lacks keeps the model and says so in the log', async 
   const w = world({ edit: (s) => { s.export.config.active_model = '$MODEL'; s.meta.config.model_name = 'zai-glm-5-3'; } });
   const r = await w.review({ model: 'glm-5-3', effort: 'medium' });
   assert.equal(r.isError, undefined, r.text);
-  assert.equal(model(w.spawns()[0]), 'glm-5-3');
+  assert.equal(model(w.spawns()[0]), 'omelette-glm-5-3');
   assert.deepEqual(w.used, ['glm-5-3']);
   assert.ok(w.logs.some((l) => /effort medium is not offered by glm-5-3/.test(l)), w.logs.join(' | '));
 });

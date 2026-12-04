@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import { extractResult } from '../units/mistral/adapter.mjs';
 
 const REQUESTED = 'mistral-large-4-0-3';
+/** What Vibe echoes back as `active_model`: the home's alias of the requested id (Task 2b, spec amendment E). */
+const ALIAS = 'omelette-mistral-large-4-0-3';
 const WRAPPER = '/fleet/vibe/review/shell.sh';
 const KEPT = '/fleet/results/mistral/exports/20261204T120000Z-1-1.export.json';
 const REFUSAL_TAIL = ') — the answer is withheld; the installed Vibe may be newer than this unit knows';
@@ -18,7 +20,7 @@ function exportOf(profile, extra = {}) {
     outcome: 'finished', stop_reason: null, error: null, session_id: 's', cost_usd: 0, steps: 40, exit_code: 0,
     usage: { input_tokens: 10, output_tokens: 2, cached_input_tokens: 0, total_tokens: 12 },
     config: {
-      active_model: REQUESTED, outside_workdir: 'deny', enable_mcp: false, enable_connectors: false,
+      active_model: ALIAS, outside_workdir: 'deny', enable_mcp: false, enable_connectors: false,
       ...(profile === 'review' ? { enable_auto_approve: false } : {}),
       tools: { bash: { shell: WRAPPER } },
     },
@@ -140,4 +142,24 @@ test('an export with a config object keeps today\'s model refusal, error message
   for (const error of [null, { message: '', code: null }, { message: 42, code: null }]) {
     assert.throws(() => run('review', { outcome: 'usage_error', error, config: null, exit_code: 1 }), { message: FALLBACK('a model export.json does not name') }, JSON.stringify(error));
   }
+});
+
+/* ── Task 2b (spec amendment E): the home's aliases carry a prefix ─────────────── */
+
+test('an export naming the prefixed alias is returned with the plain id in the footer; the plain id or Vibe\'s model name is refused', () => {
+  const r = run('review', exportOf('review'));
+  assert.match(r.footer, /^_\(vibe: model=mistral-large-4-0-3 · /);
+  // A Vibe that resolved its own entry of the plain id, or ran its catalog model under its own name: not the home's entry.
+  for (const ran of ['mistral-large-4-0-3', 'mistral-large-4-0']) {
+    const exp = exportOf('review');
+    exp.config.active_model = ran;
+    assert.throws(() => run('review', exp), { message: FALLBACK(ran) }, ran);
+  }
+});
+
+test('the session record: the prefixed alias or the vendor name is the model asked; the plain id is Vibe\'s own entry, refused', () => {
+  const withJournal = (model) => extractResult({ stdout: 'finding: a.js:1', stderr: '', code: 0, killed: false }, exportOf('review'),
+    { requested: REQUESTED, profile: 'review', timeoutS: 1500, wrapper: WRAPPER, exportPath: KEPT, journal: { model } });
+  for (const model of [ALIAS, 'mistral-large-4-0']) assert.match(withJournal(model).text, /^finding: a\.js:1/, model);
+  assert.throws(() => withJournal('mistral-large-4-0-3'), { message: FALLBACK('mistral-large-4-0-3') });
 });

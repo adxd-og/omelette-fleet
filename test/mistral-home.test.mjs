@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeCatalog } from '../core/catalog.mjs';
 import { EFFORTS, GUIDE, MISTRAL_MODELS } from '../units/mistral/models.js';
-import { ensureHome, renderVibeConfig, renderWrapper, resolveAlias } from '../units/mistral/home.mjs';
+import { VIBE_ALIAS_PREFIX, ensureHome, renderVibeConfig, renderWrapper, resolveAlias, vibeAlias } from '../units/mistral/home.mjs';
 import { NODEUP_NONE, nodeEnv, readEnv } from '../units/mistral/repro.mjs';
 import { RUNUP_NONE } from '../core/seatbelt.mjs';
 
@@ -90,10 +90,10 @@ test('renderVibeConfig carries the policy block, every alias and the wrapper pat
   const text = renderVibeConfig({ models: MISTRAL_MODELS, profile: 'review', home, version: '9.9.9' });
   const lines = text.split('\n');
   assert.equal(lines[0], '# omelette-fleet mistral/review home v9.9.9 — rendered from units/mistral/models.js; edits are overwritten');
-  assert.ok(lines.includes('active_model = "mistral-large-4-0-3"'));
+  assert.ok(lines.includes('active_model = "omelette-mistral-large-4-0-3"'));
   for (const p of POLICY) assert.ok(lines.includes(p), p);
-  for (const m of MISTRAL_MODELS) assert.ok(text.includes(`alias = "${m.id}"`), m.id);
-  const entry = (alias) => lines.find((l) => l.includes(`alias = "${alias}"`));
+  for (const m of MISTRAL_MODELS) assert.ok(text.includes(`alias = "omelette-${m.id}"`), m.id);
+  const entry = (alias) => lines.find((l) => l.includes(`alias = "omelette-${alias}"`));
   assert.match(entry('zai-glm-5-3-flash-max'), /thinking = "max"/);
   assert.doesNotMatch(entry('mistral-medium-3.5-off'), /thinking =/);
   // Vibe's ModelConfig prices default to 0.0: without them a paid row's
@@ -132,19 +132,36 @@ test('the review config holds enable_auto_approve = false before its first table
   }
 });
 
-// Review focus: a home rendered by 1.14.1 — show_greeting, no enable_auto_approve — is rewritten before the next spawn.
-test('a review home holding 1.14.1\'s policy lines is rewritten by ensureHome', () => {
+// vibe-approval Task 2b (spec amendment E): on Vibe 3.2.1 a plain id that is also one of Vibe's model names is dropped or
+// replaced by Vibe's own entry; every alias the homes render carries the prefix, and nothing else in an entry moves.
+test('every alias and active_model in both homes open omelette-; each entry\'s name stays Vibe\'s model name', () => {
+  assert.equal(VIBE_ALIAS_PREFIX, 'omelette-');
+  assert.equal(vibeAlias('glm-5-3'), 'omelette-glm-5-3');
+  for (const profile of ['review', 'repro']) {
+    const lines = renderVibeConfig({ models: MISTRAL_MODELS, profile, home: '/fleet-home', version: '9.9.9' }).split('\n');
+    assert.deepEqual(lines.filter((l) => l.startsWith('active_model = ')), ['active_model = "omelette-mistral-large-4-0-3"'], profile);
+    const entries = lines.filter((l) => /\balias = /.test(l));
+    assert.deepEqual(entries.map((l) => /\balias = "([^"]*)"/.exec(l)[1]), MISTRAL_MODELS.map((m) => `omelette-${m.id}`), profile);
+    for (const [i, m] of MISTRAL_MODELS.entries()) assert.ok(entries[i].startsWith(`  { name = "${m.vendorName}", provider = "mistral", alias = `), entries[i]);
+  }
+});
+
+// Review focus: a home rendered by 1.14.1 — show_greeting, no enable_auto_approve, plain aliases — is rewritten before the next spawn.
+test('a review home holding 1.14.1\'s policy lines and plain aliases is rewritten by ensureHome', () => {
   const fleet = mkdtempSync(join(tmpdir(), 'omelette-mistral-1141-'));
   const { dir } = ensureHome({ home: fleet, profile: 'review', models: MISTRAL_MODELS, version: '9.9.9' });
   const now = renderVibeConfig({ models: MISTRAL_MODELS, profile: 'review', home: fleet, version: '9.9.9' });
-  const old = now.replace('enable_auto_approve = false\n', '').replace('outside_workdir = "deny"\n', 'outside_workdir = "deny"\nshow_greeting = false\n');
+  const old = now.replace('enable_auto_approve = false\n', '').replace('outside_workdir = "deny"\n', 'outside_workdir = "deny"\nshow_greeting = false\n')
+    .replace(/\b(alias|active_model) = "omelette-/g, '$1 = "');
   assert.notEqual(old, now);
+  assert.ok(old.includes('alias = "mistral-large-4-0-3"'));
   writeFileSync(join(dir, 'config.toml'), old);
   assert.equal(ensureHome({ home: fleet, profile: 'review', models: MISTRAL_MODELS, version: '9.9.9' }).rendered, true);
   const after = readFileSync(join(dir, 'config.toml'), 'utf8');
   assert.equal(after, now);
   assert.ok(after.split('\n').includes('enable_auto_approve = false'));
   assert.ok(!after.includes('show_greeting'));
+  assert.ok(after.includes('alias = "omelette-mistral-large-4-0-3"'));
 });
 
 test('ensureHome renders wx, re-renders on change, never follows a symlink', () => {
@@ -169,7 +186,7 @@ test('ensureHome renders wx, re-renders on change, never follows a symlink', () 
 
     const changed = MISTRAL_MODELS.map((m, i) => (i === 1 ? { ...m, id: 'mistral-large-4-0-3-renamed' } : m));
     assert.equal(ensureHome({ home: fleet, profile: 'review', models: changed, version: '9.9.9' }).rendered, true);
-    assert.match(readFileSync(join(first.dir, 'config.toml'), 'utf8'), /alias = "mistral-large-4-0-3-renamed"/);
+    assert.match(readFileSync(join(first.dir, 'config.toml'), 'utf8'), /alias = "omelette-mistral-large-4-0-3-renamed"/);
 
     // A regular file left at the temporary name (a run that died before its rename, its pid come round again) is removed.
     const tmp = join(first.dir, `config.toml.tmp-${process.pid}`);

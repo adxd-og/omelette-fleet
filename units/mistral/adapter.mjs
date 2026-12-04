@@ -54,7 +54,8 @@
  * `mistral-medium-3.5` (paid) in place of the requested alias with one notice
  * line (spec, probe 5). After the run the adapter checks `export.json`
  * `config.active_model` — probe 5's fallback left it `""`, which is refused —
- * and withholds the answer when it is not the requested alias; it then checks
+ * and withholds the answer when it is not the home's alias of the requested id
+ * (vibeAlias, home.mjs; the plain id would be Vibe's own entry); it then checks
  * that the run carried the unit's policy (`outside_workdir`, MCP, connectors,
  * `tools.bash.shell` = the home's wrapper), the proof that `VIBE_HOME` was
  * honoured. A project `.vibe/` in the reviewed tree would override that
@@ -100,7 +101,7 @@ import { makeCatalog } from '../../core/catalog.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { readRegularFile } from '../../core/status.mjs';
-import { ensureHome, resolveAlias } from './home.mjs';
+import { ensureHome, resolveAlias, vibeAlias } from './home.mjs';
 import { EFFORTS, GUIDE, MISTRAL_MODELS } from './models.js';
 import {
   appendPatch, assertNodeReach, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, outsideLinks, prepareClone, readEnv, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot,
@@ -146,8 +147,9 @@ const AUTH_RE = /not logged in|sign in|login required|\b401\b/i;
 const AUTH_HELP = 'run `vibe` once in a terminal and sign in through the browser; the login lives in the Keychain';
 
 /**
- * The `vibe` argv (spec §1), one `--enabled-tools` per tool in `tools` order.
- * The review profile refuses any tool but read_file and runs under
+ * The `vibe` argv (spec §1), one `--enabled-tools` per tool in `tools` order;
+ * `model` is the unit's id and `--model` carries its Vibe alias (vibeAlias,
+ * home.mjs). The review profile refuses any tool but read_file and runs under
  * `--approval-policy accept-edits`, which holds the home's outside-workdir
  * deny; repro keeps `--agent auto-approve` — its boundary is the kernel
  * profile under every bash command.
@@ -160,7 +162,7 @@ export function buildArgs({ profile, workdir, model, tools, maxTurns, maxPrice, 
   return [
     '--workdir', workdir, '--trust', ...approval,
     ...tools.flatMap((t) => ['--enabled-tools', t]),
-    '--model', model,
+    '--model', vibeAlias(model),
     '--max-turns', String(maxTurns), '--max-price', String(maxPrice), '--time-limit', String(timeLimitS),
     '--output', 'text', '--output-dir', outDir, '--prompt-file', promptFile,
   ];
@@ -302,11 +304,14 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
     throw new Error(`mistral: Vibe did not start the run (${safeLine(error.message)}) — outcome=${safeLine(exp.outcome)}`);
   }
   const vendorName = (catalog.find(requested) || {}).vendorName;
+  // The home's own entry: the requested id behind the prefix. The plain id would be Vibe's own entry of that name.
+  const alias = vibeAlias(requested);
   const active = config.active_model;
-  const journalOff = !!journal && journal.model !== requested && journal.model !== vendorName;
-  if (active !== requested || journalOff) {
+  // The session record names the alias (`active_model`) or the vendor name Vibe sent (`model_name`).
+  const journalOff = !!journal && journal.model !== alias && journal.model !== vendorName;
+  if (active !== alias || journalOff) {
     // Probe 5's export named no model at all; the session record then says which one ran.
-    const ran = typeof active === 'string' && active && active !== requested ? active
+    const ran = typeof active === 'string' && active && active !== alias ? active
       : journalOff ? journal.model : 'a model export.json does not name';
     throw new Error(`mistral: Vibe ran ${ran} instead of the requested ${requested} — the home's models list is stale or the alias is unknown; the answer is withheld`);
   }

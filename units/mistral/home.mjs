@@ -14,7 +14,10 @@
  *                any model call, which is why the repro home, run under that
  *                flag, cannot carry it),
  *                `active_model` = the catalog head, the catalog as Vibe
- *                `models` entries, session logging off (`[session_logging]
+ *                `models` entries — every alias (`active_model` too) the unit's
+ *                id behind VIBE_ALIAS_PREFIX (vibeAlias): on Vibe 3.2.1 a plain
+ *                id that is also one of Vibe's model names is dropped or
+ *                replaced by Vibe's own entry — session logging off (`[session_logging]
  *                enabled = false`: Vibe would otherwise keep every session —
  *                the caller's prompt and what the model read — under this
  *                home's logs/), and `[tools.bash] shell` = this home's
@@ -124,7 +127,24 @@ const REVIEW_POLICY = ['enable_auto_approve = false'];
 const SESSION_LOGGING_OFF = ['[session_logging]', 'enabled = false'];
 
 /**
- * The alias of the same family at `effort`, else `modelId` unchanged (the
+ * What every alias a home renders opens with (spec amendment E). On Vibe 3.2.1
+ * the plain id `mistral-large-4-0-3` was taken for a name of Vibe's own and
+ * dropped (the default call ended `Unknown model`), and `glm-5-3`,
+ * `zai-glm-5-3-flash` and `mistral-medium-3.5` were replaced by Vibe's own
+ * entries of that name, with Vibe's settings. No alias behind the prefix is
+ * one of Vibe's names.
+ */
+export const VIBE_ALIAS_PREFIX = 'omelette-';
+
+/**
+ * The Vibe alias of a unit model id: what the home renders as `alias` and
+ * `active_model`, what `--model` carries and what the export echoes back. The
+ * tools, the catalog, the footer and the spool keep the plain id.
+ */
+export const vibeAlias = (id) => `${VIBE_ALIAS_PREFIX}${id}`;
+
+/**
+ * The unit id of the same family at `effort`, else `modelId` unchanged (the
  * caller logs the miss).
  */
 export function resolveAlias(modelId, effort) {
@@ -153,7 +173,7 @@ export function renderVibeConfig({ models, profile, home, version }) {
     const keys = [
       `name = ${tomlString(m.vendorName)}`,
       'provider = "mistral"',
-      `alias = ${tomlString(m.id)}`,
+      `alias = ${tomlString(vibeAlias(m.id))}`,
       `display_name = ${tomlString(m.label)}`,
       `temperature = ${tomlFloat(m.temperature)}`,
     ];
@@ -164,7 +184,7 @@ export function renderVibeConfig({ models, profile, home, version }) {
   };
   return [
     `# omelette-fleet mistral/${profile} home v${version} — rendered from units/mistral/models.js; edits are overwritten`,
-    `active_model = ${tomlString(models[0].id)}`,
+    `active_model = ${tomlString(vibeAlias(models[0].id))}`,
     ...POLICY,
     ...(profile === 'review' ? REVIEW_POLICY : []),
     'models = [',

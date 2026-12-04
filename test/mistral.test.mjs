@@ -142,7 +142,7 @@ test('review argv: --approval-policy accept-edits and no --agent, --prompt-file,
   assert.deepEqual(s.argv, [
     '--workdir', w.work, '--trust', '--approval-policy', 'accept-edits',
     '--enabled-tools', 'read_file',
-    '--model', 'mistral-large-4-0-3', '--max-turns', '150', '--max-price', '1', '--time-limit', '1485',
+    '--model', 'omelette-mistral-large-4-0-3', '--max-turns', '150', '--max-price', '1', '--time-limit', '1485',
     '--output', 'text', '--output-dir', s.outDir, '--prompt-file', join(s.outDir, 'prompt.md'),
   ]);
   assert.ok(w.logs.some((l) => l.includes(' · tools=read_file · ')), w.logs.join('\n'));
@@ -157,11 +157,12 @@ test('review argv: --approval-policy accept-edits and no --agent, --prompt-file,
     { message: 'mistral: the review profile runs read_file only — refusing grep' });
 });
 
-// vibe-approval Task 1: repro keeps `--agent auto-approve` and bash only — the literal is 1.14.1's buildArgs output.
-test('repro argv is byte for byte what it was: --agent auto-approve, bash only', () => {
+// vibe-approval Task 1: repro keeps `--agent auto-approve` and bash only — the literal is 1.14.1's buildArgs output,
+// but for `--model`, which carries the home's prefixed alias since Task 2b (spec amendment E).
+test('repro argv is byte for byte what it was but for the prefixed alias: --agent auto-approve, bash only', () => {
   assert.deepEqual(
     buildArgs({ profile: 'repro', workdir: '/runs/r1/clone', model: 'mistral-large-4-0-3', tools: ['bash'], maxTurns: 150, maxPrice: 3, timeLimitS: 2385, outDir: '/runs/r1/out', promptFile: '/runs/r1/out/prompt.md' }),
-    ['--workdir', '/runs/r1/clone', '--trust', '--agent', 'auto-approve', '--enabled-tools', 'bash', '--model', 'mistral-large-4-0-3', '--max-turns', '150', '--max-price', '3', '--time-limit', '2385', '--output', 'text', '--output-dir', '/runs/r1/out', '--prompt-file', '/runs/r1/out/prompt.md'],
+    ['--workdir', '/runs/r1/clone', '--trust', '--agent', 'auto-approve', '--enabled-tools', 'bash', '--model', 'omelette-mistral-large-4-0-3', '--max-turns', '150', '--max-price', '3', '--time-limit', '2385', '--output', 'text', '--output-dir', '/runs/r1/out', '--prompt-file', '/runs/r1/out/prompt.md'],
   );
 });
 
@@ -269,15 +270,16 @@ test('a stale home is re-rendered before the spawn', async () => {
   writeFileSync(join(w.fleet, 'vibe', 'review', 'config.toml'), 'active_model = "mistral-large-4-0-3"\nmodels = [\n  { name = "mistral-large-4-0", provider = "mistral", alias = "mistral-large-4-0-3" },\n]\n', { mode: 0o600 });
   await w.review();
   const seen = w.spawns()[0].homeConfig;
-  for (const m of MISTRAL_MODELS) assert.ok(seen.includes(`alias = "${m.id}"`), `${m.id} in the home the run saw`);
+  for (const m of MISTRAL_MODELS) assert.ok(seen.includes(`alias = "omelette-${m.id}"`), `${m.id} in the home the run saw`);
 });
 
-test('effort low on the head resolves to mistral-large-4-0-3-low in argv and usedModel', async () => {
+// Task 2b: `--model` carries the home's prefixed alias of the id the effort moved to; usedModel and the footer the plain id.
+test('effort low on the head resolves to mistral-large-4-0-3-low: omelette-mistral-large-4-0-3-low in argv, the plain id in usedModel', async () => {
   const w = world();
   const r = await w.review({ effort: 'low' });
   assert.equal(r.isError, undefined, r.text);
   const { argv } = w.spawns()[0];
-  assert.equal(argv[argv.indexOf('--model') + 1], 'mistral-large-4-0-3-low');
+  assert.equal(argv[argv.indexOf('--model') + 1], 'omelette-mistral-large-4-0-3-low');
   assert.deepEqual(w.used, ['mistral-large-4-0-3-low']);
   assert.match(r.text, /_\(vibe: model=mistral-large-4-0-3-low · /, 'the footer names the alias that ran; the spool record keeps the configured model');
 });
@@ -287,13 +289,13 @@ test('the built-in effort never moves a named alias; a call\'s or the operator\'
   const w = world({ edit: (s) => { s.meta = realMeta('zai-glm-5-3-flash'); } });
   const model = (i) => { const { argv } = w.spawns()[i]; return argv[argv.indexOf('--model') + 1]; };
   assert.equal((await w.review({ model: 'zai-glm-5-3-flash-low' })).isError, undefined);
-  assert.equal(model(0), 'zai-glm-5-3-flash-low', 'no effort on the call, none configured: the built-in high does not move it');
+  assert.equal(model(0), 'omelette-zai-glm-5-3-flash-low', 'no effort on the call, none configured: the built-in high does not move it');
   assert.equal((await w.review({ model: 'zai-glm-5-3-flash-low', effort: 'high' })).isError, undefined);
-  assert.equal(model(1), 'zai-glm-5-3-flash', 'the call\'s effort moves it');
+  assert.equal(model(1), 'omelette-zai-glm-5-3-flash', 'the call\'s effort moves it');
   const c = world({ config: { effort: 'low', model: 'mistral-large-4-0-3' } });
   assert.equal((await c.review()).isError, undefined);
   const { argv } = c.spawns()[0];
-  assert.equal(argv[argv.indexOf('--model') + 1], 'mistral-large-4-0-3-low', 'the configured effort moves it');
+  assert.equal(argv[argv.indexOf('--model') + 1], 'omelette-mistral-large-4-0-3-low', 'the configured effort moves it');
 });
 
 test('the session record\'s model, when it is neither the requested alias nor its vendor name, is refused like a fallback', async () => {
