@@ -320,7 +320,8 @@ test('repro asks for the group kill on exit; review does not', { skip: !DARWIN }
   assert.equal((await w.repro()).isError, undefined);
   assert.equal(w.spawnOpts.length, 1);
   assert.equal(w.spawnOpts[0].killGroupOnExit, true);
-  const v = world();
+  // The review home's key, which a review export carries (vibe-approval Task 2).
+  const v = world({ edit: (s) => { s.export.config.enable_auto_approve = false; } });
   const r = await v.review();
   assert.equal(r.isError, undefined, r.text);
   assert.equal(v.spawnOpts.length, 1);

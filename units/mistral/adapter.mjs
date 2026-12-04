@@ -250,14 +250,40 @@ export function writeExport({ home, exportJson, keep = 50 }) {
 }
 
 const show = (v) => (typeof v === 'string' ? v : String(JSON.stringify(v)));
+/** Vibe's text as one line of a refusal: control characters to spaces, cut to 200 characters. */
+const safeLine = (s) => String(s).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200);
+
+/**
+ * A denied tool call (Vibe 3.2's export `warnings`): its message a string
+ * opening `Tool call denied:`, its source a non-empty string. The policy
+ * working — counted into the footer, never refused.
+ */
+const isDeniedCall = (w) => !!w && typeof w === 'object' && typeof w.message === 'string'
+  && w.message.startsWith('Tool call denied:') && typeof w.source === 'string' && w.source !== '';
+
+/**
+ * The first entry of an export's `warnings` that is not a denied tool call —
+ * the whole value when `warnings` is present and not an array — or null when
+ * there is none (an absent `warnings` is no warning).
+ * @returns {{entry:unknown}|null}
+ */
+function ignoredWarning(warnings) {
+  if (warnings === undefined) return null;
+  if (!Array.isArray(warnings)) return { entry: warnings };
+  const i = warnings.findIndex((w) => !isDeniedCall(w));
+  return i === -1 ? null : { entry: warnings[i] };
+}
 
 /**
  * Turn a finished run and its export into `{ text, usage, partial?, footer }`,
  * or throw a refusal: the fallback (export or session record names another
  * model), the policy echo (the run did not carry the home's policy, the
- * home's wrapper as the bash shell included), a backend failure (`outcome:
- * infrastructure_failure` or `error.code: backend_error`, the one refusal
- * review retries), then an empty answer. `text` is
+ * home's wrapper as the bash shell included, and for review the home's
+ * `enable_auto_approve = false`), an ignored setting (an export warning that
+ * is not a denied tool call: Vibe went without part of what the unit asked
+ * for), a backend failure (`outcome: infrastructure_failure` or `error.code:
+ * backend_error`, the one refusal review retries), then an empty answer.
+ * Denied tool calls are counted into the footer (`denied=<n>`). `text` is
  * the answer, the footer after a blank line, then any marker
  * (core/partial.mjs). Pure; exported for tests and the repro profile.
  * @param {{stdout:string, code:number|null, killed:boolean, capped?:boolean, cancelled?:boolean}} res
@@ -283,13 +309,24 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
     ['enable_connectors', config.enable_connectors, false],
     ['tools.bash.shell', shell, wrapper],
   ];
+  // The review home forbids auto-approve, the mode that overrode the outside-workdir deny on Vibe 3.2.1; the repro
+  // home cannot carry the key (its `--agent auto-approve` would be a usage error).
+  if (profile === 'review') policy.push(['enable_auto_approve', config.enable_auto_approve, false]);
   for (const [key, value, want] of policy) {
     if (value !== want) throw new Error(`mistral: the run did not carry the unit's policy (${key}=${show(value)}) — VIBE_HOME was not honoured`);
   }
+  // After the model check, which refuses a usage error's export (`config: null`) first: that message stays its own.
+  const ignored = ignoredWarning(exp.warnings);
+  if (ignored) {
+    const { entry } = ignored;
+    const what = entry && typeof entry === 'object' && typeof entry.message === 'string' ? safeLine(entry.message) : 'a warning with no message';
+    throw new Error(`mistral: Vibe ignored part of the unit's settings (${what}) — the answer is withheld; the installed Vibe may be newer than this unit knows`);
+  }
+  const denied = Array.isArray(exp.warnings) ? exp.warnings.length : 0;
   // Vibe's backend, not the run, failed: review runs it once more (not isDeterministic); repro never does.
   const error = exp.error && typeof exp.error === 'object' ? exp.error : {};
   if (exp.outcome === 'infrastructure_failure' || error.code === 'backend_error') {
-    const why = String(error.message || exp.outcome).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200);
+    const why = safeLine(error.message || exp.outcome);
     throw new Error(`mistral: Vibe's backend failed (${why}) — ${profile === 'repro' ? 'not retried: a repro run is never re-run' : 'retried'}`);
   }
   const answer = String(res.stdout || '').trim();
@@ -297,7 +334,7 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
 
   const cost = exp.cost_usd; // Number(null) is 0: a missing estimate must not print as $0.00
   // The alias that ran: the spool record keeps the configured model, not an effort's move.
-  const footer = `_(vibe: model=${requested} · outcome=${exp.outcome} · steps=${exp.steps} · est. $${Number.isFinite(cost) ? cost.toFixed(2) : '?'} · export=${exportPath || '(not kept)'})_`;
+  const footer = `_(vibe: model=${requested} · outcome=${exp.outcome} · steps=${exp.steps} · est. $${Number.isFinite(cost) ? cost.toFixed(2) : '?'}${denied ? ` · denied=${denied}` : ''} · export=${exportPath || '(not kept)'})_`;
   const u = exp.usage && typeof exp.usage === 'object' ? exp.usage : null;
   const usage = u ? { input: u.input_tokens ?? null, output: u.output_tokens ?? null, cachedInput: u.cached_input_tokens ?? null, reasoning: null } : null;
   let r = { text: `${answer}\n\n${footer}`, usage, footer };
@@ -336,12 +373,13 @@ function answerFrom(ctx, res, { outDir, requested, profile, timeoutS, wrapper })
   return extractResult(res, exp, { requested, profile, timeoutS, wrapper, journal, exportPath, outputCap: ctx.cfg.outputCap });
 }
 
-// The three refusals, a run that left no usable export.json, auth, a missing
+// The refusals (fallback, policy, an ignored setting, no answer), a run that
+// left no usable export.json, auth, a missing
 // binary, the cap, a hard kill and a cancel: a second run cannot end differently,
 // and every one is paid for — a hard kill is a run that outlived its own
 // --time-limit, and would again (codex skips it too); a crash that left no
 // record is for the operator to read, not a second 25-minute run.
-const isDeterministic = (e) => /instead of the requested|did not carry the unit's policy|produced no answer|left no record|sign in through the browser|not found in PATH|output (?:capped|exceeded)|hard-killed|cancelled by the client/i.test((e && e.message) || '');
+const isDeterministic = (e) => /instead of the requested|did not carry the unit's policy|ignored part of the unit's settings|produced no answer|left no record|sign in through the browser|not found in PATH|output (?:capped|exceeded)|hard-killed|cancelled by the client/i.test((e && e.message) || '');
 
 /**
  * The alias the run asks for: the named (or configured) model, moved within its

@@ -75,6 +75,8 @@ function realExport(fleet) {
       outside_workdir: 'deny',
       enable_mcp: false,
       enable_connectors: false,
+      // vibe-approval Task 2: the review home's own key, in the export of every run under it (Vibe 3.2.1).
+      enable_auto_approve: false,
       tools: { bash: { shell: join(fleet, 'vibe', 'review', 'shell.sh') } },
       session_logging: { save_dir: join(fleet, 'vibe', 'review', 'logs', 'session'), session_prefix: 'session', enabled: true, generate_titles: true },
     },
@@ -429,6 +431,39 @@ test('review: an export naming a backend failure is retried, and the second run\
   assert.equal(r.isError, undefined, r.text);
   assert.match(r.text, /^finding: auth\.js:2 · second run/);
   assert.equal(w.spawns().length, 2);
+});
+
+/* ── vibe-approval Task 2: what the adapter refuses after a run ─────────────── */
+
+// The real export of a usage error (Vibe 3.2.1, `--agent auto-approve` under `enable_auto_approve = false`, 2026-12-04):
+// exit 1, no session, `config: null`. answerFrom reads it and extractResult's model check refuses it first.
+const USAGE_ERROR = {
+  outcome: 'usage_error', stop_reason: null,
+  error: { message: "Approval policy 'auto-approve' is unavailable: the auto-approve mode is disabled ('enable_auto_approve' is false).", code: null },
+  session_id: null, usage: null, cost_usd: null, steps: null, config: null, schema_version: 1, vibe_version: '3.2.1', journal_dir: null,
+  started_at: '2026-12-04T13:30:43.182291Z', ended_at: '2026-12-04T13:30:44.366399Z',
+  limits: { max_turns: 12, max_price: 1.0, max_tokens: null, time_limit_s: 100.0 }, exit_code: 1,
+};
+
+test('a run that ended in Vibe\'s usage error keeps today\'s refusal — a warning in it changes nothing — and is not re-run', async () => {
+  for (const warnings of [undefined, [{ message: 'an ignored setting', source: null }]]) {
+    const w = world({ edit: (s) => { s.export = { ...USAGE_ERROR, ...(warnings ? { warnings } : {}) }; s.meta = null; s.answer = ''; s.code = 1; } });
+    const r = await w.review();
+    assert.equal(r.isError, true);
+    assert.equal(r.text, "Mistral error: mistral: Vibe ran a model export.json does not name instead of the requested mistral-large-4-0-3 — the home's models list is stale or the alias is unknown; the answer is withheld");
+    assert.equal(w.spawns().length, 1);
+  }
+});
+
+test('review: an export warning that is not a denied tool call withholds the answer, once — never re-run', async () => {
+  // The warning every review run carried on Vibe 3.2.1 while the unit still enabled grep.
+  const grep = { message: "Settings in this session's overrides (--enabled-tools / --disabled-tools) that Vibe ignores: `grep` in `enabled_tools` matches no tool (the agent searches through `bash`, which also runs any other command). Remove them, or fix the spelling.", source: null };
+  const w = world({ edit: (s) => { s.export.warnings = [grep]; } });
+  const r = await w.review();
+  assert.equal(r.isError, true);
+  assert.match(r.text, /^Mistral error: mistral: Vibe ignored part of the unit's settings \(Settings in this session's overrides /);
+  assert.ok(!r.text.includes('finding: auth.js'), 'the answer is withheld');
+  assert.equal(w.spawns().length, 1);
 });
 
 test('review: a backend failure on both runs is refused, naming Vibe\'s message', async () => {

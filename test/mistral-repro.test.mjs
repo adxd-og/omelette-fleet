@@ -184,7 +184,8 @@ test('the gate: closed without OMELETTE_ALLOW_REPRO, and OMELETTE_ALLOW_WRITE=mi
 test('repro refuses with the macOS-only reason; review still runs', async () => {
   assert.deepEqual(reproSupported({ platform: 'linux' }), { ok: false, reason: 'repro: macOS only (1.9.0) — sandbox-exec is not available on linux' });
   assert.equal(reproSupported({ platform: 'darwin', sandboxExec: join(BASE, 'no-sandbox-exec') }).ok, false);
-  const w = world();
+  // The review home's key, which a review export carries (vibe-approval Task 2); repro's export never does.
+  const w = world({ edit: (s) => { s.export.config.enable_auto_approve = false; } });
   const saved = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { value: 'linux', configurable: true, enumerable: true, writable: false });
   try {

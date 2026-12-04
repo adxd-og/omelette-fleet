@@ -41,7 +41,7 @@ const realExport = (fleet) => ({
   usage: { input_tokens: 5086518, output_tokens: 26705, cached_input_tokens: 4663296, total_tokens: 5113223 },
   cost_usd: 0, steps: 40, exit_code: 0,
   config: {
-    active_model: '$MODEL', outside_workdir: 'deny', enable_mcp: false, enable_connectors: false,
+    active_model: '$MODEL', outside_workdir: 'deny', enable_mcp: false, enable_connectors: false, enable_auto_approve: false,
     tools: { bash: { shell: join(fleet, 'vibe', 'review', 'shell.sh') } },
   },
 });
