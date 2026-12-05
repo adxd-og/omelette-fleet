@@ -703,7 +703,7 @@ test('round-<k>.diff is written only with testKeep, and each round resumes round
 
 test('a test run is reported as not started only for exit 65 or 71 with sandbox-exec\'s own first line; other exits and a signal are named as they are', STUB_ROW, async () => {
   const w = world({ stub: scripted({ agy: [agyOk({ response: 'wrote a test' })], test: [
-    { out: 'sandbox-exec: sandbox_apply: Operation not permitted\n', code: 65 },
+    { out: 'sandbox-exec: sandbox_apply: Operation not permitted\n', code: 71 },
     { out: 'sandbox-exec: not a sandbox failure\n', code: 1 },
     { out: 'a test said so\n', code: 71 },
     { out: 'plain\n', code: 65 },

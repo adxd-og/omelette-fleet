@@ -16,9 +16,10 @@ import { createUnitRuntime, defineUnit } from '../core/unit.mjs';
 import { makeCatalog } from '../core/catalog.mjs';
 import { nodeEnv, readEnv, regexLiteral } from '../core/seatbelt.mjs';
 import {
-  PROFILE_B, assertDeps, checkTestCommand, discardRun, parsePrograms, prepareTestRun, profileBArgs, programNeeds, readTail,
+  assertDeps, checkTestCommand, discardRun, parsePrograms, prepareTestRun, profileBArgs, programNeeds, readTail,
   resolveProgram, runTestCommand, safeOutput, shebangOf, testPath, toolchainReach,
 } from '../units/gemini/test-run.mjs';
+import { REPRO_PROFILE } from '../units/mistral/profile.mjs';
 
 const DARWIN = process.platform === 'darwin';
 const KERNEL = DARWIN && spawnSync('/usr/bin/sandbox-exec', ['-p', '(version 1)(allow default)', '/usr/bin/true']).status === 0;
@@ -443,16 +444,15 @@ test('runTestCommand hands ctx.spawn the run\'s clone as cwd, its tmp as HOME an
   } finally { w.done(); }
 });
 
-test('profileBArgs: a -D for each parameter profile B reads, every path resolved, then -f the package\'s repro.sb', () => {
+test('profileBArgs: a -D for each parameter profile B reads, every path resolved, then -p the text of repro.sb read at start', () => {
   const w = pureWorld();
   try {
     const link = join(BASE, `home-link-${++n}`);
     symlinkSync(w.home, link);
     const a = profileBArgs(w.run, { home: link, fleet: join(link, '.omelette'), reach: { node: '^(/n)(/|$)', up: '^$' } });
-    assert.equal(a.at(-2), '-f');
-    // the repro read denials, Task 2 (2026-11-28): -f names repro.sb itself; the rules once appended per run are its own
-    assert.equal(a.at(-1), PROFILE_B);
-    assert.equal(existsSync(PROFILE_B), true);
+    assert.equal(a.at(-2), '-p');
+    // cannot-start, Task 1 (2026-12-05): -p hands repro.sb's text as the modules read it; no file is named
+    assert.equal(a.at(-1), REPRO_PROFILE);
     const params = a.slice(0, -2);
     const pairs = [];
     for (let i = 0; i < params.length; i += 2) { assert.equal(params[i], '-D'); pairs.push(params[i + 1]); }

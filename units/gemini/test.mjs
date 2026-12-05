@@ -18,6 +18,10 @@
  * one env, before agy first runs: from the second round on a dependency copy
  * is the test command's to write, so nothing derived from it may change what
  * the kernel allows (runTestCommand pins them).
+ * Then THE CHECK: /usr/bin/true once under profile B with the test command's
+ * own profile arguments (underB); exit 65 with sandbox-exec's own first line —
+ * the profile did not load — refuses the call before agy, the run discarded
+ * unless gemini.testKeep keeps it.
  *
  * A ROUND — before its spawns the run's dirs are checked to be the ones made
  * (assertRun) and the clone's and tmp's own modes put back to 0700 (a test can
@@ -32,16 +36,18 @@
  *
  * THE LOOP — round k > 1 resumes round 1's conversation (`--conversation`)
  * with the test command's end, time and output (roundPrompt). It goes on only
- * after an answer without DONE, below `rounds`, with an id to resume and no
- * cancel; the test command runs after every round but a quota, failed or
- * cancelled one. One budget, gemini.testTimeoutS: no round starts with less
- * than a second left, and no spawn's kill bound passes what is left. A round
- * killed or cancelled marks the answer partial (core/partial.mjs), as does a
- * cancel in a test run; a CLI failure (sign-in, quota, `failed — …`) in round
- * 1 that left nothing in the copy is an error saying what to do, and anywhere
- * else marks the answer partial. Each round's raw stdout and stderr are kept
- * in `out/` (read only when the run is kept). Nothing of stderr reaches the
- * answer or an error with a URL or the operator's home in it (cliSafe).
+ * after an answer without DONE, below `rounds`, with an id to resume, no
+ * cancel and a test run that did not end exit 65 with sandbox-exec's own line
+ * (the profile did not load: no round changes that); the test command runs
+ * after every round but a quota, failed or cancelled one. One budget,
+ * gemini.testTimeoutS: no round starts with less than a second left, and no
+ * spawn's kill bound passes what is left. A round killed or cancelled marks
+ * the answer partial (core/partial.mjs), as does a cancel in a test run; a
+ * CLI failure (sign-in, quota, `failed — …`) in round 1 that left nothing in
+ * the copy is an error saying what to do, and anywhere else marks the answer
+ * partial. Each round's raw stdout and stderr are kept in `out/` (read only
+ * when the run is kept). Nothing of stderr reaches the answer or an error
+ * with a URL or the operator's home in it (cliSafe).
  *
  * THE DIFF — taken only through testDiff, testChangedPaths, testGuards and
  * testIgnored, after `chmod -R u+rwX` over the clone under profile B (git skips
@@ -68,7 +74,7 @@ import { appendDiff, assertRun, longestRun, neutraliseModelText, removeRun } fro
 import { reproAllowed } from '../../core/config.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
 import { INVISIBLE_CHARS } from '../../core/log.mjs';
-import { SANDBOX_EXEC, assertNodeReach, sandboxExecFound } from '../../core/seatbelt.mjs';
+import { PROFILE_NOT_LOADED, SANDBOX_EXEC, assertNodeReach, profileNotLoaded, profileRefusal, sandboxExecFound } from '../../core/seatbelt.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { EXHAUSTED_PATTERNS, HARD_KILL_GRACE_MS, parseAgyResult } from './agy.mjs';
 import {
@@ -447,6 +453,18 @@ function testEndOf(r, { budgetBound }) {
   return `exit ${r.code}`;
 }
 
+/**
+ * Why the loop stops after a test run, or null: exit 65 with sandbox-exec's own
+ * first line is the profile not loading, which nothing a round writes changes
+ * (spec B) — sandbox-exec's line, made safe. A cancel or a kill is not; exit 71
+ * names one program, which a round may fix.
+ */
+function loadStopOf(r) {
+  if (r.cancelled || r.killed || r.code !== PROFILE_NOT_LOADED) return null;
+  const line = firstLogLine(r.log);
+  return line.startsWith('sandbox-exec:') ? safeLine(line, 200) : null;
+}
+
 /** Two token counts summed; null stays null only when both are. */
 const addCount = (a, b) => (a == null ? b : b == null ? a : a + b);
 
@@ -465,11 +483,12 @@ const CHMOD_RM_MS = 30_000;
 
 /**
  * `cmd` under profile B over the run (the clone and tmp writable), no shell,
- * 30 s; spawnSync's result, which every caller but the diff's ignores. `spawn`
- * is spawnSync's seam for a test.
+ * 30 s; spawnSync's result, which every caller but the diff's and the profile
+ * check's ignores. `spawn` is spawnSync's seam for a test; `stdio` is
+ * spawnSync's (the check pipes stderr to read sandbox-exec's line).
  */
-function underB(run, { home, fleet, reach }, cmd, spawn = spawnSync) {
-  return spawn(SANDBOX_EXEC, [...profileBArgs(run, { home, fleet, reach }), ...cmd], { cwd: '/', env: { PATH: '/usr/bin:/bin', HOME: run.tmp }, stdio: 'ignore', timeout: CHMOD_RM_MS });
+function underB(run, { home, fleet, reach }, cmd, spawn = spawnSync, stdio = 'ignore') {
+  return spawn(SANDBOX_EXEC, [...profileBArgs(run, { home, fleet, reach }), ...cmd], { cwd: '/', env: { PATH: '/usr/bin:/bin', HOME: run.tmp }, stdio, timeout: CHMOD_RM_MS });
 }
 
 /** The diff's refusal when the copy could not be made readable before it. */
@@ -602,6 +621,16 @@ export async function runGeminiTest(args, ctx) {
       const { profile, exe: bin } = writeProfileA(run, exe, { home, fleet });
       return { bin: SANDBOX_EXEC, args: ['-f', profile, bin, ...a] };
     };
+    // THE CHECK (spec B): /usr/bin/true under profile B with the test command's own profile arguments, before agy
+    // spends a round. Exit 65 with sandbox-exec's own line refuses; a timeout, another exit or a throw is not a
+    // refusal — the real command says what is wrong.
+    let loadLine = null;
+    try {
+      loadLine = profileNotLoaded(underB(run, { home, fleet, reach }, ['/usr/bin/true'], ctx.spawnSync, ['ignore', 'ignore', 'pipe']));
+    } catch (e) {
+      ctx.log(`gemini_test: the profile check could not run: ${messageOf(e)}`);
+    }
+    if (loadLine !== null) return refuse(`${profileRefusal('gemini_test', safeLine(loadLine, 200))}${keep ? ` — run kept: ${run.runDir}` : ''}`);
 
     const rounds = [];
     let usage = null;
@@ -670,6 +699,7 @@ export async function runGeminiTest(args, ctx) {
       // The test command, after every round but a quota, failed or cancelled one, while the budget lasts.
       let refused = null;
       let testCancelled = false;
+      let loadStop = null;
       if (!(round.end === 'cancelled' || cliFailed(round.end))) {
         const timeoutMs = Math.min(limit, deadline - Date.now(), 2147483647);
         if (timeoutMs <= 0) line.testEnd = 'not run — the call\'s budget was spent';
@@ -679,6 +709,7 @@ export async function runGeminiTest(args, ctx) {
             const r = await runTestCommand(ctx, run, { args: testArgs, round: k, timeoutMs, reach, home, fleet, pathDirs: needs.dirs });
             const empty = statSync(r.log).size === 0;
             testCancelled = !!r.cancelled;
+            loadStop = loadStopOf(r);
             Object.assign(line, { testEnd: testEndOf(r, { budgetBound: timeoutMs < limit }), testMs: r.ms, tail: empty ? null : r.tail });
           } catch (e) {
             refused = `the test command could not be run — ${messageOf(e)}`;
@@ -699,6 +730,7 @@ export async function runGeminiTest(args, ctx) {
       // A cancel — in agy's round, in the test run, or seen now — ends the call cancelled, whatever the round said.
       if (round.end === 'cancelled' || testCancelled || (ctx.signal && ctx.signal.aborted)) ended = 'cancelled';
       else if (refused) ended = refused;
+      else if (loadStop !== null) ended = `the sandbox profile did not load — ${loadStop}`;
       else if (round.end === 'quota exhausted') ended = 'quota exhausted';
       else if (round.end.startsWith('failed')) ended = 'agy failed';
       else if (round.end === 'hard-killed') ended = byBudget ? BUDGET_SPENT : 'agy failed';

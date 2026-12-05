@@ -45,9 +45,10 @@ let n = 0;
 /**
  * One row's world: HOME under HOMES with `.ssh/id`, the fleet home at <HOME>/.omelette, a work tree whose HEAD
  * holds `files` (and a `.gitignore` of `ignored`), a patch that changes its README, the run, and a runtime whose
- * one tool runs runTestCommand with the row's options. `deps` are copied into the clone before the run.
+ * one tool runs runTestCommand with the row's options. `deps` are copied into the clone before the run;
+ * `prepare(work)` runs on the work tree after its files are written, before the run is made.
  */
-function world({ files = {}, ignored = [], untracked = {}, deps = [] } = {}) {
+function world({ files = {}, ignored = [], untracked = {}, deps = [], prepare = null } = {}) {
   const home = realpathSync(mkdtempSync(join(HOMES, 'neon-test-home-')));
   made.push(home);
   const fleet = join(home, '.omelette');
@@ -67,6 +68,7 @@ function world({ files = {}, ignored = [], untracked = {}, deps = [] } = {}) {
   gitIn(work, 'add', '-A');
   gitIn(work, 'commit', '-qm', 'one');
   write(untracked);
+  if (prepare) prepare(work);
   writeFileSync(join(work, 'README.md'), 'two\n');
   const patch = join(BASE, `p${n}.patch`);
   writeFileSync(patch, gitIn(work, 'diff', 'HEAD'));
@@ -967,7 +969,8 @@ test('a FIFO or another-size file put where the pinned program was is refused at
 // The release-review fix round (2026-11-25): profile B denies reading the temp places and the shared ones — since the
 // repro read denials (2026-11-28) by repro.sb's own rules, the package's file with nothing appended; profile A
 // denies /Volumes and /Users/Shared too, and neither profile runs a binary that lives there.
-import { PROFILE_B, profileBArgs } from '../units/gemini/test-run.mjs';
+import { profileBArgs } from '../units/gemini/test-run.mjs';
+import { REPRO_PROFILE } from '../units/mistral/profile.mjs';
 
 /** The probe of profile B: argv[2] a JSON list of ops (read, write, rename, nodetest), one JSON array of results. */
 const PROBE_B = [
@@ -1010,12 +1013,12 @@ test('under profile B a test cannot read other programs\' temp files nor /Users/
   }
 });
 
-test('profile B is the package\'s repro.sb, nothing written per run', PURE_RUN, () => {
+test('profile B is the text of repro.sb read at start, handed with -p, nothing written per run', PURE_RUN, () => {
   const w = world();
   try {
     const args = profileBArgs(w.run, { home: w.home, fleet: w.fleet, reach: w.reach });
-    assert.equal(args.at(-2), '-f');
-    assert.equal(args.at(-1), PROFILE_B);
+    assert.equal(args.at(-2), '-p');
+    assert.equal(args.at(-1), REPRO_PROFILE);
     assert.equal(existsSync(join(w.run.out, 'b.sb')), false, 'no per-run profile in out/');
   } finally { w.done(); }
 });
@@ -1035,4 +1038,29 @@ test('a binary under /Users/Shared is refused: agy\'s by writeProfileA, the test
     rmSync(shared, { recursive: true, force: true });
     w.done();
   }
+});
+
+// cannot-start, Task 5 (spec C): a venv made under a path with a space is copied to a path with a space; pip's /bin/sh
+// console script, relocated, runs the copy's interpreter under profile B (before: it named the work tree's, which the
+// profile denies, exit 126).
+/** python3 for the venv row: on PATH, and not macOS's /usr/bin/python3 shim with no developer tools behind it. */
+const PYTHON = (() => {
+  const p = KERNEL ? locateBin('python3') : null;
+  if (!p) return null;
+  if (p === '/usr/bin/python3' && spawnSync('/usr/bin/xcode-select', ['-p'], { stdio: 'ignore', timeout: 5_000 }).status !== 0) return null;
+  return p;
+})();
+
+test('a venv made under a path with a space and copied to one: the relocated bin/pip runs the copy\'s interpreter under profile B', { timeout: 60_000, skip: !PYTHON }, async () => {
+  const w = world({ ignored: ['py env'], deps: ['py env'], prepare: (work) => execFileSync(PYTHON, ['-m', 'venv', join(work, 'py env')], { timeout: 30_000, stdio: 'ignore' }) });
+  try {
+    const copy = join(w.run.clone, 'py env');
+    const pip = join(copy, 'bin', 'pip');
+    const head = readFileSync(pip, 'utf8').split('\n').slice(0, 3).join('\n');
+    assert.ok(head.startsWith(`#!/bin/sh\n'''exec' "${copy}/bin/python`), head);
+    const r = await w.exec({ args: [pip, '--version'] });
+    const out = readFileSync(r.log, 'utf8');
+    assert.equal(r.code, 0, out);
+    assert.ok(out.includes(` from ${join(copy, 'lib')}`), out);
+  } finally { w.done(); }
 });

@@ -6,11 +6,12 @@
 // whole file: no row reads the real home, and testRunsRoot() is this file's own.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { cloneDiff, removeRun } from '../core/clone.mjs';
+import { locateBin } from '../core/unit.mjs';
 import { checkDeps, copyDeps, discardRun, prepareTestRun, relocateVenv, testDiff, testRunsRoot } from '../units/gemini/test-run.mjs';
 
 const BASE = realpathSync(mkdtempSync(join(tmpdir(), 'neon-test-')));
@@ -350,6 +351,152 @@ test('a venv\'s console script is relocated and its interpreter link kept', COPI
     cpSync(src, again, { recursive: true });
     assert.equal(relocateVenv(again, src), 1);
   } finally { removeRun(run.runDir); }
+});
+
+// cannot-start, Task 5 (spec docs/superpowers/specs/2026-11-28-cannot-start-design.md, C): pip's /bin/sh form of a
+// console script, which it writes when the interpreter's path holds a space (or passes 512 bytes on macOS), is
+// relocated too, and each script is written in the form the copy's path needs. relocateVenv over a hand-made bin:
+// no git, no run, every platform.
+const VENV_ROW = { timeout: 2_000 };
+/** pip's /bin/sh form (distlib): the interpreter's path double-quoted when it holds a space, nothing escaped. */
+const shForm = (exe, args = '') => `#!/bin/sh\n'''exec' ${exe.includes(' ') ? `"${exe}"` : exe}${args} "$0" "$@"\n' '''\n`;
+const BODY = 'import sys\nfrom pip._internal.cli.main import main\nsys.exit(main())\n';
+/** A venv's bin under `dir`: name → content, each 0755. */
+function fakeVenv(dir, scripts) {
+  mkdirSync(join(dir, 'bin'), { recursive: true });
+  for (const [name, text] of Object.entries(scripts)) {
+    writeFileSync(join(dir, 'bin', name), text);
+    chmodSync(join(dir, 'bin', name), 0o755);
+  }
+  return dir;
+}
+/** A directory under BASE whose path is exactly `len` bytes (ASCII components of at most 201). */
+function pathOfLength(len) {
+  let p = join(BASE, `len-${++n}`);
+  assert.ok(len - p.length >= 2, `BASE leaves room for ${len}`);
+  while (len - p.length > 202) p = join(p, 'd'.repeat(200));
+  p = join(p, 'e'.repeat(len - p.length - 1));
+  mkdirSync(p, { recursive: true });
+  assert.equal(Buffer.byteLength(p), len);
+  return p;
+}
+/** python3 to read a rewritten script: on PATH, and not macOS's /usr/bin/python3 shim with no developer tools behind it. */
+const PYTHON = (() => {
+  const p = locateBin('python3');
+  if (!p) return null;
+  if (p === '/usr/bin/python3' && process.platform === 'darwin' && spawnSync('/usr/bin/xcode-select', ['-p'], { stdio: 'ignore', timeout: 5_000 }).status !== 0) return null;
+  return p;
+})();
+// Every character sh reads inside double quotes, Python's own quote in runs of one to three, a command substitution,
+// a parameter expansion and an ANSI-C quote.
+const ODD = 'sp $HOME "q" `b` \\z \' \'\' \'\'\' $(echo Y) ${PATH} $\'x\'';
+
+test('a /bin/sh script whose source path holds a space becomes the plain #! line when the copy\'s path holds no blank (a non-ASCII letter is none); its mode kept', VENV_ROW, () => {
+  const src = join(BASE, `venv src ${++n}`, '.venv');
+  // à is C3 A0 in UTF-8: read as latin1, A0 is a no-break space, which is not a blank here.
+  const copy = fakeVenv(join(BASE, `venv-copy-à-${n}`, '.venv'), { pip: `${shForm(`${src}/bin/python3.15`)}${BODY}` });
+  assert.equal(relocateVenv(copy, src), 1);
+  assert.equal(readFileSync(join(copy, 'bin', 'pip'), 'utf8'), `#!${copy}/bin/python3.15\n${BODY}`);
+  assert.equal(statSync(join(copy, 'bin', 'pip')).mode & 0o777, 0o755);
+});
+
+test('a script whose source path holds no space becomes the /bin/sh form, the copy\'s path double-quoted, when that path holds one: from the plain line and from the unquoted /bin/sh form, arguments and body kept', VENV_ROW, () => {
+  const src = join(BASE, `venv-src-${++n}`, '.venv');
+  const copy = fakeVenv(join(BASE, `venv copy ${n}`, '.venv'), {
+    pytest: `#!${src}/bin/python -E\n${BODY}`,
+    pip: `${shForm(`${src}/bin/python3.15`)}${BODY}`,
+  });
+  assert.equal(relocateVenv(copy, src), 2);
+  assert.equal(readFileSync(join(copy, 'bin', 'pytest'), 'utf8'), `#!/bin/sh\n'''exec' "${copy}/bin/python" "-E" "$0" "$@"\n' '''\n${BODY}`);
+  assert.equal(readFileSync(join(copy, 'bin', 'pip'), 'utf8'), `#!/bin/sh\n'''exec' "${copy}/bin/python3.15" "$0" "$@"\n' '''\n${BODY}`);
+});
+
+test('a copy path holding $, ", a backtick, \\ and \' stays inert: the rewritten script execs exactly the copy\'s interpreter, and Python reads it under -W error', { timeout: 10_000 }, () => {
+  const src = join(BASE, `venv src ${++n}`, '.venv');
+  const copy = fakeVenv(join(BASE, `inert-${n}`, ODD), { pip: `${shForm(`${src}/bin/python3.15`)}${BODY}` });
+  // The copy's "interpreter": a script that says what it was run as, so the exec needs no Python.
+  writeFileSync(join(copy, 'bin', 'python3.15'), '#!/bin/sh\nprintf \'ran:%s|%s\\n\' "$0" "$1"\n');
+  chmodSync(join(copy, 'bin', 'python3.15'), 0o755);
+  assert.equal(relocateVenv(copy, src), 1);
+  const pip = join(copy, 'bin', 'pip');
+  const r = spawnSync(pip, [], { encoding: 'utf8', timeout: 5_000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, `ran:${copy}/bin/python3.15|${pip}\n`);
+  if (PYTHON) {
+    const py = spawnSync(PYTHON, ['-W', 'error', '-c', 'import sys; compile(open(sys.argv[1], "rb").read(), sys.argv[1], "exec")', pip], { encoding: 'utf8', timeout: 5_000 });
+    assert.equal(py.status, 0, py.stderr);
+  }
+});
+
+test('a script in neither form is left byte for byte, and none is counted', VENV_ROW, () => {
+  const src = join(BASE, `venv src ${++n}`, '.venv');
+  const scripts = {
+    envpy: '#!/usr/bin/env python3\nprint(1)\n',
+    shell: '#!/bin/sh\necho hi\n',
+    other: `${shForm('/elsewhere/bin/python3')}${BODY}`,
+    third: `#!/bin/sh\n'''exec' "${src}/bin/python3" "$0" "$@"\necho x\n`,
+    tail: `#!/bin/sh\n'''exec' "${src}/bin/python3" "$0" "$@"; touch x\n' '''\n${BODY}`,
+  };
+  const copy = fakeVenv(join(BASE, `venv copy ${n}`, '.venv'), scripts);
+  assert.equal(relocateVenv(copy, src), 0);
+  for (const [name, text] of Object.entries(scripts)) assert.equal(readFileSync(join(copy, 'bin', name), 'utf8'), text, name);
+});
+
+test('the plain line is written while it fits 512 bytes, the /bin/sh form past it (pip\'s bound on macOS)', VENV_ROW, () => {
+  const src = join(BASE, `venv-src-${++n}`, '.venv');
+  const script = `#!${src}/bin/python\nprint(1)\n`;
+  // '#!' + the copy + '/bin/python' + '\n' is 512 bytes for a copy path of 498, 513 for 499.
+  const fits = fakeVenv(pathOfLength(498), { tool: script });
+  const over = fakeVenv(pathOfLength(499), { tool: script });
+  assert.equal(relocateVenv(fits, src), 1);
+  assert.equal(relocateVenv(over, src), 1);
+  assert.equal(readFileSync(join(fits, 'bin', 'tool'), 'utf8'), `#!${fits}/bin/python\nprint(1)\n`);
+  assert.equal(readFileSync(join(over, 'bin', 'tool'), 'utf8'), `#!/bin/sh\n'''exec' "${over}/bin/python" "$0" "$@"\n' '''\nprint(1)\n`);
+});
+
+test('a plain line\'s arguments stay data in the /bin/sh form', { timeout: 10_000 }, () => {
+  const src = fakeVenv(join(BASE, `venv-src-${++n}`, '.venv'), {});
+  const mark = join(BASE, `mark-${n}`);
+  const copy = fakeVenv(join(BASE, `venv copy ${n}`, '.venv'), { pip: `#!${src}/bin/python3 -E $(/usr/bin/touch ${mark}) *\n${BODY}` });
+  // The interpreter prints its arguments: /bin/echo on macOS, which runs no script as an interpreter; elsewhere a
+  // /bin/sh script — a multi-call /bin/echo (uutils on Ubuntu) refuses to run under another name.
+  for (const p of [join(src, 'bin', 'python3'), join(copy, 'bin', 'python3')]) {
+    if (process.platform === 'darwin') symlinkSync('/bin/echo', p);
+    else { writeFileSync(p, '#!/bin/sh\nprintf \'%s\\n\' "$*"\n'); chmodSync(p, 0o755); }
+  }
+  assert.equal(relocateVenv(copy, src), 1);
+  const pip = join(copy, 'bin', 'pip');
+  assert.equal(readFileSync(pip, 'utf8').split('\n')[1], `'''exec' "${copy}/bin/python3" "-E" ""'$'"(/usr/bin/touch" "${mark})" "*" "$0" "$@"`);
+  // cwd holds a file, so a * left to sh would glob to it.
+  const r = spawnSync(pip, [], { encoding: 'utf8', timeout: 5_000, cwd: join(copy, 'bin') });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, `-E $(/usr/bin/touch ${mark}) * ${pip}\n`);
+  assert.equal(existsSync(mark), false);
+});
+
+test('each word with a character special to sh or Python reaches the interpreter as written, and Python reads the script under -W error', { timeout: 10_000 }, () => {
+  const src = join(BASE, `venv-src-${++n}`, '.venv');
+  const words = ['a"b', "c'd", 'e`f', 'g\\h', 'i$j', "k'''l", '~', ';', '&', '|', '>x'];
+  const copy = fakeVenv(join(BASE, `venv copy ${n}`, '.venv'), { pip: `#!${src}/bin/python3 ${words.join(' ')}\n${BODY}` });
+  // The copy's "interpreter": a script that prints each argument it was given on its own line.
+  writeFileSync(join(copy, 'bin', 'python3'), '#!/bin/sh\nprintf \'%s\\n\' "$@"\n');
+  chmodSync(join(copy, 'bin', 'python3'), 0o755);
+  assert.equal(relocateVenv(copy, src), 1);
+  const pip = join(copy, 'bin', 'pip');
+  const r = spawnSync('/bin/sh', [pip], { encoding: 'utf8', timeout: 5_000, cwd: join(copy, 'bin') });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, `${[...words, pip].join('\n')}\n`);
+  if (PYTHON) {
+    const py = spawnSync(PYTHON, ['-W', 'error', '-c', 'import sys; compile(open(sys.argv[1], "rb").read(), sys.argv[1], "exec")', pip], { encoding: 'utf8', timeout: 5_000 });
+    assert.equal(py.status, 0, py.stderr);
+  }
+});
+
+test('a /bin/sh source keeps its arguments as read when the copy is written in the /bin/sh form', VENV_ROW, () => {
+  const src = join(BASE, `venv src ${++n}`, '.venv');
+  const copy = fakeVenv(join(BASE, `venv copy ${n}`, '.venv'), { pip: `${shForm(`${src}/bin/python3`, ' -E -s')}${BODY}` });
+  assert.equal(relocateVenv(copy, src), 1);
+  assert.equal(readFileSync(join(copy, 'bin', 'pip'), 'utf8').split('\n')[1], `'''exec' "${copy}/bin/python3" -E -s "$0" "$@"`);
 });
 
 test('run.deps[0].chain names the copy\'s dev and ino, and each directory between the clone and it', COPIED, () => {

@@ -2,7 +2,7 @@
 // gemini_test's test command runs under units/mistral/repro.sb with nothing appended and still denies what the per-run
 // appendix denied. The in-suite gemini_test kernel rows put TMPDIR at their own base, so none of them runs profile B over
 // macOS's per-user temp layout (TMPREAD = the temp root's PARENT, which also holds the cache dirs). This row does: the real
-// profileBArgs over a hand-made run under the real OS temp root, the package's repro.sb as -f, a probe under sandbox-exec.
+// profileBArgs over a hand-made run under the real OS temp root, repro.sb's text as -p, a probe under sandbox-exec.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -10,7 +10,8 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { nodeEnv } from '../core/seatbelt.mjs';
-import { PROFILE_B, profileBArgs } from '../units/gemini/test-run.mjs';
+import { profileBArgs } from '../units/gemini/test-run.mjs';
+import { REPRO_PROFILE } from '../units/mistral/profile.mjs';
 
 const DARWIN = process.platform === 'darwin';
 // sandbox-exec cannot nest: inside a sandbox even an allow-everything profile fails, and the kernel row skips.
@@ -73,7 +74,7 @@ test('gemini_test\'s profile B over the real OS temp root: other programs\' temp
     const savedTmpdir = process.env.TMPDIR;
     const args = profileBArgs(run, { home, fleet: join(home, '.omelette'), reach });
     assert.equal(process.env.TMPDIR, savedTmpdir);
-    assert.equal(args.at(-1), PROFILE_B);
+    assert.equal(args.at(-1), REPRO_PROFILE);
     assert.equal(existsSync(join(run.out, 'b.sb')), false);
     const r = spawnSync('/usr/bin/sandbox-exec', [...args, nodeBin, '--preserve-symlinks-main', join(run.clone, 'probe.mjs'), JSON.stringify(ops)], {
       cwd: run.clone, env: { PATH: '/usr/bin:/bin', HOME: run.tmp, TMPDIR: run.tmp }, encoding: 'utf8', timeout: 5_000,
