@@ -336,9 +336,9 @@ A technique, not a rule. Before a release of several packages is planned by fres
 
 Two things decide how hard a sub-agent thinks, and they are set in different places.
 
-**The model** is set on the `Agent` call. **Effort is not**: it comes from an *agent definition* — a markdown file with YAML frontmatter, in `.claude/agents/<name>.md` for the project or `~/.claude/agents/<name>.md` for the user, the project's copy winning a name clash. Accepted values: `low`, `medium`, `high`, `xhigh`, `max`.
+**The model** is set on the `Agent` call. **Effort comes from an *agent definition*** — a markdown file with YAML frontmatter, in `.claude/agents/<name>.md` for the project or `~/.claude/agents/<name>.md` for the user, the project's copy winning a name clash. The call can carry an effort of its own; a fleet session leaves it unset. Accepted values: `low`, `medium`, `high`, `xhigh`, `max`.
 
-Effort resolves in this order (code.claude.com/docs/en/model-config, sub-agents): the **`CLAUDE_CODE_EFFORT_LEVEL` environment variable** beats every agent definition; otherwise the **`effort:` key** of the definition; otherwise the sub-agent **inherits the session level**. Never export that variable in a fleet session — it would silently flatten every definition you ship — and set `effort:` explicitly when it matters. (A previous session in this project concluded that a sub-agent's effort could not be set at all and routed work around it. That was wrong — the key exists.)
+Effort resolves in this order (code.claude.com/docs/en/model-config, sub-agents): the **`CLAUDE_CODE_EFFORT_LEVEL` environment variable** beats every agent definition; otherwise the **`effort:` key** of the definition. A definition without the key does not simply inherit the session level (Claude Code 2.1.316–2.1.317): `CLAUDE_CODE_SUBAGENT_EFFORT` may name one, and a sub-agent on another model than the session takes that model's saved or default level. Never export either variable in a fleet session — the first would silently flatten every definition you ship — and set `effort:` in every definition. (A previous session in this project concluded that a sub-agent's effort could not be set at all and routed work around it. That was wrong — the key exists.)
 
 The frontmatter keys that matter:
 
