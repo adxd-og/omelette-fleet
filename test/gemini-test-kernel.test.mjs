@@ -967,7 +967,8 @@ test('a FIFO or another-size file put where the pinned program was is refused at
 // The release-review fix round (2026-11-25): profile B denies reading the temp places and the shared ones — since the
 // repro read denials (2026-11-28) by repro.sb's own rules, the package's file with nothing appended; profile A
 // denies /Volumes and /Users/Shared too, and neither profile runs a binary that lives there.
-import { PROFILE_B, profileBArgs } from '../units/gemini/test-run.mjs';
+import { profileBArgs } from '../units/gemini/test-run.mjs';
+import { REPRO_PROFILE } from '../units/mistral/profile.mjs';
 
 /** The probe of profile B: argv[2] a JSON list of ops (read, write, rename, nodetest), one JSON array of results. */
 const PROBE_B = [
@@ -1010,12 +1011,12 @@ test('under profile B a test cannot read other programs\' temp files nor /Users/
   }
 });
 
-test('profile B is the package\'s repro.sb, nothing written per run', PURE_RUN, () => {
+test('profile B is the text of repro.sb read at start, handed with -p, nothing written per run', PURE_RUN, () => {
   const w = world();
   try {
     const args = profileBArgs(w.run, { home: w.home, fleet: w.fleet, reach: w.reach });
-    assert.equal(args.at(-2), '-f');
-    assert.equal(args.at(-1), PROFILE_B);
+    assert.equal(args.at(-2), '-p');
+    assert.equal(args.at(-1), REPRO_PROFILE);
     assert.equal(existsSync(join(w.run.out, 'b.sb')), false, 'no per-run profile in out/');
   } finally { w.done(); }
 });

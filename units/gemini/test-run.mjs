@@ -76,11 +76,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, chmodSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { CLONE_CONFIG, changedPaths, cloneDiff, cloneGitEnv, gitRun, ignoreRules, ignoredPast, prepareClone, removeRun, runsRootAt, untrackedPast } from '../../core/clone.mjs';
 import { INVISIBLE_CHARS } from '../../core/log.mjs';
 import { NODEUP_NONE, SANDBOX_EXEC, SHARED_DENIED, nodeEnv, nodeUp, readDenied, readEnv, regexLiteral, tempReadRoot } from '../../core/seatbelt.mjs';
 import { locateBin } from '../../core/unit.mjs';
+import { REPRO_PROFILE } from '../mistral/profile.mjs';
 
 /** The name of gemini_test's runs root under the OS temp dir. */
 export const TEST_RUNS = 'omelette-gemini-test';
@@ -457,25 +457,21 @@ export function relocateVenv(copy, src) {
 }
 
 /**
- * Mistral's repro profile, which is profile B: handed to sandbox-exec by this
- * path, so it is read at run time, byte for byte (spec, «What it leaves open»:
- * «with the same profile»), never a copy that could drift, never edited or
- * appended to for gemini_test.
- */
-export const PROFILE_B = fileURLToPath(new URL('../mistral/repro.sb', import.meta.url));
-
-/**
  * sandbox-exec's arguments for profile B over this run: a `-D` for every param
- * repro.sb reads, then `-f` repro.sb itself (PROFILE_B). Every path is
- * resolved (Seatbelt matches real paths; a spelling through a link would deny
- * nothing): CLONE, TMP, OUT and RUN from the run, RUNS the run dir's parent,
- * HOME the operator's, FLEET the fleet home, SRC the work tree's top, TMPROOT
- * the OS temp root as a regex literal; NODE and NODEUP are `reach`'s regexes
- * (`{ node, up }`); TMPREAD and RUNUP are core's readEnv for this run: the
- * part of the temp root repro.sb denies reading, and the directories stat-able
- * down to the run and down to the lib/node_modules of the prefix of the node
- * this server runs on (readEnv's default) — the node of toolchainReach's
- * default `base`; a `reach` built on another base does not move this chain.
+ * repro.sb reads, then `-p` and the profile's text as the server read it when
+ * its modules loaded (REPRO_PROFILE, units/mistral/profile.mjs) — no file is
+ * named, so an update on disk cannot change the profile under a running
+ * server, and the parameters below and the text that reads them are of one
+ * age. Every path is resolved (Seatbelt matches real paths; a spelling through
+ * a link would deny nothing): CLONE, TMP, OUT and RUN from the run, RUNS the
+ * run dir's parent, HOME the operator's, FLEET the fleet home, SRC the work
+ * tree's top, TMPROOT the OS temp root as a regex literal; NODE and NODEUP are
+ * `reach`'s regexes (`{ node, up }`); TMPREAD and RUNUP are core's readEnv for
+ * this run: the part of the temp root repro.sb denies reading, and the
+ * directories stat-able down to the run and down to the lib/node_modules of
+ * the prefix of the node this server runs on (readEnv's default) — the node of
+ * toolchainReach's default `base`; a `reach` built on another base does not
+ * move this chain.
  * @param {{clone: string, tmp: string, out: string, runDir: string, top: string}} run
  * @param {{home: string, fleet: string, reach: {node: string, up: string}}} o
  * @returns {string[]}
@@ -499,7 +495,7 @@ export function profileBArgs(run, { home, fleet, reach }) {
     ['TMPREAD', read.OMELETTE_REPRO_TMPREAD],
     ['RUNUP', read.OMELETTE_REPRO_RUNUP],
   ];
-  return [...params.flatMap(([k, v]) => ['-D', `${k}=${v}`]), '-f', PROFILE_B];
+  return [...params.flatMap(([k, v]) => ['-D', `${k}=${v}`]), '-p', REPRO_PROFILE];
 }
 
 /**
@@ -595,9 +591,9 @@ export function readTail(path, bytes = 16384) {
  * other than the run's first (the pin, below); profile B's
  * arguments that cannot be built (profileBArgs resolves the home and the fleet
  * home) — so a refusal leaves no file in tmp/ and `run.sandboxed` as it was. A
- * missing repro.sb is not among them: profileBArgs names it without reading
- * it, and sandbox-exec refuses it at the spawn (exit 65; the command does not
- * run).
+ * profile that does not load is not among them: profileBArgs hands the text
+ * read at the server's start (REPRO_PROFILE), and sandbox-exec refuses it at
+ * the spawn (exit 65; the command does not run).
  * THE PIN — the first call of a run records `run.pin`, frozen: `args`,
  * `pathDirs`, `reach.node`, `reach.up`, and for a program in the copy
  * (`args[0]` spelled under `run.clone`, or resolving into the run dir — another
