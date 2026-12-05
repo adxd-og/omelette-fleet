@@ -2604,6 +2604,39 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
       expect(spy.compactions).toBe(1)
     })
   }
+
+  // ---- the model is told (gate-tells A)
+
+  const TELL = 'omelette-fleet: a compaction was held back — no open ledger has a handoff block of the last 30 minutes. Append the handoff block now, in this response and in one tool call (## Handoff (<date> HH:MM — <title>), the time from the machine\'s clock, six fields); the next compaction will pass.'
+  /** The rows the plugin appended, oldest first, as `<row type>: <its text>`. */
+  const told = (session: ReturnType<typeof mock.session>) => session.appended().map(row => `${row.message.type}: ${row.message.content.map(block => String(block.text)).join('')}`)
+
+  test('gate-tells A: a pass appends nothing; the skip appends the instruction once, as a user row; the /compact after it passes and appends nothing more', GATE, async ($, on) => {
+    mock.clock(on, { now: NOON })
+    const session = mock.session(on)
+    const ledgers: Record<string, Entry> = { 'ledger-x.md': { text: ledgerOf('main', heading(NOON - 5 * MIN)), mtimeMs: NOON } }
+    engine(on, { ledgers })
+
+    expect(await $.session.compact(compact('manual')), 'a fresh handoff').toEqual(COMPACTED)
+    expect(told(session)).toEqual([])
+    ledgers['ledger-x.md'] = STALE_LEDGER
+    expect(await $.session.compact(compact('manual'))).toEqual({ skip: SKIP })
+    expect(told(session)).toEqual([`user: ${TELL}`])
+    expect(await $.session.compact(compact('manual')), 'the second /compact').toEqual(COMPACTED)
+    expect(told(session)).toEqual([`user: ${TELL}`])
+  })
+
+  test('gate-tells A: an instruction refused beneath the plugin lets the compaction through and leaves no hold: the next /compact is skipped', GATE, async ($, on) => {
+    mock.clock(on, { now: NOON })
+    const spy = engine(on, { ledgers: { 'ledger-x.md': STALE_LEDGER } })
+    let isRefused = true
+    on('session.append', ($, e, next) => (isRefused ? ({ deny: 'a policy holds plugin notes' } as never) : next(e)))
+
+    expect(await $.session.compact(compact('manual'))).toEqual(COMPACTED)
+    expect(spy.compactions).toBe(1)
+    isRefused = false
+    expect(await $.session.compact(compact('manual')), 'no hold was written: a first skip').toEqual({ skip: SKIP })
+  })
 })
 
 // tester 1.8.0 release fix, the mod's SessionStart entry

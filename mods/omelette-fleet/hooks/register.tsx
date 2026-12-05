@@ -41,6 +41,9 @@ const handoffSkip = { plugin: 'omelette-fleet', key: 'handoffSkipAt' } as const
 const GATE_SKIP = 'no handoff in the last 30 minutes: write one, then compact again'
 const GATE_PASS_MS = 10 * 60 * 1000
 
+/** What a skip hands the model, as a `user` row of the conversation (gate-tells A): never the system prompt. */
+const GATE_TELL = 'omelette-fleet: a compaction was held back — no open ledger has a handoff block of the last 30 minutes. Append the handoff block now, in this response and in one tool call (## Handoff (<date> HH:MM — <title>), the time from the machine\'s clock, six fields); the next compaction will pass.'
+
 /**
  * The pane's tick while it is open: every 250 ms while an agent or a unit runs
  * and motion is on (the spinner's frame), every second otherwise. The status
@@ -539,10 +542,27 @@ const hasRoom = async ($: EngineInterface): Promise<boolean> => {
 }
 
 /**
+ * Hands the model the gate's instruction (GATE_TELL) as a `user` row of the
+ * main conversation: it rides the next request, the one the skip lets through
+ * (gate-tells, probe 2). Whether the row was taken: a refusal or a failure is
+ * not, and the gate then does not skip.
+ */
+const tellModel = async ($: EngineInterface): Promise<boolean> => {
+  try {
+    const appended = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: GATE_TELL }] } })
+
+    return appended.deny === undefined
+  } catch {
+    return false
+  }
+}
+
+/**
  * The handoff gate's skip for a compaction it covers, or none (the compaction
  * goes on): a skip while no skip of the last GATE_PASS_MS stands, the context
- * leaves room (hasRoom) and the gate has a handoff to ask for (lacksHandoff);
- * the skip's time is written first, so the next compaction within GATE_PASS_MS
+ * leaves room (hasRoom) and the gate has a handoff to ask for (lacksHandoff).
+ * The model is told first (tellModel), and a model not told is not held; then
+ * the skip's time is written, so the next compaction within GATE_PASS_MS
  * passes.
  */
 const gateSkip = async ($: EngineInterface): Promise<string | undefined> => {
@@ -553,7 +573,7 @@ const gateSkip = async ($: EngineInterface): Promise<string | undefined> => {
     return undefined
   }
 
-  if (!(await hasRoom($)) || !(await lacksHandoff($, now))) {
+  if (!(await hasRoom($)) || !(await lacksHandoff($, now)) || !(await tellModel($))) {
     return undefined
   }
 
