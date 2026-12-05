@@ -1276,3 +1276,12 @@ test('the real profile check passes on the real profile, once, before agy', KROW
   assert.deepEqual(seen, [[SANDBOX_EXEC, 0]]);
   assert.ok(headerOf(r.text).includes('ended: DONE'), headerOf(r.text));
 });
+
+test('a round whose test command still ends exit 65 with sandbox-exec\'s line ends the call there, not at rounds', STUB_ROW, async () => {
+  const w = toolWorld({ stub: scripted({ agy: [NO_DONE], test: [{ out: `${LOAD_LINE}\n`, code: 65 }] }) });
+  const r = await w.call({ rounds: 3 });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(w.spawns.filter(isAgy).length, 1);
+  assert.ok(headerOf(r.text).includes(` · 1 of at most 3 rounds · ended: the sandbox profile did not load — ${LOAD_LINE} · `), headerOf(r.text));
+  assert.match(roundLines(r.text)[0], /test command: not started — sandbox-exec: invalid data type of path filter; expected pattern, got boolean \(\d+\.\d s\)$/);
+});
