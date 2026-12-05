@@ -18,6 +18,9 @@
  * one env, before agy first runs: from the second round on a dependency copy
  * is the test command's to write, so nothing derived from it may change what
  * the kernel allows (runTestCommand pins them).
+ * Then THE CHECK: /usr/bin/true once under profile B with the test command's
+ * own profile arguments (underB); exit 65 with sandbox-exec's own first line —
+ * the profile did not load — refuses the call before agy, the run discarded.
  *
  * A ROUND — before its spawns the run's dirs are checked to be the ones made
  * (assertRun) and the clone's and tmp's own modes put back to 0700 (a test can
@@ -68,7 +71,7 @@ import { appendDiff, assertRun, longestRun, neutraliseModelText, removeRun } fro
 import { reproAllowed } from '../../core/config.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
 import { INVISIBLE_CHARS } from '../../core/log.mjs';
-import { SANDBOX_EXEC, assertNodeReach, sandboxExecFound } from '../../core/seatbelt.mjs';
+import { SANDBOX_EXEC, assertNodeReach, profileNotLoaded, profileRefusal, sandboxExecFound } from '../../core/seatbelt.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { EXHAUSTED_PATTERNS, HARD_KILL_GRACE_MS, parseAgyResult } from './agy.mjs';
 import {
@@ -465,11 +468,12 @@ const CHMOD_RM_MS = 30_000;
 
 /**
  * `cmd` under profile B over the run (the clone and tmp writable), no shell,
- * 30 s; spawnSync's result, which every caller but the diff's ignores. `spawn`
- * is spawnSync's seam for a test.
+ * 30 s; spawnSync's result, which every caller but the diff's and the profile
+ * check's ignores. `spawn` is spawnSync's seam for a test; `stdio` is
+ * spawnSync's (the check pipes stderr to read sandbox-exec's line).
  */
-function underB(run, { home, fleet, reach }, cmd, spawn = spawnSync) {
-  return spawn(SANDBOX_EXEC, [...profileBArgs(run, { home, fleet, reach }), ...cmd], { cwd: '/', env: { PATH: '/usr/bin:/bin', HOME: run.tmp }, stdio: 'ignore', timeout: CHMOD_RM_MS });
+function underB(run, { home, fleet, reach }, cmd, spawn = spawnSync, stdio = 'ignore') {
+  return spawn(SANDBOX_EXEC, [...profileBArgs(run, { home, fleet, reach }), ...cmd], { cwd: '/', env: { PATH: '/usr/bin:/bin', HOME: run.tmp }, stdio, timeout: CHMOD_RM_MS });
 }
 
 /** The diff's refusal when the copy could not be made readable before it. */
@@ -602,6 +606,16 @@ export async function runGeminiTest(args, ctx) {
       const { profile, exe: bin } = writeProfileA(run, exe, { home, fleet });
       return { bin: SANDBOX_EXEC, args: ['-f', profile, bin, ...a] };
     };
+    // THE CHECK (spec B): /usr/bin/true under profile B with the test command's own profile arguments, before agy
+    // spends a round. Exit 65 with sandbox-exec's own line refuses; a timeout, another exit or a throw is not a
+    // refusal — the real command says what is wrong.
+    let loadLine = null;
+    try {
+      loadLine = profileNotLoaded(underB(run, { home, fleet, reach }, ['/usr/bin/true'], ctx.spawnSync, ['ignore', 'ignore', 'pipe']));
+    } catch (e) {
+      ctx.log(`gemini_test: the profile check could not run: ${messageOf(e)}`);
+    }
+    if (loadLine !== null) return refuse(`${profileRefusal('gemini_test', safeLine(loadLine, 200))}${keep ? ` — run kept: ${run.runDir}` : ''}`);
 
     const rounds = [];
     let usage = null;

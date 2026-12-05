@@ -8,7 +8,9 @@
  * home is or holds a denied place), and the temp and shared places a profile
  * denies reading — the per-user temp areas among them — with the directories
  * that stay stat-able on the way down to a run and to the node's
- * lib/node_modules.
+ * lib/node_modules. And whether a profile loaded — sandbox-exec's exit 65 with
+ * its own first line (profileNotLoaded) — with the refusal a tool gives when
+ * it did not (profileRefusal).
  *
  * Used by Mistral's repro (units/mistral/repro.mjs re-exports it; the profile
  * is units/mistral/repro.sb, handed these values by the wrapper of
@@ -32,6 +34,26 @@ export function sandboxExecFound({ platform = process.platform, sandboxExec = SA
     return true;
   } catch { return false; }
 }
+
+/**
+ * sandbox-exec's exit when the profile did not load: a parameter it reads was not passed, its text does not parse, its
+ * file is missing (probed 2026-11-28, spec cannot-start). Exit 71 is one program that could not be executed.
+ */
+export const PROFILE_NOT_LOADED = 65;
+
+/**
+ * sandbox-exec's own first line when `r`, a spawnSync result whose stderr was piped, says the profile did not load —
+ * exit 65 and a first stderr line opening `sandbox-exec:` — else null: a timeout, a signal, exit 71 and any other
+ * exit are not a profile that did not load. The line is as sandbox-exec wrote it: the caller makes it safe.
+ */
+export function profileNotLoaded(r) {
+  if (!r || r.status !== PROFILE_NOT_LOADED) return null;
+  const first = String(r.stderr ?? '').split('\n')[0];
+  return first.startsWith('sandbox-exec:') ? first : null;
+}
+
+/** A tool's refusal when its profile did not load; `line` is sandbox-exec's, already made safe by the unit. */
+export const profileRefusal = (tool, line) => `Error: ${tool}: the sandbox profile did not load — ${line}; nothing was run. If omelette-fleet was updated while this session was open, restart the session.`;
 
 /**
  * `s` as a regex matching it literally: its metacharacters escaped. The repro

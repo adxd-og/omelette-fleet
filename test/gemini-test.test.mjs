@@ -343,8 +343,8 @@ let tw = 0;
  * One row's world for gemini_test: HOME (with Library/Keychains, .ssh/id and the fleet home .omelette) under HOMES,
  * a work tree whose HEAD holds `files` (and a .gitignore of `ignored`) with `untracked` files beside it, a patch that
  * changes its README, the fleet config `config` for gemini, and a runtime over the gemini unit with AGY_BIN the fake.
- * `stub` replaces gemini_test's ctx.spawn; `signal` its ctx.signal; `syncStub` the spawnSync of the chmod before the
- * diff (ctx.spawnSync). Records are kept, or spooled with `spool`.
+ * `stub` replaces gemini_test's ctx.spawn; `signal` its ctx.signal; `syncStub` the spawnSync of the profile check
+ * before round 1 and of the chmod before the diff (ctx.spawnSync). Records are kept, or spooled with `spool`.
  */
 function toolWorld({ files = {}, ignored = [], untracked = {}, config = {}, stub = null, signal, spool = false, syncStub = null } = {}) {
   const home = realpathSync(mkdtempSync(join(HOMES, 'neon-test-home-')));
@@ -1222,4 +1222,57 @@ test('a chmod before the diff that did not finish makes the diff unavailable; on
   const exit1 = toolWorld({ stub: scripted({ agy: [agyOk()] }), syncStub: () => ({ status: 1, signal: null }) });
   const e = await exit1.call();
   assert.ok(e.text.includes('+++ b/test/r1.test.mjs'), e.text);
+});
+
+// cannot-start, Task 2 (spec docs/superpowers/specs/2026-11-28-cannot-start-design.md, B): /usr/bin/true under
+// profile B before round 1. checkStub answers the check (its last argument is /usr/bin/true) and hands every other
+// spawnSync to the real one, so the diff's chmod still runs.
+const LOAD_LINE = 'sandbox-exec: invalid data type of path filter; expected pattern, got boolean';
+const isCheck = (args) => args.at(-1) === '/usr/bin/true';
+/** ctx.spawnSync: `answer` for the profile check, the real spawnSync for the rest; `checks` collects the check's calls. */
+const checkStub = (answer, checks = []) => (bin, args, opts) => {
+  if (!isCheck(args)) return spawnSync(bin, args, opts);
+  checks.push({ bin, args, opts });
+  return answer;
+};
+
+test('a profile that does not load refuses gemini_test before agy: sandbox-exec\'s line, zero spawns, the run removed', STUB_ROW, async () => {
+  const w = toolWorld({ stub: scripted({ agy: [agyOk()] }), syncStub: checkStub({ status: 65, signal: null, stderr: Buffer.from(`${LOAD_LINE}\nmore\n`) }) });
+  const r = await w.call();
+  assert.equal(r.isError, true);
+  assert.equal(r.text, `Error: gemini_test: the sandbox profile did not load — ${LOAD_LINE}; nothing was run. If omelette-fleet was updated while this session was open, restart the session.`);
+  assert.equal(w.spawns.length, 0, 'no agy run, no test run');
+  assert.deepEqual(runs(), []);
+});
+
+test('a profile check that exits 71, times out, or exits 65 without sandbox-exec\'s line is not a refusal; the check gets the test command\'s own profile arguments', { ...STUB_ROW, timeout: 15_000 }, async () => {
+  const answers = [
+    { status: 71, signal: null, stderr: Buffer.from("sandbox-exec: execvp() of '/usr/bin/true' failed: Operation not permitted\n") },
+    { status: null, signal: 'SIGTERM', stderr: null, error: Object.assign(new Error('spawnSync /usr/bin/sandbox-exec ETIMEDOUT'), { code: 'ETIMEDOUT' }) },
+    { status: 65, signal: null, stderr: Buffer.from('plain\n') },
+  ];
+  for (const answer of answers) {
+    const checks = [];
+    let wrapped = null;
+    const w = toolWorld({
+      stub: scripted({ agy: [agyOk()], test: [(o) => { wrapped = o.wrap('/ignored', ['X']); return { out: 'ok 1\n', code: 0 }; }] }),
+      syncStub: checkStub(answer, checks),
+    });
+    const r = await w.call();
+    assert.equal(r.isError, undefined, r.text);
+    assert.equal(w.spawns.filter(isAgy).length, 1);
+    assert.equal(checks.length, 1);
+    assert.equal(checks[0].bin, SANDBOX_EXEC);
+    assert.equal(wrapped.bin, SANDBOX_EXEC);
+    assert.deepEqual(checks[0].args.slice(0, -1), wrapped.args.slice(0, -1), 'the check runs under the very profile arguments the test command gets');
+  }
+});
+
+test('the real profile check passes on the real profile, once, before agy', KROW, async () => {
+  const seen = [];
+  const w = toolWorld({ syncStub: (bin, args, opts) => { const r = spawnSync(bin, args, opts); if (isCheck(args)) seen.push([bin, r.status]); return r; } });
+  const r = await w.call();
+  assert.equal(r.isError, undefined, r.text);
+  assert.deepEqual(seen, [[SANDBOX_EXEC, 0]]);
+  assert.ok(headerOf(r.text).includes('ended: DONE'), headerOf(r.text));
 });
