@@ -39,29 +39,30 @@ Not run by the session: whether any text of a skip reaches the model today. The 
 
 ### A. The model is told
 
-A skip records that a handoff is owed. From then on, the first event of the main conversation through which the mod can hand text to the model carries one instruction, once per skip:
+The first skip of a hold hands the model one instruction, from the `session.compact` hook itself as it answers `{ skip }`: `$.session.append` with a `user` row (probe 2 — the row is stored at once and goes out with the very request the skip lets through, as a conversation message, not in the system prompt).
 
-`omelette-fleet: a compaction was held back — the newest open ledger has no handoff block of the last 30 minutes. Append the handoff block to it now (## Handoff (<date> HH:MM — <title>), six fields); the next compaction will pass.`
+`omelette-fleet: a compaction was held back — no open ledger has a handoff block of the last 30 minutes. Append the handoff block now, in this response and in one tool call (## Handoff (<date> HH:MM — <title>), the time from the machine's clock, six fields); the next compaction will pass.`
 
-Which event that is comes from the probes below: the text must arrive appended to the conversation (a hook's `additionalContext`), never through the system prompt. The same instruction rides the person's next prompt after a skipped `/compact`, if no other event carried it first.
+Once per hold, on the first skip: a second and a third skip say nothing more. A skipped `/compact` appends it too, so it rides the person's next prompt.
 
-### B. The gate holds until the model was told
+### B. The gate holds for three requests at most
 
-Today: one skip, then ten minutes of passing. After the fix, for the **automatic** trigger:
+Today: one skip, then ten minutes of passing. The probes show what one skip buys: exactly one request and the tool round of its response, then the next attempt (probe 1). After the fix, for the **automatic** trigger:
 
-| Attempt | The newest open ledger | Answer |
+| Attempt | The open ledgers | Answer |
 |---|---|---|
-| any | has a fresh handoff | passes |
-| the first without one | — | skip, the handoff is owed |
-| a later one, the instruction not yet handed over, or handed over and no model step begun since | — | skip |
-| a later one, the instruction handed over and a model step begun since | still none | passes: the model was asked and did not write |
-| the fourth inside ten minutes of the first skip, or any after those ten minutes | — | passes, whatever was handed over |
+| any | one has a fresh handoff | passes, and the hold ends |
+| the first without one | — | skip, the instruction of A |
+| the second and the third inside ten minutes of the first skip | still none | skip, silently |
+| the fourth inside those ten minutes, or any after them | — | passes, whatever was written |
 
-For `/compact` nothing changes: one skip, the person's second `/compact` within ten minutes passes.
+Three skips give the model three responses: enough to read the tree's state and write the block where one response is not. The engine does not back off between them and nothing else changes (probe 3: one notice per skip, an attempt before every request).
+
+For `/compact` the count does not change: one skip, the person's second `/compact` within ten minutes passes.
 
 ### C. The gate never holds a full context
 
-A compaction is not skipped when the last measured context use is within 10 % of the model's own window (`session.measure`, which the mod already reads for its pane): the engine also compacts «on a prompt too long», and a skip there would fail the request. With no measurement yet, the gate behaves as in B.
+A compaction is not skipped when the context is within 10 % of the model's own window, read inside the hook with `$.session.usage({ breakdown: 'summary' })` — `session.measure` does not fire at an attempt (probe 4). The engine also compacts when a prompt is too long, with the same `auto` trigger, and skipping without end stopped the turn with «Prompt is too long» once the context neared the model's real window (probe 3). A reading that fails or carries no window: the gate does not skip.
 
 ### D. A handoff is fresh in either clock, in any open ledger
 
@@ -70,26 +71,28 @@ A compaction is not skipped when the last measured context use is within 10 % of
 
 ## Probes before the plan
 
-Run by the session in a throwaway project with a development copy of the mod and a small compaction window, each claim written from the run's own records:
+Run 2026-12-05 on Claude Code 2.1.337: a probe mod under `--plugin-dir` in a throwaway project, eight headless sessions with a compaction window of 100 000 tokens (the smallest the CLI takes), every claim from the runs' own event logs and transcripts.
 
-1. Which events fire, and in what order, between an automatic compaction's skip and the next model request, and between that request and the next attempt.
-2. Which of them can carry `additionalContext` from a mod, and that the text is in the next request the model gets.
-3. Whether a skip repeated three times at the threshold changes anything else (a notice per skip, a back-off of the engine's own).
-4. What `session.measure` reports at the moment of a «prompt too long» compaction.
+| # | Asked | Seen |
+|---|---|---|
+| 1 | The order between a skip and the next attempt | In a turn: `PostToolBatch` → the attempt → the next request (`turn.step`) → its tool round → `PostToolBatch` → the next attempt. At a turn's start: `UserPromptSubmit` → `turn.start` → the attempt → the request. |
+| 2 | What hands the model text before the next attempt | `$.session.append` called in the skip's branch: sent with the request the skip lets through; the model repeated a random token mid-turn and at a turn's start. `additionalContext` of `PostToolUse` / `PostToolBatch` arrives one request late — after the next attempt; `UserPromptSubmit` fires before the attempt; `Stop` costs an extra request. |
+| 3 | Three skips in a row | One notice each, drawn for the person and not written to the transcript; no back-off; the fourth attempt compacted as usual. |
+| 4 | The measurement at an attempt | `session.measure` did not fire there. `$.session.usage` inside the hook gave the model's window, the compaction window and its source, the threshold and the total at every attempt. |
 
-The answers fix the event of A and the wording of B's third row; if no event hands text over before the next attempt, B's cap of three skips is what gives the model its step.
+Not seen: an interactive session (all runs were `-p`); an awaited `$.session.append` inside the hook (the probe did not await it; its promise settled before the request each time); a compaction after the API itself refused an oversize request; the shipped mod. The live gate covers the first two.
 
 ## Tests and acceptance
 
-Pinned in the mod's own suite (`mods/omelette-fleet/tests/register.test.ts`, where the gate's rows are today), each for a line of this spec: the instruction is handed over once after a skip and not without one; an automatic attempt before it was handed over skips, one after it and a model step passes; the fourth attempt and the eleventh minute pass; a fresh handoff passes at any point and clears what is owed; `/compact` is one skip as before; a context within 10 % of the window is never skipped; a sub-agent's, a plugin's and a precompute compaction are untouched; a heading in UTC and one in local time are both fresh inside their 30 minutes and stale outside, `Z` is UTC only, and a UTC stamp across local midnight holds; with several open ledgers of one modification time, a fresh handoff in any of them passes and none in all of them skips.
+Pinned in the mod's own suite (`mods/omelette-fleet/tests/register.test.ts`, where the gate's rows are today), each for a line of this spec: the instruction is appended on the first skip of a hold, once, and not without a skip; the second and the third automatic attempt skip without it; the fourth attempt and the eleventh minute pass; a fresh handoff passes at any point and clears what is owed; `/compact` is one skip as before; a context within 10 % of the model's window is never skipped, nor one whose reading failed; a sub-agent's, a plugin's and a precompute compaction are untouched; a heading in UTC and one in local time are both fresh inside their 30 minutes and stale outside, `Z` is UTC only, and a UTC stamp across local midnight holds; with several open ledgers of one modification time, a fresh handoff in any of them passes and none in all of them skips.
 
 Live gate, in a fresh session with the gate on and a small window: an automatic compaction is held, the session appends a handoff without a word from the person, and the next compaction passes with that handoff in the ledger. `npm test` pristine and the mod's suite green; reviews as for a release.
 
-Docs: CONFIG «Handoff settings» and the option's description in the plugin manifest say «held until the model was told, at most three times» in place of «refused once»; CHANGELOG.
+Docs: CONFIG «Handoff settings» and the option's description in the plugin manifest say «held for three requests at most, the model told at the first» in place of «refused once»; CHANGELOG.
 
 ## The session's calls
 
-1. **Hold, not only tell.** Telling alone may arrive one step late and the compaction would pass first. Cost if wrong: up to three steps past the threshold before a compaction, on a window that has room for them.
+1. **Hold, not only tell.** One response may not be enough to write the block. Cost if wrong: up to three steps past the threshold before a compaction, on a window that has room for them.
 2. **Three skips and ten minutes, then pass.** A gate that never yields would stop a session whose model ignores the instruction. Cost if wrong: a compaction without a handoff — today's outcome, later.
 3. **`/compact` is left as it is** in how often it skips. The person sees the notice and can say «write the handoff». Cost if wrong: a second `/compact` typed without reading the notice passes with no handoff.
 4. **Either clock, not a rule that the model must write local time.** The hook's own stamps are UTC and a model follows what it sees; a rule would be broken again. Cost if wrong: on a machine far from UTC a handoff up to a day's offset old in one reading could pass — bounded by the same 30 minutes in the other reading, so the widest error is a block as old as the zone's offset plus 30 minutes.
