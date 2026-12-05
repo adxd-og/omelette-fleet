@@ -13,10 +13,12 @@
  * it did not (profileRefusal).
  *
  * Used by Mistral's repro (units/mistral/repro.mjs re-exports it; the profile
- * is units/mistral/repro.sb, handed these values by the wrapper of
- * units/mistral/home.mjs) and by gemini_test (units/gemini/test-run.mjs, which
- * runs its test command under the same profile). The profiles stay with their
- * units: this module renders none.
+ * is units/mistral/repro.sb as the server read it at start — profile.mjs's
+ * REPRO_PROFILE, rendered into the repro home — handed these values by the
+ * wrapper of units/mistral/home.mjs) and by gemini_test
+ * (units/gemini/test-run.mjs, which runs its test command under the same
+ * text, handed with -p). The profiles stay with their units: this module
+ * renders none.
  *
  * Zero deps.
  */

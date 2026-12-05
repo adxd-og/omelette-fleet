@@ -47,7 +47,8 @@
  * denies (relocateVenv). Nothing else of the work tree enters the copy.
  *
  * PROFILE B — the test command runs once per round under units/mistral/repro.sb
- * itself, the package's file with nothing appended (profileBArgs,
+ * as the server read it at start (REPRO_PROFILE, handed with -p), nothing
+ * appended (profileBArgs,
  * runTestCommand): no network, writes only the clone and the run's tmp, no
  * read of the operator's home but the adapter's node, the work tree, the fleet
  * home, the out dir and every other run denied, nor of the temp places and the
@@ -490,9 +491,10 @@ function venvScript(t, srcBin) {
 
 /**
  * The script written back for the copy (`copyBin`, `<copy>/bin/`, latin1): the
- * plain `#!<copy>/bin/<name><args>` line when that path holds no blank and the
- * line, its newline counted, fits SHEBANG_MAX bytes; else the /bin/sh form with
- * the path as scriptWord writes it. `args` and `rest` as venvScript read them.
+ * plain `#!<copy>/bin/<name><args>` line when that path holds no blank and no
+ * `#` (BLANK) and the line, its newline counted, fits SHEBANG_MAX bytes; else
+ * the /bin/sh form with the path as scriptWord writes it. `args` and `rest` as
+ * venvScript read them.
  */
 function venvShebang(copyBin, { name, args, rest }) {
   const exe = `${copyBin}${name}`;
@@ -508,7 +510,7 @@ function venvShebang(copyBin, { name, args, rest }) {
  * `#!<src>/bin/<name>` line, or the /bin/sh form whose second line execs
  * `<src>/bin/<name>`, quoted or not — is written back in the form the COPY's
  * path needs (venvShebang): the plain line when `<copy>/bin/<name>` holds no
- * blank and the line fits 512 bytes, else the /bin/sh form with the path
+ * blank, no `#` and the line fits 512 bytes, else the /bin/sh form with the path
  * double-quoted and escaped. `<name>`, its interpreter arguments and the rest
  * of the file are kept byte for byte (read as latin1: one character a byte, so
  * lengths are bytes and nothing is re-encoded), the mode too. A script in

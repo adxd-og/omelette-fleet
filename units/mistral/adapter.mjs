@@ -636,7 +636,9 @@ async function reviewOnce(ctx, { prompt, workdir, requested }) {
  * every command); what a command left in the process group is killed when Vibe
  * exits. Before Vibe, `/usr/bin/true` runs once through the wrapper with Vibe's
  * env (profileCheck): a profile that does not load refuses the call, and the
- * run goes in one plain removal — nothing sandboxed ran in it. The answer — the
+ * run goes in one plain removal — nothing sandboxed ran in it. A check that
+ * cannot run at all (a throw) is logged and is not a refusal: the call goes on
+ * and the real command says what is wrong. The answer — the
  * model's text unable to pass for the adapter's lines (neutraliseModelText) —
  * then the clone's diff under the adapter's own heading, taken once the clone
  * is made the adapter's own again (fixModes); a diff that fails is one line,

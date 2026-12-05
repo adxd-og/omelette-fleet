@@ -54,7 +54,8 @@
  *                home's or the work tree's read-deny. The profile gets the real
  *                HOME; the sandboxed bash gets the run's tmp as its HOME, so
  *                git, node and python3 find no operator config to trip on.
- *   repro.sb     repro only: units/mistral/repro.sb, byte for byte — the probe
+ *   repro.sb     repro only: units/mistral/repro.sb as the server read it at
+ *                start (profile.mjs, REPRO_PROFILE), byte for byte — the probe
  *                skeleton with no read of HOME — the adapter's node (NODE:
  *                its prefix's bin, npm and corepack, never the prefix whole;
  *                the binary alone when the prefix is the home or holds it)
