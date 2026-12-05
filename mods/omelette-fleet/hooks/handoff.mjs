@@ -142,14 +142,3 @@ export async function openLedgers($, cwd) {
   }
   return open;
 }
-
-/**
- * The open ledger modified last (openLedgers), or none.
- * @param {any} $ the engine interface
- * @param {string} cwd
- * @returns {Promise<{ name: string, mtimeMs: number, text: string } | undefined>}
- */
-export async function newestOpenLedger($, cwd) {
-  const open = await openLedgers($, cwd);
-  return open.reduce((newest, one) => (newest === undefined || one.mtimeMs > newest.mtimeMs ? one : newest), undefined);
-}

@@ -2460,17 +2460,31 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     expect(await $.session.compact(compact('manual')), 'the earlier passes did not use the allowance').toEqual({ skip: SKIP })
   })
 
-  test('only the NEWEST open ledger decides: a stale newest beside a fresh older one skips; a fresh newest beside a stale older one passes', GATE, async ($, on) => {
-    const clock = mock.clock(on, { now: NOON })
-    const ledgers: Record<string, Entry> = {
-      'ledger-old.md': { text: ledgerOf('main', heading(NOON - 2 * MIN)), mtimeMs: NOON - 90 * MIN },
-      'ledger-new.md': { text: ledgerOf('main', '## Handoff (2020-01-01 — stale)'), mtimeMs: NOON - 60 * MIN },
-    }
-    engine(on, { ledgers })
+  /** Three open ledgers on main, in this listing order, modified at `at`: each stale but `fresh`, whose last handoff is a minute old. */
+  const three = (fresh: string | undefined, at: readonly [number, number, number]): Record<string, Entry> =>
+    Object.fromEntries(
+      ['ledger-a.md', 'ledger-b.md', 'ledger-c.md'].map((name, i) => [name, { text: ledgerOf('main', name === fresh ? heading(NOON - MIN) : '## Handoff (2020-01-01 — stale)'), mtimeMs: at[i] }]),
+    )
+  const SAME_TIME = [NOON, NOON, NOON] as const
+
+  test('gate-tells D: three open ledgers stamped in the same millisecond, none fresh: skipped', GATE, async ($, on) => {
+    mock.clock(on, { now: NOON })
+    engine(on, { ledgers: three(undefined, SAME_TIME) })
+
     expect(await $.session.compact(compact('manual'))).toEqual({ skip: SKIP })
-    ledgers['ledger-new.md'] = { text: ledgerOf('main', heading(NOON - 2 * MIN)), mtimeMs: NOON - 60 * MIN }
-    ledgers['ledger-old.md'] = { text: ledgerOf('main', '## Handoff (2020-01-01 — stale)'), mtimeMs: NOON - 90 * MIN }
-    await clock.advance(11 * MIN)
+  })
+
+  test('gate-tells D: three open ledgers stamped in the same millisecond, the middle one in the listing fresh: passes', GATE, async ($, on) => {
+    mock.clock(on, { now: NOON })
+    engine(on, { ledgers: three('ledger-b.md', SAME_TIME) })
+
+    expect(await $.session.compact(compact('manual'))).toEqual(COMPACTED)
+  })
+
+  test('gate-tells D: the oldest open ledger fresh, the two modified after it stale: passes', GATE, async ($, on) => {
+    mock.clock(on, { now: NOON })
+    engine(on, { ledgers: three('ledger-a.md', [NOON - 90 * MIN, NOON - 60 * MIN, NOON - 30 * MIN]) })
+
     expect(await $.session.compact(compact('manual'))).toEqual(COMPACTED)
   })
 

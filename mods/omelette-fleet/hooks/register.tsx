@@ -13,7 +13,7 @@
  * definition's. The handoff (1.8.0, handoff.mjs) adds to what the session is
  * sent: the rendered guard's print as a SessionStart context entry, when the
  * settings hook's own is not there already; and, with `handoffGate` on, one
- * compaction is skipped while the newest open ledger has no fresh handoff.
+ * compaction is skipped while no open ledger has a fresh handoff.
  *
  * `$` is always spelled `$.noun.method(...)` literally: the engine scans this
  * source and refuses a call it did not see.
@@ -24,7 +24,7 @@ import type { AgentInfo, EngineInterface, Frozen, FsEntry, PluginOptions, Regist
 import type { FleetState } from '../types'
 import { parseSnapshot, snapshotNames } from './feed.mjs'
 import { askGuard, findGuardScript, printHandoff, toPreToolUse, touchedLine, touchedPath } from './guard.mjs'
-import { HANDOFF_MARKER, lastHandoffFresh, newestOpenLedger } from './handoff.mjs'
+import { HANDOFF_MARKER, lastHandoffFresh, openLedgers } from './handoff.mjs'
 import { headerRow, historyRows, layout, statusLine } from './layout.mjs'
 import { initialState, MAIN, reduce, roleOf } from './model.mjs'
 import { namesModel, readRoleDefinitions } from './roles.mjs'
@@ -514,12 +514,18 @@ const touchedOf = async ($: EngineInterface, e: { agent_type: string; agent_id: 
   return touchedLine(path, await $.fs.read(`${e.cwd.replace(/\/+$/, '')}/${path}`))
 }
 
+/** Whether the gate has a handoff to ask for: an open ledger, and none of them with a fresh last handoff (handoff.mjs). */
+const lacksHandoff = async ($: EngineInterface, now: number): Promise<boolean> => {
+  const ledgers = await openLedgers($, await $.session.cwd())
+
+  return ledgers.length > 0 && !ledgers.some(ledger => lastHandoffFresh(ledger.text, now))
+}
+
 /**
  * The handoff gate's skip for a compaction it covers, or none (the compaction
- * goes on): a skip while no skip of the last GATE_PASS_MS stands and the
- * newest open ledger has no fresh handoff (handoff.mjs); the skip's time is
- * written first, so the next compaction within GATE_PASS_MS passes. No open
- * ledger, none.
+ * goes on): a skip while no skip of the last GATE_PASS_MS stands and the gate
+ * has a handoff to ask for (lacksHandoff); the skip's time is written first,
+ * so the next compaction within GATE_PASS_MS passes.
  */
 const gateSkip = async ($: EngineInterface): Promise<string | undefined> => {
   const now = await $.clock.now()
@@ -529,9 +535,7 @@ const gateSkip = async ($: EngineInterface): Promise<string | undefined> => {
     return undefined
   }
 
-  const ledger = await newestOpenLedger($, await $.session.cwd())
-
-  if (ledger === undefined || lastHandoffFresh(ledger.text, now)) {
+  if (!(await lacksHandoff($, now))) {
     return undefined
   }
 
@@ -686,7 +690,7 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   // The handoff gate, off by default: a manual or automatic compaction of the main conversation is skipped once while
-  // the newest open ledger has no handoff of the last 30 minutes. A sub-agent's own, a plugin's and a precompute pass.
+  // no open ledger has a handoff of the last 30 minutes. A sub-agent's own, a plugin's and a precompute pass.
   on('session.compact', async ($, e, next) => {
     if (options.handoffGate !== true || (e.trigger !== 'manual' && e.trigger !== 'auto') || e.agentId !== undefined) {
       return next(e)
