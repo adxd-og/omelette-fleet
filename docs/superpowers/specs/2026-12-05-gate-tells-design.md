@@ -52,13 +52,13 @@ Today: one skip, then ten minutes of passing. The probes show what one skip buys
 | Attempt | The open ledgers | Answer |
 |---|---|---|
 | any | one has a fresh handoff | passes, and the hold ends |
-| the first without one | — | skip, the instruction of A |
-| the second and the third inside ten minutes of the first skip | still none | skip, silently |
-| the fourth inside those ten minutes, or any after them | — | passes, whatever was written |
+| the first without one, or the first more than ten minutes after a hold began | — | a new hold: skip, the instruction of A |
+| the second and the third inside a hold's ten minutes | still none | skip, silently |
+| the fourth inside those ten minutes | — | passes, whatever was written, and the hold ends |
 
-Three skips give the model three responses: enough to read the tree's state and write the block where one response is not. The engine does not back off between them and nothing else changes (probe 3: one notice per skip, an attempt before every request).
+Three skips give the model three responses: enough to read the tree's state and write the block where one response is not. The engine does not back off between them and nothing else changes (probe 3: one notice per skip, an attempt before every request). A hold older than ten minutes buys nothing, as today: a `/compact` skipped in the morning is no pass for the afternoon's compaction. A model that ignores every instruction is bounded by C.
 
-For `/compact` the count does not change: one skip, the person's second `/compact` within ten minutes passes.
+For `/compact` the count does not change: one skip, the person's second `/compact` within ten minutes passes. One hold counts both triggers — after any skip of it a `/compact` passes, and an automatic attempt is held up to the hold's third skip.
 
 ### C. The gate never holds a full context
 
