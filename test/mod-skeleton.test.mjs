@@ -75,7 +75,7 @@ test('the plugin manifest: named omelette-fleet, at the package version, with a 
   assert.deepEqual(handoffGate, {
     type: 'boolean',
     title: 'Refuse a compaction without a fresh handoff',
-    description: 'On: a manual or automatic compaction is refused once when the newest open ledger has no handoff block of the last 30 minutes (a dated heading counts for its day); the next attempt within 10 minutes passes. Off: nothing is refused',
+    description: 'On: a manual or automatic compaction is held for three requests at most, the model told at the first, while no open ledger has a handoff block of the last 30 minutes (a dated heading counts for its day); a /compact is held once, a hold over 10 minutes old starts over, and nothing is held within 10% of the model\'s window. Off: nothing is held',
     default: false,
   }, 'off by default: the gate is the operator\'s to turn on');
 });

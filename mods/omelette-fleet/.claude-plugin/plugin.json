@@ -1,6 +1,6 @@
 {
   "name": "omelette-fleet",
-  "version": "1.14.4",
+  "version": "1.14.5",
   "description": "A pane that draws the fleet (the orchestrator, its sub-agents and the units) and who is calling whom, and the delivery of the guard (it refuses what the guard refuses and pins a guarded role's model) and of the handoff block",
   "author": { "name": "adxd-og" },
   "types": "./types/index.d.ts",
@@ -20,7 +20,7 @@
     "handoffGate": {
       "type": "boolean",
       "title": "Refuse a compaction without a fresh handoff",
-      "description": "On: a manual or automatic compaction is refused once when the newest open ledger has no handoff block of the last 30 minutes (a dated heading counts for its day); the next attempt within 10 minutes passes. Off: nothing is refused",
+      "description": "On: a manual or automatic compaction is held for three requests at most, the model told at the first, while no open ledger has a handoff block of the last 30 minutes (a dated heading counts for its day); a /compact is held once, a hold over 10 minutes old starts over, and nothing is held within 10% of the model's window. Off: nothing is held",
       "default": false
     }
   }

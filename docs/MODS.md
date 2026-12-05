@@ -1,6 +1,6 @@
 # Mods
 
-The fleet pane: an optional Claude Code mod, shipped in this package, that draws the orchestrator, its sub-agents and the four units, and who is calling whom. Since 1.8.0 it also delivers the guard's answer (the same rendered script the settings hook runs), pins a guarded role's model to its definition, hands the handoff back as a `SessionStart` context entry when the settings hook did not and, if you switch it on, skips a compaction that has no fresh handoff. The pane itself still only reads.
+The fleet pane: an optional Claude Code mod, shipped in this package, that draws the orchestrator, its sub-agents and the four units, and who is calling whom. Since 1.8.0 it also delivers the guard's answer (the same rendered script the settings hook runs), pins a guarded role's model to its definition, hands the handoff back as a `SessionStart` context entry when the settings hook did not and, if you switch it on, holds a compaction that has no fresh handoff and tells the model to write one. The pane itself still only reads.
 
 | Question | Where |
 |---|---|
@@ -89,7 +89,7 @@ The call goes to the script for the main thread too, with `agent_type` only when
 ## The handoff entry and the compaction skip
 
 - **The entry.** The mod adds the print as a `SessionStart` context entry when the settings hook did not (the hook prints on `compact` and `clear`; the mod covers startup, resume, or no hook wired): on every source it reads the context the hooks beneath it returned, adds nothing when an entry there starts with the print's marker line, `--- omelette-fleet · read before continuing ---`, and otherwise runs the same script as a `SessionStart` on `clear` (5 s) and appends its text — the open ledgers' last handoffs, the decisions register's tail and the backlog's first table, under the guard's 12 KB. One copy by construction; empty output, a failed run or no rendered script adds nothing, and nothing reaches a sub-agent.
-- **The skip, off by default.** With the `handoffGate` option on, a manual or automatic compaction of the main conversation is skipped once (the plugin config menu calls the option "Refuse a compaction"; the mechanism is the engine's `{ skip }`), with the notice `no handoff in the last 30 minutes: write one, then compact again`, when the newest open ledger has no fresh handoff; the next attempt within 10 minutes goes through. What fresh means and the fenced-heading caveat: [CONFIG, "Handoff settings"](CONFIG.md#handoff-settings). A sub-agent's own compaction, a plugin's and a precompute pass are never skipped.
+- **The hold, off by default.** With the `handoffGate` option on, a manual or automatic compaction of the main conversation is held (the plugin config menu calls the option "Refuse a compaction"; the mechanism is the engine's `{ skip }`, with the notice `no handoff in the last 30 minutes: write one, then compact again`) while no open ledger has a fresh handoff. The first skip appends one instruction to the conversation, a `user` row sent with the next request; an automatic compaction is held for three requests at most within 10 minutes of the hold's first skip, a `/compact` once, one hold counting both; a compaction the gate lets pass ends the hold, and after it or after those 10 minutes the next attempt without a fresh handoff starts a new hold, the model told again. A context within 10 % of the model's window, or one the mod cannot measure, is never held. What fresh means, the two clocks and the fenced-heading caveat: [CONFIG, "Handoff settings"](CONFIG.md#handoff-settings). A sub-agent's own compaction, a plugin's, a precompute pass and a project with no open ledger are never held.
 
 ## Install, update and removal
 
@@ -122,7 +122,7 @@ At session start the mod asks for the pane unasked. Claude Code seats it on its 
 |---|---|---|
 | `autoOpen` | `true` | `false` stops the pane opening at session start. The command and the status-line entry stay. |
 | `animate` | `true` | `false` turns all motion off: no spinner, no fast tick, no moving lines on the desktop. The accent frames stay. |
-| `handoffGate` | `false` | `true` skips a manual or automatic compaction once while the newest open ledger has no handoff block of the last 30 minutes (a date-only heading counts for its whole day); the next attempt within 10 minutes passes. |
+| `handoffGate` | `false` | `true` holds a manual or automatic compaction while no open ledger has a handoff block of the last 30 minutes (a date-only heading counts for its whole day): per hold, three requests at most for an automatic one, the model told at the first, a `/compact` once. |
 
 All three are rows in Claude Code's plugin config menu. Defaults are also listed in [CONFIG](CONFIG.md#the-fleet-pane-mod).
 
@@ -159,12 +159,12 @@ Live lines run as a dashed stroke from caller to callee, and a running box's fra
 
 Snapshots that cannot be read are handled quietly. No fleet home, a malformed file or a schema other than 2 makes the unit's box say `no feed`; this session's own calls still show. A snapshot with a call in `active[]` and an `updatedAt` older than 2 hours reads as idle: the mod spawns nothing, so it cannot ask whether the process is alive.
 
-It writes only its own pane state (`$.state`, so a reload redraws from it, and the time of the gate's last skip). It writes no file and sends nothing over the network. It spawns two kinds of process and no others: `node` on the rendered guard and for the print, with an environment of the absolute `PATH` entries only, and `git show-ref` for the gate, with the engine's default environment; each runs under a clock.
+It writes its own pane state (`$.state`, so a reload redraws from it, and the gate's hold) and, with `handoffGate` on, one row of the conversation per hold: the gate's instruction to the model. It writes no file and sends nothing over the network. It spawns two kinds of process and no others: `node` on the rendered guard and for the print, with an environment of the absolute `PATH` entries only, and `git show-ref` for the gate, with the engine's default environment; each runs under a clock.
 
 ## What it never does
 
 - **It refuses no tool call of its own.** The only refusal it answers is the guard script's exit 2 ([The guard delivery](#the-guard-delivery)); every failure of its own, and every other outcome of the script, lets the call go on. A hook that fails is skipped by the engine and the session goes on.
-- **The one thing of its own it holds back is a compaction.** With `handoffGate` on, `session.compact` returns `{ skip }` once for a manual or automatic compaction of the main conversation ([The handoff entry and the compaction skip](#the-handoff-entry-and-the-compaction-skip)); no tool call and nothing else is held back.
+- **The one thing of its own it holds back is a compaction.** With `handoffGate` on, `session.compact` returns `{ skip }` for a manual or automatic compaction of the main conversation, three times at most per hold for an automatic one and once for a `/compact` ([The handoff entry and the compaction skip](#the-handoff-entry-and-the-compaction-skip)); no tool call and nothing else is held back.
 - **It rewrites two things and no more.** A guarded role's `model` at spawn, to its definition's, and the `SessionStart` context, where it adds the handoff's entry when the settings hook's is not there. The rest of an event goes on unchanged.
 - **It draws no raw text.** Every state string is cleaned of terminal control characters (C0 and C1 controls, DEL, bidi controls) before it is drawn, and XML-escaped in the SVG.
 - **A command line stays off the pane.** A Bash command shows its program, and for a short list of programs (`git`, `npm`, `node`, `docker` and a few more) one plain next word — the subcommand or the script's name. Flags, paths, environment assignments and everything after those one or two words are never shown. Whatever stands in those one or two places does show, quotes removed: a secret typed as the program's name or as that next word (`python3 'hunter2'`) would reach the pane; nothing else in a command line does.

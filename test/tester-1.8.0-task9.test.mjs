@@ -20,15 +20,20 @@ import { printHandoff } from '../mods/omelette-fleet/hooks/guard.mjs';
 import { project } from './fixtures/ledger-1.7.3.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+
+// gate-tells D reads HH:MM in either clock, so a stale row must be stale read locally and read as UTC. Pinned at
+// UTC+5:30 (no daylight saving), where every row below holds; on a zone about an hour from UTC some would not.
+process.env.TZ = 'Asia/Kolkata';
 const HOME = mkdtempSync(join(tmpdir(), 'omelette-home-t9-'));
 const at = (day, hh = 12, mm = 0, ss = 0) => {
   const [y, m, d] = day.split('-').map(Number);
   return new Date(y, m - 1, d, hh, mm, ss).getTime();
 };
 
-test('a heading dated yesterday is stale even 11 minutes old across midnight (the date must be today)', () => {
-  assert.equal(lastHandoffFresh('## Handoff (2026-11-04 23:59 — x)\n', at('2026-11-05', 0, 10)), false);
+test('a timed heading 11 minutes old across local midnight is fresh, its date read with its time (gate-tells D); 50 minutes old it is stale', () => {
+  assert.equal(lastHandoffFresh('## Handoff (2026-11-04 23:59 — x)\n', at('2026-11-05', 0, 10)), true);
   assert.equal(lastHandoffFresh('## Handoff (2026-11-04 23:59 — x)\n', at('2026-11-04', 23, 59, 30)), true);
+  assert.equal(lastHandoffFresh('## Handoff (2026-11-04 23:20 — x)\n', at('2026-11-05', 0, 10)), false);
 });
 
 test('the 30-minute bound to the second: 14:05 is fresh at 14:34:59 and stale at 14:35:01', () => {

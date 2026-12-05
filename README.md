@@ -145,7 +145,7 @@ Both drive vendor CLIs from inside Claude Code. [codex-plugin-cc](https://github
 
 - **Read-only by the vendor's own enforcement**, and never a `--dangerously-*` flag in any mode ([SECURITY](docs/SECURITY.md#what-this-package-never-does)).
 - **A client timeout loses nothing**: every answer is saved before it is sent, and `<unit>_result` returns it ([CONFIG](docs/CONFIG.md#what-the-result-spool-keeps)).
-- **No hook holds the session**: the guard refuses calls, stamps ledgers and prints the handoff, and never blocks a stop or a compaction; only the pane mod's opt-in `handoffGate` skips one ([MODS](docs/MODS.md#the-handoff-entry-and-the-compaction-skip)).
+- **No hook holds the session**: the guard refuses calls, stamps ledgers and prints the handoff, and never blocks a stop or a compaction; only the pane mod's opt-in `handoffGate` holds one, three requests at most per hold ([MODS](docs/MODS.md#the-handoff-entry-and-the-compaction-skip)).
 - **One child environment**, built from an allowlist with the billing keys scrubbed, and a status feed that shows what each unit is doing ([STATUS-FEED](docs/STATUS-FEED.md)).
 
 **How do I add a unit?**
