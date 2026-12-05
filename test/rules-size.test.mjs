@@ -237,7 +237,7 @@ const LINES_1_8_0 = {
   '## Ledger and handoff': [
     "- **Write a dead end as a `tried:` line** when an approach is abandoned or confirmed — `- <date> tried: <approach> — failed | succeeded — <why, one clause>` — so a session after a compaction does not walk the same path; it stays in its ledger.",
     "- **Close a plan with its review yield.** One line, `review yield: <findings> found / <accepted> accepted / <rejected> rejected (wrong <n> / intentional <n> / didn't matter <n>) — <the two or three that mattered>`. It is the cheap measure of what the reviews were worth; keep it honest.",
-    "- **Under the compaction gate** (the mod's `handoffGate`, off by default), a handoff heading carries its time, `## Handoff (<date> HH:MM — <title>)`, so the gate can tell a block of the last 30 minutes from an older one.",
+    "- **Under the compaction gate** (the mod's `handoffGate`, off by default), a handoff heading carries its time, `## Handoff (<date> HH:MM — <title>)`, and the plugin's note that a compaction was held back is this rule firing, not a new request: append the block in that response, in one tool call.",
     "- **The curated files are appended to, never rewritten:** `.omelette/ledger-*.md`, `.omelette/backlog.md`, `.omelette/decisions.md` and the file its `register:` line names — the guard refuses a Bash write that truncates one and a Write that is not an append, for the session and every role; use Edit for a change in place, and move one first to replace it on purpose.",
   ],
   '## Reviews': [
