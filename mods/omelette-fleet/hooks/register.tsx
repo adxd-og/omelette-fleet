@@ -12,8 +12,10 @@
  * a guarded role spawned on a model its definition does not name runs on the
  * definition's. The handoff (1.8.0, handoff.mjs) adds to what the session is
  * sent: the rendered guard's print as a SessionStart context entry, when the
- * settings hook's own is not there already; and, with `handoffGate` on, one
- * compaction is skipped while no open ledger has a fresh handoff.
+ * settings hook's own is not there already; and, with `handoffGate` on, a
+ * compaction is held while no open ledger has a fresh handoff, three requests
+ * at most in a hold of ten minutes, the model told once per hold by a row of
+ * the conversation.
  *
  * `$` is always spelled `$.noun.method(...)` literally: the engine scans this
  * source and refuses a call it did not see.
@@ -21,7 +23,7 @@
 import { read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, Frozen, FsEntry, PluginOptions, Register, SessionUsage, Timer } from 'claude-code'
 
-import type { FleetState } from '../types'
+import type { FleetState, GateHold } from '../types'
 import { parseSnapshot, snapshotNames } from './feed.mjs'
 import { askGuard, findGuardScript, printHandoff, toPreToolUse, touchedLine, touchedPath } from './guard.mjs'
 import { HANDOFF_MARKER, lastHandoffFresh, openLedgers } from './handoff.mjs'
@@ -34,14 +36,19 @@ import { subjectOf } from './text.mjs'
 const PANE = 'omelette-fleet'
 const TITLE = 'Fleet'
 const fleet = { plugin: 'omelette-fleet', key: 'fleet' } as const
-/** When the handoff gate last skipped a compaction (1.8.0): the next one within GATE_PASS_MS passes. */
-const handoffSkip = { plugin: 'omelette-fleet', key: 'handoffSkipAt' } as const
+/** The handoff gate's hold (gate-tells B): when its first skip was and how many skips it made; `skips: 0` once it ended. */
+const handoffHold = { plugin: 'omelette-fleet', key: 'handoffHold' } as const
 
-/** The handoff gate's skip, the notice it reads as, and how long after a skip the next compaction passes. */
+/**
+ * The handoff gate's skip, the notice it reads as; how long a hold lasts from
+ * its first skip; how many skips a hold makes at most for an automatic
+ * compaction (a `/compact` makes one).
+ */
 const GATE_SKIP = 'no handoff in the last 30 minutes: write one, then compact again'
 const GATE_PASS_MS = 10 * 60 * 1000
+const GATE_AUTO_SKIPS = 3
 
-/** What a skip hands the model, as a `user` row of the conversation (gate-tells A): never the system prompt. */
+/** What the first skip of a hold hands the model, as a `user` row of the conversation (gate-tells A): never the system prompt. */
 const GATE_TELL = 'omelette-fleet: a compaction was held back — no open ledger has a handoff block of the last 30 minutes. Append the handoff block now, in this response and in one tool call (## Handoff (<date> HH:MM — <title>), the time from the machine\'s clock, six fields); the next compaction will pass.'
 
 /**
@@ -557,27 +564,43 @@ const tellModel = async ($: EngineInterface): Promise<boolean> => {
   }
 }
 
+/** A hold as `$.state` keeps it, or none: a hold has made at least one skip. */
+const holdOf = (value: unknown): GateHold | undefined => {
+  const { at, skips } = (value ?? {}) as { at?: unknown; skips?: unknown }
+
+  return typeof at === 'number' && typeof skips === 'number' && skips > 0 ? { at, skips } : undefined
+}
+
 /**
  * The handoff gate's skip for a compaction it covers, or none (the compaction
- * goes on): a skip while no skip of the last GATE_PASS_MS stands, the context
- * leaves room (hasRoom) and the gate has a handoff to ask for (lacksHandoff).
- * The model is told first (tellModel), and a model not told is not held; then
- * the skip's time is written, so the next compaction within GATE_PASS_MS
- * passes.
+ * goes on). A hold lasts GATE_PASS_MS from its first skip; an older one is
+ * over and counts for nothing, so the next attempt opens a new hold. Inside a
+ * hold an automatic compaction is skipped until the hold has made
+ * GATE_AUTO_SKIPS skips, and a `/compact` is not skipped again. Whatever the
+ * hold, an attempt passes when the context leaves no room (hasRoom) or the
+ * gate has no handoff to ask for (lacksHandoff). A pass ends the hold. The
+ * first skip of a hold tells the model (tellModel) before the hold is written:
+ * a model not told is not held.
  */
-const gateSkip = async ($: EngineInterface): Promise<string | undefined> => {
+const gateSkip = async ($: EngineInterface, isAuto: boolean): Promise<string | undefined> => {
   const now = await $.clock.now()
-  const { value: skippedAt } = await $.state.get(handoffSkip)
+  const stored = holdOf((await $.state.get(handoffHold)).value)
+  const hold = stored !== undefined && now - stored.at <= GATE_PASS_MS ? stored : undefined
+  const isSpent = hold !== undefined && hold.skips >= (isAuto ? GATE_AUTO_SKIPS : 1)
 
-  if (typeof skippedAt === 'number' && now - skippedAt <= GATE_PASS_MS) {
+  if (isSpent || !(await hasRoom($)) || !(await lacksHandoff($, now))) {
+    if (stored !== undefined) {
+      await $.state.set(handoffHold, { at: now, skips: 0 })
+    }
+
     return undefined
   }
 
-  if (!(await hasRoom($)) || !(await lacksHandoff($, now)) || !(await tellModel($))) {
+  if (hold === undefined && !(await tellModel($))) {
     return undefined
   }
 
-  await $.state.set(handoffSkip, now)
+  await $.state.set(handoffHold, { at: hold?.at ?? now, skips: (hold?.skips ?? 0) + 1 })
 
   return GATE_SKIP
 }
@@ -727,14 +750,14 @@ export const register: Register = (on, options) => {
     return text ? { ...result, additionalContext: [...(result.additionalContext ?? []), text] } : result
   }).catch(($, e, next) => next(e))
 
-  // The handoff gate, off by default: a manual or automatic compaction of the main conversation is skipped once while
-  // no open ledger has a handoff of the last 30 minutes. A sub-agent's own, a plugin's and a precompute pass.
+  // The handoff gate, off by default: a manual or automatic compaction of the main conversation is held while no open
+  // ledger has a handoff of the last 30 minutes (gateSkip). A sub-agent's own, a plugin's and a precompute pass.
   on('session.compact', async ($, e, next) => {
     if (options.handoffGate !== true || (e.trigger !== 'manual' && e.trigger !== 'auto') || e.agentId !== undefined) {
       return next(e)
     }
 
-    const skip = await gateSkip($).catch(() => undefined)
+    const skip = await gateSkip($, e.trigger === 'auto').catch(() => undefined)
 
     return skip === undefined ? next(e) : { skip }
   }).catch(($, e, next) => next(e))

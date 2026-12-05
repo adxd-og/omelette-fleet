@@ -1721,7 +1721,7 @@ describe('the handoff: a SessionStart entry, one copy, the compaction skip (1.8.
     expect(seen.runs).toEqual([])
   })
 
-  test('(gate) handoffGate on, a stale open ledger: the compaction is skipped once; a second one a minute later passes', { options: { handoffGate: true } }, async ($, on) => {
+  test('(gate) handoffGate on, a stale open ledger: a /compact is skipped once; a second one a minute later passes', { options: { handoffGate: true } }, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
     const seen = handoffOf(on, { ledgers: { 'ledger-x.md': { text: ledgerText('feat/x', STALE), mtimeMs: NOW - 5 * MIN } }, branches: ['feat/x'] })
     on('session.compact', () => COMPACTED)
@@ -1731,7 +1731,7 @@ describe('the handoff: a SessionStart entry, one copy, the compaction skip (1.8.
 
     await clock.advance(MIN)
 
-    expect(await $.session.compact(compact('auto'))).toEqual(COMPACTED)
+    expect(await $.session.compact(compact('manual'))).toEqual(COMPACTED)
   })
 
   for (const [name, input] of [['trigger precompute', compact('precompute')], ['a sub-agent\'s own compaction (agentId)', compact('auto', { agentId: 'agent-c1' })]] as const) {
@@ -2443,19 +2443,6 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
 
   const GATE = { options: { handoffGate: true } }
 
-  test('the allowance window: a compaction 9 min 59 s after the skip passes, one 10 min 1 s after it is skipped again, and that skip opens a new window', GATE, async ($, on) => {
-    const clock = mock.clock(on, { now: NOON })
-    engine(on, { ledgers: { 'ledger-x.md': { text: ledgerOf('main', '## Handoff (2020-01-01 — old)'), mtimeMs: NOON } } })
-
-    expect(await $.session.compact(compact('auto'))).toEqual({ skip: SKIP })
-    await clock.advance(10 * MIN - 1000)
-    expect(await $.session.compact(compact('auto')), 'inside the window').toEqual(COMPACTED)
-    await clock.advance(2000)
-    expect(await $.session.compact(compact('auto')), 'past the window, skipped again').toEqual({ skip: SKIP })
-    await clock.advance(MIN)
-    expect(await $.session.compact(compact('auto')), 'the new window, opened by the second skip').toEqual(COMPACTED)
-  })
-
   test('the skip does not call the engine beneath; a pass does', GATE, async ($, on) => {
     mock.clock(on, { now: NOON })
     const spy = engine(on, { ledgers: { 'ledger-x.md': { text: ledgerOf('main', '## Handoff (2020-01-01 — old)'), mtimeMs: NOON } } })
@@ -2636,6 +2623,94 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     expect(spy.compactions).toBe(1)
     isRefused = false
     expect(await $.session.compact(compact('manual')), 'no hold was written: a first skip').toEqual({ skip: SKIP })
+  })
+
+  // ---- the hold (gate-tells B)
+
+  test('gate-tells B: an automatic compaction is skipped three times and told once; the fourth attempt compacts and ends the hold, so the fifth is a new hold, told again', GATE, async ($, on) => {
+    mock.clock(on, { now: NOON })
+    const session = mock.session(on)
+    const spy = engine(on, { ledgers: { 'ledger-x.md': STALE_LEDGER } })
+
+    for (const attempt of ['first', 'second', 'third']) {
+      expect(await $.session.compact(compact('auto')), attempt).toEqual({ skip: SKIP })
+    }
+
+    expect(told(session)).toEqual([`user: ${TELL}`])
+    expect(await $.session.compact(compact('auto')), 'the fourth').toEqual(COMPACTED)
+    expect(spy.compactions).toBe(1)
+    expect(await $.session.compact(compact('auto')), 'the fifth, a new hold').toEqual({ skip: SKIP })
+    expect(told(session)).toEqual([`user: ${TELL}`, `user: ${TELL}`])
+  })
+
+  test('gate-tells B: a hold lasts ten minutes from its first skip — at 9 min 59 s an automatic attempt is skipped untold; at 10 min 1 s the hold is over and the attempt opens a new one, skipped and told again', GATE, async ($, on) => {
+    const clock = mock.clock(on, { now: NOON })
+    const session = mock.session(on)
+    engine(on, { ledgers: { 'ledger-x.md': STALE_LEDGER } })
+
+    expect(await $.session.compact(compact('auto'))).toEqual({ skip: SKIP })
+    await clock.advance(10 * MIN - 1000)
+    expect(await $.session.compact(compact('auto')), 'inside the ten minutes').toEqual({ skip: SKIP })
+    expect(told(session)).toEqual([`user: ${TELL}`])
+    await clock.advance(2000)
+    expect(await $.session.compact(compact('auto')), 'past them: a new hold').toEqual({ skip: SKIP })
+    expect(told(session)).toEqual([`user: ${TELL}`, `user: ${TELL}`])
+    expect(await $.session.compact(compact('auto')), 'the new hold\'s second skip').toEqual({ skip: SKIP })
+    expect(told(session)).toEqual([`user: ${TELL}`, `user: ${TELL}`])
+  })
+
+  test('gate-tells B: a hold eleven minutes old gives no pass: the attempt skips and the instruction is appended again — a /compact after a /compact\'s hold, an automatic compaction after that one\'s', GATE, async ($, on) => {
+    const clock = mock.clock(on, { now: NOON })
+    const session = mock.session(on)
+    const spy = engine(on, { ledgers: { 'ledger-x.md': STALE_LEDGER } })
+
+    expect(await $.session.compact(compact('manual'))).toEqual({ skip: SKIP })
+    await clock.advance(11 * MIN)
+    expect(await $.session.compact(compact('manual')), 'a /compact eleven minutes later').toEqual({ skip: SKIP })
+    await clock.advance(11 * MIN)
+    expect(await $.session.compact(compact('auto')), 'an automatic compaction eleven minutes after that').toEqual({ skip: SKIP })
+    expect(spy.compactions).toBe(0)
+    expect(told(session)).toEqual([`user: ${TELL}`, `user: ${TELL}`, `user: ${TELL}`])
+  })
+
+  test('gate-tells B: a fresh handoff compacts mid-hold and ends the hold: the next attempt without one is a first skip, told again', GATE, async ($, on) => {
+    mock.clock(on, { now: NOON })
+    const session = mock.session(on)
+    const ledgers: Record<string, Entry> = { 'ledger-x.md': STALE_LEDGER }
+    engine(on, { ledgers })
+
+    expect(await $.session.compact(compact('auto'))).toEqual({ skip: SKIP })
+    expect(await $.session.compact(compact('auto'))).toEqual({ skip: SKIP })
+    ledgers['ledger-x.md'] = { text: ledgerOf('main', heading(NOON - MIN)), mtimeMs: NOON }
+    expect(await $.session.compact(compact('auto')), 'the handoff written').toEqual(COMPACTED)
+    ledgers['ledger-x.md'] = STALE_LEDGER
+    expect(await $.session.compact(compact('auto')), 'a new hold').toEqual({ skip: SKIP })
+    expect(told(session)).toEqual([`user: ${TELL}`, `user: ${TELL}`])
+  })
+
+  test('gate-tells B: one hold counts both triggers — after a /compact\'s skip an automatic attempt is skipped untold, and a /compact after that compacts', GATE, async ($, on) => {
+    mock.clock(on, { now: NOON })
+    const session = mock.session(on)
+    engine(on, { ledgers: { 'ledger-x.md': STALE_LEDGER } })
+
+    expect(await $.session.compact(compact('manual'))).toEqual({ skip: SKIP })
+    expect(await $.session.compact(compact('auto')), 'the hold\'s second skip').toEqual({ skip: SKIP })
+    expect(await $.session.compact(compact('manual')), 'past a /compact\'s one skip').toEqual(COMPACTED)
+    expect(told(session)).toEqual([`user: ${TELL}`])
+  })
+
+  test('gate-tells B and C: a context within a tenth of the window compacts mid-hold and ends the hold; the next attempt with room is a first skip, told again', GATE, async ($, on) => {
+    mock.clock(on, { now: NOON })
+    const session = mock.session(on)
+    let reading: Reading = { tokens: 150_000, total: 150_000, window: 200_000 }
+    engine(on, { ledgers: { 'ledger-x.md': STALE_LEDGER }, usage: () => reading })
+
+    expect(await $.session.compact(compact('auto'))).toEqual({ skip: SKIP })
+    reading = { tokens: 185_000, total: 185_000, window: 200_000 }
+    expect(await $.session.compact(compact('auto')), '185 000 of 200 000').toEqual(COMPACTED)
+    reading = { tokens: 150_000, total: 150_000, window: 200_000 }
+    expect(await $.session.compact(compact('auto')), 'a new hold').toEqual({ skip: SKIP })
+    expect(told(session)).toEqual([`user: ${TELL}`, `user: ${TELL}`])
   })
 })
 
