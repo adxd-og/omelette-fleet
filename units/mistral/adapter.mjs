@@ -108,7 +108,7 @@ import { readRegularFile } from '../../core/status.mjs';
 import { ensureHome, resolveAlias, vibeAlias } from './home.mjs';
 import { EFFORTS, GUIDE, MISTRAL_MODELS } from './models.js';
 import {
-  appendPatch, assertNodeReach, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, outsideLinks, prepareClone, readEnv, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot,
+  appendPatch, assertNodeReach, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, outsideLinks, prepareClone, profileCheck, profileRefusal, readEnv, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot,
 } from './repro.mjs';
 
 export const catalog = makeCatalog({
@@ -634,12 +634,15 @@ async function reviewOnce(ctx, { prompt, workdir, requested }) {
  * One repro run, never retried: a HEAD-only clone of `cwd` under runsRoot(),
  * Vibe in it with bash only, through the repro home's wrapper (Seatbelt under
  * every command); what a command left in the process group is killed when Vibe
- * exits. The answer — the model's text unable to pass for the adapter's lines
- * (neutraliseModelText) — then the clone's diff under the adapter's own
- * heading, taken once the clone is made the adapter's own again (fixModes); a
- * diff that fails is one line, never the answer's loss. The run's directory
- * goes afterwards unless `reproKeep`, and then the answer's last line names
- * the clone; a removal that fails is a log line.
+ * exits. Before Vibe, `/usr/bin/true` runs once through the wrapper with Vibe's
+ * env (profileCheck): a profile that does not load refuses the call, and the
+ * run goes in one plain removal — nothing sandboxed ran in it. The answer — the
+ * model's text unable to pass for the adapter's lines (neutraliseModelText) —
+ * then the clone's diff under the adapter's own heading, taken once the clone
+ * is made the adapter's own again (fixModes); a diff that fails is one line,
+ * never the answer's loss. The run's directory goes afterwards unless
+ * `reproKeep`, and then the answer's last line names the clone; a removal that
+ * fails is a log line.
  */
 async function reproOnce(ctx, { prompt, cwd, requested }) {
   const { dir: vibeHome } = ensureHome({ home: ctx.home, profile: 'repro', log: ctx.log });
@@ -684,10 +687,21 @@ async function reproOnce(ctx, { prompt, cwd, requested }) {
       // The part of the temp root the profile denies reading (TMPREAD), and the directories stat-able down to this run and to the lib/node_modules of nodeEnv's node prefix (RUNUP).
       ...readEnv({ tmproot: realpathSync(tmpdir()), run: realpathSync(run.runDir) }),
     };
-    // The env of the wrapper's chmod -R and rm -rf: the spawn's (HOME is the operator's), so the same profile stands.
+    // The env of the wrapper's check, chmod -R and rm -rf: the spawn's (HOME is the operator's), so the same profile stands.
     const childEnv = { ...process.env, ...extraEnv };
-    fix = () => fixModes({ wrapper: join(vibeHome, 'shell.sh'), env: childEnv, paths: [run.clone, run.tmp], log: ctx.log });
-    clear = () => clearRun({ wrapper: join(vibeHome, 'shell.sh'), env: childEnv, paths: [run.clone, run.tmp] });
+    const wrapper = join(vibeHome, 'shell.sh');
+    // The profile must load before Vibe spends a turn (spec B). Checked before fix and clear are set: a refusal
+    // removes the run in one plain pass — nothing sandboxed has run in it.
+    // A check that cannot run at all (a throw) is not a refusal either: it is logged and the real command says what is wrong.
+    let notLoaded = null;
+    try {
+      notLoaded = profileCheck({ wrapper, env: childEnv, spawn: ctx.spawnSync });
+    } catch (e) {
+      ctx.log(`mistral_security_repro: the profile check could not run: ${vibeText(String(e?.message ?? e))}`);
+    }
+    if (notLoaded !== null) return { text: `${profileRefusal('mistral_security_repro', vibeText(notLoaded))}${kept}`, isError: true };
+    fix = () => fixModes({ wrapper, env: childEnv, paths: [run.clone, run.tmp], log: ctx.log });
+    clear = () => clearRun({ wrapper, env: childEnv, paths: [run.clone, run.tmp] });
     // A process a command backgrounded must not outlive the call and wait for the next run.
     const res = await ctx.spawn({ args, cwd: run.clone, extraEnv, hardKillMs: ctx.cfg.reproTimeoutS * 1000, killGroupOnExit: true });
     // A command that swapped the clone or tmp for a link would point the adapter's chmod and git at the operator's files.
