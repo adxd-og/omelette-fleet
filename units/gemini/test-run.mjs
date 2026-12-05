@@ -42,9 +42,9 @@
  * has nothing at it and only real directories above it, left out of the diff by
  * testDiff by path whatever the clone's `.gitignore` says (the out-dir `.git`'s
  * `info/exclude` too, for speed), and a
- * venv's console scripts get their shebang moved from the work tree's
- * interpreter, which profile B denies, to the copy's. Nothing else of the work
- * tree enters the copy.
+ * venv's console scripts — the plain `#!` form and pip's `/bin/sh` form — are
+ * made to name the copy's interpreter, not the work tree's, which profile B
+ * denies (relocateVenv). Nothing else of the work tree enters the copy.
  *
  * PROFILE B — the test command runs once per round under units/mistral/repro.sb
  * itself, the package's file with nothing appended (profileBArgs,
@@ -425,31 +425,114 @@ export function copyDeps(run, deps, { log = () => {} } = {}) {
   }
 }
 
+/** pip's bound on a plain `#!` line on macOS (distlib's max_shebang_length), its newline counted. */
+const SHEBANG_MAX = 512;
+/** distlib's /bin/sh form: its opening up to the interpreter, the arguments it passes on, its third line. */
+const SH_OPEN = "#!/bin/sh\n'''exec' ";
+const SH_ARGS = ' "$0" "$@"';
+const SH_CLOSE = "\n' '''";
+/**
+ * What a plain `#!` line cannot carry in its interpreter's path: the kernel ends it at a newline, splits it at a blank
+ * and, on macOS, ends it at a `#` too (run 2026-12-05: ENOENT for the path cut there). ASCII only — the text is latin1.
+ */
+const BLANK = /[ \t\n\r\v\f#]/;
+/**
+ * Each character special to sh inside double quotes, or to Python inside the ''' string that lines 2–3 also are:
+ * `\` and `"` backslash-escaped (both valid Python escapes); `$` and the backtick closed out of the double quotes into
+ * single ones (`\$` is an invalid Python escape: a SyntaxWarning, an error under -W error); `'` closed out and
+ * backslash-escaped, so no run of three can end Python's string.
+ */
+const SH_ESCAPES = { '\\': '\\\\', '"': '\\"', $: `"'$'"`, '`': `"'\`'"`, "'": `"\\'"` };
+const SH_SPECIAL = /[\\"$`']/g;
+/** `s` as one double-quoted word sh leaves inert and Python reads under -W error. */
+const scriptWord = (s) => `"${s.replace(SH_SPECIAL, (c) => SH_ESCAPES[c])}"`;
+
+/**
+ * The interpreter a venv script runs, when the script is in one of pip's two
+ * forms and names an interpreter under `srcBin` (`<src>/bin/`, latin1): `{ name,
+ * args, rest }` — the interpreter's name under bin, whatever follows it on its
+ * line (interpreter arguments), and the file from the end of the form's last
+ * line on, its newline included. Else null. The plain form is `#!<src>/bin/…`.
+ * The /bin/sh form is distlib's: `#!/bin/sh`, then `'''exec' <exe><args> "$0"
+ * "$@"` with `<exe>` double-quoted when it holds a space (nothing escaped), then
+ * `' '''` alone on its line.
+ */
+function venvScript(t, srcBin) {
+  const split = (s) => {
+    const cut = s.search(/[ \t]/);
+    return cut < 0 ? { name: s, args: '' } : { name: s.slice(0, cut), args: s.slice(cut) };
+  };
+  if (t.startsWith(`#!${srcBin}`)) {
+    const eol = t.indexOf('\n');
+    const line = eol < 0 ? t : t.slice(0, eol);
+    return { ...split(line.slice(2 + srcBin.length)), rest: eol < 0 ? '' : t.slice(eol) };
+  }
+  if (!t.startsWith(SH_OPEN)) return null;
+  const eol = t.indexOf('\n', SH_OPEN.length);
+  if (eol < 0) return null;
+  const line = t.slice(SH_OPEN.length, eol);
+  if (!line.endsWith(SH_ARGS)) return null;
+  const word = line.slice(0, -SH_ARGS.length);
+  let found;
+  if (word.startsWith(`"${srcBin}`)) {
+    const close = word.indexOf('"', 1 + srcBin.length);
+    if (close < 0) return null;
+    found = { name: word.slice(1 + srcBin.length, close), args: word.slice(close + 1) };
+  } else if (word.startsWith(srcBin)) {
+    found = split(word.slice(srcBin.length));
+  } else {
+    return null;
+  }
+  const end = eol + SH_CLOSE.length;
+  if (t.slice(eol, end) !== SH_CLOSE || (end < t.length && t[end] !== '\n')) return null;
+  return found.name ? { ...found, rest: t.slice(end) } : null;
+}
+
+/**
+ * The script written back for the copy (`copyBin`, `<copy>/bin/`, latin1): the
+ * plain `#!<copy>/bin/<name><args>` line when that path holds no blank and the
+ * line, its newline counted, fits SHEBANG_MAX bytes; else the /bin/sh form with
+ * the path as scriptWord writes it. `args` and `rest` as venvScript read them.
+ */
+function venvShebang(copyBin, { name, args, rest }) {
+  const exe = `${copyBin}${name}`;
+  const plain = `#!${exe}${args}`;
+  if (!BLANK.test(exe) && plain.length + 1 <= SHEBANG_MAX) return `${plain}${rest}`;
+  return `${SH_OPEN}${scriptWord(exe)}${args}${SH_ARGS}${SH_CLOSE}${rest}`;
+}
+
 /**
  * A copied venv's console scripts made to run the copy's interpreter: each
  * regular file directly under `<copy>/bin` (lstat: a link is left as it is), at
- * most 64 KB, whose first line starts `#!<src>/bin/` gets that prefix replaced
- * by `#!<copy>/bin/`, its mode kept. A `bin` that is not a directory (a link
- * included) is left alone. Untouched, `.venv/bin/pytest` would name the work
- * tree's interpreter, which profile B denies.
- * @returns {number} how many scripts were rewritten
+ * most 64 KB, in one of the two forms pip writes (venvScript) — the plain
+ * `#!<src>/bin/<name>` line, or the /bin/sh form whose second line execs
+ * `<src>/bin/<name>`, quoted or not — is written back in the form the COPY's
+ * path needs (venvShebang): the plain line when `<copy>/bin/<name>` holds no
+ * blank and the line fits 512 bytes, else the /bin/sh form with the path
+ * double-quoted and escaped. `<name>`, its interpreter arguments and the rest
+ * of the file are kept byte for byte (read as latin1: one character a byte, so
+ * lengths are bytes and nothing is re-encoded), the mode too. A script in
+ * neither form, and a `bin` that is not a directory (a link included), are left
+ * alone. Untouched, `.venv/bin/pytest` would name the work tree's interpreter,
+ * which profile B denies.
+ * @returns {number} how many scripts were rewritten, both forms counted
  */
 export function relocateVenv(copy, src) {
   const bin = join(copy, 'bin');
   const st = lstatOrNull(bin);
   if (!st || !st.isDirectory()) return 0;
-  const from = Buffer.from(`#!${src}/bin/`);
-  const to = Buffer.from(`#!${copy}/bin/`);
+  const srcBin = Buffer.from(`${src}/bin/`).toString('latin1');
+  const copyBin = Buffer.from(`${copy}/bin/`).toString('latin1');
   let count = 0;
   for (const name of readdirSync(bin)) {
     const p = join(bin, name);
     const f = lstatSync(p);
     if (!f.isFile() || f.size > SCRIPT_MAX) continue;
-    const text = readFileSync(p);
-    if (!text.subarray(0, from.length).equals(from)) continue;
+    const script = venvScript(readFileSync(p).toString('latin1'), srcBin);
+    if (!script) continue;
     const mode = f.mode & 0o7777;
     if (!(mode & 0o200)) chmodSync(p, mode | 0o200);
-    writeFileSync(p, Buffer.concat([to, text.subarray(from.length)]));
+    writeFileSync(p, Buffer.from(venvShebang(copyBin, script), 'latin1'));
     chmodSync(p, mode);
     count++;
   }
