@@ -550,9 +550,10 @@ const hasRoom = async ($: EngineInterface): Promise<boolean> => {
 
 /**
  * Hands the model the gate's instruction (GATE_TELL) as a `user` row of the
- * main conversation: it rides the next request, the one the skip lets through
- * (gate-tells, probe 2). Whether the row was taken: a refusal or a failure is
- * not, and the gate then does not skip.
+ * main conversation. Under the automatic trigger it rides the request the skip
+ * lets through (gate-tells, probe 2); after a skipped `/compact` it waits for
+ * the person's next prompt. Whether the row was taken: a refusal or a failure
+ * is not, and the gate then does not skip.
  */
 const tellModel = async ($: EngineInterface): Promise<boolean> => {
   try {
