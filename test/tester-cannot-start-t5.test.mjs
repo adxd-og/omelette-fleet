@@ -25,12 +25,17 @@ function fakeVenv(dir, scripts) {
   return dir;
 }
 /**
- * The copy's "interpreter": a link to /bin/echo, a real binary (macOS will not run a script as the interpreter of a #!
- * line), which prints its arguments: run as the copy's interpreter it says `<args> <the script's path>`, and it can
- * only run when the path the script names is exactly this link's.
+ * The copy's "interpreter", which prints its arguments: run as the copy's interpreter it says `<args> <the script's
+ * path>`, and it can only run when the path the script names is exactly its own. On macOS a link to /bin/echo, a real
+ * binary (macOS will not run a script as the interpreter of a #! line). Elsewhere a /bin/sh script that prints the same:
+ * Linux runs one as an interpreter, and its /bin/echo may be a multi-call binary that refuses any name but `echo`
+ * (uutils on GitHub's Ubuntu runner: "Requested utility `python` does not match executable name").
  */
 function interpreter(dir, name = 'python') {
-  symlinkSync('/bin/echo', join(dir, 'bin', name));
+  const p = join(dir, 'bin', name);
+  if (process.platform === 'darwin') return symlinkSync('/bin/echo', p);
+  writeFileSync(p, '#!/bin/sh\nprintf \'%s\\n\' "$*"\n');
+  chmodSync(p, 0o755);
 }
 const PYTHON = (() => {
   const p = locateBin('python3');

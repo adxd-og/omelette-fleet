@@ -458,8 +458,12 @@ test('a plain line\'s arguments stay data in the /bin/sh form', { timeout: 10_00
   const src = fakeVenv(join(BASE, `venv-src-${++n}`, '.venv'), {});
   const mark = join(BASE, `mark-${n}`);
   const copy = fakeVenv(join(BASE, `venv copy ${n}`, '.venv'), { pip: `#!${src}/bin/python3 -E $(/usr/bin/touch ${mark}) *\n${BODY}` });
-  symlinkSync('/bin/echo', join(src, 'bin', 'python3'));
-  symlinkSync('/bin/echo', join(copy, 'bin', 'python3'));
+  // The interpreter prints its arguments: /bin/echo on macOS, which runs no script as an interpreter; elsewhere a
+  // /bin/sh script — a multi-call /bin/echo (uutils on Ubuntu) refuses to run under another name.
+  for (const p of [join(src, 'bin', 'python3'), join(copy, 'bin', 'python3')]) {
+    if (process.platform === 'darwin') symlinkSync('/bin/echo', p);
+    else { writeFileSync(p, '#!/bin/sh\nprintf \'%s\\n\' "$*"\n'); chmodSync(p, 0o755); }
+  }
   assert.equal(relocateVenv(copy, src), 1);
   const pip = join(copy, 'bin', 'pip');
   assert.equal(readFileSync(pip, 'utf8').split('\n')[1], `'''exec' "${copy}/bin/python3" "-E" ""'$'"(/usr/bin/touch" "${mark})" "*" "$0" "$@"`);
