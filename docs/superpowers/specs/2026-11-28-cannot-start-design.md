@@ -1,6 +1,6 @@
 # A test command that cannot start costs no round
 
-Status: **draft, waits for the operator's approval.** His word that opened it, 2026-11-28: «Надо будет починить» to backlog (ы), and (э) rides with it by the backlog's own line. Two fixes to shipped units, no new surface: proposed as 1.14.2.
+Status: **approved by the operator, 2026-12-05**, the three calls of the last section as written. His word that opened it, 2026-11-28: «Надо будет починить» to backlog (ы), and (э) rides with it by the backlog's own line. Two fixes to shipped units, no new surface: 1.14.4 (drafted as 1.14.2, a number that went to other work; the pointers below were re-read on `e76c464`).
 
 | Section | Answers |
 |---|---|
@@ -49,7 +49,7 @@ Such a script is skipped, runs the work tree's interpreter from the copy, and pr
 
 `units/mistral/repro.sb` is read when the unit's modules load — the server's start, every import on the way static — into one exported value, and both units take it from there:
 
-- `mistral_security_repro`: `ensureHome` renders the home's `repro.sb` from that value, not from the file (`units/mistral/home.mjs:269`). The wrapper is already rendered from code, so the pair is now of one age.
+- `mistral_security_repro`: `ensureHome` renders the home's `repro.sb` from that value, not from the file (`units/mistral/home.mjs:297`). The wrapper is already rendered from code, so the pair is now of one age.
 - `gemini_test`: `profileBArgs` (`units/gemini/test-run.mjs:483`) hands the text with `-p <text>` in place of `-f <path>` (probed: `-p` takes `-D` parameters and denies the same; the text is 7 KB). No per-run copy, nothing on disk to drift.
 
 1.13.0 wrote «read at run time, byte for byte … never a copy that could drift». What that sentence guarded stays: one text, the same bytes for both tools, never edited or appended to. What changes is when it is read; the comments and SECURITY say so.
@@ -58,7 +58,7 @@ Such a script is skipped, runs the work tree's interpreter from the copy, and pr
 
 Each tool runs `/usr/bin/true` under the profile once, with the very arguments and environment its real commands get, after the run's directories exist and before the model is started:
 
-- `gemini_test`: through `underB`, before round 1. Exit 65 with a first line opening `sandbox-exec:` refuses the call.
+- `gemini_test`: through `underB` (`units/gemini/test.mjs:471`), before round 1. Exit 65 with a first line opening `sandbox-exec:` refuses the call.
 - `mistral_security_repro`: through the home's wrapper with the child environment Vibe will get (the way `fixModes` calls it), before Vibe. The same test of the result.
 
 The refusal, one line, the unit's usual shape: `Error: <tool>: the sandbox profile did not load — <sandbox-exec's line, made safe>; nothing was run. If omelette-fleet was updated while this session was open, restart the session.` The run's directory is discarded as on any refusal.
