@@ -451,9 +451,11 @@ const scriptWord = (s) => `"${s.replace(SH_SPECIAL, (c) => SH_ESCAPES[c])}"`;
 /**
  * The interpreter a venv script runs, when the script is in one of pip's two
  * forms and names an interpreter under `srcBin` (`<src>/bin/`, latin1): `{ name,
- * args, rest }` — the interpreter's name under bin, whatever follows it on its
- * line (interpreter arguments), and the file from the end of the form's last
- * line on, its newline included. Else null. The plain form is `#!<src>/bin/…`.
+ * args, words, rest }` — the interpreter's name under bin, whatever follows it on
+ * its line (interpreter arguments), `words` true when those came from a plain
+ * `#!` line (macOS's kernel splits them at blanks and evaluates nothing), and the
+ * file from the end of the form's last line on, its newline included. Else null.
+ * The plain form is `#!<src>/bin/…`.
  * The /bin/sh form is distlib's: `#!/bin/sh`, then `'''exec' <exe><args> "$0"
  * "$@"` with `<exe>` double-quoted when it holds a space (nothing escaped), then
  * `' '''` alone on its line.
@@ -466,7 +468,7 @@ function venvScript(t, srcBin) {
   if (t.startsWith(`#!${srcBin}`)) {
     const eol = t.indexOf('\n');
     const line = eol < 0 ? t : t.slice(0, eol);
-    return { ...split(line.slice(2 + srcBin.length)), rest: eol < 0 ? '' : t.slice(eol) };
+    return { ...split(line.slice(2 + srcBin.length)), words: true, rest: eol < 0 ? '' : t.slice(eol) };
   }
   if (!t.startsWith(SH_OPEN)) return null;
   const eol = t.indexOf('\n', SH_OPEN.length);
@@ -492,15 +494,19 @@ function venvScript(t, srcBin) {
 /**
  * The script written back for the copy (`copyBin`, `<copy>/bin/`, latin1): the
  * plain `#!<copy>/bin/<name><args>` line when that path holds no blank and no
- * `#` (BLANK) and the line, its newline counted, fits SHEBANG_MAX bytes; else
- * the /bin/sh form with the path as scriptWord writes it. `args` and `rest` as
- * venvScript read them.
+ * `#` (BLANK) and the line, its newline counted, fits SHEBANG_MAX bytes, its
+ * arguments as read; else the /bin/sh form with the path as scriptWord writes it,
+ * and the arguments of a plain line (`words`) split at blanks into words, each as
+ * scriptWord writes it, so what the kernel passed as data stays data — a /bin/sh
+ * source's arguments, shell text already, kept as they were. `args`, `words` and
+ * `rest` as venvScript read them.
  */
-function venvShebang(copyBin, { name, args, rest }) {
+function venvShebang(copyBin, { name, args, words, rest }) {
   const exe = `${copyBin}${name}`;
   const plain = `#!${exe}${args}`;
   if (!BLANK.test(exe) && plain.length + 1 <= SHEBANG_MAX) return `${plain}${rest}`;
-  return `${SH_OPEN}${scriptWord(exe)}${args}${SH_ARGS}${SH_CLOSE}${rest}`;
+  const shArgs = words ? args.split(/[ \t]+/).filter(Boolean).map((word) => ` ${scriptWord(word)}`).join('') : args;
+  return `${SH_OPEN}${scriptWord(exe)}${shArgs}${SH_ARGS}${SH_CLOSE}${rest}`;
 }
 
 /**
@@ -511,12 +517,14 @@ function venvShebang(copyBin, { name, args, rest }) {
  * `<src>/bin/<name>`, quoted or not — is written back in the form the COPY's
  * path needs (venvShebang): the plain line when `<copy>/bin/<name>` holds no
  * blank, no `#` and the line fits 512 bytes, else the /bin/sh form with the path
- * double-quoted and escaped. `<name>`, its interpreter arguments and the rest
- * of the file are kept byte for byte (read as latin1: one character a byte, so
- * lengths are bytes and nothing is re-encoded), the mode too. A script in
- * neither form, and a `bin` that is not a directory (a link included), are left
- * alone. Untouched, `.venv/bin/pytest` would name the work tree's interpreter,
- * which profile B denies.
+ * double-quoted and escaped. `<name>` and the rest of the file are kept byte for
+ * byte (read as latin1: one character a byte, so lengths are bytes and nothing is
+ * re-encoded), the mode too; the interpreter arguments are kept so in the plain
+ * form, and in the /bin/sh form the words of a plain line are each written as
+ * scriptWord writes them, a /bin/sh source's arguments kept as they were. A
+ * script in neither form, and a `bin` that is not a directory (a link included),
+ * are left alone. Untouched, `.venv/bin/pytest` would name the work tree's
+ * interpreter, which profile B denies.
  * @returns {number} how many scripts were rewritten, both forms counted
  */
 export function relocateVenv(copy, src) {

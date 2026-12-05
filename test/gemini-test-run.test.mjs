@@ -407,7 +407,7 @@ test('a script whose source path holds no space becomes the /bin/sh form, the co
     pip: `${shForm(`${src}/bin/python3.15`)}${BODY}`,
   });
   assert.equal(relocateVenv(copy, src), 2);
-  assert.equal(readFileSync(join(copy, 'bin', 'pytest'), 'utf8'), `#!/bin/sh\n'''exec' "${copy}/bin/python" -E "$0" "$@"\n' '''\n${BODY}`);
+  assert.equal(readFileSync(join(copy, 'bin', 'pytest'), 'utf8'), `#!/bin/sh\n'''exec' "${copy}/bin/python" "-E" "$0" "$@"\n' '''\n${BODY}`);
   assert.equal(readFileSync(join(copy, 'bin', 'pip'), 'utf8'), `#!/bin/sh\n'''exec' "${copy}/bin/python3.15" "$0" "$@"\n' '''\n${BODY}`);
 });
 
@@ -452,6 +452,47 @@ test('the plain line is written while it fits 512 bytes, the /bin/sh form past i
   assert.equal(relocateVenv(over, src), 1);
   assert.equal(readFileSync(join(fits, 'bin', 'tool'), 'utf8'), `#!${fits}/bin/python\nprint(1)\n`);
   assert.equal(readFileSync(join(over, 'bin', 'tool'), 'utf8'), `#!/bin/sh\n'''exec' "${over}/bin/python" "$0" "$@"\n' '''\nprint(1)\n`);
+});
+
+test('a plain line\'s arguments stay data in the /bin/sh form', { timeout: 10_000 }, () => {
+  const src = fakeVenv(join(BASE, `venv-src-${++n}`, '.venv'), {});
+  const mark = join(BASE, `mark-${n}`);
+  const copy = fakeVenv(join(BASE, `venv copy ${n}`, '.venv'), { pip: `#!${src}/bin/python3 -E $(/usr/bin/touch ${mark}) *\n${BODY}` });
+  symlinkSync('/bin/echo', join(src, 'bin', 'python3'));
+  symlinkSync('/bin/echo', join(copy, 'bin', 'python3'));
+  assert.equal(relocateVenv(copy, src), 1);
+  const pip = join(copy, 'bin', 'pip');
+  assert.equal(readFileSync(pip, 'utf8').split('\n')[1], `'''exec' "${copy}/bin/python3" "-E" ""'$'"(/usr/bin/touch" "${mark})" "*" "$0" "$@"`);
+  // cwd holds a file, so a * left to sh would glob to it.
+  const r = spawnSync(pip, [], { encoding: 'utf8', timeout: 5_000, cwd: join(copy, 'bin') });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, `-E $(/usr/bin/touch ${mark}) * ${pip}\n`);
+  assert.equal(existsSync(mark), false);
+});
+
+test('each word with a character special to sh or Python reaches the interpreter as written, and Python reads the script under -W error', { timeout: 10_000 }, () => {
+  const src = join(BASE, `venv-src-${++n}`, '.venv');
+  const words = ['a"b', "c'd", 'e`f', 'g\\h', 'i$j', "k'''l", '~', ';', '&', '|', '>x'];
+  const copy = fakeVenv(join(BASE, `venv copy ${n}`, '.venv'), { pip: `#!${src}/bin/python3 ${words.join(' ')}\n${BODY}` });
+  // The copy's "interpreter": a script that prints each argument it was given on its own line.
+  writeFileSync(join(copy, 'bin', 'python3'), '#!/bin/sh\nprintf \'%s\\n\' "$@"\n');
+  chmodSync(join(copy, 'bin', 'python3'), 0o755);
+  assert.equal(relocateVenv(copy, src), 1);
+  const pip = join(copy, 'bin', 'pip');
+  const r = spawnSync('/bin/sh', [pip], { encoding: 'utf8', timeout: 5_000, cwd: join(copy, 'bin') });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, `${[...words, pip].join('\n')}\n`);
+  if (PYTHON) {
+    const py = spawnSync(PYTHON, ['-W', 'error', '-c', 'import sys; compile(open(sys.argv[1], "rb").read(), sys.argv[1], "exec")', pip], { encoding: 'utf8', timeout: 5_000 });
+    assert.equal(py.status, 0, py.stderr);
+  }
+});
+
+test('a /bin/sh source keeps its arguments as read when the copy is written in the /bin/sh form', VENV_ROW, () => {
+  const src = join(BASE, `venv src ${++n}`, '.venv');
+  const copy = fakeVenv(join(BASE, `venv copy ${n}`, '.venv'), { pip: `${shForm(`${src}/bin/python3`, ' -E -s')}${BODY}` });
+  assert.equal(relocateVenv(copy, src), 1);
+  assert.equal(readFileSync(join(copy, 'bin', 'pip'), 'utf8').split('\n')[1], `'''exec' "${copy}/bin/python3" -E -s "$0" "$@"`);
 });
 
 test('run.deps[0].chain names the copy\'s dev and ino, and each directory between the clone and it', COPIED, () => {
