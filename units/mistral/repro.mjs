@@ -156,8 +156,8 @@ export function clearRun({ wrapper, env, paths }) {
 }
 
 /**
- * Whether the repro profile loads, before Vibe starts: `/usr/bin/true` run THROUGH the repro wrapper with the child
- * environment Vibe will get (the way fixModes calls it), so the wrapper hands sandbox-exec the very parameters and
+ * Whether the repro profile loads, before Vibe starts: `/usr/bin/true` run THROUGH the repro wrapper with the
+ * environment fixModes hands it (the server's own plus the run's variables), so the wrapper hands sandbox-exec the very parameters and
  * profile a model's command gets. sandbox-exec's own line when the profile did not load (core's profileNotLoaded), else
  * null — a timeout, the wrapper's own refusal or any other exit is not a refusal: Vibe's commands then say what is
  * wrong. `spawn` is spawnSync's seam for a test.

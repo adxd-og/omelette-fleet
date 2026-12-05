@@ -634,8 +634,8 @@ async function reviewOnce(ctx, { prompt, workdir, requested }) {
  * One repro run, never retried: a HEAD-only clone of `cwd` under runsRoot(),
  * Vibe in it with bash only, through the repro home's wrapper (Seatbelt under
  * every command); what a command left in the process group is killed when Vibe
- * exits. Before Vibe, `/usr/bin/true` runs once through the wrapper with Vibe's
- * env (profileCheck): a profile that does not load refuses the call, and the
+ * exits. Before Vibe, `/usr/bin/true` runs once through the wrapper with the
+ * server's env and the run's variables (profileCheck): a profile that does not load refuses the call, and the
  * run goes in one plain removal — nothing sandboxed ran in it. A check that
  * cannot run at all (a throw) is logged and is not a refusal: the call goes on
  * and the real command says what is wrong. The answer — the
