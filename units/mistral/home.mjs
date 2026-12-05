@@ -54,7 +54,8 @@
  *                home's or the work tree's read-deny. The profile gets the real
  *                HOME; the sandboxed bash gets the run's tmp as its HOME, so
  *                git, node and python3 find no operator config to trip on.
- *   repro.sb     repro only: units/mistral/repro.sb, byte for byte — the probe
+ *   repro.sb     repro only: units/mistral/repro.sb as the server read it at
+ *                start (profile.mjs, REPRO_PROFILE), byte for byte — the probe
  *                skeleton with no read of HOME — the adapter's node (NODE:
  *                its prefix's bin, npm and corepack, never the prefix whole;
  *                the binary alone when the prefix is the home or holds it)
@@ -94,13 +95,12 @@
  */
 
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { fleetHome } from '../../core/config.mjs';
 import { VERSION } from '../../core/update.mjs';
 import { MISTRAL_MODELS } from './models.js';
+import { REPRO_PROFILE } from './profile.mjs';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
 const PROFILES = ['review', 'repro'];
 
 /** The policy lines of both homes: the probe-6 home's, less `show_greeting` (retired in Vibe 3.2, «with no effect»). */
@@ -294,7 +294,7 @@ export function ensureHome({ home = fleetHome(), profile, models = MISTRAL_MODEL
     ['config.toml', Buffer.from(renderVibeConfig({ models, profile, home, version })), 0o600],
     ['shell.sh', Buffer.from(renderWrapper({ profile, home })), 0o700],
   ];
-  if (profile === 'repro') files.push(['repro.sb', readFileSync(join(HERE, 'repro.sb')), 0o600]);
+  if (profile === 'repro') files.push(['repro.sb', Buffer.from(REPRO_PROFILE, 'utf8'), 0o600]);
   let rendered = false;
   for (const [name, bytes, mode] of files) {
     const path = join(dir, name);

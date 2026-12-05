@@ -5,12 +5,13 @@
  *
  * SHARED — the clone, `assertRun`, the diff, the removal and the model-text
  * neutraliser are core/clone.mjs's; `sandbox-exec`, `regexLiteral`, the
- * node reach (`nodeUp`, `nodeReach`, `nodeEnv`, `assertNodeReach`) and the
- * read denials' two values (`readEnv`) are core/seatbelt.mjs's; the
+ * node reach (`nodeUp`, `nodeReach`, `nodeEnv`, `assertNodeReach`), the
+ * read denials' two values (`readEnv`) and the refusal of a profile that did
+ * not load (`profileRefusal`) are core/seatbelt.mjs's; the
  * gate is core/config.mjs's `reproAllowed`. This file hands them on under
  * Mistral's names, messages and runs root, so the adapter and its tests import
  * from here alone. What runs through Vibe's wrapper stays here: outsideLinks,
- * fixModes, clearRun.
+ * fixModes, clearRun, profileCheck.
  *
  * GATE — `OMELETTE_ALLOW_REPRO` alone (`1 | true | on | yes`), read at call
  * time. Executing code in a clone is a different thing from writing the tree:
@@ -45,11 +46,11 @@ import { spawnSync } from 'node:child_process';
 import { readlinkSync, realpathSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import * as shared from '../../core/clone.mjs';
-import { SANDBOX_EXEC, sandboxExecFound } from '../../core/seatbelt.mjs';
+import { SANDBOX_EXEC, profileNotLoaded, sandboxExecFound } from '../../core/seatbelt.mjs';
 
 export { reproAllowed } from '../../core/config.mjs';
 export { DIFF_CAP, cloneDiff, removeRun } from '../../core/clone.mjs';
-export { NODEUP_NONE, assertNodeReach, nodeEnv, nodeReach, nodeUp, readEnv, regexLiteral } from '../../core/seatbelt.mjs';
+export { NODEUP_NONE, assertNodeReach, nodeEnv, nodeReach, nodeUp, profileRefusal, readEnv, regexLiteral } from '../../core/seatbelt.mjs';
 
 /** macOS with an executable `sandbox-exec`, or the reason repro cannot run here. */
 export function reproSupported({ platform = process.platform, sandboxExec = SANDBOX_EXEC } = {}) {
@@ -152,6 +153,17 @@ export function fixModes({ wrapper, env, paths, log = () => {} }) {
  */
 export function clearRun({ wrapper, env, paths }) {
   spawnSync(wrapper, ['-c', 'exec /bin/rm -rf "$@"', 'rm', ...paths], { env, stdio: 'ignore', timeout: 120_000 });
+}
+
+/**
+ * Whether the repro profile loads, before Vibe starts: `/usr/bin/true` run THROUGH the repro wrapper with the
+ * environment fixModes hands it (the server's own plus the run's variables), so the wrapper hands sandbox-exec the very parameters and
+ * profile a model's command gets. sandbox-exec's own line when the profile did not load (core's profileNotLoaded), else
+ * null — a timeout, the wrapper's own refusal or any other exit is not a refusal: Vibe's commands then say what is
+ * wrong. `spawn` is spawnSync's seam for a test.
+ */
+export function profileCheck({ wrapper, env, spawn = spawnSync }) {
+  return profileNotLoaded(spawn(wrapper, ['-c', 'exec /usr/bin/true'], { env, stdio: ['ignore', 'ignore', 'pipe'], timeout: 30_000 }));
 }
 
 const HEADING = '## proposed patch (not applied)';

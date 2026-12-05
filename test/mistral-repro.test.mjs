@@ -122,8 +122,9 @@ let n = 0;
  * <HOME>/.omelette, a git repo as the cwd, the scenario the fake reads, and a
  * runtime whose tools spawn the fake. `edit(scenario)` sets the command the
  * fake runs through the wrapper (`shell`), the answer, the exit code, the export.
+ * `syncStub` is the repro tool's ctx.spawnSync: the profile check before Vibe.
  */
-function world({ config, edit = () => {}, files, uncommitted, homes = HOMES, hardKillMs } = {}) {
+function world({ config, edit = () => {}, files, uncommitted, homes = HOMES, hardKillMs, syncStub } = {}) {
   const root = join(BASE, `w${++n}`);
   mkdirSync(root);
   const home = mkdtempSync(join(homes, 'omelette-mistral-t3-home-'));
@@ -150,6 +151,7 @@ function world({ config, edit = () => {}, files, uncommitted, homes = HOMES, har
       run: (a, ctx) => t.run(a, {
         ...ctx,
         retry: (fn, o) => { retries++; return ctx.retry(fn, o); },
+        ...(syncStub ? { spawnSync: syncStub } : {}),
         spawn: (o) => ctx.spawn({ ...o, ...(hardKillMs ? { hardKillMs } : {}), args: [FAKE, scenarioPath, ...o.args] }),
       }),
     } : t)),
@@ -1362,4 +1364,53 @@ test('the PROBE: the temp root cannot be renamed, replaced or written; the run\'
     try { lstatSync(`${T}.y`); unlinkSync(`${T}.y`); } catch { /* not made: the kernel refused it */ }
     removeRun(run.runDir);
   }
+});
+
+/* ── cannot-start, Task 3 (spec docs/superpowers/specs/2026-11-28-cannot-start-design.md, B): the profile before Vibe ── */
+
+const LOAD_LINE = 'sandbox-exec: invalid data type of path filter; expected pattern, got boolean';
+/** The repro wrapper's variables: the profile's thirteen parameters (HOME among them) come from these. */
+const WRAPPER_ENV = ['HOME', 'OMELETTE_FLEET_HOME', 'OMELETTE_REPRO_CLONE', 'OMELETTE_REPRO_NODE', 'OMELETTE_REPRO_NODEUP', 'OMELETTE_REPRO_OUT', 'OMELETTE_REPRO_RUN', 'OMELETTE_REPRO_RUNS', 'OMELETTE_REPRO_RUNUP', 'OMELETTE_REPRO_SRC', 'OMELETTE_REPRO_TMP', 'OMELETTE_REPRO_TMPREAD', 'OMELETTE_REPRO_TMPROOT'];
+
+test('a profile that does not load refuses the call before Vibe: sandbox-exec\'s line, zero Vibe spawns, the run removed', { skip: !DARWIN }, async () => {
+  const calls = [];
+  const w = world({ syncStub: (bin, args, opts) => { calls.push({ bin, args, opts }); return { status: 65, signal: null, stderr: Buffer.from(`${LOAD_LINE}\nmore\n`) }; } });
+  const tm = realpathSync(mkdtempSync(join(BASE, 'tmproot-')));
+  const r = await withEnv({ TMPDIR: tm }, () => w.repro());
+  assert.equal(r.text, `Error: mistral_security_repro: the sandbox profile did not load — ${LOAD_LINE}; nothing was run. If omelette-fleet was updated while this session was open, restart the session.`);
+  assert.equal(r.isError, true);
+  assert.equal(w.spawns().length, 0, 'Vibe never started');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].bin, join(w.fleet, 'vibe', 'repro', 'shell.sh'));
+  assert.deepEqual(calls[0].args, ['-c', 'exec /usr/bin/true']);
+  assert.deepEqual(readdirSync(join(tm, 'omelette-mistral-repro')), [], 'the run is removed');
+});
+
+test('a profile check that exits 71 or times out is not a refusal: Vibe runs, and the check had the wrapper\'s variables Vibe got', { skip: !DARWIN }, async () => {
+  const answers = [
+    { status: 71, signal: null, stderr: Buffer.from("sandbox-exec: execvp() of '/bin/bash' failed: Operation not permitted\n") },
+    { status: null, signal: 'SIGTERM', stderr: Buffer.from(''), error: Object.assign(new Error('spawnSync shell.sh ETIMEDOUT'), { code: 'ETIMEDOUT' }) },
+  ];
+  for (const answer of answers) {
+    const calls = [];
+    const w = world({ syncStub: (bin, args, opts) => { calls.push({ bin, args, opts }); return answer; } });
+    const r = await w.repro();
+    assert.equal(r.isError, undefined, r.text);
+    assert.equal(w.spawns().length, 1, 'Vibe ran');
+    assert.equal(calls.length, 1);
+    const vibeEnv = w.spawns()[0].env;
+    for (const k of WRAPPER_ENV) {
+      assert.equal(typeof vibeEnv[k], 'string', k);
+      assert.equal(calls[0].opts.env[k], vibeEnv[k], k);
+    }
+  }
+});
+
+test('the real profile check passes on the real profile: one check through the wrapper, exit 0, then Vibe', { skip: !KERNEL }, async () => {
+  const seen = [];
+  const w = world({ syncStub: (bin, args, opts) => { const r = spawnSync(bin, args, opts); seen.push([bin, r.status]); return r; } });
+  const r = await w.repro();
+  assert.equal(r.isError, undefined, r.text);
+  assert.deepEqual(seen, [[join(w.fleet, 'vibe', 'repro', 'shell.sh'), 0]]);
+  assert.equal(w.spawns().length, 1);
 });
