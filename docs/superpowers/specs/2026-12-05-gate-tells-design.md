@@ -1,6 +1,6 @@
 # The compaction gate tells the model
 
-Status: **draft, waits for the operator's approval.** His word that opened it, 2026-12-05: «Да, надо править будет, это не фича, а фикс». A fix to the shipped mod's `handoffGate`, no new option, no new surface: the next patch release.
+Status: **approved by the operator, 2026-12-05**, the three calls of the last section as written; the probes come before the plan. His word that opened it, 2026-12-05: «Да, надо править будет, это не фича, а фикс». A fix to the shipped mod's `handoffGate`, no new option, no new surface: the next patch release.
 
 | Section | Answers |
 |---|---|
