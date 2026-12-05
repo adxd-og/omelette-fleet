@@ -2,7 +2,8 @@
 // model of hooks/model.mjs (its JSDoc typedefs are these types), and
 // `omelette-fleet.handoffHold`, the compaction gate's hold (gate-tells): when
 // its first skip was, in milliseconds since the epoch, and how many skips it
-// made, 0 once it ended. It replaces 1.8.0's `handoffSkipAt`.
+// made — 0 once it ended, `at` then the time it ended. It replaces 1.8.0's
+// `handoffSkipAt`.
 
 export type FleetNode = {
   id: string
