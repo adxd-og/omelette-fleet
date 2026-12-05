@@ -522,10 +522,28 @@ const lacksHandoff = async ($: EngineInterface, now: number): Promise<boolean> =
 }
 
 /**
+ * Whether the context leaves the gate room to hold a compaction (gate-tells
+ * C): the larger of the summary breakdown's estimate and the last response's
+ * input is under nine tenths of the model's own window. A reading that fails,
+ * or carries no window or no figure, leaves none: the gate does not skip.
+ */
+const hasRoom = async ($: EngineInterface): Promise<boolean> => {
+  try {
+    const { context } = await $.session.usage({ breakdown: 'summary' })
+    const sizes = [context.breakdown?.totalTokens, context.tokens].filter((size): size is number => typeof size === 'number')
+
+    return sizes.length > 0 && Math.max(...sizes) * 10 < context.window * 9
+  } catch {
+    return false
+  }
+}
+
+/**
  * The handoff gate's skip for a compaction it covers, or none (the compaction
- * goes on): a skip while no skip of the last GATE_PASS_MS stands and the gate
- * has a handoff to ask for (lacksHandoff); the skip's time is written first,
- * so the next compaction within GATE_PASS_MS passes.
+ * goes on): a skip while no skip of the last GATE_PASS_MS stands, the context
+ * leaves room (hasRoom) and the gate has a handoff to ask for (lacksHandoff);
+ * the skip's time is written first, so the next compaction within GATE_PASS_MS
+ * passes.
  */
 const gateSkip = async ($: EngineInterface): Promise<string | undefined> => {
   const now = await $.clock.now()
@@ -535,7 +553,7 @@ const gateSkip = async ($: EngineInterface): Promise<string | undefined> => {
     return undefined
   }
 
-  if (!(await lacksHandoff($, now))) {
+  if (!(await hasRoom($)) || !(await lacksHandoff($, now))) {
     return undefined
   }
 

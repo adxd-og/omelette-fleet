@@ -165,6 +165,31 @@ async function step($: { turn: { step: (e: never) => AsyncGenerator<unknown, unk
 const STEPPED = { turnId: 't1', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage: null }
 const STOP = { agent_id: 'agent-c1', agent_type: 'omelette-coder-medium', agent_transcript_path: '', stop_hook_active: false }
 
+/** A context reading as `$.session.usage` answers it (gate-tells C): `tokens`, the last response's input; `total`, the breakdown's estimate; `window`, the model's own. */
+type Reading = { tokens?: number; total?: number; window?: number }
+
+/** 70 000 tokens of a 200 000 window: room, so the gate may hold (it never holds from 180 000). */
+const ROOM: Reading = { tokens: 70_000, total: 72_000, window: 200_000 }
+
+/**
+ * The test's `session.usage` for the gate: the reading `now()` gives, with its
+ * breakdown only when the call asks for one (as the engine answers); `'fails'`
+ * refuses the call.
+ */
+function usageFor(on: On, now: () => Reading | 'fails'): void {
+  on('session.usage', ($, e) => {
+    const reading = now()
+
+    if (reading === 'fails') {
+      return { deny: 'no session is bound' } as never
+    }
+
+    const breakdown = e?.breakdown !== undefined && reading.total !== undefined ? { breakdown: { totalTokens: reading.total, rawMaxTokens: reading.window } } : {}
+
+    return { value: { startedAt: NOW, context: { window: reading.window, tokens: reading.tokens, ...breakdown }, rateLimits: [] } } as never
+  })
+}
+
 const nodeOf = (world: World, id: string) => world.fleet?.nodes.find(node => node.id === id)
 const linksOf = (world: World) => (world.fleet?.history ?? []).map(link => `${link.from} > ${link.to} · ${link.label}`)
 
@@ -1563,11 +1588,13 @@ describe('the handoff: a SessionStart entry, one copy, the compaction skip (1.8.
   /**
    * The engine beneath: the loop's directory, the rendered scripts that exist,
    * what `node <script>` answers, the ledgers under `.omelette/` (their text and
-   * mtime), and the branches `git show-ref` finds.
+   * mtime), the branches `git show-ref` finds, and the context reading (ROOM
+   * unless given).
    */
-  function handoffOf(on: On, { scripts = [SCRIPT], answer = { stdout: '' }, ledgers = {}, branches = [] }: { scripts?: string[]; answer?: Answer; ledgers?: Record<string, Ledger>; branches?: string[] } = {}): Seen {
+  function handoffOf(on: On, { scripts = [SCRIPT], answer = { stdout: '' }, ledgers = {}, branches = [], usage = () => ROOM }: { scripts?: string[]; answer?: Answer; ledgers?: Record<string, Ledger>; branches?: string[]; usage?: () => Reading | 'fails' } = {}): Seen {
     const seen: Seen = { runs: [], gits: [] }
 
+    usageFor(on, usage)
     on('session.cwd', () => ({ value: CWD }))
     on('fs.exists', ($, e) => ({ value: scripts.includes(e.path) }))
     on('fs.list', ($, e) =>
@@ -2279,9 +2306,10 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
   type Entry = { text: string; mtimeMs: number; size?: number; isLink?: boolean; kind?: 'file' | 'directory' }
   type Spy = { gits: string[]; runs: number; nodeArgv: (readonly string[])[]; reads: string[]; compactions: number }
 
-  function engine(on: On, { scripts = [SCRIPT], stdout = asJson(PRINT), exitCode = 0, ledgers = {}, branches = [], listFails = false }: { scripts?: string[]; stdout?: string; exitCode?: number; ledgers?: Record<string, Entry>; branches?: string[]; listFails?: boolean } = {}): Spy {
+  function engine(on: On, { scripts = [SCRIPT], stdout = asJson(PRINT), exitCode = 0, ledgers = {}, branches = [], listFails = false, usage = () => ROOM }: { scripts?: string[]; stdout?: string; exitCode?: number; ledgers?: Record<string, Entry>; branches?: string[]; listFails?: boolean; usage?: () => Reading | 'fails' } = {}): Spy {
     const spy: Spy = { gits: [], runs: 0, nodeArgv: [], reads: [], compactions: 0 }
 
+    usageFor(on, usage)
     on('session.cwd', () => ({ value: CWD }))
     on('fs.exists', ($, e) => ({ value: scripts.includes(e.path) }))
     on('fs.list', ($, e) =>
@@ -2538,6 +2566,44 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     expect(await $.session.compact(compact('manual'))).toEqual({ skip: SKIP })
     expect(spy.reads).toEqual([])
   })
+
+  // ---- the room (gate-tells C)
+
+  /** An open ledger on main whose last handoff is years old. */
+  const STALE_LEDGER: Entry = { text: ledgerOf('main', '## Handoff (2020-01-01 — old)'), mtimeMs: NOON }
+
+  test('gate-tells C: an estimate at nine tenths of the model\'s window compacts, one token under it is skipped; the estimate is the breakdown the gate asks for', GATE, async ($, on) => {
+    mock.clock(on, { now: NOON })
+    let reading: Reading = { tokens: 100_000, total: 180_000, window: 200_000 }
+    engine(on, { ledgers: { 'ledger-x.md': STALE_LEDGER }, usage: () => reading })
+
+    expect(await $.session.compact(compact('auto')), '180 000 of 200 000').toEqual(COMPACTED)
+    reading = { tokens: 100_000, total: 179_999, window: 200_000 }
+    expect(await $.session.compact(compact('auto')), '179 999 of 200 000').toEqual({ skip: SKIP })
+  })
+
+  test('gate-tells C: the last response\'s input past nine tenths compacts even when the estimate is lower', GATE, async ($, on) => {
+    mock.clock(on, { now: NOON })
+    engine(on, { ledgers: { 'ledger-x.md': STALE_LEDGER }, usage: () => ({ tokens: 190_000, total: 150_000, window: 200_000 }) })
+
+    expect(await $.session.compact(compact('manual'))).toEqual(COMPACTED)
+  })
+
+  const unreadable: [string, Reading | 'fails'][] = [
+    ['a reading the engine refuses', 'fails'],
+    ['a reading with no window', { tokens: 1_000, total: 1_000 }],
+    ['a reading with no figure', { window: 200_000 }],
+  ]
+
+  for (const [name, reading] of unreadable) {
+    test(`gate-tells C: ${name} lets the compaction through`, GATE, async ($, on) => {
+      mock.clock(on, { now: NOON })
+      const spy = engine(on, { ledgers: { 'ledger-x.md': STALE_LEDGER }, usage: () => reading })
+
+      expect(await $.session.compact(compact('auto'))).toEqual(COMPACTED)
+      expect(spy.compactions).toBe(1)
+    })
+  }
 })
 
 // tester 1.8.0 release fix, the mod's SessionStart entry
