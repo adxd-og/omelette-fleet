@@ -84,6 +84,51 @@ test('a UTC stamp across local midnight is read on its UTC day: east of UTC its 
   });
 });
 
+test('seconds after the time are read past, after a blank or a `T`, in both readings', (t) => {
+  inZone(t, JOHANNESBURG, () => {
+    for (const stamp of ['2026-12-05 14:05:30', '2026-12-05T14:05:30']) {
+      assert.equal(lastHandoffFresh(head(stamp), Date.UTC(2026, 11, 5, 12, 20)), true, stamp);
+      assert.equal(lastHandoffFresh(head(stamp), Date.UTC(2026, 11, 5, 14, 20)), true, stamp);
+      assert.equal(lastHandoffFresh(head(stamp), Date.UTC(2026, 11, 5, 21, 0)), false, stamp);
+    }
+  });
+});
+
+test('a time with seconds or a fraction and `Z`, the ISO form in either case, is read as UTC only', (t) => {
+  inZone(t, JOHANNESBURG, () => {
+    for (const stamp of ['2026-12-05 14:05:30Z', '2026-12-05T14:05:30.552Z', '2026-12-05t14:05z']) {
+      assert.equal(lastHandoffFresh(head(stamp), Date.UTC(2026, 11, 5, 12, 20)), false, stamp);
+      assert.equal(lastHandoffFresh(head(stamp), Date.UTC(2026, 11, 5, 14, 20)), true, stamp);
+    }
+    assert.equal(lastHandoffFresh(head('2026-12-05T14:05:30.552Z'), Date.UTC(2026, 11, 5, 21, 0)), false);
+  });
+});
+
+test('a malformed time after the date is stale, not read as the date alone', (t) => {
+  inZone(t, JOHANNESBURG, () => {
+    assert.equal(lastHandoffFresh(head('2026-12-05 14:055'), Date.UTC(2026, 11, 5, 12, 6)), false);
+    assert.equal(lastHandoffFresh(head('2026-12-05 14:055'), Date.UTC(2026, 11, 5, 14, 6)), false);
+    for (const stamp of ['2026-12-05 14:5', '2026-12-05 14:05:3', '2026-12-05 14:05:30:10']) {
+      assert.equal(lastHandoffFresh(head(stamp), Date.UTC(2026, 11, 5, 12, 6)), false, stamp);
+    }
+  });
+});
+
+test('a one-digit hour is a time, fresh in either reading', (t) => {
+  inZone(t, JOHANNESBURG, () => {
+    assert.equal(lastHandoffFresh(head('2026-12-05 9:05'), Date.UTC(2026, 11, 5, 7, 10)), true);
+    assert.equal(lastHandoffFresh(head('2026-12-05 9:05'), Date.UTC(2026, 11, 5, 9, 10)), true);
+    assert.equal(lastHandoffFresh(head('2026-12-05 9:05'), Date.UTC(2026, 11, 5, 14, 0)), false);
+  });
+});
+
+test('text after a date that is no time leaves the heading dated-only, fresh for its local day', (t) => {
+  inZone(t, JOHANNESBURG, () => {
+    assert.equal(lastHandoffFresh(head('2026-12-05 3 tasks left'), Date.UTC(2026, 11, 5, 12, 6)), true);
+    assert.equal(lastHandoffFresh(head('2026-12-05Tuesday'), Date.UTC(2026, 11, 5, 12, 6)), true);
+  });
+});
+
 test('a timed stamp that names no instant is stale in either reading: month 13, the 31st of November', () => {
   assert.equal(lastHandoffFresh(head('2026-13-03 14:25'), Date.UTC(2027, 0, 3, 14, 25)), false);
   assert.equal(lastHandoffFresh(head('2026-11-31 00:10'), Date.UTC(2026, 11, 1, 0, 10)), false);

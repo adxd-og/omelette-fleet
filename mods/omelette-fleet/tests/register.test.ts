@@ -174,11 +174,11 @@ const ROOM: Reading = { tokens: 70_000, total: 72_000, window: 200_000 }
 /**
  * The test's `session.usage` for the gate: the reading `now()` gives, with its
  * breakdown only when the call asks for one (as the engine answers); `'fails'`
- * refuses the call.
+ * refuses the call. `now` is handed the breakdown the call asked for.
  */
-function usageFor(on: On, now: () => Reading | 'fails'): void {
+function usageFor(on: On, now: (breakdown?: unknown) => Reading | 'fails'): void {
   on('session.usage', ($, e) => {
-    const reading = now()
+    const reading = now(e?.breakdown)
 
     if (reading === 'fails') {
       return { deny: 'no session is bound' } as never
@@ -2574,6 +2574,22 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     engine(on, { ledgers: { 'ledger-x.md': STALE_LEDGER }, usage: () => ({ tokens: 190_000, total: 150_000, window: 200_000 }) })
 
     expect(await $.session.compact(compact('manual'))).toEqual(COMPACTED)
+  })
+
+  test('gate-tells C: an automatic attempt with room asks the engine\'s usage once, for the summary breakdown', GATE, async ($, on) => {
+    mock.clock(on, { now: NOON })
+    const asked: unknown[] = []
+    engine(on, {
+      ledgers: { 'ledger-x.md': STALE_LEDGER },
+      usage: (breakdown?: unknown) => {
+        asked.push(breakdown)
+
+        return ROOM
+      },
+    })
+
+    expect(await $.session.compact(compact('auto'))).toEqual({ skip: SKIP })
+    expect(asked).toEqual(['summary'])
   })
 
   const unreadable: [string, Reading | 'fails'][] = [
