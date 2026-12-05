@@ -2268,6 +2268,12 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
   }
   const heading = (at: number) => `## Handoff (${stamp(at)} — written)`
+  /** `at`'s date and time in UTC, as a heading spells them; with `Z` after it the gate reads UTC only. */
+  const utcStamp = (at: number) => {
+    const d = new Date(at)
+
+    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`
+  }
   const ledgerOf = (branch: string | undefined, head: string) => [...(branch === undefined ? ['# ledger'] : ['# ledger', `branch: ${branch}`]), '', head, 'next: run npm test', ''].join('\n')
 
   type Entry = { text: string; mtimeMs: number; size?: number; isLink?: boolean; kind?: 'file' | 'directory' }
@@ -2443,13 +2449,15 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     expect(await $.session.compact(compact('manual'))).toEqual({ skip: SKIP })
   })
 
-  test('a fresh heading with a time 5 minutes old passes, spends no allowance, and a heading 31 minutes old is skipped', GATE, async ($, on) => {
+  test('a heading 5 minutes old by the machine\'s clock passes, one 5 minutes old by UTC passes, neither spends the allowance, and a `Z` heading 31 minutes old is skipped (each holds in any zone)', GATE, async ($, on) => {
     mock.clock(on, { now: NOON })
     const ledgers: Record<string, Entry> = { 'ledger-x.md': { text: ledgerOf('main', heading(NOON - 5 * MIN)), mtimeMs: NOON } }
     engine(on, { ledgers })
     expect(await $.session.compact(compact('manual'))).toEqual(COMPACTED)
-    ledgers['ledger-x.md'] = { text: ledgerOf('main', heading(NOON - 31 * MIN)), mtimeMs: NOON }
-    expect(await $.session.compact(compact('manual')), 'the earlier pass did not use the allowance').toEqual({ skip: SKIP })
+    ledgers['ledger-x.md'] = { text: ledgerOf('main', `## Handoff (${utcStamp(NOON - 5 * MIN)} — written in UTC)`), mtimeMs: NOON }
+    expect(await $.session.compact(compact('manual')), 'the UTC reading').toEqual(COMPACTED)
+    ledgers['ledger-x.md'] = { text: ledgerOf('main', `## Handoff (${utcStamp(NOON - 31 * MIN)}Z — written in UTC)`), mtimeMs: NOON }
+    expect(await $.session.compact(compact('manual')), 'the earlier passes did not use the allowance').toEqual({ skip: SKIP })
   })
 
   test('only the NEWEST open ledger decides: a stale newest beside a fresh older one skips; a fresh newest beside a stale older one passes', GATE, async ($, on) => {
