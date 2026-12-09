@@ -45,7 +45,7 @@ function fire(path, event, cwd) {
 }
 const bare = () => realpathSync(mkdtempSync(join(tmpdir(), 'omelette-strag-bare-')));
 const ONE = "return { ok: true, found: [{ pid: 4242, ppid: 1, ageS: 29000, kind: 'server', path: '/opt/fleet/servers/gemini.mjs' }] };";
-const LINE = 'stragglers: 1 — 4242 8h03m unit server with no parent /opt/fleet/servers/gemini.mjs';
+const LINE = 'stragglers: 1 — 4242 8h03m unit server with no parent /opt/fleet/servers/gemini.mjs (nothing killed: a server with no parent may still be finishing a call)';
 
 test('a straggler found: a startup in a project with no .omelette carries the line alone, as its own SessionStart context', () => {
   const dir = bare();

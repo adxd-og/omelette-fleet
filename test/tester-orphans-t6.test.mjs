@@ -31,7 +31,7 @@ function pkgWith(source) {
 const stub = (body) => `export * from ${JSON.stringify(real)};\nexport const scanStragglers = (o) => { ${body} };\n`;
 const row = (pid, path = '/opt/fleet/servers/gemini.mjs', ageS = 29000) => `{ pid: ${pid}, ppid: 1, ageS: ${ageS}, kind: 'server', path: ${JSON.stringify(path)} }`;
 const ONE = stub(`return { ok: true, found: [${row(4242)}] };`);
-const LINE = 'stragglers: 1 — 4242 8h03m unit server with no parent /opt/fleet/servers/gemini.mjs';
+const LINE = 'stragglers: 1 — 4242 8h03m unit server with no parent /opt/fleet/servers/gemini.mjs (nothing killed: a server with no parent may still be finishing a call)';
 
 function guard(pkg, enabled = true) {
   const path = join(mkdtempSync(join(tmpdir(), 'omelette-guard-t6-')), HOOK_FILES[0]);
@@ -101,7 +101,7 @@ test('the line is paid for inside the 12 KB: a long line at a full print leaves 
   assert.equal(r.status, 0, r.stderr);
   const text = doc(r.stdout).additionalContext;
   assert.ok(Buffer.byteLength(text, 'utf8') <= 12 * 1024, `${Buffer.byteLength(text, 'utf8')} bytes`);
-  assert.match(text, new RegExp(`^${PRINT_MARKER.replace(/[.*+?^${}()|[\]\\·]/g, '\\$&')}stragglers: 5 — 1001 8h03m [^\\n]*; … 2 more\\nnewer handoff: \\.omelette/archive/ledger-old\\.md \\(2026-11-05 — release out\\)\\n\\n--- ledger-a\\.md · last handoff ---\\n`));
+  assert.match(text, new RegExp(`^${PRINT_MARKER.replace(/[.*+?^${}()|[\]\\·]/g, '\\$&')}stragglers: 5 — 1001 8h03m [^\\n]*; … 2 more \\(nothing killed: a server with no parent may still be finishing a call\\)\\nnewer handoff: \\.omelette/archive/ledger-old\\.md \\(2026-11-05 — release out\\)\\n\\n--- ledger-a\\.md · last handoff ---\\n`));
   assert.ok(text.includes(`${block('alpha').join('\n')}\n`), 'the newest handoff is whole');
 });
 

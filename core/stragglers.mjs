@@ -161,12 +161,19 @@ export function describeStraggler(s) {
 }
 
 /**
- * The guard's line: `stragglers: N — <row>; <row>; <row>`, LINE_MAX rows at most, then `; … <n> more`; '' for a scan
- * that failed or found none.
+ * Closes the guard's line. A server with no parent may be draining the calls of a client that went away (spec A, for
+ * up to its unit's `timeoutS`), and a live call older than 10 minutes under a node CLI is class 2: the line reaches a
+ * model's context, and a kill there loses the answer the drain exists to keep.
+ */
+const LINE_NOTE = ' (nothing killed: a server with no parent may still be finishing a call)';
+
+/**
+ * The guard's line: `stragglers: N — <row>; <row>; <row>`, LINE_MAX rows at most, then `; … <n> more`, then LINE_NOTE;
+ * '' for a scan that failed or found none.
  */
 export function stragglerLine(scan) {
   if (!scan || scan.ok !== true || !Array.isArray(scan.found) || !scan.found.length) return '';
   const n = scan.found.length;
   const rows = scan.found.slice(0, LINE_MAX).map(describeStraggler);
-  return `stragglers: ${n} — ${rows.join('; ')}${n > LINE_MAX ? `; … ${n - LINE_MAX} more` : ''}`;
+  return `stragglers: ${n} — ${rows.join('; ')}${n > LINE_MAX ? `; … ${n - LINE_MAX} more` : ''}${LINE_NOTE}`;
 }

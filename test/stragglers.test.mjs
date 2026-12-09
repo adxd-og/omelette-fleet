@@ -29,6 +29,8 @@ const PS_TEXT = [
   '',
 ].join('\n');
 const WHERE = { roots: ['/opt/fleet'], tmpRoots: ['/var/folders/xy/T', '/private/var/folders/xy/T'], self: 900 };
+/** What closes every stragglers line: a listed server may be draining a call, so the reader is told nothing was killed. */
+const NOTE = ' (nothing killed: a server with no parent may still be finishing a call)';
 
 test('etimeSeconds reads the three elapsed forms ps prints, and nothing else', () => {
   assert.equal(etimeSeconds('00:01'), 1);
@@ -64,13 +66,13 @@ test("formatAge and the guard's line: three rows at most, then how many more; no
   const found = classifyStragglers(parsePs(PS_TEXT), WHERE);
   assert.equal(stragglerLine({ ok: true, found: [] }), '');
   assert.equal(stragglerLine({ ok: false, why: 'ps exited 1' }), '');
-  assert.equal(stragglerLine({ ok: true, found: [found[2]] }), 'stragglers: 1 — 4242 8h03m unit server with no parent /opt/fleet/servers/gemini.mjs');
+  assert.equal(stragglerLine({ ok: true, found: [found[2]] }), `stragglers: 1 — 4242 8h03m unit server with no parent /opt/fleet/servers/gemini.mjs${NOTE}`);
   assert.equal(stragglerLine({ ok: true, found }),
     'stragglers: 4 — 4247 1d2h node under a fleet scratch /private/var/folders/xy/T/omelette-mutants-Qq11Ww; '
     + '4249 10h00m node under a fleet scratch /var/folders/xy/T/omelette-gemini-research-Cc22Dd; '
-    + '4242 8h03m unit server with no parent /opt/fleet/servers/gemini.mjs; … 1 more');
+    + `4242 8h03m unit server with no parent /opt/fleet/servers/gemini.mjs; … 1 more${NOTE}`);
   assert.equal(stragglerLine({ ok: true, found: [{ pid: 1, ppid: 1, ageS: 5, kind: 'scratch', path: '/t/omelette-a\u001b[2K\nb' }] }),
-    'stragglers: 1 — 1 5s node under a fleet scratch /t/omelette-a\\u001b[2K\\u000ab');
+    `stragglers: 1 — 1 5s node under a fleet scratch /t/omelette-a\\u001b[2K\\u000ab${NOTE}`);
 });
 
 /** A fake ps under `dir`: records its argv in `<dir>/argv`, then runs `body`. */
