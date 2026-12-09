@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,10 +16,9 @@ import codex from '../units/codex/adapter.mjs';
 import gemini from '../units/gemini/adapter.mjs';
 import grok from '../units/grok/adapter.mjs';
 import mistral from '../units/mistral/adapter.mjs';
-import { psBinary } from '../core/stragglers.mjs';
+import { psBinary, scanStragglers } from '../core/stragglers.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-const BIN = join(ROOT, 'bin', 'omelette-fleet.mjs');
 const NOTE = (m) => ` · newer than measured ${m}: read its changelog for changed defaults`;
 const bump = (v, i, d) => v.split('.').map(Number).map((n, k) => (k === i ? n + d : k > i ? 0 : n)).join('.');
 
@@ -70,15 +69,18 @@ function fakeCli(dir, name, { stdout = '', stderr = '', code = 0 }) {
   return p;
 }
 
-/** doctor under a scratch home; `bins` maps AGY/GROK/CODEX/VIBE to a fake spec; `register` the units registered to this checkout. */
-function doctor(bins, register = ['gemini']) {
+/**
+ * doctor under a scratch home; `bins` maps AGY/GROK/CODEX/VIBE to a fake spec; `register` the units registered to the
+ * package doctor runs from: `pkg`, this checkout or a link to it (linkedPackage), the link kept as doctor's root.
+ */
+function doctor(bins, register = ['gemini'], pkg = ROOT) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-tester-t578-')));
   const gone = join(dir, 'no-such-cli');
   const env = { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', AGY_BIN: gone, GROK_BIN: gone, CODEX_BIN: gone, VIBE_BIN: gone };
   for (const [k, spec] of Object.entries(bins)) env[`${k}_BIN`] = fakeCli(dir, `fake-${k}`, spec);
-  const mcpServers = Object.fromEntries(register.map((u) => [`omelette-${u}`, { command: 'node', args: [join(ROOT, 'servers', `${u}.mjs`)] }]));
+  const mcpServers = Object.fromEntries(register.map((u) => [`omelette-${u}`, { command: 'node', args: [join(pkg, 'servers', `${u}.mjs`)] }]));
   writeFileSync(join(dir, '.claude.json'), JSON.stringify({ mcpServers }));
-  const r = spawnSync(process.execPath, [BIN, 'doctor'], { cwd: dir, encoding: 'utf8', timeout: 5000, env });
+  const r = spawnSync(process.execPath, ['--preserve-symlinks', '--preserve-symlinks-main', join(pkg, 'bin', 'omelette-fleet.mjs'), 'doctor'], { cwd: dir, encoding: 'utf8', timeout: 5000, env });
   const out = r.stdout || '';
   const block = (u, next) => out.slice(out.indexOf(`── ${u} (`), next ? out.indexOf(`── ${next} (`) : undefined);
   return { code: r.status, out, gemini: block('gemini', 'grok'), grok: block('grok', 'codex'), codex: block('codex', 'mistral'), mistral: block('mistral') };
@@ -132,9 +134,19 @@ test('doctor: a version line carrying control characters is printed escaped', { 
   assert.match(r.gemini, /version {5}\\u001b\[2Kagy 99\.0\.0\\u0007 · newer than measured/);
 });
 
-/** An orphan (parent pid 1) whose command line names this checkout's server file; null when the machine cannot make one. */
-function orphan(unit) {
-  const server = join(ROOT, 'servers', `${unit}.mjs`);
+/**
+ * A link to this checkout under a scratch directory. An orphan naming the link's server file is a straggler of a doctor
+ * run from the link, never of a scan rooted at this checkout — the guard of a hook test running alongside.
+ */
+function linkedPackage() {
+  const pkg = join(realpathSync(mkdtempSync(join(tmpdir(), 'omelette-tester-t578-link-'))), 'pkg');
+  symlinkSync(ROOT, pkg);
+  return pkg;
+}
+
+/** An orphan (parent pid 1) whose command line names `pkg`'s server file; null when the machine cannot make one. */
+function orphan(pkg, unit) {
+  const server = join(pkg, 'servers', `${unit}.mjs`);
   const made = spawnSync(process.execPath, ['-e', `const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 9000)', ${JSON.stringify(server)}], { detached: true, stdio: 'ignore' }); process.stdout.write(String(c.pid)); c.unref();`], { encoding: 'utf8', timeout: 5000 });
   const pid = Number(made.stdout);
   return pid > 0 ? { pid, server } : null;
@@ -142,14 +154,18 @@ function orphan(unit) {
 
 test('doctor: two stragglers are two rows, label once, and a faulty doctor still exits 1', { timeout: 40_000 }, (t) => {
   if (!psBinary()) { t.skip('no ps'); return; }
-  const a = orphan('gemini');
-  const b = orphan('codex');
+  const pkg = linkedPackage();
+  const a = orphan(pkg, 'gemini');
+  const b = orphan(pkg, 'codex');
   try {
     assert.ok(a && b);
     const ppid = (p) => Number(spawnSync(psBinary(), ['-o', 'ppid=', '-p', String(p)], { encoding: 'utf8', timeout: 5000 }).stdout.trim());
     if (ppid(a.pid) !== 1 || ppid(b.pid) !== 1) { t.skip('the orphans are not parented to pid 1 here'); return; }
-    assert.equal(doctor({ AGY: { stdout: 'agy 1.5.7\n' } }).code, 0, 'many stragglers, no fault: exit 0');
-    const r = doctor({ AGY: { stdout: 'agy 1.5.6\n' } });
+    const own = scanStragglers({ root: ROOT });
+    assert.equal(own.ok, true, own.why);
+    assert.ok(!own.found.some((s) => s.pid === a.pid || s.pid === b.pid), `a scan of this checkout lists a fixture: ${JSON.stringify(own.found)}`);
+    assert.equal(doctor({ AGY: { stdout: 'agy 1.5.7\n' } }, ['gemini'], pkg).code, 0, 'many stragglers, no fault: exit 0');
+    const r = doctor({ AGY: { stdout: 'agy 1.5.6\n' } }, ['gemini'], pkg);
     assert.equal(r.code, 1, 'a floor fault keeps its exit code with stragglers listed');
     const lines = r.out.split('\n');
     const rows = lines.filter((l) => /^(stragglers {4}| {14})\d+ \S+ unit server with no parent /.test(l));
