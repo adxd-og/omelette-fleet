@@ -88,7 +88,7 @@
  *                themselves never unlinked, renamed or replaced, and nothing
  *                written under the clone's `.vibe`. The file's header lists it.
  *
- * Rendering is `ensureHome`: before every spawn, a file whose bytes differ (a
+ * Rendering is `ensureHome`: before every spawn, in the order config, profile, wrapper, a file whose bytes differ (a
  * changed catalog, a new package version in the marker) is rewritten through
  * an O_EXCL temporary name and a rename; a symlink anywhere on the way is
  * refused, never followed. Whenever it rendered a file it also writes
@@ -294,11 +294,11 @@ export function ensureHome({ home = fleetHome(), profile, models = MISTRAL_MODEL
   const dir = homeDir(home, profile);
   ownDir(join(home, 'vibe'));
   ownDir(dir);
-  const files = [
-    ['config.toml', Buffer.from(renderVibeConfig({ models, profile, home, version })), 0o600],
-    ['shell.sh', Buffer.from(renderWrapper({ profile, home })), 0o700],
-  ];
+  const files = [['config.toml', Buffer.from(renderVibeConfig({ models, profile, home, version })), 0o600]];
+  // The profile before the wrapper (spec D): a new wrapper never stands beside an old profile, and for one writer an
+  // old wrapper beside a new profile fails closed. Two servers of different versions on one home rest on the check.
   if (profile === 'repro') files.push(['repro.sb', Buffer.from(REPRO_PROFILE, 'utf8'), 0o600]);
+  files.push(['shell.sh', Buffer.from(renderWrapper({ profile, home })), 0o700]);
   let rendered = false;
   for (const [name, bytes, mode] of files) {
     const path = join(dir, name);

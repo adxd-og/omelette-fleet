@@ -190,3 +190,16 @@ test('the pane draws the four-unit graph from 71 columns and the tree at 70 (GRA
   assert.ok(!tree.some((r) => r.includes('└───')), 'no boxes at 70');
   assert.ok(tree.some((r) => r.includes('mistral')), 'the tree lists the fourth unit');
 });
+
+// honest-runs D: a new wrapper never stands beside an old profile; for one writer an old wrapper beside a new profile fails closed.
+test('ensureHome writes the repro profile before the wrapper: a profile it cannot write leaves the older wrapper in place', () => {
+  const home = tmp('omelette-mistral-order-');
+  const lines = [];
+  const { dir } = ensureHome({ home, profile: 'repro', log: (l) => lines.push(l) });
+  assert.deepEqual(lines, ['config.toml', 'repro.sb', 'shell.sh'].map((n) => `mistral: rendered ${join(dir, n)}`));
+  writeFileSync(join(dir, 'shell.sh'), '#!/bin/bash\n# an older wrapper\n');
+  rmSync(join(dir, 'repro.sb'));
+  mkdirSync(join(dir, 'repro.sb'));
+  assert.throws(() => ensureHome({ home, profile: 'repro' }), (e) => e.message.includes('repro.sb'));
+  assert.equal(readFileSync(join(dir, 'shell.sh'), 'utf8'), '#!/bin/bash\n# an older wrapper\n');
+});
