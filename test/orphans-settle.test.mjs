@@ -44,8 +44,20 @@ test("settle 'exit' answers when the CLI exits, though a detached child still ho
     const ms = Date.now() - t0;
     assert.equal(r.code, 0);
     assert.equal(r.stdout, 'fake 1.2.3\n');
-    assert.ok(ms < 3000, `answered after ${ms} ms`);
+    // About 1.2 s here (the 1 s wait included); waiting for the pipes would take the child's 8 s.
+    assert.ok(ms < 7000, `answered after ${ms} ms`);
   } finally { fake.cleanup(); }
+});
+
+test("settle 'exit': a CLI group that emptied at the exit gets no signal when the wait ends — its id is free by then", { timeout: 20_000 }, async (t) => {
+  const fake = leavingCli(scratch(), 8);
+  const kill = t.mock.method(process, 'kill');
+  try {
+    const r = await runProcess({ bin: fake.bin, args: ['--version'], hardKillMs: 10_000, settle: 'exit' });
+    assert.equal(r.stdout, 'fake 1.2.3\n');
+    const sent = kill.mock.calls.map((c) => c.arguments).filter(([pid, sig]) => pid < 0 && sig !== 0);
+    assert.deepEqual(sent, [], 'a group signal after the exit of a CLI whose own group was empty');
+  } finally { kill.mock.restore(); fake.cleanup(); }
 });
 
 test('the default settle still waits for the pipes to close', { timeout: 20_000 }, async () => {
@@ -61,7 +73,7 @@ test('the default settle still waits for the pipes to close', { timeout: 20_000 
 
 test("doctor's version and login probes answer though the CLI left a child on its pipes", { timeout: 45_000 }, () => {
   const dir = scratch();
-  const fake = leavingCli(dir, 12);
+  const fake = leavingCli(dir, 20);
   const gone = join(dir, 'no-such-cli');
   try {
     const t0 = Date.now();
@@ -74,6 +86,7 @@ test("doctor's version and login probes answer though the CLI left a child on it
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /^ {2}version {5}fake 1\.2\.3$/m);
     assert.match(r.stdout, /^ {2}login {7}OK — agy models listed 1 line\(s\)$/m);
-    assert.ok(ms < 9000, `doctor took ${ms} ms`);
+    // About 2.3 s here; one probe waiting for the pipes would take its child's 20 s.
+    assert.ok(ms < 14_000, `doctor took ${ms} ms`);
   } finally { fake.cleanup(); }
 });
