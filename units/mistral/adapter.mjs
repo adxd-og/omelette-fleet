@@ -97,10 +97,11 @@
  * AUTH — a signed-out run prints nothing on stdout and a login hint on stderr;
  * the runtime turns that into the operator action below (never a retry).
  */
-import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { defineUnit } from '../../core/unit.mjs';
+import { releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
 import { makeCatalog } from '../../core/catalog.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
@@ -609,7 +610,7 @@ async function reviewOnce(ctx, { prompt, workdir, requested }) {
   const { dir: vibeHome } = ensureHome({ home: ctx.home, profile: 'review', log: ctx.log });
   // A run of either profile lasts at most its timeout: a session younger than the longer one, plus a minute, may be live.
   capVibeLogs(vibeHome, { liveS: Math.max(ctx.cfg.timeoutS, ctx.cfg.reproTimeoutS) + 60, log: ctx.log });
-  const outDir = mkdtempSync(join(runsRoot(), 'review-'));
+  const outDir = takeWorkDir(join(runsRoot(), 'review-'));
   try {
     const promptFile = join(outDir, 'prompt.md');
     writeFileSync(promptFile, REVIEW_PREFIX + prompt, { flag: 'wx', mode: 0o600 });
@@ -626,7 +627,7 @@ async function reviewOnce(ctx, { prompt, workdir, requested }) {
     });
     return answerFrom(ctx, res, { outDir, requested, profile: 'review', timeoutS: ctx.cfg.timeoutS, wrapper: join(vibeHome, 'shell.sh') });
   } finally {
-    rmSync(outDir, { recursive: true, force: true });
+    releaseWorkDir(outDir);
   }
 }
 

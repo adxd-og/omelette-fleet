@@ -218,10 +218,11 @@
  * kill is answered first either way: 0.3.1's salvage keeps its promise, and the
  * cap error surfaces only when the killed run had nothing to salvage.
  */
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { defineUnit } from '../../core/unit.mjs';
+import { releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
 import { makeCatalog } from '../../core/catalog.mjs';
 import { artifactMiss, extractImagePath, unfinishedRun } from '../../core/artifact.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
@@ -790,11 +791,11 @@ export default defineUnit({
         if (!tools) return { text: RESEARCH_WEB_ONLY, isError: true };
         // No `cwd`: a fresh empty directory for this call, never the MCP
         // server's own cwd (the operator's project) — see the header.
-        const cwd = c.cwd || mkdtempSync(join(tmpdir(), 'omelette-grok-research-'));
+        const cwd = c.cwd || takeWorkDir(join(tmpdir(), 'omelette-grok-research-'));
         try {
           return await ctx.retry(() => runGrok(ctx, { prompt: RESEARCH_PREFIX + neutraliseAt(prompt), cwd, tools, maxTurns: ctx.cfg.maxTurns }), { skipIf: isDeterministic });
         } finally {
-          if (!c.cwd) rmSync(cwd, { recursive: true, force: true });
+          if (!c.cwd) releaseWorkDir(cwd);
         }
       },
     },

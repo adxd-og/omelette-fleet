@@ -154,10 +154,9 @@
  * tester's brief and patch hold git words legitimately, and Neon runs no
  * command at all, so it can run no git. Never retried.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { OUTPUT_CAP } from '../../core/spawn.mjs';
+import { OUTPUT_CAP, releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
 // agy has no cwd flag of its own, so a caller's `cwd` reaches the run as the
 // SPAWN cwd alone — validated the way every other tool in the fleet does it.
 import { checkCwd } from '../../core/cwd.mjs';
@@ -669,7 +668,7 @@ export default defineUnit({
         if (ctx.mode === 'workspace-write' && !c.cwd) ctx.log('workspace-write requested without cwd — running read-only');
         // No `cwd`: a fresh empty directory for this call, never the MCP
         // server's own cwd (the operator's project) — see the header.
-        const cwd = c.cwd || mkdtempSync(join(tmpdir(), 'omelette-gemini-research-'));
+        const cwd = c.cwd || takeWorkDir(join(tmpdir(), 'omelette-gemini-research-'));
         const a = { prompt: NO_GIT_PREFIX + prompt, model: ctx.model, acceptEdits, cwd };
         try {
           // Never re-issue a run that may have written something: an accept-edits
@@ -678,7 +677,7 @@ export default defineUnit({
           const r = acceptEdits ? await runAgy(ctx, a) : await runAgyWithRetry(ctx, a);
           return { text: r.text, usage: r.usage, ...(r.partial ? { partial: true } : {}) };
         } finally {
-          if (!c.cwd) rmSync(cwd, { recursive: true, force: true });
+          if (!c.cwd) releaseWorkDir(cwd);
         }
       },
     },
@@ -710,7 +709,7 @@ export default defineUnit({
         // accept-edits + the MCP server's process cwd would mean a cwd-relative
         // save lands inside whatever project the server was started from. Give
         // the run its own temp directory instead, created before the spawn.
-        const cwd = mkdtempSync(join(tmpdir(), 'omelette-gemini-image-'));
+        const cwd = takeWorkDir(join(tmpdir(), 'omelette-gemini-image-'));
         const since = Date.now();
         ctx.log(`gemini_image · temp cwd=${cwd}`);
         // The run's OWN directory, read after the fact: whatever agy said (or
@@ -736,6 +735,10 @@ export default defineUnit({
           if (!file) throw e;
           ctx.log(`gemini_image · artifact=${file} (the run itself failed: ${(e && e.message) || e})`);
           return { text: file, partial: true };
+        } finally {
+          // The directory holds the artifact this tool returns: from here on it is the caller's — released, never
+          // removed (core/spawn.mjs). A server stopped while the run ran removed it with the run.
+          releaseWorkDir(cwd, { keep: true });
         }
         // THE BARE PATH IS THE CONTRACT: the caller stats what comes back, so
         // agy's prose — and any marker interpretAgy appended to it — stops
@@ -818,12 +821,12 @@ export default defineUnit({
           return { text: 'Error: gemini_deep_research does not run on a Claude model ("' + asked + '"): a deep-research call is about five agy runs, and Antigravity\'s Claude quota is small and separate. Ask gemini_research with that model for one question, or name a Hydrogen id — a configured Claude `gemini.model` applies whenever `model` is omitted.', isError: true };
         }
         // One empty directory for every stage of this call (see the header).
-        const cwd = mkdtempSync(join(tmpdir(), 'omelette-gemini-research-'));
+        const cwd = takeWorkDir(join(tmpdir(), 'omelette-gemini-research-'));
         let r;
         try {
           r = await runDeepResearch(ctx, { question, maxSubquestions: args.maxSubquestions, model: ctx.model || undefined, cwd });
         } finally {
-          rmSync(cwd, { recursive: true, force: true });
+          releaseWorkDir(cwd);
         }
         // A report standing on a partial stage is partial: the flag reaches the
         // status feed next to the count line the text already carries.

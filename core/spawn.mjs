@@ -15,7 +15,9 @@
  *   - ENOENT surfaced as an actionable "install X" message, never a stack;
  *   - every live group listed in this process, so a server that is told to
  *     stop (SIGTERM/SIGHUP, see core/jsonrpc.mjs `serve`) can kill them all
- *     with `killLiveGroups()` instead of leaving them to run unbounded.
+ *     with `killLiveGroups()` instead of leaving them to run unbounded — and
+ *     every throwaway work directory a call takes (`takeWorkDir`), which the
+ *     same server removes with `removeWorkDirs()` (1.14.7).
  *
  * Never rejects on a non-zero exit — the unit's own parser decides what an
  * exit code means for that CLI. Rejects only when the process could not run.
@@ -65,6 +67,7 @@
  * one in `codex exec`.
  */
 import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { delimiter, isAbsolute } from 'node:path';
 
 export const OUTPUT_CAP = 400000;
@@ -122,6 +125,44 @@ export function killLiveGroups() {
 
 /** How many groups are listed as live (tests). */
 export const liveGroupCount = () => LIVE.size;
+
+/**
+ * THE WORK DIRECTORIES of the calls running now (1.14.7): a unit's throwaway directory — a research run's without a
+ * `cwd`, deep research's, an image run's, Mistral's review spool — taken through takeWorkDir and listed here until
+ * its call releases it. A server told to stop removes what is left (removeWorkDirs, after killLiveGroups): a call's
+ * `finally` never runs once the server has exited. A directory the caller passed is never taken here, and neither is
+ * a `run-*`: removing one needs its profile.
+ */
+const WORK_DIRS = new Set();
+
+/** `mkdtempSync(prefix)`, listed as live until releaseWorkDir: the path. Throws as mkdtempSync does. */
+export function takeWorkDir(prefix) {
+  const dir = mkdtempSync(prefix);
+  WORK_DIRS.add(dir);
+  return dir;
+}
+
+/**
+ * The call is done with `dir`: no longer listed, and removed (recursive, force) — or, with `keep`, left to the caller
+ * (an image run's directory holds the artifact the tool returns). A removal that throws throws, as the bare rmSync did.
+ */
+export function releaseWorkDir(dir, { keep = false } = {}) {
+  WORK_DIRS.delete(dir);
+  if (!keep) rmSync(dir, { recursive: true, force: true });
+}
+
+/**
+ * Remove every listed work directory, each in its own try, and forget them all — for a process going away. Never
+ * throws; returns how many were removed.
+ */
+export function removeWorkDirs() {
+  let n = 0;
+  for (const dir of WORK_DIRS) {
+    try { rmSync(dir, { recursive: true, force: true }); n++; } catch { /* left: the second release's sweep */ }
+  }
+  WORK_DIRS.clear();
+  return n;
+}
 
 /** Fleet-wide operator extension of the allowlist. */
 export const ENV_PASSTHROUGH_VAR = 'OMELETTE_ENV_PASSTHROUGH';
