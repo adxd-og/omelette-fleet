@@ -359,7 +359,9 @@ test('profile: a HOME spelled through a symlink is denied by its real path too',
 
 test('NODE: outside the operator\'s home the install prefix\'s bin, npm and corepack, never the prefix whole; under it only its bin, npm and corepack; when it IS the home or an ancestor of it, the binary alone', { skip: !DARWIN }, async () => {
   const fakeNode = (dir) => { mkdirSync(dir, { recursive: true }); const p = join(dir, 'node'); writeFileSync(p, '#!/bin/sh\n'); chmodSync(p, 0o755); return p; };
-  const top = realpathSync(mkdtempSync(join(BASE, 'np-')));
+  // Not under BASE: a node whose prefix lies under <temp root>/omelette-* is refused since 1.14.6 (assertNodeReach).
+  const top = realpathSync(mkdtempSync(join(tmpdir(), 'rftest-np-')));
+  made.push(top);
   // NODE is an anchored regex of subpaths (nodeReach): these paths and everything under them.
   const subpaths = (...paths) => `^(${paths.map(regexLiteral).join('|')})(/|$)`;
   // A prefix elsewhere: its bin, npm and corepack, never the prefix whole (the fix round on the release review's finding B).
