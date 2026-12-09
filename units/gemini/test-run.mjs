@@ -80,6 +80,7 @@ import { basename, dirname, isAbsolute, join, posix } from 'node:path';
 import { CLONE_CONFIG, changedPaths, cloneDiff, cloneGitEnv, gitRun, ignoreRules, ignoredPast, prepareClone, removeRun, runsRootAt, untrackedPast } from '../../core/clone.mjs';
 import { INVISIBLE_CHARS } from '../../core/log.mjs';
 import { NODEUP_NONE, SANDBOX_EXEC, SHARED_DENIED, nodeEnv, nodeUp, readDenied, readEnv, regexLiteral, tempReadRoot } from '../../core/seatbelt.mjs';
+import { BILLING_ENV } from '../../core/spawn.mjs';
 import { locateBin } from '../../core/unit.mjs';
 import { REPRO_PROFILE } from '../mistral/profile.mjs';
 
@@ -272,8 +273,15 @@ export function testIgnored(run, { deadline } = {}) {
 /** The most a venv console script may weigh for relocateVenv to rewrite it. */
 const SCRIPT_MAX = 64 * 1024;
 
-/** git with no system config but the operator's global one, so his `core.excludesFile` counts in «ignored». */
-const excludesEnv = () => ({ ...process.env, GIT_CONFIG_NOSYSTEM: '1' });
+/**
+ * git with no system config but the operator's global one, so his `core.excludesFile` counts in «ignored»; handed no
+ * billing key (core/spawn.mjs's BILLING_ENV). The rest of the server's environment reaches it.
+ */
+const excludesEnv = () => {
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1' };
+  for (const name of BILLING_ENV) delete env[name];
+  return env;
+};
 
 /** `p`'s lstat, or null when nothing stands there. */
 function lstatOrNull(p) {

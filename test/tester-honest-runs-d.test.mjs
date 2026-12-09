@@ -9,6 +9,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import unit from '../units/mistral/adapter.mjs';
+import { checkDeps } from '../units/gemini/test-run.mjs';
+import { BILLING_ENV } from '../core/spawn.mjs';
 import { createUnitRuntime } from '../core/unit.mjs';
 
 const DARWIN = process.platform === 'darwin';
@@ -224,4 +226,24 @@ test('no git the repro call starts is handed MISTRAL_API_KEY', { skip: !DARWIN }
   assert.equal(r.isError, undefined, r.text);
   assert.ok(existsSync(rec), 'the fake git ran');
   assert.equal(readFileSync(rec, 'utf8').includes('MISTRAL_API_KEY'), false, 'a git child of the unit received MISTRAL_API_KEY');
+});
+
+// gemini_test's deps check runs git too (ls-files, then check-ignore with the operator's global excludes).
+test('no git gemini_test\'s deps check starts is handed a billing key', { skip: !DARWIN }, async () => {
+  const dir = join(BASE, 'gemini-deps');
+  const fakeBin = join(dir, 'bin');
+  mkdirSync(fakeBin, { recursive: true });
+  const rec = join(dir, 'git-env');
+  const real = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8', timeout: 5_000 }).trim();
+  writeFileSync(join(fakeBin, 'git'), `#!/bin/bash -p\n/usr/bin/env -0 >> ${JSON.stringify(rec)}\nexec ${JSON.stringify(real)} "$@"\n`);
+  chmodSync(join(fakeBin, 'git'), 0o755);
+  const top = join(dir, 'work');
+  gitRepo(top);
+  writeFileSync(join(top, '.gitignore'), '/node_modules/\n');
+  mkdirSync(join(top, 'node_modules', 'dep'), { recursive: true });
+  const keys = Object.fromEntries(BILLING_ENV.map((name) => [name, `sk-${name}`]));
+  const accepted = await withEnv({ ...keys, PATH: `${fakeBin}:${process.env.PATH}` }, () => checkDeps({ top, deps: ['node_modules'], root: dir }));
+  assert.deepEqual(accepted, ['node_modules'], 'check-ignore ran and found the entry ignored');
+  const names = readFileSync(rec, 'utf8').split('\0').map((kv) => kv.slice(0, kv.indexOf('=')));
+  assert.deepEqual(BILLING_ENV.filter((name) => names.includes(name)), [], 'a git child of gemini_test received a billing key');
 });

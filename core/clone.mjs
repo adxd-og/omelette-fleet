@@ -43,7 +43,8 @@ const MB = 1024 * 1024;
 export const DIFF_CAP = MB;
 /**
  * The unit's own git reads no system or global config: only the repository's. And it is handed no billing key
- * (core/spawn.mjs's BILLING_ENV): git is found on the server's PATH, and no child of a unit holds one.
+ * (core/spawn.mjs's BILLING_ENV): git is found on the server's PATH, and no git child of a unit holds one (gemini_test's
+ * check-ignore, which reads the global config, drops the same names).
  */
 export const isolatedGitEnv = () => {
   const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
