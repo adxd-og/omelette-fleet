@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, symlinkSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
-import { handoffStamp, newerArchivedHandoff } from '../core/ledger.mjs';
+import { handoffStamp, laneArchiveName, newerArchivedHandoff } from '../core/ledger.mjs';
 import { ledger, project } from './fixtures/ledger-1.7.3.mjs';
 
 /** An archived ledger whose last handoff heading is `heading`, its mtime `at` when given. */
@@ -25,6 +25,28 @@ test('handoffStamp reads the heading\'s date, time and title; a heading with no 
   assert.deepEqual(handoffStamp('## handoff (2026-12-05 21:03Z - utc (with parens))'), { date: '2026-12-05', time: '21:03Z', title: 'utc (with parens)' });
   assert.deepEqual(handoffStamp('## Handoff (2026-12-05)'), { date: '2026-12-05', time: null, title: '' });
   for (const none of ['## Handoff', '## Handoff (2026-12-051 - x)', '## Handoffs (2026-12-05)', 'text']) assert.equal(handoffStamp(none), null, none);
+});
+
+test('handoffStamp reads the times the compaction gate reads: seconds and their fraction read past, one digit of hour, a T before the time; 9:05 is before 10:00', () => {
+  assert.deepEqual(handoffStamp('## Handoff (2026-12-05 21:03:45 — test)'), { date: '2026-12-05', time: '21:03', title: 'test' });
+  assert.deepEqual(handoffStamp('## Handoff (2026-12-05 9:05 — early)'), { date: '2026-12-05', time: '09:05', title: 'early' });
+  assert.deepEqual(handoffStamp('## Handoff (2026-12-05T21:03:09.552Z — the hook\'s shape)'), { date: '2026-12-05', time: '21:03Z', title: 'the hook\'s shape' });
+  assert.deepEqual(handoffStamp('## Handoff (2026-12-05T21:03)'), { date: '2026-12-05', time: '21:03', title: '' });
+  const p = project({ git: false });
+  archived(p, 'ledger-gate.md', '## Handoff (2026-12-05 9:05 — early)');
+  assert.equal(newerArchivedHandoff(p.dir, { shown: '## Handoff (2026-12-05 10:00 — lane)' }), null);
+  assert.deepEqual(newerArchivedHandoff(p.dir, { shown: '## Handoff (2026-12-05 9:04 — lane)' }), { name: 'ledger-gate.md', date: '2026-12-05', time: '09:05', title: 'early' });
+});
+
+test('a lane cut\'s fragment of a standing ledger is no candidate; a closed plan\'s ledger whose name ends in a date is', () => {
+  const p = project({ git: false });
+  const fragment = laneArchiveName('ledger-lane.md', '2026-12-05');
+  p.write('.omelette/ledger-lane.md', ledger('main', `earlier lines: archive/${fragment}`, '', '## Handoff (2026-12-05 — kept)', 'state'));
+  p.write(`.omelette/archive/${fragment}`, ledger('main', '## Handoff (2026-12-05 — first)', 'a', '## Handoff (2026-12-05 — cut)', 'b'));
+  assert.equal(newerArchivedHandoff(p.dir, { shown: '## Handoff (2026-12-05 — kept)' }), null);
+  archived(p, 'ledger-release-2026-12-05.md', '## Handoff (2026-12-05 — release out)');
+  p.write('.omelette/ledger-release.md', ledger('feat/release', '## Handoff (2026-12-04 — a plan of that name, not standing)'));
+  assert.deepEqual(newerArchivedHandoff(p.dir, { shown: '## Handoff (2026-12-05 — kept)' }), { name: 'ledger-release-2026-12-05.md', date: '2026-12-05', time: null, title: 'release out' });
 });
 
 test('the spec\'s first fixture, same day: by HH:MM; with no times the shown counts 00:00 and the archived 23:59; a tie counts', () => {
