@@ -1,21 +1,37 @@
 # Architecture
 
-Three layers, one direction of dependency: `servers/` → `units/` → `core/`.
-
-```
-servers/<unit>.mjs     entrypoint: import the adapter, startUnit(unit)
-units/<unit>/          adapter.mjs (vendor knowledge) + models.js (catalog)
-core/                  everything that is not vendor-specific
-```
+How the servers, units and core fit together, and what one call goes through.
 
 | Question | Where |
 |---|---|
+| Which layers are there, and what sits beside them? | [The layers](#the-layers) |
 | What does each file under `core/` actually own? | [core/](#core) |
 | What must a unit adapter declare to `defineUnit`? | [The adapter contract](#the-adapter-contract) |
 | What happens, step by step, when a tool is called? | [The path of one call](#the-path-of-one-call) |
 | Why is each unit its own MCP server instead of one shared server? | [Why four servers, not one](#why-four-servers-not-one) |
 | Why spawn the vendor CLI instead of calling its API directly? | [Why spawn CLIs, not call APIs](#why-spawn-clis-not-call-apis) |
 | How is a unit's model catalog kept accurate over time? | [How catalogs are curated](#how-catalogs-are-curated) |
+
+## The layers
+
+Three layers, one direction of dependency: `servers/` → `units/` → `core/`.
+
+```
+servers/<unit>.mjs     entrypoint: import the adapter, startUnit(unit)
+units/<unit>/          adapter.mjs (vendor knowledge) + models.js (catalog), and the unit's own helpers
+core/                  everything that is not vendor-specific
+```
+
+Most units are those two files. Two hold more: `gemini` adds `agy.mjs`, `test.mjs` and `test-run.mjs` (`gemini_test`), and `mistral` adds `home.mjs`, `profile.mjs`, `repro.mjs` and the kernel profile `repro.sb`. One lateral import crosses units: `units/gemini/test-run.mjs` reads `REPRO_PROFILE` from `units/mistral/profile.mjs`, the kernel profile text its test command runs under.
+
+Beside the three layers:
+
+| Path | Owns |
+|---|---|
+| `bin/omelette-fleet.mjs` | The CLI: `install`, `doctor`, `rules`, `call` and the rest. It imports every adapter. [INSTALL](INSTALL.md#cli) |
+| `rules/`, `agents/`, `skills/` | The templates `core/rules.mjs` renders into a project's `.claude/` with a version marker. [ORCHESTRATION](ORCHESTRATION.md#layer-2-the-rules-file-and-its-marker) |
+| `hooks/omelette-guard.mjs` | The guard script `rules --hooks` writes. [ORCHESTRATION](ORCHESTRATION.md#layer-3-the-guard) |
+| `mods/omelette-fleet/` | The fleet pane, a Claude Code mod that also runs the guard. [MODS](MODS.md) |
 
 ## core/
 
@@ -33,12 +49,15 @@ core/                  everything that is not vendor-specific
 | `cwd.mjs` | `checkCwd()` — the one pre-spawn check on a caller's run directory (absolute, exists, is a directory) and the one wording every tool that takes a `cwd` refuses with. |
 | `jsonrpc.mjs` | Newline-delimited JSON-RPC 2.0 over stdin/stdout — the MCP stdio transport. `createHandler` is pure and testable; `serve` wires it to the process. |
 | `client.mjs` | The other side of the same transport: drive one unit server the way a real client does. Behind `omelette-fleet call`, `scripts/mcp-call.mjs` and the end-to-end tests. Every way a call can die is a rejection that does not wait out the timeout — a JSON-RPC `error` reply to any of the three requests, a child that exits, a stdin that closes under an unanswered request — and the timeout itself is clamped to 1–86400 s, because Node's int32 timers turn a larger value into an instant false "no answer". |
-| `update.mjs` | "Is there a newer fleet?" — one unauthenticated GitHub releases call, cached on disk for 24 h, capped at 2.5 s, and never in the way of a tool call. Also owns the package version every server reports in `initialize`, the semver comparison, and the git-vs-npm install detection behind `omelette-fleet update`. |
+| `update.mjs` | "Is there a newer fleet?" — one unauthenticated GitHub releases call, cached on disk for 24 h, capped at 2.5 s, and never in the way of a tool call. Also owns the package version every server reports in `initialize`, the semver comparison, and the git-vs-npm install detection behind `omelette-fleet update`. `cliVersionMarks()` compares a vendor CLI's version with a unit's `measured` and `floor` for doctor's `version` line. |
+| `clone.mjs` | What the two code-executing tools (`mistral_security_repro`, `gemini_test`) share: the disposable HEAD-only clone of a work tree, the diff of what a run changed, the removal, and the neutraliser that keeps model text from passing for the lines the unit appends. |
+| `seatbelt.mjs` | The macOS `sandbox-exec` helpers the same two tools share: whether it is there, regex literals for profiles, what a profile re-allows of the node the fleet runs on, and the check that a profile loaded. Profiles stay with their units. |
+| `stragglers.mjs` | The `ps` scan behind doctor's `stragglers` row and the guard's startup line: unit servers with no parent and old node processes under a fleet scratch. Kills nothing. `SERVER_UNITS` is a hand-kept unit list. |
 | `check.mjs` | The mechanical half of `omelette-fleet check`: reads a report and says, for every `path:line · fragment · claim` pointer, whether the fragment is still on that line. |
-| `ledger.mjs` | The ledger lifecycle behind `omelette-fleet ledger`: a ledger's `branch:` header and its state (open, closed, standing, untracked) read through `git show-ref`. Writes only under the project's `.omelette/` and to the decisions register. |
+| `ledger.mjs` | The ledger lifecycle behind `omelette-fleet ledger`: a ledger's `branch:` header and its state (open, closed, standing, untracked) read through `git show-ref`. Also the hygiene step: pruning `.omelette/reports/`, cutting an oversized standing ledger, and `omeletteStats` behind doctor's `.omelette` row. Writes only under the project's `.omelette/` and to the decisions register. |
 | `log.mjs` | stderr-only logging. stdout belongs to JSON-RPC; one stray byte there and the client shows the server as offline. |
 
-A unit adapter never touches stdin/stdout, never reads the config file, never spawns directly, and never writes the status feed. It declares what is vendor-specific and receives everything else through `ctx`.
+A unit adapter never touches stdin/stdout, never reads the config file and never writes the status feed, and it starts its vendor CLI only through `ctx.spawn`. It declares what is vendor-specific and receives everything else through `ctx`. What does spawn on its own is the housekeeping of the two code-executing tools: `gemini_test` and `mistral_security_repro` run git, `cp`, `chmod`, `rm`, `find` and `sandbox-exec` themselves with `child_process`, each with an env of its own, outside `core/spawn.mjs`'s allowlist and process-group handling ([SECURITY, Mistral](SECURITY.md#mistral--policy-for-reads-a-kernel-for-every-shell-command), [SECURITY, `gemini_test`](SECURITY.md#gemini--gemini_test-agy-under-a-kernel-the-tests-under-another)).
 
 ## The adapter contract
 
@@ -60,12 +79,14 @@ defineUnit({
   supportedModes: { 'read-only': true, 'workspace-write': true|null },     // null = refuse that level
   auth: { detect: (stderr) => bool, help: 'run `codex login`' },           // checked on empty-stdout runs only
   pairedEffort: true,                  // codex only: an omitted effort takes the model's catalog pairing unless the operator configured an effort (core/unit.mjs, EFFORT)
+  measured: '0.166.0',                 // the vendor CLI version this release was live-gated on: doctor notes a newer one
+  floor: { version: '1.5.7', need: '…' },   // optional (gemini's): the oldest CLI whose flags the unit passes; doctor faults an older one
   catalog: makeCatalog({ models, efforts, guide, title }),
   tools: [{ name, description, inputSchema, kind, mutateGate?, run(args, ctx) }],
 })
 ```
 
-Defaults filled in by `defineUnit`: `version`: the package version (`VERSION` from `core/update.mjs`), `serverName: 'omelette-<name>'`, `label: <name>`, `instructions: ''` (a unit that leaves it empty adds no routing line for itself to the fleet contract), empty `riskEnv` / `envPassthrough` / `envMap` / `builtin` / `extraSchema`, `supportedModes: { 'read-only': true, 'workspace-write': null }`, `auth: null`, `pairedEffort: false`. A string `bin` is normalised to `{ env: null, default: bin }`.
+Defaults filled in by `defineUnit`: `version`: the package version (`VERSION` from `core/update.mjs`), `serverName: 'omelette-<name>'`, `label: <name>`, `instructions: ''` (a unit that leaves it empty adds no routing line for itself to the fleet contract), empty `riskEnv` / `envPassthrough` / `envMap` / `builtin` / `extraSchema`, `supportedModes: { 'read-only': true, 'workspace-write': null }`, `auth: null`, `pairedEffort: false`, `measured: null`, `floor: null`. A string `bin` is normalised to `{ env: null, default: bin }`.
 
 **Tool kinds** — `research | review | image | pipeline | catalog | local`: a `catalog` tool never spawns (the runtime answers it locally with `catalog.render()`), and every other kind supplies `run(args, ctx)` — what `ctx` holds, what `spawn` resolves to and each shape `run()` may return, `isError` and `partial` included, are tabled in [ADAPTERS, "What `ctx`, `spawn` and `run()` hand each other"](ADAPTERS.md#what-ctx-spawn-and-run-hand-each-other).
 
@@ -89,9 +110,9 @@ The picture is the shape of the call; the list under it is the detail the pictur
 8. **Disabled unit, then catalog validation.** `enabled: false` fails the call here, after the feed has started it, so a disabled unit writes a `start`/`end` pair and a spooled record. Then an explicit model or effort that is not in the allowlist is a hard error with the allowed ids listed — no process is spawned to be told the same thing.
 9. **Mutate gate.** For tools declaring `mutateGate`, git/deploy/publish intent in the prompt is rejected here.
 10. **Adapter `run(args, ctx)`.** The vendor-specific part: build argv, choose a sandbox/toolset, wrap the prompt.
-11. **Spawn.** `runProcess` starts the CLI in its **own process group** (so a timeout can SIGKILL the whole tree), keeps only the tail of stdout and of stderr (8 KB), feeds the prompt on stdin when the adapter asks, and **builds the child environment from an allowlist** — `ALLOWED_ENV`, plus the unit's `envPassthrough` exact names, plus `OMELETTE_ENV_PASSTHROUGH` (names or `PREFIX_*` patterns), then the scrub (`riskEnv`), then the adapter's own additions. Nothing else is inherited. The stdout tail is the unit's `outputCap`, counted in characters (string length), not bytes: 400 000 by the schema default (Gemini keeps it), 10 000 000 for Grok's built-in, 4 000 000 for Codex's. It never rejects on a non-zero exit — the adapter decides what an exit code means for that CLI. A missing binary rejects with an actionable "install X" message.
+11. **Spawn.** `runProcess` starts the CLI in its **own process group** (so a timeout can SIGKILL the whole tree), keeps only the tail of stdout and of stderr (8 KB), feeds the prompt on stdin when the adapter asks, and **builds the child environment from an allowlist** — `ALLOWED_ENV`, plus the unit's `envPassthrough` exact names, plus `OMELETTE_ENV_PASSTHROUGH` (names or `PREFIX_*` patterns), then the scrub (`riskEnv`), then the adapter's own additions. Nothing else is inherited. The stdout tail is the unit's `outputCap`, counted in characters (string length), not bytes: 400 000 by the schema default (Gemini and Mistral keep it), 10 000 000 for Grok's built-in, 4 000 000 for Codex's. It never rejects on a non-zero exit — the adapter decides what an exit code means for that CLI. A missing binary rejects with an actionable "install X" message.
 12. **Auth check.** Only on a run with empty stdout: if `auth.detect(stderr)` matches, the adapter's `auth.help` becomes the error. A real answer that merely mentions signing in can never false-positive.
-13. **Vendor parse.** The adapter turns the raw run into text — Codex reads the last `agent_message` from its event stream and the usage from `turn.completed`; Gemini reads `status`/`response` from agy's JSON envelope; Grok assembles the text, `stopReason` and usage from the NDJSON stream its research and review runs emit (image runs stay on plain stdout). A run that finished badly but produced text — a non-zero exit, an early stop, or the hard kill at the wall-clock timeout (`timeoutS`; Gemini gets 60 s more) — keeps the text under a visible partial marker, read out of the captured output by the same parsing a clean run gets; only a text-less failure throws.
+13. **Vendor parse.** The adapter turns the raw run into text — Codex reads the last `agent_message` from its event stream and the usage from `turn.completed`; Gemini reads `status`/`response` from agy's JSON envelope; Grok assembles the text, `stopReason` and usage from the NDJSON stream its research and review runs emit (image runs stay on plain stdout); Mistral takes the answer from Vibe's text on stdout and checks the run's `export.json` (outcome, tool list, warnings), which `--output-dir` receives. A run that finished badly but produced text — a non-zero exit, an early stop, or the hard kill at the wall-clock timeout (`timeoutS`; Gemini gets 60 s more) — keeps the text under a visible partial marker, read out of the captured output by the same parsing a clean run gets; only a text-less failure throws.
 14. **Status end and spool.** `status.end()` closes the entry as `ok`, `error` or `cancelled` (a client cancel under `cancel: kill`), with duration, truncated error text, and any `usage` the adapter returned. The answer is written to the result spool (`<home>/results/<unit>/<resultId>.md`; `results=false` turns it off) before the response is sent, so it survives a request the client dropped. Then the result goes back over stdout as MCP `content`, carrying `isError` when the adapter or the runtime said so.
 
 Nothing in that path waits on the network. The startup update announcement is fire-and-forget: `startUnit` hands it off without awaiting, the server is already serving before the request leaves, and `core/update.mjs` guarantees the promise cannot reject — at worst one stderr line arrives late, and a call in flight never notices.
@@ -107,7 +128,7 @@ The cost is one idle Node process per unit, which does nothing until a call arri
 ## Why spawn CLIs, not call APIs
 
 - **Subscriptions.** The vendor CLIs authenticate against the plan you already pay for. Calling the raw API instead would mean a metered bill and a second set of credentials to manage. The same reason drives the scrub list: with an API key visible in the environment, some of these CLIs silently prefer it over the browser/OAuth credentials, which turns every fleet call into real metered spend.
-- **The CLI's own machinery is part of the posture.** Codex ships an OS-level sandbox (Seatbelt on macOS, Landlock/seccomp on Linux); Grok ships a toolset allowlist plus a deny/ask/allow permission engine; agy ships a permission policy with headless auto-deny. Driving those flags is enforcement that a raw API client would have to invent — and would get wrong. See [SECURITY.md](SECURITY.md) for what each layer actually guarantees.
+- **The CLI's own machinery is part of the posture.** Codex ships an OS-level sandbox (Seatbelt on macOS, Landlock/seccomp on Linux); Grok ships a toolset allowlist plus a deny/ask/allow permission engine; agy ships a permission policy with headless auto-deny; Vibe takes a tool allow-list and an approval policy (the review profile passes `--enabled-tools read_file` and `--approval-policy ask`). Driving those flags is enforcement that a raw API client would have to invent — and would get wrong. See [SECURITY.md](SECURITY.md) for what each layer actually guarantees.
 - **The CLIs already do the agentic work.** File reading, grep, web search and tool loops exist in the CLI. The adapters constrain them; they do not reimplement them.
 
 The flip side is that a CLI is a program with an environment and a config file of its own, and both are inputs the fleet has to decide about rather than inherit. The child environment is built from an allowlist, and a vendor config file that can carry executable behaviour — MCP servers, hooks, plugins — is ignored where the CLI lets us ignore it (Codex's `--ignore-user-config --ignore-rules`). What that costs, and what it means for "the vendor default", is in [SECURITY.md](SECURITY.md).
@@ -116,7 +137,7 @@ The flip side is that a CLI is a program with an environment and a config file o
 
 Each unit ships a `models.js` holding the model list, the `model` allowlist, the optional `effort` allowlist, and a compact `GUIDE` string that rides in every `tools/list` payload. Rules:
 
-- **Ids are exact.** They are the literal strings the CLI accepts (`grok --model "<id>"`, `codex exec -m <id>`, `agy --model "<id>"`). Spawn uses an argv array, never a shell, so spaces and parentheses in an id are one safe element.
+- **Ids are exact.** They are the literal strings the CLI accepts (`grok --model "<id>"`, `codex exec -m <id>`, `agy --model "<id>"`). Mistral's are the fleet's own: Vibe is passed each as the alias `omelette-<id>` (`VIBE_ALIAS_PREFIX`, `units/mistral/home.mjs`), because a plain id that is also one of Vibe's model names is dropped or replaced by Vibe's entry. Spawn uses an argv array, never a shell, so spaces and parentheses in an id are one safe element.
 - **The allowlist is a correctness gate, not a convenience.** A typo is rejected locally with the valid ids, without paying for a process spawn to be told the same thing — and if a CLI generation ever goes back to silently falling back to its default on an unknown `--model`, this gate is what stops a typo from quietly running on the wrong model. It also carries policy: a model the CLI would happily run can be kept out of the fleet path deliberately.
 - **The newest generation leads; the old one is retired by hand.** When a vendor ships a new generation, it goes first. A superseded entry may stay for a while, marked as such in its own text (Codex's `gpt-5.6-*` entries read `SUPERSEDED by gpt-6-…`), and a fallback may stay beside the new head (Grok keeps `grok-4.6` in case a `grok-4.7` regression surfaces). Removing a retired entry, and restoring one, is an edit by hand.
 - **Ids are verified live, and the date is recorded.** Each `models.js` header states which CLI version was checked, on what date, and how (one trivial call per id, success = a completed turn). What the binary embeds is not the same as what an account accepts — the Codex header records exactly which ids a ChatGPT-plan account accepted and which were rejected. **Effort values get the same treatment**, and for the same reason: a sweep that read the effort names out of the binary's strings shipped a `minimal` that every model in the catalog rejects with an HTTP 400, so they are now probed with a real one-shot too.
