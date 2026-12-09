@@ -1416,3 +1416,12 @@ test('the link check names what it found: a directory that holds the run, /.vol,
   assert.equal(made.spawns.filter(isAgy).length, 1, 'no round 2');
   assert.ok(headerOf(m.text).includes(' · ended: a link in the copy leads to a directory that holds the run\'s directory: test/up — agy is not run again · '), headerOf(m.text));
 });
+
+// honest-runs B: a test run's output is cut as Neon's message is: the copy's path reads relative.
+test('the copy\'s path in a round\'s test output is cut: the runner\'s own location line reads relative, the bare path reads .', STUB_ROW, async () => {
+  const w = toolWorld({ stub: scripted({ agy: [agyOk()], test: [(o) => ({ out: `not ok 1 - x\n  location: '${o.cwd}/test/r1.test.mjs:1:1'\nin ${o.cwd}\n`, code: 1 })] }) });
+  const r = await w.call();
+  assert.equal(r.isError, undefined, r.text);
+  assert.ok(r.text.includes("\n  location: 'test/r1.test.mjs:1:1'\nin .\n"), r.text);
+  assert.equal(r.text.includes('omelette-gemini-test/run-'), false, r.text);
+});

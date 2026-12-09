@@ -835,8 +835,10 @@ export async function runGeminiTest(args, ctx) {
       }
       marker = partialMark('gemini', 'stopped', { n: last.k });
     }
+    // The copy's path is cut from each test tail as from Neon's message: the run is gone when the answer is read.
+    const shown = rounds.map((r) => (r.tail === null || r.tail === undefined ? r : { ...r, tail: cutCopyPath(r.tail, run.clone) }));
     const text = assembleAnswer({
-      model: ctx.model, argv, rounds, maxRounds, ended, totalMs: Date.now() - start, lastMessage: cutCopyPath(lastMessage, run.clone), lastFrom,
+      model: ctx.model, argv, rounds: shown, maxRounds, ended, totalMs: Date.now() - start, lastMessage: cutCopyPath(lastMessage, run.clone), lastFrom,
       diff, changed, guards, ignored, keptRun: keep ? run.runDir : null, unavailable,
     });
     return marker ? withPartial({ text, usage }, marker) : { text, usage };
