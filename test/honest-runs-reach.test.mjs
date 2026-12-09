@@ -58,3 +58,19 @@ test('toolchainReach leaves a program under the home to the reach, wherever the 
   const reach = toolchainReach({ home: HOME, binaries: [tool], base: FLEET_NODE, tmproot: TMPROOT });
   assert.ok(new RegExp(reach.node).test(tool), reach.node);
 });
+
+// honest-runs C: the one place the repro profile denies after its NODE allow.
+import { assertNodeReach } from '../core/seatbelt.mjs';
+
+test('assertNodeReach refuses a node whose prefix lies under <temp root>/omelette-: the profile denies it there after allowing node\'s own; elsewhere under the temp root it passes', () => {
+  const home = '/Users/x';
+  const T = '/private/var/folders/ab/cd0/T';
+  for (const prefix of [`${T}/omelette-x`, `${T}/omelette-gemini-test/node/v20`]) {
+    assert.throws(() => assertNodeReach({ home, prefix, binary: `${prefix}/bin/node`, tmproot: T }), {
+      message: `the node this server runs on has its prefix at ${JSON.stringify(prefix)}, under ${T}/omelette-* — the sandbox profile denies reading every omelette-* directory of the temp root after it allows node's own, so node cannot read its prefix and npm does not start; run the fleet on a node installed elsewhere`,
+    }, prefix);
+  }
+  for (const prefix of [`${T}/node`, `${T}/omelettex`, `${T}/x/omelette-y`]) {
+    assert.equal(assertNodeReach({ home, prefix, binary: `${prefix}/bin/node`, tmproot: T }), undefined, prefix);
+  }
+});
