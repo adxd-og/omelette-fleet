@@ -11,6 +11,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { INVISIBLE_CHARS, visible } from '../core/log.mjs';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
 import { PRINT_MARKER, ledger, printed, project } from './fixtures/ledger-1.7.3.mjs';
 
@@ -85,10 +86,41 @@ test('the line is paid for inside the reserved slot: a print at its 12 KB keeps 
   assert.ok(out.startsWith(`newer handoff: .omelette/archive/ledger-old.md (2026-11-05 — release out)\n\n--- ledger-a.md · last handoff ---\n${block('alpha').join('\n')}\n`), out.slice(0, 300));
 });
 
-test('the title goes through clean() and is cut to 120 characters', () => {
+test('the line compares with every handoff in the root: an untracked ledger\'s later handoff keeps it out', () => {
+  const g = guard();
+  const p = project({ git: false });
+  p.write('.omelette/ledger-notes.md', ['# notes', '', '## Handoff (2026-12-05 22:00 — notes)', 'state notes', ''].join('\n'));
+  p.write('.omelette/archive/ledger-gate.md', GATE('## Handoff (2026-12-05 21:03 — gate-tells merged)'));
+  const notes = '--- ledger-notes.md · last handoff ---\n## Handoff (2026-12-05 22:00 — notes)\nstate notes\n';
+  assert.equal(print(g, p.dir), notes, 'the untracked one alone');
+  p.write('.omelette/ledger-lane.md', LANE('## Handoff (2026-12-05 15:00 — lane)'));
+  assert.equal(print(g, p.dir), `${lane('## Handoff (2026-12-05 15:00 — lane)')}\n${notes}`, 'beside an earlier open one');
+});
+
+test('the title is cut to 120 characters, then goes through clean(): an escape is never cut in half', () => {
   const p = project({ git: false });
   p.write('.omelette/archive/ledger-gate.md', GATE(`## Handoff (2026-12-05 — a\u0007${'b'.repeat(200)})`));
-  assert.equal(print(guard(), p.dir), `newer handoff: .omelette/archive/ledger-gate.md (2026-12-05 — a\\x07${'b'.repeat(114)}…)\n`);
+  assert.equal(print(guard(), p.dir), `newer handoff: .omelette/archive/ledger-gate.md (2026-12-05 — a\\x07${'b'.repeat(117)}…)\n`);
+  const q = project({ git: false });
+  q.write('.omelette/archive/ledger-gate.md', GATE(`## Handoff (2026-12-05 — ${'b'.repeat(117)}\u0007\u{202e}${'x'.repeat(10)})`));
+  assert.equal(print(guard(), q.dir), `newer handoff: .omelette/archive/ledger-gate.md (2026-12-05 — ${'b'.repeat(117)}\\x07\\u202e…)\n`);
+});
+
+test('the name and the title show every character core/log.mjs\'s INVISIBLE_CHARS lists escaped, bidi and zero-width ones included', () => {
+  const g = guard();
+  const p = project({ git: false });
+  p.write('.omelette/archive/ledger-g\u{202e}x\u{200b}.md', GATE('## Handoff (2026-12-05 — t)'));
+  assert.equal(print(g, p.dir), 'newer handoff: .omelette/archive/ledger-g\\u202ex\\u200b.md (2026-12-05 — t)\n');
+  // Every one a heading line can hold (a line break ends it); clean()'s own as \xNN, the rest as visible() writes them.
+  const chars = [];
+  for (let cp = 0; cp <= 0xe007f; cp++) if (INVISIBLE_CHARS.test(String.fromCodePoint(cp)) && ![0x0a, 0x0d, 0x2028, 0x2029].includes(cp)) chars.push(String.fromCodePoint(cp));
+  const escaped = (c) => (/[\x00-\x1f\x7f-\x9f]/.test(c) ? `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}` : visible(c));
+  for (let i = 0; i < chars.length; i += 100) {
+    const part = chars.slice(i, i + 100);
+    const q = project({ git: false });
+    q.write('.omelette/archive/ledger-gate.md', GATE(`## Handoff (2026-12-05 — a${part.join('')}z)`));
+    assert.equal(print(g, q.dir), `newer handoff: .omelette/archive/ledger-gate.md (2026-12-05 — a${part.map(escaped).join('')}z)\n`, `from U+${part[0].codePointAt(0).toString(16)}`);
+  }
 });
 
 test('a guard beside a core without the reading prints nothing more than before', () => {
