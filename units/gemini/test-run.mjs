@@ -190,10 +190,11 @@ export function discardRun(run) {
  * says. The tool takes the run's diff and names only through testDiff and
  * testChangedPaths.
  * @param {{clone: string, out: string, deps: {rel: string}[]}} run prepareTestRun's result, after copyDeps
+ * @param {{deadline?: number}} [o] every git call ends by it (core's callBound); one already reached starts none
  * @returns {string}
  */
-export function testDiff(run) {
-  return cloneDiff(run.clone, join(run.out, 'git'), { keepKey: 'gemini.testKeep', indexFile: join(run.out, 'diff.index'), exclude: run.deps.map((d) => d.rel) });
+export function testDiff(run, { deadline } = {}) {
+  return cloneDiff(run.clone, join(run.out, 'git'), { keepKey: 'gemini.testKeep', indexFile: join(run.out, 'diff.index'), exclude: run.deps.map((d) => d.rel), deadline });
 }
 
 /**
@@ -202,10 +203,11 @@ export function testDiff(run) {
  * by path whatever the clone's `.gitignore` says — testDiff's names. The tool
  * takes the run's diff and names only through testDiff and testChangedPaths.
  * @param {{clone: string, out: string, deps: {rel: string}[]}} run prepareTestRun's result, after copyDeps
+ * @param {{deadline?: number}} [o] every git call ends by it (core's callBound); one already reached starts none
  * @returns {string[]}
  */
-export function testChangedPaths(run) {
-  return changedPaths(run.clone, join(run.out, 'git'), { indexFile: join(run.out, 'diff.index'), exclude: run.deps.map((d) => d.rel) });
+export function testChangedPaths(run, { deadline } = {}) {
+  return changedPaths(run.clone, join(run.out, 'git'), { indexFile: join(run.out, 'diff.index'), exclude: run.deps.map((d) => d.rel), deadline });
 }
 
 /** The base names, in lower case, of the files that decide what the diff shows: a case-insensitive volume reads `.GITIGNORE` as `.gitignore`. */
@@ -228,20 +230,21 @@ const GUARD_NAMES = ['.gitignore', '.gitattributes'];
  * under a committed `.pytest_cache/` rule hides nothing; testIgnored names its
  * directory.
  * @param {{clone: string, out: string, deps: {rel: string}[]}} run prepareTestRun's result, after copyDeps
+ * @param {{deadline?: number}} [o] every git call ends by it (core's callBound); one already reached starts none
  * @returns {string[]}
  */
-export function testGuards(run) {
+export function testGuards(run, { deadline } = {}) {
   const gitDir = join(run.out, 'git');
   const indexFile = join(run.out, 'diff.index');
   const isGuard = (p) => GUARD_NAMES.includes(p.split('/').pop().toLowerCase());
   const exclude = run.deps.map((d) => d.rel);
-  const others = untrackedPast(run.clone, gitDir, { indexFile, exclude });
+  const others = untrackedPast(run.clone, gitDir, { indexFile, exclude, deadline });
   const untracked = others.filter(isGuard);
-  const changed = testChangedPaths(run);
+  const changed = testChangedPaths(run, { deadline });
   // An untracked guard under a directory a rule of HEAD's ignores whole hides nothing the diff would show.
   const ancestors = (p) => { const a = []; for (let d = posix.dirname(p); d !== '.'; d = posix.dirname(d)) a.push(d); return a; };
   const dirs = [...new Set(untracked.flatMap(ancestors))];
-  const rules = ignoreRules(run.clone, gitDir, { indexFile, paths: dirs });
+  const rules = ignoreRules(run.clone, gitDir, { indexFile, paths: dirs, deadline });
   // Tracked at HEAD: a file of the clone outside every dependency copy that is not untracked (the scratch index is HEAD's).
   const untrackedAll = new Set(others);
   const tracked = (s) => !isAbsolute(s) && posix.normalize(s) === s && s !== '..' && !s.startsWith('../')
@@ -259,10 +262,11 @@ export function testGuards(run) {
  * ignores (`test/node_modules/<dep>`, `.env`) can decide a round's exit code.
  * Relative to the clone, a directory ignored whole as one entry ending in `/`.
  * @param {{clone: string, out: string, deps: {rel: string}[]}} run prepareTestRun's result, after copyDeps
+ * @param {{deadline?: number}} [o] every git call ends by it (core's callBound); one already reached starts none
  * @returns {string[]}
  */
-export function testIgnored(run) {
-  return ignoredPast(run.clone, join(run.out, 'git'), { indexFile: join(run.out, 'diff.index'), exclude: run.deps.map((d) => d.rel) });
+export function testIgnored(run, { deadline } = {}) {
+  return ignoredPast(run.clone, join(run.out, 'git'), { indexFile: join(run.out, 'diff.index'), exclude: run.deps.map((d) => d.rel), deadline });
 }
 
 /** The most a venv console script may weigh for relocateVenv to rewrite it. */

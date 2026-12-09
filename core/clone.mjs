@@ -232,6 +232,18 @@ export function assertRun(run, message) {
 }
 
 /**
+ * A git call's bound in the diff: 60 s, or what is left before `deadline` (ms since the epoch) when that is less. A
+ * deadline already reached starts no git: it throws, code ETIMEDOUT, as a call killed at its bound does. No deadline:
+ * 60 s, as before.
+ */
+function callBound(deadline) {
+  if (deadline === undefined || deadline === null) return 60_000;
+  const left = deadline - Date.now();
+  if (left <= 0) throw Object.assign(new Error('git: the deadline after the budget passed before the call'), { code: 'ETIMEDOUT' });
+  return Math.min(60_000, left);
+}
+
+/**
  * What the run changed in the clone, as one `git diff` ('' when nothing):
  * the tracked files, and the untracked ones as new files (intent-to-add), a
  * symlink as its target path, never the bytes behind it. A repository the
@@ -248,6 +260,7 @@ export function assertRun(run, message) {
  * trailing `/`): an untracked path that is one of them or lies under one of
  * them is dropped before the intent-to-add and never enters the diff, whatever
  * any ignore file in the clone says (the model can write `.gitignore`).
+ * `deadline`, when given, bounds every git call it makes (callBound).
  *
  * This runs outside the sandbox, so it reads nothing the model could have
  * written but the work tree itself: the git dir is `gitDir`, the copy
@@ -256,9 +269,9 @@ export function assertRun(run, message) {
  * global config applies (no external diff, textconv or filter driver), and
  * submodules and nested repositories are never entered.
  */
-export function cloneDiff(clone, gitDir = join(dirname(clone), 'out', 'git'), { keepKey = 'mistral.reproKeep', indexFile, exclude = [] } = {}) {
-  const { base, opts, nested } = markUntracked(clone, gitDir, { indexFile, exclude });
-  const diff = gitRun([...base, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--ignore-submodules=all'], { ...opts, cap: DIFF_CAP });
+export function cloneDiff(clone, gitDir = join(dirname(clone), 'out', 'git'), { keepKey = 'mistral.reproKeep', indexFile, exclude = [], deadline } = {}) {
+  const { base, opts, nested } = markUntracked(clone, gitDir, { indexFile, exclude, deadline });
+  const diff = gitRun([...base, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--ignore-submodules=all'], { ...opts, cap: DIFF_CAP, timeout: callBound(deadline) });
   const lines = [
     ...nested.map((p) => `(nested repository ${oneLine(p.replace(/\/+$/, ''))} not diffed)\n`),
     diff.text,
@@ -274,11 +287,12 @@ export function cloneDiff(clone, gitDir = join(dirname(clone), 'out', 'git'), { 
  * preparation (`indexFile` seeded, untracked files under `exclude` dropped,
  * the rest marked intent-to-add). A repository the model nested in the clone
  * is not a name here: cloneDiff names it on its own line.
+ * `deadline`, when given, bounds every git call it makes (callBound).
  * @returns {string[]}
  */
-export function changedPaths(clone, gitDir, { indexFile, exclude = [] } = {}) {
-  const { base, opts } = markUntracked(clone, gitDir, { indexFile, exclude });
-  return git([...base, 'diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all'], opts).split('\0').filter(Boolean);
+export function changedPaths(clone, gitDir, { indexFile, exclude = [], deadline } = {}) {
+  const { base, opts } = markUntracked(clone, gitDir, { indexFile, exclude, deadline });
+  return git([...base, 'diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all'], { ...opts, timeout: callBound(deadline) }).split('\0').filter(Boolean);
 }
 
 /**
@@ -288,11 +302,12 @@ export function changedPaths(clone, gitDir, { indexFile, exclude = [] } = {}) {
  * at or under an `exclude` directory. Why no ignore rule: a `.gitignore` the
  * model writes can ignore itself and everything else, so a listing that
  * honours it misses the very file that hides the rest from the diff.
+ * `deadline`, when given, bounds every git call it makes (callBound).
  * @returns {string[]}
  */
-export function untrackedPast(clone, gitDir, { indexFile, exclude = [] } = {}) {
+export function untrackedPast(clone, gitDir, { indexFile, exclude = [], deadline } = {}) {
   const { base, opts } = diffSetup(clone, gitDir, indexFile);
-  return git([...base, 'ls-files', '--others', '-z'], opts).split('\0').filter((p) => p && !underAny(p, exclude));
+  return git([...base, 'ls-files', '--others', '-z'], { ...opts, timeout: callBound(deadline) }).split('\0').filter((p) => p && !underAny(p, exclude));
 }
 
 /**
@@ -304,11 +319,12 @@ export function untrackedPast(clone, gitDir, { indexFile, exclude = [] } = {}) {
  * ignored directory that holds one is listed by what else it holds (its
  * entries read without following a link, a directory ending in `/`), so an
  * excluded directory is never named through its parent.
+ * `deadline`, when given, bounds every git call it makes (callBound).
  * @returns {string[]}
  */
-export function ignoredPast(clone, gitDir, { indexFile, exclude = [] } = {}) {
+export function ignoredPast(clone, gitDir, { indexFile, exclude = [], deadline } = {}) {
   const { base, opts } = diffSetup(clone, gitDir, indexFile);
-  const listed = git([...base, 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], opts).split('\0').filter(Boolean);
+  const listed = git([...base, 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], { ...opts, timeout: callBound(deadline) }).split('\0').filter(Boolean);
   const holds = (dir) => exclude.some((e) => e.startsWith(`${dir}/`));
   const around = (dir) => readdirSync(join(clone, dir), { withFileTypes: true }).flatMap((d) => {
     const rel = `${dir}/${d.name}`;
@@ -333,14 +349,15 @@ export function ignoredPast(clone, gitDir, { indexFile, exclude = [] } = {}) {
  * ignored). A path whose deciding pattern is a negation (`!…`) is not ignored.
  * check-ignore refuses `--literal-pathspecs`, so each path goes in as `./<path>`:
  * a name opening with `:` is never read as pathspec magic.
+ * `deadline`, when given, bounds every git call it makes (callBound).
  * @returns {Map<string, {source: string, pattern: string}>} the ignored paths only
  */
-export function ignoreRules(clone, gitDir, { indexFile, paths }) {
+export function ignoreRules(clone, gitDir, { indexFile, paths, deadline }) {
   const { base, opts } = diffSetup(clone, gitDir, indexFile);
   const rules = new Map();
   if (!paths.length) return rules;
   const args = [...base.filter((a) => a !== '--literal-pathspecs'), 'check-ignore', '-v', '-z', '--stdin'];
-  const r = spawnSync('git', args, { ...opts, input: paths.map((p) => `./${p}`).join('\0'), timeout: 60_000, maxBuffer: 64 * MB });
+  const r = spawnSync('git', args, { ...opts, input: paths.map((p) => `./${p}`).join('\0'), timeout: callBound(deadline), maxBuffer: 64 * MB });
   // Exit 1: none of the paths is ignored.
   if (r.error || (r.status !== 0 && r.status !== 1)) {
     const err = r.stderr ? r.stderr.toString().trim() : '';
@@ -386,12 +403,12 @@ function diffSetup(clone, gitDir, indexFile) {
  * `exclude` directory dropped, a nested repository's set aside (returned as
  * `nested`), the rest marked intent-to-add.
  */
-function markUntracked(clone, gitDir, { indexFile, exclude }) {
+function markUntracked(clone, gitDir, { indexFile, exclude, deadline }) {
   const { base, opts } = diffSetup(clone, gitDir, indexFile);
-  const untracked = git([...base, 'ls-files', '--others', '--exclude-standard', '-z'], opts).split('\0').filter((p) => p && !underAny(p, exclude));
+  const untracked = git([...base, 'ls-files', '--others', '--exclude-standard', '-z'], { ...opts, timeout: callBound(deadline) }).split('\0').filter((p) => p && !underAny(p, exclude));
   const nested = untracked.filter((p) => inNestedRepo(clone, p));
   const plain = untracked.filter((p) => !nested.includes(p));
-  if (plain.length) git([...base, 'add', '--intent-to-add', '--pathspec-from-file=-', '--pathspec-file-nul'], { ...opts, input: plain.join('\0') });
+  if (plain.length) git([...base, 'add', '--intent-to-add', '--pathspec-from-file=-', '--pathspec-file-nul'], { ...opts, input: plain.join('\0'), timeout: callBound(deadline) });
   return { base, opts, nested };
 }
 

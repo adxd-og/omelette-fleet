@@ -1070,3 +1070,17 @@ test('the clone gemini_test makes is logged under gemini_test\'s name, never rep
     assert.equal(logs.some((l) => /\brepro\b/.test(l)), false, logs.join('\n'));
   } finally { removeRun(run.runDir); }
 });
+
+// honest-runs A: gemini_test's four diff steps hand their deadline to every git call.
+test('testDiff, testChangedPaths, testGuards and testIgnored hand their deadline on: one already passed starts no git', MADE, () => {
+  const work = workTree();
+  writeFileSync(join(work, 'README.md'), 'two\n');
+  const run = open(work, patchOf(work));
+  try {
+    const past = Date.now() - 1;
+    for (const f of [testDiff, testChangedPaths, testGuards, testIgnored]) {
+      assert.throws(() => f(run, { deadline: past }), (e) => !!e && e.code === 'ETIMEDOUT', f.name);
+    }
+    assert.equal(testDiff(run, { deadline: Date.now() + 60_000 }), testDiff(run));
+  } finally { removeRun(run.runDir); }
+});
