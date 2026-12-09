@@ -28,6 +28,21 @@ test('pathWithoutDenied drops an entry whose spelling is no denied place and who
   assert.equal(pathWithoutDenied(['/tmp', '/usr/sbin'].join(':'), { tmproot: join(BASE, 'p-T2') }), '/usr/sbin');
 });
 
+test('pathWithoutDenied keeps an entry on the home\'s account only when its real path is in the real home, and its spelling in the home or in no denied place', () => {
+  const T = join(BASE, 'h-T');
+  const home = join(BASE, 'h-home'); // outside every place T denies
+  const inner = join(T, 'home'); // a home that lies under a denied place itself
+  for (const d of [join(T, 'tools', 'bin'), join(T, 'other', 'bin'), join(home, 'own', 'bin'), join(inner, '.nvm', 'bin')]) mkdirSync(d, { recursive: true });
+  symlinkSync(join(T, 'tools'), join(home, 'tools')); // ~/tools -> a denied place
+  symlinkSync(join(T, 'other'), join(inner, 'other')); // out of the denied home, into the denied place around it
+  symlinkSync(join(inner, '.nvm'), join(T, 'to-nvm')); // a denied spelling outside the home, into it
+  assert.equal(pathWithoutDenied([join(home, 'tools', 'bin'), join(home, 'own', 'bin'), '/usr/sbin'].join(':'), { tmproot: T, home }),
+    [join(home, 'own', 'bin'), '/usr/sbin'].join(':'));
+  // An entry that does not resolve has no real path in the home: spelled under the denied place, it goes.
+  assert.equal(pathWithoutDenied([join(inner, 'other', 'bin'), join(T, 'to-nvm', 'bin'), join(inner, '.nvm', 'bin'), join(inner, 'missing'), '/usr/sbin'].join(':'), { tmproot: T, home: inner }),
+    [join(inner, '.nvm', 'bin'), '/usr/sbin'].join(':'));
+});
+
 test('testPath leaves an inherited entry under a denied place off the test command\'s PATH; the program\'s own directory and the ones it needs stay', () => {
   const T = join(BASE, 'tp-T');
   const home = join(BASE, 'tp-home');

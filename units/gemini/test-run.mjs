@@ -608,21 +608,24 @@ export function profileBArgs(run, { home, fleet, reach }) {
  * search with EPERM (spec C). The lookup of a bare program name uses it, so the
  * program the test command runs is one the profile reads. An entry that is not
  * absolute, or does not resolve, is kept as given: locateBin reads absolute
- * entries only. An entry under `home` (given or resolved) is kept whatever
- * place the home lies under: the reach re-allows what the program needs there.
+ * entries only. An entry whose real path is under the real `home` is kept
+ * whatever place the home lies under — the reach re-allows what the program
+ * needs there — when its spelling is in the home (given or resolved) or in no
+ * denied place; one that resolves out of the home is the rule's like any other.
  * @returns {string}
  */
 export function pathWithoutDenied(inherited, { tmproot = realpathSync(tmpdir()), home = null } = {}) {
   const places = readDenied(tmproot);
   const under = (p) => places.some((d) => within(p, d));
-  // An entry under the home is the reach's business (nvm's npm), also where the home itself lies under a denied place.
-  const homes = home === null ? [] : [home, (() => { try { return realpathSync(home); } catch { return home; } })()];
-  const inHome = (p) => homes.some((h) => within(p, h));
+  // An entry in the home is the reach's business (nvm's npm), also where the home itself lies under a denied place.
+  let realHome = home;
+  try { if (home !== null) realHome = realpathSync(home); } catch { /* the spelling alone */ }
+  const spelledInHome = (p) => home !== null && (within(p, home) || within(p, realHome));
   return String(inherited ?? '').split(':').filter((entry) => {
     if (!entry || !isAbsolute(entry)) return true;
-    let real = entry;
-    try { real = realpathSync(entry); } catch { return !under(entry) || inHome(entry); }
-    if (inHome(entry) || inHome(real)) return true;
+    let real;
+    try { real = realpathSync(entry); } catch { return !under(entry); }
+    if (home !== null && within(real, realHome) && (spelledInHome(entry) || !under(entry))) return true;
     return !under(entry) && !under(real);
   }).join(':');
 }
