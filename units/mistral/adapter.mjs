@@ -634,8 +634,8 @@ async function reviewOnce(ctx, { prompt, workdir, requested }) {
  * One repro run, never retried: a HEAD-only clone of `cwd` under runsRoot(),
  * Vibe in it with bash only, through the repro home's wrapper (Seatbelt under
  * every command); what a command left in the process group is killed when Vibe
- * exits. Before Vibe, `/usr/bin/true` runs once through the wrapper with the
- * server's env and the run's variables (profileCheck): a profile that does not load refuses the call, and the
+ * exits. Before Vibe, `/usr/bin/true` runs once through the wrapper with
+ * PATH=/usr/bin:/bin and the run's variables (profileCheck): a profile that does not load refuses the call, and the
  * run goes in one plain removal — nothing sandboxed ran in it. A check that
  * cannot run at all (a throw) is logged and is not a refusal: the call goes on
  * and the real command says what is wrong. The answer — the
@@ -689,8 +689,9 @@ async function reproOnce(ctx, { prompt, cwd, requested }) {
       // The part of the temp root the profile denies reading (TMPREAD), and the directories stat-able down to this run and to the lib/node_modules of nodeEnv's node prefix (RUNUP).
       ...readEnv({ tmproot: realpathSync(tmpdir()), run: realpathSync(run.runDir) }),
     };
-    // The env of the wrapper's check, chmod -R and rm -rf: the spawn's (HOME is the operator's), so the same profile stands.
-    const childEnv = { ...process.env, ...extraEnv };
+    // The env of the wrapper's check, chmod -R and rm -rf: PATH and the run's variables, nothing of the server's (spec D),
+    // as gemini_test's helpers get — the wrapper reads HOME and OMELETTE_*; MISTRAL_API_KEY then reaches no child of the unit.
+    const childEnv = { PATH: '/usr/bin:/bin', ...extraEnv };
     const wrapper = join(vibeHome, 'shell.sh');
     // The profile must load before Vibe spends a turn (spec B). Checked before fix and clear are set: a refusal
     // removes the run in one plain pass — nothing sandboxed has run in it.

@@ -1425,3 +1425,20 @@ test('the clone mistral_security_repro makes is logged under its own name', () =
     assert.ok(logs.some((l) => l.startsWith(`mistral_security_repro clone of ${realpathSync(d)} at `)), logs.join('\n'));
   } finally { removeRun(run.runDir); }
 });
+
+// honest-runs D: the wrapper's check, chmod and rm get PATH and the run's variables only — nothing of the server's.
+test('the wrapper\'s helpers get PATH and the run\'s variables only: no MISTRAL_API_KEY, nothing else of the server\'s', { skip: !DARWIN }, async () => {
+  const seen = [];
+  const w = world({ syncStub: (_bin, _args, opts) => { seen.push(opts.env); return { status: 0, signal: null, stderr: Buffer.from('') }; } });
+  const r = await withEnv({ OMELETTE_ALLOW_REPRO: '1', HOME: w.home, MISTRAL_API_KEY: 'sk-server-key', OMELETTE_SERVER_ONLY: 'x' }, () => w.call());
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(seen.length, 1, 'the profile check, once');
+  const env = seen[0];
+  assert.equal(env.PATH, '/usr/bin:/bin');
+  assert.equal('MISTRAL_API_KEY' in env, false);
+  assert.equal('OMELETTE_SERVER_ONLY' in env, false);
+  assert.deepEqual(Object.keys(env).sort(), [
+    'HOME', 'OMELETTE_FLEET_HOME', 'OMELETTE_REPRO_CLONE', 'OMELETTE_REPRO_NODE', 'OMELETTE_REPRO_NODEUP', 'OMELETTE_REPRO_OUT', 'OMELETTE_REPRO_RUN',
+    'OMELETTE_REPRO_RUNS', 'OMELETTE_REPRO_RUNUP', 'OMELETTE_REPRO_SRC', 'OMELETTE_REPRO_TMP', 'OMELETTE_REPRO_TMPREAD', 'OMELETTE_REPRO_TMPROOT', 'PATH', 'TMPDIR', 'VIBE_HOME',
+  ].sort());
+});
