@@ -23,7 +23,11 @@
  *                home's logs/), and `[tools.bash] shell` = this home's
  *                shell.sh. Without the `models` list Vibe silently runs its own
  *                default (spec, probe 5).
- *   shell.sh     the shell every `bash` command runs through. It answers Vibe's
+ *   shell.sh     the shell every `bash` command runs through. It opens
+ *                `#!/bin/bash -p`: bash reads no `BASH_ENV`, honours no
+ *                `SHELLOPTS` and imports no function from its environment, so
+ *                nothing it inherits changes what reaches `sandbox-exec` (spec D).
+ *                It answers Vibe's
  *                login-env probe (`<shell> -lc '…mistralai-vibe-login-env-<id>…;
  *                exec env -0'`) with the probe's marker, then its own
  *                environment through `env -0` — Vibe keeps what follows the
@@ -84,7 +88,7 @@
  *                themselves never unlinked, renamed or replaced, and nothing
  *                written under the clone's `.vibe`. The file's header lists it.
  *
- * Rendering is `ensureHome`: before every spawn, a file whose bytes differ (a
+ * Rendering is `ensureHome`: before every spawn, in the order config, profile, wrapper, a file whose bytes differ (a
  * changed catalog, a new package version in the marker) is rewritten through
  * an O_EXCL temporary name and a rename; a symlink anywhere on the way is
  * refused, never followed. Whenever it rendered a file it also writes
@@ -213,7 +217,7 @@ export function renderWrapper({ profile, home }) {
     // command reaching this wrapper is an anomaly, refused, never run unsandboxed.
     : 'echo "omelette-fleet mistral/review: the review profile has no shell — command refused" >&2; exit 126';
   return [
-    '#!/bin/bash',
+    '#!/bin/bash -p',
     `# omelette-fleet mistral/${profile} shell — rendered by units/mistral/home.mjs; edits are overwritten.`,
     '# Vibe\'s login-env probe gets its marker, then this process\'s own environment: no login shell, no .zshrc exports.',
     'if [ "$1" = "-lc" ] && [[ "$2" == *mistralai-vibe-login-env* ]]; then',
@@ -290,11 +294,11 @@ export function ensureHome({ home = fleetHome(), profile, models = MISTRAL_MODEL
   const dir = homeDir(home, profile);
   ownDir(join(home, 'vibe'));
   ownDir(dir);
-  const files = [
-    ['config.toml', Buffer.from(renderVibeConfig({ models, profile, home, version })), 0o600],
-    ['shell.sh', Buffer.from(renderWrapper({ profile, home })), 0o700],
-  ];
+  const files = [['config.toml', Buffer.from(renderVibeConfig({ models, profile, home, version })), 0o600]];
+  // The profile before the wrapper (spec D): a new wrapper never stands beside an old profile, and for one writer an
+  // old wrapper beside a new profile fails closed. Two servers of different versions on one home rest on the check.
   if (profile === 'repro') files.push(['repro.sb', Buffer.from(REPRO_PROFILE, 'utf8'), 0o600]);
+  files.push(['shell.sh', Buffer.from(renderWrapper({ profile, home })), 0o700]);
   let rendered = false;
   for (const [name, bytes, mode] of files) {
     const path = join(dir, name);

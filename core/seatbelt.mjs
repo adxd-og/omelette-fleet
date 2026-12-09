@@ -162,9 +162,15 @@ const holdsUserTemp = (p) => /^\/private\/var\/folders(\/[^/]+){0,2}$/.test(p);
  * such a prefix — inside the denied place itself when the prefix is one (`/private/tmp/bin`). Outside the home the check
  * is on the prefix itself, not on those directories (reachPaths' `checked`), so a prefix that holds a place stays
  * refused. A prefix under a place (`/Volumes/Ext/node/v20`), one under the home, and one that is the home or an
- * ancestor of it (the binary alone) pass. The message names the prefix and the place.
+ * ancestor of it (the binary alone) pass. A prefix (or binary) under `<tmproot>/omelette-` is refused too: repro.sb
+ * denies every omelette-* directory of the temp root after its NODE allow, so node runs a script there but cannot read
+ * its prefix, and npm does not start (measured, spec C). The message names the prefix and the place.
  */
 export function assertNodeReach({ home, prefix = realpathSync(dirname(dirname(process.execPath))), binary = realpathSync(process.execPath), tmproot }) {
+  const omelette = `${tmproot}/omelette-`;
+  if (prefix.startsWith(omelette) || binary.startsWith(omelette)) {
+    throw new Error(`the node this server runs on has its prefix at ${JSON.stringify(prefix)}, under ${tmproot}/omelette-* — the sandbox profile denies reading every omelette-* directory of the temp root after it allows node's own, so node cannot read its prefix and npm does not start; run the fleet on a node installed elsewhere`);
+  }
   const places = [...new Set([...readDenied(tmproot), tmproot])];
   const holds = (p, place) => p === place || place.startsWith(p === sep ? sep : p + sep);
   for (const p of reachPaths({ home, prefix, binary }).checked) {

@@ -20,7 +20,7 @@ import { SANDBOX_EXEC, nodeEnv } from '../core/seatbelt.mjs';
 import {
   checkDeps, copyDeps, discardRun, findRunLink, prepareTestRun, runTestCommand, testGuards, testIgnored, testRunsRoot, toolchainReach, writeProfileA,
 } from '../units/gemini/test-run.mjs';
-import { assembleAnswer, cutCopyPath, readRound } from '../units/gemini/test.mjs';
+import { UNREADABLE_COPY, assembleAnswer, cutCopyPath, readRound } from '../units/gemini/test.mjs';
 
 const DARWIN = process.platform === 'darwin';
 // sandbox-exec cannot nest: inside a sandbox even an allow-everything profile fails, and the kernel rows skip.
@@ -194,11 +194,11 @@ test('4: findRunLink: the run dir itself, tmp/, out/, a dangling link through th
     assert.deepEqual(findRunLink(run), {});
     // The walk covers the whole copy, its .git included (second fix round: the earlier skip is taken back).
     writeTree(run.clone, { '.git/planted': { link: '../../home' } });
-    assert.deepEqual(findRunLink(run), { link: '.git/planted' });
+    assert.deepEqual(findRunLink(run), { link: '.git/planted', kind: 'run' });
     rmSync(join(run.clone, '.git', 'planted'));
     for (const [name, target] of [['up', '../..'], ['t', '../../tmp'], ['o', '../../out/'], ['h', '../../home/.gemini/missing'], ['abs', join(run.runDir, 'tmp', 'gone')]]) {
       writeTree(run.clone, { [`z/${name}`]: { link: target } });
-      assert.deepEqual(findRunLink(run), { link: `z/${name}` }, `${name} -> ${target}`);
+      assert.deepEqual(findRunLink(run), { link: `z/${name}`, kind: 'run' }, `${name} -> ${target}`);
       rmSync(join(run.clone, 'z', name));
     }
     // A chain: a -> b, b -> out/missing. A create through a lands in out/ too, so the walk reports whichever it meets first.
@@ -229,7 +229,7 @@ test('4: a link whose real path, as the kernel resolves it (`..` after a link of
     // sub -> a/b/c is three directories deep: four `..` from it reach the run dir, though four `..` from sub's own place reach beyond it.
     writeTree(run.clone, { 'a/b/c/x': 'x\n', sub: { link: 'a/b/c' }, lnk: { link: 'sub/../../../../home/.gemini/settings.json' } });
     assert.equal(readFileSync(join(run.clone, 'lnk'), 'utf8'), 'SETTINGS', 'the kernel reads agy\'s settings through the link');
-    assert.deepEqual(findRunLink(run), { link: 'lnk' });
+    assert.deepEqual(findRunLink(run), { link: 'lnk', kind: 'run' });
   } finally { discardRun(run); }
 });
 
@@ -240,7 +240,7 @@ test('4: a link to a directory above the run in its Data-volume spelling (/Syste
     const under = realpathSync(run.runDir).slice(1);
     for (const [name, text] of [['v', '/System/Volumes'], ['s', '/System'], ['d', '/System/Volumes/Data'], ['r', '/']]) {
       symlinkSync(text, join(run.clone, name));
-      assert.deepEqual(findRunLink(run), { link: name }, `${name} -> ${text}`);
+      assert.deepEqual(findRunLink(run), { link: name, kind: 'ancestor' }, `${name} -> ${text}`);
       rmSync(join(run.clone, name));
     }
     // The same spelling with a missing tail lands outside the run and is no finding.
@@ -264,7 +264,7 @@ test('4: a link whose landing is /.vol with no tail is a finding too, in every s
     if (same('/SYSTEM', '/System')) texts.push('/SYSTEM');
     for (const text of texts) {
       symlinkSync(text, join(run.clone, 'v'));
-      assert.deepEqual(findRunLink(run), { link: 'v' }, text);
+      assert.deepEqual(findRunLink(run), { link: 'v', kind: /^\/system/i.test(text) ? 'ancestor' : 'vol' }, text);
       rmSync(join(run.clone, 'v'));
     }
   } finally { discardRun(run); }
@@ -551,7 +551,7 @@ test('4: a link of a committed name with a newline refuses on one line, the name
   const g = toolWorld({ stub: rounds({ agy: [(o) => { symlinkSync('../../home', join(o.cwd, '.git', 'planted')); return noDone(); }, () => agyOk({ response: 'DONE' })] }) });
   const done = await g.call();
   assert.equal(g.spawns.filter(isAgy).length, 1, 'no round 2');
-  assert.ok(headerOf(done.text).includes('ended: a link out of the copy into the run\'s directory was found: .git/planted \u{2014} agy is not run again'), headerOf(done.text));
+  assert.ok(headerOf(done.text).includes('ended: a link in the copy leads into the run\'s directory outside the copy: .git/planted \u{2014} agy is not run again'), headerOf(done.text));
   assert.deepEqual(runs(), []);
 
   const k = toolWorld({ config: { testKeep: true }, files: { cfg: { link: '../home/.gemini' } }, stub: () => { throw new Error('no spawn may happen'); } });
@@ -588,7 +588,7 @@ test('4: with testKeep a directory the test shut is made listable by the round\'
   const kept = /^_\(run kept: (.+)\)_$/m.exec(r.text);
   try {
     assert.equal(w.spawns.filter(isAgy).length, 1, r.text);
-    assert.ok(headerOf(r.text).includes('ended: a link out of the copy into the run\'s directory was found: test/shut/h \u{2014} agy is not run again'), headerOf(r.text));
+    assert.ok(headerOf(r.text).includes('ended: a link in the copy leads into the run\'s directory outside the copy: test/shut/h \u{2014} agy is not run again'), headerOf(r.text));
   } finally {
     if (kept) { spawnSync('/bin/chmod', ['-R', 'u+rwX', kept[1]], { timeout: 5_000 }); rmSync(kept[1], { recursive: true, force: true }); }
   }
@@ -597,7 +597,7 @@ test('4: with testKeep a directory the test shut is made listable by the round\'
 test('11: a chmod before the diff that a signal ended makes the diff unavailable, as an error does; one that finished with a non-zero exit leaves the diff and the outside list', STUB_ROW, async () => {
   const w = toolWorld({ stub: rounds({ agy: [agyOk] }), syncStub: () => ({ status: null, signal: 'SIGKILL', error: undefined }) });
   const r = await w.call();
-  assert.match(r.text, /^_\(diff unavailable: the copy could not be made readable in 30 s\)_$/m);
+  assert.ok(r.text.split('\n').includes(`_(diff unavailable: ${UNREADABLE_COPY})_`), r.text);
   assert.equal(r.text.includes('## proposed tests'), false);
   assert.equal(r.text.includes('_(changed outside'), false, 'the lists are not printed beside an unavailable diff');
   const code = toolWorld({ stub: rounds({ agy: [agyOk] }), syncStub: () => ({ status: 2, signal: null }) });
@@ -609,24 +609,25 @@ test('11: a chmod before the diff that a signal ended makes the diff unavailable
 test('11: a chmod that could not even start (a spawn error, no signal) makes the diff unavailable; one that exited non-zero is logged and nothing more', STUB_ROW, async () => {
   const w = toolWorld({ stub: rounds({ agy: [agyOk] }), syncStub: () => ({ status: null, signal: null, error: Object.assign(new Error('spawnSync sandbox-exec ENOENT'), { code: 'ENOENT' }) }) });
   const r = await w.call();
-  assert.match(r.text, /^_\(diff unavailable: the copy could not be made readable in 30 s\)_$/m);
+  assert.ok(r.text.split('\n').includes(`_(diff unavailable: ${UNREADABLE_COPY})_`), r.text);
   const code = toolWorld({ stub: rounds({ agy: [agyOk] }), syncStub: () => ({ status: 2, signal: null }) });
   await code.call();
   assert.ok(code.logs.some((l) => /chmod/.test(l) && /exited 2/.test(l)), JSON.stringify(code.logs));
   assert.equal(w.logs.some((l) => /exited/.test(l) && /chmod/.test(l)), false, 'an error that never started is not an exit');
 });
 
-test('1/2: a test program or an agy binary that lives under /Users/Shared is refused before any agy spawn, naming where it lives, and the run is removed', STUB_ROW, async () => {
+test('1/2: a node under /Users/Shared first on PATH shadows nothing: the entry is left off the lookup and the test command\'s PATH, and the call goes on; an agy binary there is refused before any agy spawn, naming where it lives, and the run is removed', STUB_ROW, async () => {
   const shared = keep(realpathSync(mkdtempSync('/Users/Shared/neon-test-fix-')));
   const fakeNode = join(shared, 'node');
   writeFileSync(fakeNode, '#!/bin/sh\n');
   chmodSync(fakeNode, 0o755);
   const before = runs();
-  const w = toolWorld({ stub: () => { throw new Error('no spawn may happen'); } });
+  const w = toolWorld({ stub: rounds({ agy: [() => agyOk({ response: 'wrote a test\nDONE' })] }) });
   const r = await withEnv({ PATH: `${shared}:${process.env.PATH}` }, () => w.call());
-  assert.equal(r.isError, true, r.text);
-  assert.ok(r.text.includes(`which lives under /Users/Shared`) && r.text.includes(JSON.stringify(fakeNode)), r.text);
-  assert.equal(w.spawns.length, 0);
+  assert.equal(r.isError, undefined, r.text);
+  const [run] = w.spawns.filter((o) => !isAgy(o));
+  assert.notEqual(run.args[0], fakeNode, 'the shadowing node is not the program');
+  assert.equal(run.extraEnv.PATH.split(':').includes(shared), false, run.extraEnv.PATH);
   assert.deepEqual(runs(), before);
 
   // agy itself: the refusal is writeProfileA's, raised inside the first round's wrap.

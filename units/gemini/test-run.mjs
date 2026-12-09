@@ -80,6 +80,7 @@ import { basename, dirname, isAbsolute, join, posix } from 'node:path';
 import { CLONE_CONFIG, changedPaths, cloneDiff, cloneGitEnv, gitRun, ignoreRules, ignoredPast, prepareClone, removeRun, runsRootAt, untrackedPast } from '../../core/clone.mjs';
 import { INVISIBLE_CHARS } from '../../core/log.mjs';
 import { NODEUP_NONE, SANDBOX_EXEC, SHARED_DENIED, nodeEnv, nodeUp, readDenied, readEnv, regexLiteral, tempReadRoot } from '../../core/seatbelt.mjs';
+import { BILLING_ENV } from '../../core/spawn.mjs';
 import { locateBin } from '../../core/unit.mjs';
 import { REPRO_PROFILE } from '../mistral/profile.mjs';
 
@@ -151,7 +152,7 @@ export function prepareTestRun({ cwd, patch, home, log = () => {} }) {
       '-c', 'user.name=omelette-fleet', '-c', 'user.email=gemini-test@omelette.invalid', '-c', 'commit.gpgsign=false',
       'commit', '-q', '--no-verify', '-m', 'gemini_test: the patch under test'], { env, timeout: 60_000 });
   };
-  const run = prepareClone({ cwd: top, log, unit: 'gemini', root: testRunsRoot, drop: DROP, dirs: ['tmp', 'home', 'out'], setup });
+  const run = prepareClone({ cwd: top, log, unit: 'gemini', tool: 'gemini_test', root: testRunsRoot, drop: DROP, dirs: ['tmp', 'home', 'out'], setup });
   try {
     mkdirSync(join(run.home, 'Library'), { mode: 0o700 });
     symlinkSync(join(home, 'Library', 'Keychains'), join(run.home, 'Library', 'Keychains'));
@@ -190,10 +191,11 @@ export function discardRun(run) {
  * says. The tool takes the run's diff and names only through testDiff and
  * testChangedPaths.
  * @param {{clone: string, out: string, deps: {rel: string}[]}} run prepareTestRun's result, after copyDeps
+ * @param {{deadline?: number}} [o] every git call ends by it (core's callBound); one already reached starts none
  * @returns {string}
  */
-export function testDiff(run) {
-  return cloneDiff(run.clone, join(run.out, 'git'), { keepKey: 'gemini.testKeep', indexFile: join(run.out, 'diff.index'), exclude: run.deps.map((d) => d.rel) });
+export function testDiff(run, { deadline } = {}) {
+  return cloneDiff(run.clone, join(run.out, 'git'), { keepKey: 'gemini.testKeep', indexFile: join(run.out, 'diff.index'), exclude: run.deps.map((d) => d.rel), deadline });
 }
 
 /**
@@ -202,10 +204,11 @@ export function testDiff(run) {
  * by path whatever the clone's `.gitignore` says — testDiff's names. The tool
  * takes the run's diff and names only through testDiff and testChangedPaths.
  * @param {{clone: string, out: string, deps: {rel: string}[]}} run prepareTestRun's result, after copyDeps
+ * @param {{deadline?: number}} [o] every git call ends by it (core's callBound); one already reached starts none
  * @returns {string[]}
  */
-export function testChangedPaths(run) {
-  return changedPaths(run.clone, join(run.out, 'git'), { indexFile: join(run.out, 'diff.index'), exclude: run.deps.map((d) => d.rel) });
+export function testChangedPaths(run, { deadline } = {}) {
+  return changedPaths(run.clone, join(run.out, 'git'), { indexFile: join(run.out, 'diff.index'), exclude: run.deps.map((d) => d.rel), deadline });
 }
 
 /** The base names, in lower case, of the files that decide what the diff shows: a case-insensitive volume reads `.GITIGNORE` as `.gitignore`. */
@@ -228,20 +231,21 @@ const GUARD_NAMES = ['.gitignore', '.gitattributes'];
  * under a committed `.pytest_cache/` rule hides nothing; testIgnored names its
  * directory.
  * @param {{clone: string, out: string, deps: {rel: string}[]}} run prepareTestRun's result, after copyDeps
+ * @param {{deadline?: number}} [o] every git call ends by it (core's callBound); one already reached starts none
  * @returns {string[]}
  */
-export function testGuards(run) {
+export function testGuards(run, { deadline } = {}) {
   const gitDir = join(run.out, 'git');
   const indexFile = join(run.out, 'diff.index');
   const isGuard = (p) => GUARD_NAMES.includes(p.split('/').pop().toLowerCase());
   const exclude = run.deps.map((d) => d.rel);
-  const others = untrackedPast(run.clone, gitDir, { indexFile, exclude });
+  const others = untrackedPast(run.clone, gitDir, { indexFile, exclude, deadline });
   const untracked = others.filter(isGuard);
-  const changed = testChangedPaths(run);
+  const changed = testChangedPaths(run, { deadline });
   // An untracked guard under a directory a rule of HEAD's ignores whole hides nothing the diff would show.
   const ancestors = (p) => { const a = []; for (let d = posix.dirname(p); d !== '.'; d = posix.dirname(d)) a.push(d); return a; };
   const dirs = [...new Set(untracked.flatMap(ancestors))];
-  const rules = ignoreRules(run.clone, gitDir, { indexFile, paths: dirs });
+  const rules = ignoreRules(run.clone, gitDir, { indexFile, paths: dirs, deadline });
   // Tracked at HEAD: a file of the clone outside every dependency copy that is not untracked (the scratch index is HEAD's).
   const untrackedAll = new Set(others);
   const tracked = (s) => !isAbsolute(s) && posix.normalize(s) === s && s !== '..' && !s.startsWith('../')
@@ -259,17 +263,25 @@ export function testGuards(run) {
  * ignores (`test/node_modules/<dep>`, `.env`) can decide a round's exit code.
  * Relative to the clone, a directory ignored whole as one entry ending in `/`.
  * @param {{clone: string, out: string, deps: {rel: string}[]}} run prepareTestRun's result, after copyDeps
+ * @param {{deadline?: number}} [o] every git call ends by it (core's callBound); one already reached starts none
  * @returns {string[]}
  */
-export function testIgnored(run) {
-  return ignoredPast(run.clone, join(run.out, 'git'), { indexFile: join(run.out, 'diff.index'), exclude: run.deps.map((d) => d.rel) });
+export function testIgnored(run, { deadline } = {}) {
+  return ignoredPast(run.clone, join(run.out, 'git'), { indexFile: join(run.out, 'diff.index'), exclude: run.deps.map((d) => d.rel), deadline });
 }
 
 /** The most a venv console script may weigh for relocateVenv to rewrite it. */
 const SCRIPT_MAX = 64 * 1024;
 
-/** git with no system config but the operator's global one, so his `core.excludesFile` counts in «ignored». */
-const excludesEnv = () => ({ ...process.env, GIT_CONFIG_NOSYSTEM: '1' });
+/**
+ * git with no system config but the operator's global one, so his `core.excludesFile` counts in «ignored»; handed no
+ * billing key (core/spawn.mjs's BILLING_ENV). The rest of the server's environment reaches it.
+ */
+const excludesEnv = () => {
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1' };
+  for (const name of BILLING_ENV) delete env[name];
+  return env;
+};
 
 /** `p`'s lstat, or null when nothing stands there. */
 function lstatOrNull(p) {
@@ -313,7 +325,9 @@ export function walkCopy(root, match, { max = WALK_MAX } = {}) {
  * character (`*`, `?`, `[`, `]`, `\`): it is named literally; no component
  * named `.git` or `.omelette` and no such direct child (lstat); a directory
  * (lstat: a link is not followed) whose real path is the top's real path joined
- * with it; no entry of either name at any depth in it (walkCopy, no link
+ * with it — one reached through a linked parent is refused, as `is reached
+ * through a link` when the link stays in the tree and `resolves outside the
+ * work tree` when it leaves it; no entry of either name at any depth in it (walkCopy, no link
  * followed, a link of that name included; at most `walkMax` entries, past which,
  * or at a directory it cannot read, it is refused); holding no file git
  * tracks; ignored by git whole (`check-ignore` of
@@ -343,7 +357,9 @@ export function checkDeps({ top, deps, root, devOf = (p) => statSync(p).dev, wal
     }
     const st = lstatOrNull(abs);
     if (!st || !st.isDirectory()) throw refused('is not a directory (a symlink is not followed)');
-    if (realpathSync(abs) !== abs) throw refused('resolves outside the work tree');
+    const real = realpathSync(abs);
+    // A parent directory that is a link: one that stays in the tree is named as a link, one that leaves it as outside.
+    if (real !== abs) throw refused(within(real, realTop) ? 'is reached through a link — name the directory itself' : 'resolves outside the work tree');
     const found = walkCopy(abs, (name) => reserved(name), { max: walkMax });
     if (found.tooMany) throw refused(`holds more than ${walkMax} entries — gemini_test walks at most that many looking for .git or .omelette`);
     if (found.unreadable !== undefined) throw refused(`cannot be walked: ${JSON.stringify(posix.join(rel, found.unreadable))} is not readable`);
@@ -592,6 +608,37 @@ export function profileBArgs(run, { home, fleet, reach }) {
 }
 
 /**
+ * An inherited PATH without its entries under a place the test profile denies
+ * reading (readDenied(`tmproot`): the temp read root, `/private/tmp`,
+ * `/private/var/tmp`, `/Volumes`, `/Users/Shared`), by spelling or by real path
+ * — under repro.sb a same-named file there shadows the one after it and fails
+ * `Operation not permitted`, and a spelling through a link there ends node's
+ * search with EPERM (spec C). The lookup of a bare program name uses it, so the
+ * program the test command runs is one the profile reads. An entry that is not
+ * absolute, or does not resolve, is kept as given: locateBin reads absolute
+ * entries only. An entry whose real path is under the real `home` is kept
+ * whatever place the home lies under — the reach re-allows what the program
+ * needs there — when its spelling is in the home (given or resolved) or in no
+ * denied place; one that resolves out of the home is the rule's like any other.
+ * @returns {string}
+ */
+export function pathWithoutDenied(inherited, { tmproot = realpathSync(tmpdir()), home = null } = {}) {
+  const places = readDenied(tmproot);
+  const under = (p) => places.some((d) => within(p, d));
+  // An entry in the home is the reach's business (nvm's npm), also where the home itself lies under a denied place.
+  let realHome = home;
+  try { if (home !== null) realHome = realpathSync(home); } catch { /* the spelling alone */ }
+  const spelledInHome = (p) => home !== null && (within(p, home) || within(p, realHome));
+  return String(inherited ?? '').split(':').filter((entry) => {
+    if (!entry || !isAbsolute(entry)) return true;
+    let real;
+    try { real = realpathSync(entry); } catch { return !under(entry); }
+    if (home !== null && within(real, realHome) && (spelledInHome(entry) || !under(entry))) return true;
+    return !under(entry) && !under(real);
+  }).join(':');
+}
+
+/**
  * The test command's PATH (the session's ruling on T7's probe, 2026-11-25):
  * under repro.sb a stat through a symlink inside the home is EPERM, not ENOENT,
  * and a PATH search stops at it — npm's spawn of `sh` failed with the
@@ -600,15 +647,18 @@ export function profileBArgs(run, { home, fleet, reach }) {
  * directories the program needs (node's `bin` for nvm's npm), taken even under
  * the home: the reach re-allows them; each entry of `inherited` that is
  * absolute and resolves, kept only when neither its spelling nor its real path
- * is the home or under it (the home as given and resolved); then `/usr/bin` and
+ * is the home or under it (the home as given and resolved), nor under a place
+ * readDenied(`tmproot`) lists (pathWithoutDenied's rule); then `/usr/bin` and
  * `/bin`. Nothing else under the home is searched.
- * @param {{program: string, home: string, inherited?: string, extra?: string[]}} o `program` the absolute path the runner executes
+ * @param {{program: string, home: string, inherited?: string, extra?: string[], tmproot?: string}} o `program` the absolute path the runner executes
  * @returns {string}
  */
-export function testPath({ program, home, inherited = process.env.PATH || '', extra = [] }) {
+export function testPath({ program, home, inherited = process.env.PATH || '', extra = [], tmproot = realpathSync(tmpdir()) }) {
   const homes = [home];
   try { homes.push(realpathSync(home)); } catch { /* the spelling alone */ }
   const under = (p) => homes.some((h) => p === h || p.startsWith(h.endsWith('/') ? h : `${h}/`));
+  const places = readDenied(tmproot);
+  const denied = (p) => places.some((d) => within(p, d));
   const path = [];
   const add = (d) => { if (!path.includes(d)) path.push(d); };
   add(dirname(program));
@@ -617,7 +667,7 @@ export function testPath({ program, home, inherited = process.env.PATH || '', ex
     if (!entry || !isAbsolute(entry)) continue;
     let real;
     try { real = realpathSync(entry); } catch { continue; }
-    if (under(entry) || under(real)) continue;
+    if (under(entry) || under(real) || denied(entry) || denied(real)) continue;
     add(entry);
   }
   add('/usr/bin');
@@ -1004,7 +1054,12 @@ function alternation(re, close) {
  *     `~/.local/share/uv/python/cpython-…`): the prefix whole.
  * A binary that does not resolve, or resolves outside the home, adds nothing;
  * one that resolves under `/Volumes` or `/Users/Shared`, which profile B denies
- * reading, is refused — the one place every binary of the test command passes.
+ * reading, is refused — the one place every binary of the test command passes —
+ * and so is one outside the home under any other place readDenied(`tmproot`)
+ * lists (the temp read root, `/private/tmp`, `/private/var/tmp`), but for one in
+ * `copy` (this run's copy, which the profile re-allows after its deny: a runner
+ * named through `deps`) and one the base NODE regex matches (the server's own
+ * node prefix, re-allowed by NODE) (spec C).
  * The directories from the home down to each allowed path's parent are
  * stat-able (nodeUp). `binaries`: the program, its shebang interpreter (one
  * level) and, for each copied venv, `realpath(<copy>/bin/python)`. The tool
@@ -1012,11 +1067,14 @@ function alternation(re, close) {
  * `interpreter` here and its `dirs` to runTestCommand as `pathDirs`: one lookup,
  * so the interpreter re-allowed is the one the PATH will find.
  * Called once per run, before the first test run; runTestCommand refuses values that differ from the first run's.
- * @param {{home: string, binaries: string[], base?: {OMELETTE_REPRO_NODE: string, OMELETTE_REPRO_NODEUP: string}}} o
+ * @param {{home: string, binaries: string[], base?: {OMELETTE_REPRO_NODE: string, OMELETTE_REPRO_NODEUP: string}, copy?: string|null, tmproot?: string}} o
  * @returns {{node: string, up: string}} `node` one `^(…)(/|$)` regex, `up` one `^(…)$` regex (NODEUP_NONE when empty)
  */
-export function toolchainReach({ home, binaries, base = nodeEnv({ home }) }) {
+export function toolchainReach({ home, binaries, base = nodeEnv({ home }), copy = null, tmproot = realpathSync(tmpdir()) }) {
   const realHome = realpathSync(home);
+  const realCopy = copy === null ? null : realpathSync(copy);
+  const baseNode = new RegExp(base.OMELETTE_REPRO_NODE);
+  const denied = readDenied(tmproot);
   const nodeParts = [alternation(base.OMELETTE_REPRO_NODE, ')(/|$)')];
   const upParts = [alternation(base.OMELETTE_REPRO_NODEUP, ')$')].filter((p) => p !== null);
   const allowed = [];
@@ -1033,7 +1091,14 @@ export function toolchainReach({ home, binaries, base = nodeEnv({ home }) }) {
       const where = shared === '/Volumes' ? 'on a mounted volume' : 'under /Users/Shared';
       throw new Error(`gemini: the test command needs ${JSON.stringify(real)}, which lives ${where} — the test profile does not read it; install the toolchain elsewhere`);
     }
-    if (!within(real, realHome) || real === realHome) continue;
+    if (real === realHome) continue;
+    if (!within(real, realHome)) {
+      const place = denied.find((d) => within(real, d));
+      if (place !== undefined && !(realCopy !== null && within(real, realCopy)) && !baseNode.test(real)) {
+        throw new Error(`gemini: the test command needs ${JSON.stringify(real)}, which lives under ${place} — the test profile does not read it; install the toolchain elsewhere`);
+      }
+      continue;
+    }
     const dir = dirname(real);
     const inBin = basename(dir) === 'bin';
     const prefix = inBin ? dirname(dir) : dir;
@@ -1174,18 +1239,18 @@ function up(dir) {
  * (linkLanding: the deepest existing directory, and whether a tail is left),
  * and the landing is compared by identity (dev and inode), never by its
  * spelling — `/System/Volumes/Data/private/var/…` is the same directory as
- * `/private/var/…`. The finding: a link linkLanding cannot place; a landing
- * whose chain of `..` (up) holds the run dir and not the copy (in the run,
- * outside the copy, whatever the tail); a landing with no tail that is an
- * ancestor of the run dir (through it agy's own path reaches `…/run-X/home/…`)
- * — the run dir's `..` chain, plus `/System/Volumes/Data` and its own `..`
- * chain (`/System/Volumes`, `/System`) when that spelling of the run dir is the
- * run dir (none of the three is on the run's `..` chain); a landing in `/.vol`
- * (volfs names a directory by device and inode, and no component under it can
- * be looked up to place it); a stat that fails on the way. An ancestor with a missing tail, a sibling of
+ * `/private/var/…`. The finding and its kind: a link linkLanding cannot place,
+ * or a stat that fails on the way (unplaced); a landing in `/.vol` (vol: volfs
+ * names a directory by device and inode, and no component under it can be
+ * looked up to place it); a landing whose chain of `..` (up) holds the run dir
+ * and not the copy, whatever the tail (run); a landing with no tail that is an
+ * ancestor of the run dir (ancestor: through it agy's own path reaches
+ * `…/run-X/home/…`) — the run dir's `..` chain, plus `/System/Volumes/Data` and
+ * its own `..` chain (`/System/Volumes`, `/System`) when that spelling of the
+ * run dir is the run dir. Checked in that order. An ancestor with a missing tail, a sibling of
  * the run, a toolchain outside it are not this check's business.
  * @param {{runDir: string, clone: string}} run
- * @returns {{link?: string, tooMany?: true, unreadable?: string}} the link relative to the copy, or why the walk stopped; `{}` when none
+ * @returns {{link?: string, kind?: 'run'|'ancestor'|'vol'|'unplaced', tooMany?: true, unreadable?: string}} the link relative to the copy and what it is, or why the walk stopped; `{}` when none
  */
 export function findRunLink(run, { max = WALK_MAX } = {}) {
   const clone = realpathSync.native(run.clone);
@@ -1205,18 +1270,20 @@ export function findRunLink(run, { max = WALK_MAX } = {}) {
   let volId = null;
   try { volId = idOf('/.vol'); } catch { /* no volfs here */ }
   const chains = new Map();
-  const into = (link) => {
+  /** The kind of finding `link` is, or null when it is none. */
+  const kindOf = (link) => {
     const landing = linkLanding(link);
-    if (landing === null) return true;
+    if (landing === null) return 'unplaced';
     if (!chains.has(landing.dir)) chains.set(landing.dir, up(landing.dir));
     const chain = chains.get(landing.dir);
-    if (chain === null) return true;
-    if (chain[0] === volId) return true;
-    if (chain.includes(runId) && !chain.includes(cloneId)) return true;
-    return !landing.tail && above.has(chain[0]);
+    if (chain === null) return 'unplaced';
+    if (chain[0] === volId) return 'vol';
+    if (chain.includes(runId) && !chain.includes(cloneId)) return 'run';
+    return !landing.tail && above.has(chain[0]) ? 'ancestor' : null;
   };
-  const found = walkCopy(clone, (_name, path, d) => d.isSymbolicLink() && into(join(clone, path)), { max });
-  return found.hit !== undefined ? { link: found.hit } : found;
+  let kind = null;
+  const found = walkCopy(clone, (_name, path, d) => d.isSymbolicLink() && (kind = kindOf(join(clone, path))) !== null, { max });
+  return found.hit !== undefined ? { link: found.hit, kind } : found;
 }
 
 /**

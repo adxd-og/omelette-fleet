@@ -99,7 +99,7 @@ let tw = 0;
  * fleet config `config` for gemini, and a runtime over the gemini unit. `stub` replaces gemini_test's ctx.spawn,
  * `signal` its ctx.signal; `env` adds names to the runtime's env (the parent env the allowlist selects from).
  */
-function world({ files = {}, ignored = [], untracked = {}, config = {}, stub = null, signal, env = {} } = {}) {
+function world({ files = {}, ignored = [], untracked = {}, config = {}, stub = null, signal, env = {}, minRoundMs } = {}) {
   const home = realpathSync(mkdtempSync(join(HOMES, 'neon-test-home-')));
   homesMade.push(home);
   const fleet = join(home, '.omelette');
@@ -134,6 +134,7 @@ function world({ files = {}, ignored = [], untracked = {}, config = {}, stub = n
       run: (a, ctx) => t.run(a, {
         ...ctx,
         ...(signal ? { signal } : {}),
+        ...(minRoundMs !== undefined ? { minRoundMs } : {}),
         ...(stub ? { spawn: async (o) => { spawns.push(o); return stub(o, spawns.length); } } : {}),
       }),
     } : t)),
@@ -376,15 +377,15 @@ test('the budget: a window shorter than agy\'s own bound shortens --print-timeou
   const printS = Number(/^(\d+)s$/.exec(agy.args[agy.args.indexOf('--print-timeout') + 1])[1]);
   assert.ok(printS === 139 || printS === 140, String(printS));
   assert.ok(agy.hardKillMs > 199_000 && agy.hardKillMs <= 200_000, String(agy.hardKillMs));
-  // 1 s of budget is gone by the time the run is made: no round starts, and the answer says so
-  const spent = world({ config: { testTimeoutS: 1 }, stub: noSpawn });
+  // a budget of 90 s has less than 90 s left once the run is made: no round starts, and the answer says so
+  const spent = world({ config: { testTimeoutS: 90 }, stub: noSpawn });
   const s = await spent.call();
   assert.equal(s.isError, undefined, s.text);
   assert.ok(headerOf(s.text).includes(' \u{b7} 0 of at most 3 rounds \u{b7} ended: the call\'s budget (gemini.testTimeoutS) was spent \u{b7} '), headerOf(s.text));
   assert.equal(spent.spawns.length, 0);
   assert.deepEqual(runs(), []);
-  // an agy round that outlives the whole budget: its test command is not run
-  const late = world({ config: { testTimeoutS: 2 }, stub: scripted({ agy: [agyOk({ response: 'wrote a test' })], delayMs: 2_300 }) });
+  // an agy round that outlives the whole budget: its test command is not run (a 2 s budget, through the test world's seam)
+  const late = world({ config: { testTimeoutS: 2 }, minRoundMs: 1_000, stub: scripted({ agy: [agyOk({ response: 'wrote a test' })], delayMs: 2_300 }) });
   const l = await late.call();
   assert.equal(late.spawns.filter((o) => !isAgy(o)).length, 0);
   assert.match(roundLines(l.text)[0], /test command: not run \u{2014} the call's budget was spent$/u);
@@ -714,15 +715,17 @@ test('a test run is reported as not started only for exit 65 or 71 with sandbox-
   assert.deepEqual(ends, ['not started \u{2014} sandbox-exec: sandbox_apply: Operation not permitted', 'exit 1', 'exit 71', 'exit 65', 'signal SIGSEGV']);
 });
 
-test('a PATH directory of the work tree that holds the program\'s link is refused like a program in the work tree, before any spawn', STUB_ROW, async () => {
-  const w = world({ stub: noSpawn });
+// honest-runs C: this file's work trees lie under its temp root, a place the profile denies; a PATH directory there is
+// dropped before the lookup, so the work-tree refusal (resolveProgram's, pinned in its own rows) is not reached.
+test('a PATH directory of a work tree under the temp root that holds a node link is dropped: the program is the next node, the test command\'s PATH does not name it', STUB_ROW, async () => {
+  const w = world({ stub: scripted({ agy: [agyOk()] }) });
   const bin = join(w.work, 'pathbin');
   mkdirSync(bin);
   symlinkSync(realpathSync(process.execPath), join(bin, 'node'));
   const r = await w.call({}, { PATH: `${bin}:${process.env.PATH}` });
-  assert.equal(r.isError, true);
-  assert.ok(r.text.includes(`needs ${JSON.stringify(bin)}, which is in the work tree`), r.text);
-  assert.equal(w.spawns.length, 0);
+  assert.equal(r.isError, undefined, r.text);
+  const [run] = w.spawns.filter((o) => !isAgy(o));
+  assert.equal(run.extraEnv.PATH.split(':').includes(bin), false, run.extraEnv.PATH);
   assert.deepEqual(runs(), []);
 });
 
@@ -838,7 +841,7 @@ test('a sign-in is recognised by accounts.google.com whatever its case, or an oa
 });
 
 test('unavailableOf names the timeout from the error\'s code or from its message, cuts git\'s argument list, keeps git\'s own words; gitRun carries the spawn\'s code', () => {
-  const timeout = 'git did not finish in 60 s on what the run left in the copy \u{2014} set gemini.testKeep=true and call again to read the run, or ask for fewer and smaller files';
+  const timeout = 'git did not finish taking the diff in the time it had (60 s a call, 180 s for the whole diff once the rounds end) \u{2014} set gemini.testKeep=true and call again to read the run, or ask for fewer and smaller files';
   assert.equal(unavailableOf(Object.assign(new Error('git add: some stderr first'), { code: 'ETIMEDOUT' })), timeout);
   assert.equal(unavailableOf(new Error('git add: spawnSync git ETIMEDOUT')), timeout);
   assert.equal(unavailableOf(new Error('git --git-dir /a/b --work-tree /c status -z: fatal: bad object HEAD')), 'fatal: bad object HEAD');
@@ -880,11 +883,11 @@ test('doctor: the gemini test line says sandbox-exec found where it is; the gemi
   const dir = realpathSync(mkdtempSync(join(HOMES, 'neon-test-doctor-')));
   homesMade.push(dir);
   writeFileSync(join(dir, 'fleet.config.json'), JSON.stringify(ONLY_GEMINI));
-  const on = doctorIn(dir, { MCP_TOOL_TIMEOUT: '2580000' });
+  const on = doctorIn(dir, { MCP_TOOL_TIMEOUT: '1800000' });
   assert.match(on.out, /^ {2}test {8}gemini_test .* \u{b7} sandbox-exec found \u{b7} model /mu);
-  assert.match(on.out, /gemini_test: worst case gemini\.testTimeoutS = 1500 s \+ 1080 s for the diff and the cleanup = 2580 s \u{b7} within the wall-clock limit$/mu);
-  const short = doctorIn(dir, { MCP_TOOL_TIMEOUT: '2579999' });
-  assert.match(short.out, /gemini_test: .* \u{b7} ABOVE the wall-clock limit \(2579999 ms\) /mu);
+  assert.match(on.out, /gemini_test: worst case gemini\.testTimeoutS = 1500 s \+ 300 s for the diff and the cleanup = 1800 s \u{b7} within the wall-clock limit$/mu);
+  const short = doctorIn(dir, { MCP_TOOL_TIMEOUT: '1799999' });
+  assert.match(short.out, /gemini_test: .* \u{b7} ABOVE the wall-clock limit \(1799999 ms\) /mu);
 });
 
 test('doctor: a gemini registration with its own timeout decides the gemini_test line, whatever the env says', { timeout: 60_000, skip: !DARWIN }, () => {

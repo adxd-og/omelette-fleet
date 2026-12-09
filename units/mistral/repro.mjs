@@ -49,7 +49,10 @@ import * as shared from '../../core/clone.mjs';
 import { SANDBOX_EXEC, profileNotLoaded, sandboxExecFound } from '../../core/seatbelt.mjs';
 
 export { reproAllowed } from '../../core/config.mjs';
-export { DIFF_CAP, cloneDiff, removeRun } from '../../core/clone.mjs';
+export { DIFF_CAP, cloneDiff } from '../../core/clone.mjs';
+
+/** core's removeRun under this tool's name: what it could not remove is one log line opening `mistral_security_repro run dir not removed:`. */
+export const removeRun = (runDir, opts = {}) => shared.removeRun(runDir, { ...opts, tool: 'mistral_security_repro' });
 export { NODEUP_NONE, assertNodeReach, nodeEnv, nodeReach, nodeUp, profileRefusal, readEnv, regexLiteral } from '../../core/seatbelt.mjs';
 
 /** macOS with an executable `sandbox-exec`, or the reason repro cannot run here. */
@@ -91,7 +94,7 @@ export const LINKS_CAP = 20_000;
  */
 export function outsideLinks(dir) {
   const real = realpathSync(dir);
-  const found = spawnSync('/usr/bin/find', [real, '-type', 'l', '-print0'], { timeout: 60_000, maxBuffer: 256 * MB });
+  const found = spawnSync('/usr/bin/find', [real, '-type', 'l', '-print0'], { timeout: 60_000, maxBuffer: 256 * MB, env: { PATH: '/usr/bin:/bin' } });
   if (found.error) return { unchecked: `find: ${found.error.code || found.error.message}` };
   const links = found.stdout.toString().split('\0').filter(Boolean);
   if (links.length > LINKS_CAP) return { unchecked: `more than ${LINKS_CAP} symlinks` };
@@ -116,7 +119,7 @@ export function outsideLinks(dir) {
  * Throws, before making anything, when `cwd` is not inside a git work tree.
  */
 export function prepareClone({ cwd, log = () => {} }) {
-  return shared.prepareClone({ cwd, log, unit: 'mistral', root: runsRoot, drop: ['.vibe'] });
+  return shared.prepareClone({ cwd, log, unit: 'mistral', tool: 'mistral_security_repro', root: runsRoot, drop: ['.vibe'] });
 }
 
 /**
@@ -157,7 +160,7 @@ export function clearRun({ wrapper, env, paths }) {
 
 /**
  * Whether the repro profile loads, before Vibe starts: `/usr/bin/true` run THROUGH the repro wrapper with the
- * environment fixModes hands it (the server's own plus the run's variables), so the wrapper hands sandbox-exec the very parameters and
+ * environment fixModes hands it (PATH=/usr/bin:/bin and the run's variables, nothing of the server's), so the wrapper hands sandbox-exec the very parameters and
  * profile a model's command gets. sandbox-exec's own line when the profile did not load (core's profileNotLoaded), else
  * null — a timeout, the wrapper's own refusal or any other exit is not a refusal: Vibe's commands then say what is
  * wrong. `spawn` is spawnSync's seam for a test.

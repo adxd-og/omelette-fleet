@@ -705,6 +705,137 @@ export function handoffOffsets(text) {
   }
 }
 
+/** The archived ledgers newerArchivedHandoff reads at most: the newest by modification time (spec E). */
+export const ARCHIVE_LEDGERS_READ = 20;
+/** One archived ledger is read at most this far, from its tail: the guard's print reads an open one so (LEDGER_READ_MAX). */
+const ARCHIVE_TAIL_MAX = 1024 * 1024;
+/**
+ * A handoff heading's stamp, in the forms the compaction gate reads (mods/omelette-fleet/hooks/handoff.mjs STAMP): its
+ * date; then, after blanks or one `T`, an `H:MM` or `HH:MM`, `:SS` and a fraction read past, a `Z`; then the rest of
+ * the line, which holds the title.
+ */
+const HANDOFF_STAMP = /^##[ \t]+handoff[ \t]*\([ \t]*(\d{4}-\d{2}-\d{2})(?:(?:[ \t]+|T)(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(Z)?)?(?![\d:])(.*)$/i;
+
+/**
+ * A handoff heading's date, time and title — `## Handoff (2026-12-05 21:03 — release out)` reads
+ * `{ date: '2026-12-05', time: '21:03', title: 'release out' }` — or null for a heading with no date (as HANDOFF_DATE:
+ * a date followed by a digit is none). `time` is `HH:MM` (`9:05` reads `09:05`, seconds dropped), `Z` after it when
+ * the heading has one, null when the heading has none; the title is what follows the stamp, a leading dash and the
+ * closing parenthesis taken off, '' when nothing is left.
+ * @returns {{date:string, time:string|null, title:string}|null}
+ */
+export function handoffStamp(line) {
+  const m = HANDOFF_STAMP.exec(String(line ?? ''));
+  if (!m) return null;
+  const title = m[5].replace(/^[ \t]*[—–-]+[ \t]*/, '').replace(/[ \t]*\)[ \t]*$/, '').trim();
+  const time = m[2] === undefined ? null : `${m[2].padStart(2, '0')}:${m[3]}${m[4] ? 'Z' : ''}`;
+  return { date: m[1], time, title };
+}
+
+/** The key two stamps compare by: the date, then HH:MM, `missing` standing in for an absent time. */
+const stampKey = (s, missing) => `${s.date} ${(s.time ?? missing).slice(0, 5)}`;
+
+/** The last `max` bytes of a regular file as UTF-8, opening on a whole line (the guard's readTail) — or null. */
+function readTailText(path, max) {
+  try {
+    if (!lstatSync(path).isFile()) return null;
+    const fd = openSync(path, READ_FLAGS);
+    try {
+      const st = fstatSync(fd);
+      if (!st.isFile()) return null;
+      const offset = Math.max(0, st.size - max);
+      // One byte early: a tail that opens mid-line drops that line, the newline kept so the next one starts a line.
+      const from = offset > 0 ? offset - 1 : 0;
+      const length = st.size - from;
+      if (!length) return '';
+      const buf = Buffer.alloc(length);
+      let text = buf.subarray(0, readSync(fd, buf, 0, length, from)).toString('utf8');
+      if (offset > 0 && text[0] !== '\n') {
+        const nl = text.indexOf('\n');
+        text = nl < 0 ? '' : text.slice(nl);
+      }
+      return text;
+    } finally { closeSync(fd); }
+  } catch { return null; }
+}
+
+/** An archived name laneArchiveName gives, `ledger-<plan>-<YYYY-MM-DD>.md`: the cut ledger's name less `.md` captured. */
+const LANE_FRAGMENT = /^(ledger-.+)-\d{4}-\d{2}-\d{2}\.md$/;
+
+/**
+ * Whether archive/`name` is a lane cut's fragment: its name is laneArchiveName's for a ledger standing in `dir` now (a
+ * regular file whose header names one of STANDING_BRANCHES, the only ledgers cutLane cuts). A closed plan whose own
+ * name ends in a date is taken for one only while a standing ledger carries the rest of its name.
+ */
+function laneFragment(dir, name, standing) {
+  const m = LANE_FRAGMENT.exec(name);
+  if (!m) return false;
+  if (!standing.has(m[1])) {
+    const text = readBoundedFile(join(dir, `${m[1]}.md`), HEADER_READ_BYTES);
+    standing.set(m[1], text !== null && STANDING_BRANCHES.includes(parseLedgerHeader(text)));
+  }
+  return standing.get(m[1]);
+}
+
+/**
+ * Spec E: after a sweep moved a just-merged plan's ledger to `.omelette/archive/`, the start print no longer shows its
+ * handoff. This names the latest last handoff among the archived ledgers — `ledger-*.md` directly in archive/, regular
+ * files, the newest ARCHIVE_LEDGERS_READ by modification time, each read from its last MiB, its last heading read as
+ * handoffOffsets reads it (a fenced one is text) — when it is later than `shown`, the heading of the handoff the print
+ * shows: by date, then HH:MM, a missing time 00:00 for `shown` and 23:59 for the archived one, a tie counting as later.
+ * `shown` null (the print shows none): the latest archived one; an array, the heading of every handoff the print shows:
+ * later than each dated one. A lane cut's fragment (laneFragment) is no candidate and is not counted among the
+ * ARCHIVE_LEDGERS_READ: it holds the lines above the handoff its standing ledger kept, older by construction, which a
+ * same-day heading without a time would read as later. A `shown` with no date (an array with none dated), an archived
+ * last heading with no date, `.omelette` or archive/ not a directory by lstat (a link is not followed), the fleet home:
+ * nothing.
+ * @param {string} projectDir
+ * @param {{shown?: string|string[]|null, env?: object}} [o]
+ * @returns {{name:string, date:string, time:string|null, title:string}|null}
+ */
+export function newerArchivedHandoff(projectDir, { shown = null, env = process.env } = {}) {
+  const dir = join(projectDir, '.omelette');
+  const archive = join(dir, 'archive');
+  for (const d of [dir, archive]) {
+    try {
+      const st = lstatSync(d);
+      if (st.isSymbolicLink() || !st.isDirectory()) return null;
+    } catch { return null; }
+  }
+  if (isFleetHome(dir, env)) return null;
+  let names;
+  try { names = readdirSync(archive).filter((n) => LEDGER_FILE.test(n)); } catch { return null; }
+  const standing = new Map();
+  names = names.filter((n) => !laneFragment(dir, n, standing));
+  const files = [];
+  for (const name of names) {
+    try {
+      const st = lstatSync(join(archive, name));
+      if (st.isFile()) files.push({ name, mtimeMs: st.mtimeMs });
+    } catch { /* gone since the listing */ }
+  }
+  files.sort((a, b) => b.mtimeMs - a.mtimeMs || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  let best = null;
+  for (const { name } of files.slice(0, ARCHIVE_LEDGERS_READ)) {
+    const text = readTailText(join(archive, name), ARCHIVE_TAIL_MAX);
+    if (!text) continue;
+    const at = handoffOffsets(text).pop();
+    if (at === undefined) continue;
+    const stamp = handoffStamp(text.slice(at).split(/\r\n|[\n\r\u2028\u2029]/, 1)[0]);
+    if (!stamp) continue;
+    const key = stampKey(stamp, '23:59');
+    if (!best || key > best.key) best = { name, ...stamp, key };
+  }
+  if (!best) return null;
+  // Several shown headings (every handoff the print shows): the archived one must be no earlier than each dated one.
+  const headings = Array.isArray(shown) ? shown : shown === null ? [] : [shown];
+  if (headings.length) {
+    const keys = headings.map(handoffStamp).filter(Boolean).map((s) => stampKey(s, '00:00'));
+    if (!keys.length || keys.some((k) => best.key < k)) return null;
+  }
+  return { name: best.name, date: best.date, time: best.time, title: best.title };
+}
+
 /** The offset just past the line break that ends the `branch:` line parseLedgerHeader reads, or -1. */
 function branchLineEnd(text) {
   const re = /\r?\n/g;

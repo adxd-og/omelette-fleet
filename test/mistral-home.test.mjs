@@ -372,3 +372,28 @@ test('the repro profile read-denies the fleet home wherever OMELETTE_HOME put it
   assert.equal(allowed.status, 0, allowed.stderr.toString());
   assert.equal(allowed.stdout.toString(), 'in the clone\n');
 });
+
+// honest-runs D: the wrapper cannot be steered by what it inherits. Probed with bash 3.2.57 (spec, What was probed): without
+// -p, SHELLOPTS=xtrace and BASH_ENV each print another first line, and an exported function named exec never reaches
+// sandbox-exec; with -p all three print sandbox-exec's own line first. The profile is never written, so it cannot load.
+test('both wrappers open #!/bin/bash -p; with SHELLOPTS, BASH_ENV or an exported function named exec, a profile that cannot load still answers sandbox-exec\'s own line first, exit 65', { skip: process.platform !== 'darwin' || !existsSync('/usr/bin/sandbox-exec') }, () => {
+  for (const profile of ['review', 'repro']) assert.equal(renderWrapper({ profile, home: '/x' }).split('\n')[0], '#!/bin/bash -p', profile);
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-mistral-p-')));
+  const [clone, tmpd, fleet, out, home] = ['clone', 'tmp', 'fleet', 'out', 'home'].map((n) => join(dir, n));
+  for (const d of [clone, tmpd, fleet, out, home]) mkdirSync(d);
+  const wrapper = join(dir, 'shell.sh');
+  writeFileSync(wrapper, renderWrapper({ profile: 'repro', home: fleet }));
+  chmodSync(wrapper, 0o700);
+  const benv = join(dir, 'benv.sh');
+  writeFileSync(benv, 'echo steered-by-BASH_ENV >&2\n');
+  const full = {
+    PATH: '/usr/bin:/bin', HOME: home, OMELETTE_REPRO_CLONE: clone, OMELETTE_REPRO_TMP: tmpd, OMELETTE_FLEET_HOME: fleet, OMELETTE_REPRO_OUT: out,
+    OMELETTE_REPRO_RUNS: dir, OMELETTE_REPRO_RUN: dir, OMELETTE_REPRO_TMPROOT: dir, OMELETTE_REPRO_SRC: join(dir, 'src'), OMELETTE_REPRO_NODE: join(dir, 'node'),
+    OMELETTE_REPRO_NODEUP: NODEUP_NONE, OMELETTE_REPRO_TMPREAD: dir, OMELETTE_REPRO_RUNUP: RUNUP_NONE,
+  };
+  for (const [name, value] of [['SHELLOPTS', 'xtrace'], ['BASH_ENV', benv], ['BASH_FUNC_exec%%', '() { echo steered-by-a-function >&2; }']]) {
+    const r = spawnSync(wrapper, ['-c', 'exec /usr/bin/true'], { env: { ...full, [name]: value }, timeout: 5_000 });
+    assert.equal(r.status, 65, `${name}: ${r.stderr}`);
+    assert.match(r.stderr.toString().split('\n')[0], /^sandbox-exec: /, name);
+  }
+});

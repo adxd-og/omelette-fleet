@@ -3751,9 +3751,10 @@ function firstTable(text) {
  * the ledger of the plan in flight before the notes nobody tied to a branch.
  * Without one, every ledger by name, as before 1.7.3.
  *
- * Each as `{ section, open, mtime }`: `open` for one of the first group of a
+ * Each as `{ section, open, mtime, heading }`: `open` for one of the first group of a
  * sweep's order (without a sweep no ledger is known to be open), and `mtime` its
  * lstat's, for the newest open one the print reserves first (sessionStart).
+ * `heading` is the block's first line, the one newerHandoffLine compares.
  */
 function ledgerSections(dir, names, swept) {
   const states = new Map();
@@ -3778,6 +3779,7 @@ function ledgerSections(dir, names, swept) {
       section: `--- ${clean(name)} · last handoff ---\n${read.tailed ? `${TAIL_NOTE}\n` : ''}${block}\n`,
       open: !!swept && states.get(name) !== 'untracked',
       mtime,
+      heading: block.split('\n', 1)[0],
     });
   }
   return sections;
@@ -3847,6 +3849,42 @@ function backlogSection(dir) {
   return table ? `--- .omelette/backlog.md · first table ---\n${table}\n` : '';
 }
 
+/** The newer-handoff line's title is cut to this many characters, before it is escaped. */
+const NEWER_TITLE_MAX = 120;
+
+/**
+ * The characters of core/log.mjs's INVISIBLE_CHARS that clean() leaves: the soft hyphen, the Arabic letter mark, the
+ * Mongolian vowel separator, the zero-width and bidi format characters, the word joiner and invisible operators, the
+ * BOM, the interlinear annotation controls and the tag characters. A copy: the guard loads nothing from the package
+ * but core/ledger.mjs; test/hooks-newer-handoff.test.mjs checks the line against core's list.
+ */
+const FORMAT_CHARS = /[\u{00ad}\u{061c}\u{180e}\u{200b}-\u{200f}\u{202a}-\u{202e}\u{2060}-\u{2064}\u{2066}-\u{2069}\u{feff}\u{fff9}-\u{fffb}\u{e0000}-\u{e007f}]/gu;
+
+/** A repository's text as the newer-handoff line shows it: clean()'s escapes, then FORMAT_CHARS as `\uNNNN`, or `\u{NNNNN}` above the BMP. */
+const cleanInvisible = (text) => clean(text).replace(FORMAT_CHARS, (c) => {
+  const cp = c.codePointAt(0);
+  return cp > 0xffff ? `\\u{${cp.toString(16)}}` : `\\u${cp.toString(16).padStart(4, '0')}`;
+});
+
+/**
+ * A NEWER HANDOFF IN THE ARCHIVE (1.14.6): one line, `newer handoff: .omelette/archive/<ledger> (<date> <time> —
+ * <title>)\n`, when core/ledger.mjs's newerArchivedHandoff finds an archived ledger whose last handoff is later than
+ * `shown` (the heading of every handoff found in the root; null when there is none) — '' otherwise, and '' when the
+ * module is missing or has no such function (an older core): the print is then what it was. The title is cut to
+ * NEWER_TITLE_MAX characters, the last of them an ellipsis, then it and the name go through cleanInvisible: an escape
+ * is never cut in half.
+ */
+function newerHandoffLine(mod, cwd, shown) {
+  if (!mod || typeof mod.newerArchivedHandoff !== 'function') return '';
+  let found;
+  try { found = mod.newerArchivedHandoff(cwd, { shown }); } catch { return ''; }
+  if (!isObject(found) || typeof found.name !== 'string' || typeof found.date !== 'string') return '';
+  const chars = [...String(found.title ?? '')];
+  const title = cleanInvisible(chars.length > NEWER_TITLE_MAX ? `${chars.slice(0, NEWER_TITLE_MAX - 1).join('')}…` : chars.join(''));
+  const stamp = `${cleanInvisible(found.date)}${found.time ? ` ${cleanInvisible(String(found.time))}` : ''}${title ? ` — ${title}` : ''}`;
+  return `newer handoff: .omelette/archive/${cleanInvisible(found.name)} (${stamp})\n`;
+}
+
 /**
  * The handoff, back into a context that just lost it: on `compact` and `clear`
  * only. A startup, a resume and a fork have a context nobody lost, and printing
@@ -3867,6 +3905,11 @@ function backlogSection(dir) {
  *      (registerSection);
  *   3. what comes next — the first table of `.omelette/backlog.md`, 2 KB by
  *      whole lines (backlogSection).
+ * Above them, when a sweep has moved a plan's ledger to archive/ and its last
+ * handoff is later than every handoff found in the root, open or untracked
+ * (newerHandoffLine: by date, then HH:MM, a missing time 00:00 for a root one
+ * and 23:59 for the archived one, a tie counted), one line names it, paid for
+ * inside the reserved slot. With no handoff in the root, the line stands alone.
  * Each opens on a one-line heading naming the file it came from.
  *
  * THE PRINT IS JSON (1.8.0): one document, `{"hookSpecificOutput":
@@ -3935,7 +3978,11 @@ async function sessionStart(event) {
   const newest = handoffs.reduce((at, h, k) => (h.open && (at < 0 || h.mtime > handoffs[at].mtime) ? k : at), -1);
   const others = handoffs.map((_, k) => k).filter((k) => k !== newest); // indexes into handoffs, in ledger order
   const backlog = backlogSection(found.dir);
-  let left = room - (newest < 0 ? 0 : cost(handoffs[newest].section)) - cost(backlog);
+  // A later handoff in archive/ (a plan the sweep just archived): one line, paid for inside the first reserved slot. It
+  // is compared with every handoff found in the root, open or untracked, whether the room below admits it or not.
+  const rootHeadings = handoffs.map((h) => h.heading);
+  const newer = newerHandoffLine(mod, cwd, rootHeadings.length ? rootHeadings : null);
+  let left = room - cost(newer) - (newest < 0 ? 0 : cost(handoffs[newest].section)) - cost(backlog);
   const decisions = registerSection(register, left - 1 - (others.length ? bytes(marker) : 0));
   left -= cost(decisions);
   // The other handoffs in order while they fit; the first that does not goes
@@ -3954,7 +4001,7 @@ async function sessionStart(event) {
   // Printed in the order of the three questions: the handoffs in ledger order,
   // the newest in its place, then the marker, the register, the backlog.
   const kept = new Set([...others.slice(0, admitted), newest]);
-  const parts = [];
+  const parts = newer ? [newer] : [];
   for (const [k, h] of handoffs.entries()) if (kept.has(k)) parts.push(`${parts.length ? '\n' : ''}${h.section}`);
   if (marked) parts.push(marker);
   for (const section of [decisions, backlog]) if (section) parts.push(`${parts.length ? '\n' : ''}${section}`);

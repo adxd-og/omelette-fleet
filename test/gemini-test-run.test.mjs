@@ -918,10 +918,10 @@ test('findRunLink finds a link into the run\'s directory outside the copy, resol
     writeTree(run.clone, { inside: { link: 'README.md' }, 'a/up': { link: '../README.md' }, sys: { link: '/usr/bin' }, 'a/gone': { link: 'nowhere' } });
     assert.deepEqual(findRunLink(run), {});
     writeTree(run.clone, { 'a/b/cfg': { link: '../../../home/.gemini/antigravity-cli' } });
-    assert.deepEqual(findRunLink(run), { link: 'a/b/cfg' }, 'dangling: resolved by its text');
+    assert.deepEqual(findRunLink(run), { link: 'a/b/cfg', kind: 'run' }, 'dangling: resolved by its text');
     rmSync(join(run.clone, 'a', 'b', 'cfg'));
     writeTree(run.clone, { 'a/o': { link: join(run.runDir, 'out') } });
-    assert.deepEqual(findRunLink(run), { link: 'a/o' }, 'resolving: by its real path');
+    assert.deepEqual(findRunLink(run), { link: 'a/o', kind: 'run' }, 'resolving: by its real path');
     rmSync(join(run.clone, 'a', 'o'));
     // A directory a test shut stops the walk: findRunLink changes no mode itself.
     writeTree(run.clone, { 'shut/t': { link: '../../tmp' } });
@@ -929,7 +929,7 @@ test('findRunLink finds a link into the run\'s directory outside the copy, resol
     assert.deepEqual(findRunLink(run), { unreadable: 'shut' });
     assert.equal(lstatSync(join(run.clone, 'shut')).mode & 0o777, 0);
     chmodSync(join(run.clone, 'shut'), 0o755);
-    assert.deepEqual(findRunLink(run), { link: 'shut/t' });
+    assert.deepEqual(findRunLink(run), { link: 'shut/t', kind: 'run' });
     assert.deepEqual(findRunLink(run, { max: 2 }), { tooMany: true });
   } finally { discardRun(run); }
 });
@@ -943,19 +943,19 @@ test('findRunLink resolves a link as the kernel does: a `..` after a link of the
   try {
     // sub -> a/b/c: from it four `..` reach the run dir; read as text, sub/../../../../ leaves the run. .gemini does not exist yet.
     writeTree(run.clone, { 'a/b/c/x': 'x\n', sub: { link: 'a/b/c' }, lnk: { link: 'sub/../../../../home/.gemini/settings.json' } });
-    assert.deepEqual(findRunLink(run), { link: 'lnk' });
+    assert.deepEqual(findRunLink(run), { link: 'lnk', kind: 'run' });
     rmSync(join(run.clone, 'lnk'));
     // deep -> d/e: from it two `..` return to the copy's root; read as text, they leave it.
     writeTree(run.clone, { 'd/e/x': 'x\n', deep: { link: 'd/e' }, back: { link: 'deep/../../README.md' }, 'back-gone': { link: 'deep/../../missing/new.txt' } });
     assert.deepEqual(findRunLink(run), {});
     // A `..` after a missing component: the kernel fails there, and the link is a finding.
     writeTree(run.clone, { past: { link: 'missing/../README.md' } });
-    assert.deepEqual(findRunLink(run), { link: 'past' });
+    assert.deepEqual(findRunLink(run), { link: 'past', kind: 'unplaced' });
     rmSync(join(run.clone, 'past'));
     // On a volume that ignores letter case, the run dir spelled in capitals is the run dir.
     if (existsSync(join(run.clone, 'readme.md'))) {
       writeTree(run.clone, { caps: { link: `../../${run.runDir.split('/').pop().toUpperCase()}/home/x` } });
-      assert.deepEqual(findRunLink(run), { link: 'caps' });
+      assert.deepEqual(findRunLink(run), { link: 'caps', kind: 'run' });
     }
   } finally { discardRun(run); }
 });
@@ -971,7 +971,7 @@ test('findRunLink finds a link to the run directory\'s ancestors — the runs ro
     assert.deepEqual(findRunLink(run), {});
     for (const target of [dirname(run.runDir), tmpdir(), '/', `${dirname(run.runDir)}/`]) {
       writeTree(run.clone, { 'z/up': { link: target } });
-      assert.deepEqual(findRunLink(run), { link: 'z/up' }, target);
+      assert.deepEqual(findRunLink(run), { link: 'z/up', kind: 'ancestor' }, target);
       rmSync(join(run.clone, 'z', 'up'));
     }
   } finally { discardRun(run); rmSync(sibling, { recursive: true, force: true }); }
@@ -993,7 +993,7 @@ test('findRunLink compares identities: an existing file in home/ is found; an an
     writeTree(run.clone, { 'n/m/tmpfile': { link: join(tmpdir(), `file-${process.pid}`) } });
     assert.deepEqual(findRunLink(run), {});
     writeTree(run.clone, { file: { link: join(run.runDir, 'home', '.gemini', 'settings.json') } });
-    assert.deepEqual(findRunLink(run), { link: 'file' });
+    assert.deepEqual(findRunLink(run), { link: 'file', kind: 'run' });
   } finally { discardRun(run); }
 });
 
@@ -1012,7 +1012,7 @@ test('findRunLink sees the run through the Data volume\'s own spelling: /System/
     assert.deepEqual(findRunLink(run), {});
     for (const target of [`${DATA}${real}/home`, DATA]) {
       writeTree(run.clone, { x: { link: target } });
-      assert.deepEqual(findRunLink(run), { link: 'x' }, target);
+      assert.deepEqual(findRunLink(run), { link: 'x', kind: target === DATA ? 'ancestor' : 'run' }, target);
       rmSync(join(run.clone, 'x'));
     }
   } finally { discardRun(run); }
@@ -1031,7 +1031,7 @@ test('findRunLink finds a link into /.vol: the scratch home named by device and 
     if (!reaches) { t.skip('no volfs spelling of the scratch home'); return; }
     for (const target of [vol, `${vol}/.gemini/settings.json`]) {
       writeTree(run.clone, { x: { link: target } });
-      assert.deepEqual(findRunLink(run), { link: 'x' }, target);
+      assert.deepEqual(findRunLink(run), { link: 'x', kind: 'vol' }, target);
       rmSync(join(run.clone, 'x'));
     }
   } finally { discardRun(run); }
@@ -1044,7 +1044,7 @@ test('findRunLink walks the copy\'s .git and every dependency copy, and a chain 
     assert.deepEqual(findRunLink(run), {});
     for (const at of ['.git/planted', 'node_modules/pkg/planted']) {
       writeTree(run.clone, { [at]: { link: join(run.runDir, 'home', '.gemini') } });
-      assert.deepEqual(findRunLink(run), { link: at });
+      assert.deepEqual(findRunLink(run), { link: at, kind: 'run' });
       rmSync(join(run.clone, at));
     }
     // c01 -> c02 -> … -> c40 -> README.md is 40 links: no finding. c00 in front of it makes 41.
@@ -1052,9 +1052,41 @@ test('findRunLink walks the copy\'s .git and every dependency copy, and a chain 
     for (let i = 1; i <= 40; i++) writeTree(run.clone, { [`chain/${name(i)}`]: { link: i === 40 ? '../README.md' : name(i + 1) } });
     assert.deepEqual(findRunLink(run), {});
     writeTree(run.clone, { 'chain/c00': { link: 'c01' } });
-    assert.deepEqual(findRunLink(run), { link: 'chain/c00' });
+    assert.deepEqual(findRunLink(run), { link: 'chain/c00', kind: 'unplaced' });
     rmSync(join(run.clone, 'chain'), { recursive: true });
     writeTree(run.clone, { 'loop/a': { link: 'b' }, 'loop/b': { link: 'a' } });
     assert.equal(/^loop\/[ab]$/.test(findRunLink(run).link), true);
   } finally { discardRun(run); }
+});
+
+// honest-runs B: gemini_test's clone is logged under its own name.
+test('the clone gemini_test makes is logged under gemini_test\'s name, never repro\'s', MADE, () => {
+  const work = workTree();
+  writeFileSync(join(work, 'README.md'), 'two\n');
+  const logs = [];
+  const run = prepareTestRun({ cwd: work, patch: patchOf(work), home: OPERATOR, log: (l) => logs.push(l) });
+  try {
+    assert.ok(logs.some((l) => l.startsWith(`gemini_test clone of ${realpathSync(work)} at `)), logs.join('\n'));
+    assert.equal(logs.some((l) => /\brepro\b/.test(l)), false, logs.join('\n'));
+  } finally { removeRun(run.runDir); }
+});
+
+// honest-runs A: gemini_test's four diff steps hand their deadline to every git call.
+test('testDiff, testChangedPaths, testGuards and testIgnored hand their deadline on: one already passed starts no git', MADE, () => {
+  const work = workTree();
+  writeFileSync(join(work, 'README.md'), 'two\n');
+  const run = open(work, patchOf(work));
+  try {
+    const past = Date.now() - 1;
+    for (const f of [testDiff, testChangedPaths, testGuards, testIgnored]) {
+      assert.throws(() => f(run, { deadline: past }), (e) => !!e && e.code === 'ETIMEDOUT', f.name);
+    }
+    assert.equal(testDiff(run, { deadline: Date.now() + 60_000 }), testDiff(run));
+  } finally { removeRun(run.runDir); }
+});
+
+// honest-runs B: a dependency reached through a link that stays in the work tree is named for what it is.
+test('checkDeps refuses an entry under a symlinked parent that stays inside the work tree: it is reached through a link', CHECKED, () => {
+  const work = writeTree(workTree({ '.gitignore': 'node_modules/\nnm\n' }), { 'node_modules/m/i.js': '1\n', nm: { link: 'node_modules' } });
+  assert.throws(() => check(work, ['nm/m']), refusal('nm/m', 'is reached through a link — name the directory itself'));
 });

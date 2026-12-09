@@ -36,12 +36,21 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, rmdirSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { BILLING_ENV } from './spawn.mjs';
 
 const MB = 1024 * 1024;
 /** The most of the clone's diff an answer carries; the rest is the clone's, kept with the unit's keep key. */
 export const DIFF_CAP = MB;
-/** The unit's own git reads no system or global config: only the repository's. */
-export const isolatedGitEnv = () => ({ ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' });
+/**
+ * The unit's own git reads no system or global config: only the repository's. And it is handed no billing key
+ * (core/spawn.mjs's BILLING_ENV): git is found on the server's PATH, and no git child of a unit holds one (gemini_test's
+ * check-ignore, which reads the global config, drops the same names).
+ */
+export const isolatedGitEnv = () => {
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+  for (const name of BILLING_ENV) delete env[name];
+  return env;
+};
 /** Every git call of the unit's diff: no fsmonitor, and no repository nested in the clone is ever entered. */
 const DIFF_CONFIG = [
   '-c', 'core.fsmonitor=false', '-c', 'diff.ignoreSubmodules=all', '-c', 'submodule.recurse=false',
@@ -151,8 +160,12 @@ export function runsRootAt(name, unit) {
  * returns a promise is refused (the run dir removed).
  * Throws, before making anything, when `cwd` is not inside a git work tree (the
  * refusal opening with `<unit>:`); any later failure removes the run dir.
+ * `tool` is the calling tool's name (`gemini_test`, `mistral_security_repro`),
+ * which the refusal and the log line name; a call that names none is refused
+ * before anything else.
  */
-export function prepareClone({ cwd, log = () => {}, unit, root, drop = [], dirs = ['tmp', 'out'], setup = null }) {
+export function prepareClone({ cwd, log = () => {}, unit, tool, root, drop = [], dirs = ['tmp', 'out'], setup = null }) {
+  if (typeof tool !== 'string' || !tool) throw new Error('prepareClone: tool must name the calling tool (gemini_test, mistral_security_repro)');
   if (!Array.isArray(dirs)) throw new Error('prepareClone: dirs must be an array of directory names');
   for (const d of dirs) {
     if (!/^[a-z][a-z0-9-]*$/.test(d) || ['clone', 'head', 'dirty', 'ids', 'top'].includes(d)) {
@@ -168,7 +181,7 @@ export function prepareClone({ cwd, log = () => {}, unit, root, drop = [], dirs 
     inside = (e && e.stderr && e.stderr.toString().trim().split('\n')[0]) || (e && e.code) || 'failed';
   }
   if (inside !== 'true') {
-    throw new Error(`${unit}: ${cwd} is not a git work tree (git rev-parse --is-inside-work-tree: ${inside}) — repro clones its HEAD, so it needs one`);
+    throw new Error(`${unit}: ${cwd} is not a git work tree (git rev-parse --is-inside-work-tree: ${inside}) — ${tool} clones its HEAD, so it needs one`);
   }
   const top = git([...CLONE_CONFIG, '-C', cwd, 'rev-parse', '--show-toplevel'], { env }).trim();
   const dirty = git([...CLONE_CONFIG, '-C', cwd, 'status', '--porcelain'], { env }).trim() !== '';
@@ -199,7 +212,7 @@ export function prepareClone({ cwd, log = () => {}, unit, root, drop = [], dirs 
     const head = git([...CLONE_CONFIG, '-C', clone, 'rev-parse', '--short', 'HEAD'], { env }).trim();
     const idOf = (p) => { const st = lstatSync(p); return { dev: st.dev, ino: st.ino }; };
     const ids = { clone: idOf(clone), ...Object.fromEntries(dirs.filter((d) => d !== 'out').map((d) => [d, idOf(made[d])])) };
-    log(`repro clone of ${top} at ${head}${dirty ? ' (the work tree had uncommitted changes, not in the clone)' : ''}: ${clone} — LFS files are pointers, not content`);
+    log(`${tool} clone of ${top} at ${head}${dirty ? ' (the work tree had uncommitted changes, not in the clone)' : ''}: ${clone} — LFS files are pointers, not content`);
     return { runDir, clone, ...made, head, dirty, ids, top };
   } catch (e) {
     removeRun(runDir);
@@ -228,6 +241,18 @@ export function assertRun(run, message) {
 }
 
 /**
+ * A git call's bound in the diff: 60 s, or what is left before `deadline` (ms since the epoch) when that is less. A
+ * deadline already reached starts no git: it throws, code ETIMEDOUT, as a call killed at its bound does. No deadline:
+ * 60 s, as before.
+ */
+function callBound(deadline) {
+  if (deadline === undefined || deadline === null) return 60_000;
+  const left = deadline - Date.now();
+  if (left <= 0) throw Object.assign(new Error('git: the deadline after the budget passed before the call'), { code: 'ETIMEDOUT' });
+  return Math.min(60_000, left);
+}
+
+/**
  * What the run changed in the clone, as one `git diff` ('' when nothing):
  * the tracked files, and the untracked ones as new files (intent-to-add), a
  * symlink as its target path, never the bytes behind it. A repository the
@@ -244,6 +269,7 @@ export function assertRun(run, message) {
  * trailing `/`): an untracked path that is one of them or lies under one of
  * them is dropped before the intent-to-add and never enters the diff, whatever
  * any ignore file in the clone says (the model can write `.gitignore`).
+ * `deadline`, when given, bounds every git call it makes (callBound).
  *
  * This runs outside the sandbox, so it reads nothing the model could have
  * written but the work tree itself: the git dir is `gitDir`, the copy
@@ -252,9 +278,9 @@ export function assertRun(run, message) {
  * global config applies (no external diff, textconv or filter driver), and
  * submodules and nested repositories are never entered.
  */
-export function cloneDiff(clone, gitDir = join(dirname(clone), 'out', 'git'), { keepKey = 'mistral.reproKeep', indexFile, exclude = [] } = {}) {
-  const { base, opts, nested } = markUntracked(clone, gitDir, { indexFile, exclude });
-  const diff = gitRun([...base, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--ignore-submodules=all'], { ...opts, cap: DIFF_CAP });
+export function cloneDiff(clone, gitDir = join(dirname(clone), 'out', 'git'), { keepKey = 'mistral.reproKeep', indexFile, exclude = [], deadline } = {}) {
+  const { base, opts, nested } = markUntracked(clone, gitDir, { indexFile, exclude, deadline });
+  const diff = gitRun([...base, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--ignore-submodules=all'], { ...opts, cap: DIFF_CAP, timeout: callBound(deadline) });
   const lines = [
     ...nested.map((p) => `(nested repository ${oneLine(p.replace(/\/+$/, ''))} not diffed)\n`),
     diff.text,
@@ -270,11 +296,12 @@ export function cloneDiff(clone, gitDir = join(dirname(clone), 'out', 'git'), { 
  * preparation (`indexFile` seeded, untracked files under `exclude` dropped,
  * the rest marked intent-to-add). A repository the model nested in the clone
  * is not a name here: cloneDiff names it on its own line.
+ * `deadline`, when given, bounds every git call it makes (callBound).
  * @returns {string[]}
  */
-export function changedPaths(clone, gitDir, { indexFile, exclude = [] } = {}) {
-  const { base, opts } = markUntracked(clone, gitDir, { indexFile, exclude });
-  return git([...base, 'diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all'], opts).split('\0').filter(Boolean);
+export function changedPaths(clone, gitDir, { indexFile, exclude = [], deadline } = {}) {
+  const { base, opts } = markUntracked(clone, gitDir, { indexFile, exclude, deadline });
+  return git([...base, 'diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all'], { ...opts, timeout: callBound(deadline) }).split('\0').filter(Boolean);
 }
 
 /**
@@ -284,11 +311,12 @@ export function changedPaths(clone, gitDir, { indexFile, exclude = [] } = {}) {
  * at or under an `exclude` directory. Why no ignore rule: a `.gitignore` the
  * model writes can ignore itself and everything else, so a listing that
  * honours it misses the very file that hides the rest from the diff.
+ * `deadline`, when given, bounds every git call it makes (callBound).
  * @returns {string[]}
  */
-export function untrackedPast(clone, gitDir, { indexFile, exclude = [] } = {}) {
+export function untrackedPast(clone, gitDir, { indexFile, exclude = [], deadline } = {}) {
   const { base, opts } = diffSetup(clone, gitDir, indexFile);
-  return git([...base, 'ls-files', '--others', '-z'], opts).split('\0').filter((p) => p && !underAny(p, exclude));
+  return git([...base, 'ls-files', '--others', '-z'], { ...opts, timeout: callBound(deadline) }).split('\0').filter((p) => p && !underAny(p, exclude));
 }
 
 /**
@@ -300,11 +328,12 @@ export function untrackedPast(clone, gitDir, { indexFile, exclude = [] } = {}) {
  * ignored directory that holds one is listed by what else it holds (its
  * entries read without following a link, a directory ending in `/`), so an
  * excluded directory is never named through its parent.
+ * `deadline`, when given, bounds every git call it makes (callBound).
  * @returns {string[]}
  */
-export function ignoredPast(clone, gitDir, { indexFile, exclude = [] } = {}) {
+export function ignoredPast(clone, gitDir, { indexFile, exclude = [], deadline } = {}) {
   const { base, opts } = diffSetup(clone, gitDir, indexFile);
-  const listed = git([...base, 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], opts).split('\0').filter(Boolean);
+  const listed = git([...base, 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], { ...opts, timeout: callBound(deadline) }).split('\0').filter(Boolean);
   const holds = (dir) => exclude.some((e) => e.startsWith(`${dir}/`));
   const around = (dir) => readdirSync(join(clone, dir), { withFileTypes: true }).flatMap((d) => {
     const rel = `${dir}/${d.name}`;
@@ -329,14 +358,15 @@ export function ignoredPast(clone, gitDir, { indexFile, exclude = [] } = {}) {
  * ignored). A path whose deciding pattern is a negation (`!…`) is not ignored.
  * check-ignore refuses `--literal-pathspecs`, so each path goes in as `./<path>`:
  * a name opening with `:` is never read as pathspec magic.
+ * `deadline`, when given, bounds every git call it makes (callBound).
  * @returns {Map<string, {source: string, pattern: string}>} the ignored paths only
  */
-export function ignoreRules(clone, gitDir, { indexFile, paths }) {
+export function ignoreRules(clone, gitDir, { indexFile, paths, deadline }) {
   const { base, opts } = diffSetup(clone, gitDir, indexFile);
   const rules = new Map();
   if (!paths.length) return rules;
   const args = [...base.filter((a) => a !== '--literal-pathspecs'), 'check-ignore', '-v', '-z', '--stdin'];
-  const r = spawnSync('git', args, { ...opts, input: paths.map((p) => `./${p}`).join('\0'), timeout: 60_000, maxBuffer: 64 * MB });
+  const r = spawnSync('git', args, { ...opts, input: paths.map((p) => `./${p}`).join('\0'), timeout: callBound(deadline), maxBuffer: 64 * MB });
   // Exit 1: none of the paths is ignored.
   if (r.error || (r.status !== 0 && r.status !== 1)) {
     const err = r.stderr ? r.stderr.toString().trim() : '';
@@ -382,12 +412,12 @@ function diffSetup(clone, gitDir, indexFile) {
  * `exclude` directory dropped, a nested repository's set aside (returned as
  * `nested`), the rest marked intent-to-add.
  */
-function markUntracked(clone, gitDir, { indexFile, exclude }) {
+function markUntracked(clone, gitDir, { indexFile, exclude, deadline }) {
   const { base, opts } = diffSetup(clone, gitDir, indexFile);
-  const untracked = git([...base, 'ls-files', '--others', '--exclude-standard', '-z'], opts).split('\0').filter((p) => p && !underAny(p, exclude));
+  const untracked = git([...base, 'ls-files', '--others', '--exclude-standard', '-z'], { ...opts, timeout: callBound(deadline) }).split('\0').filter((p) => p && !underAny(p, exclude));
   const nested = untracked.filter((p) => inNestedRepo(clone, p));
   const plain = untracked.filter((p) => !nested.includes(p));
-  if (plain.length) git([...base, 'add', '--intent-to-add', '--pathspec-from-file=-', '--pathspec-file-nul'], { ...opts, input: plain.join('\0') });
+  if (plain.length) git([...base, 'add', '--intent-to-add', '--pathspec-from-file=-', '--pathspec-file-nul'], { ...opts, input: plain.join('\0'), timeout: callBound(deadline) });
   return { base, opts, nested };
 }
 
@@ -416,11 +446,13 @@ function removeEmptied(runDir, dirs) {
  * runs and the removal is tried once more; what still stands is one log line.
  * Without `clear` (no command ran: prepareClone's own failure) the run dir is
  * removed in one recursive pass.
+ * `tool`, the calling tool's name, opens that line; without one the line opens
+ * `run dir not removed:`.
  * @param {string} runDir
- * @param {{log?: (line: string) => void, fix?: (() => void) | null, clear?: (() => void) | null, dirs?: string[]}} [opts]
+ * @param {{log?: (line: string) => void, fix?: (() => void) | null, clear?: (() => void) | null, dirs?: string[], tool?: string}} [opts]
  * @returns {boolean} true when the directory is gone
  */
-export function removeRun(runDir, { log = () => {}, fix = null, clear = null, dirs = ['clone', 'tmp'] } = {}) {
+export function removeRun(runDir, { log = () => {}, fix = null, clear = null, dirs = ['clone', 'tmp'], tool = '' } = {}) {
   const remove = clear ? () => { clear(); removeEmptied(runDir, dirs); } : () => rmSync(runDir, { recursive: true, force: true });
   try { remove(); return true; } catch { /* fixed, then once more */ }
   if (fix) fix();
@@ -428,7 +460,7 @@ export function removeRun(runDir, { log = () => {}, fix = null, clear = null, di
     remove();
     return true;
   } catch (e) {
-    log(`repro run dir not removed: ${runDir} — ${(e && e.message) || e}`);
+    log(`${tool ? `${tool} ` : ''}run dir not removed: ${runDir} — ${(e && e.message) || e}`);
     return false;
   }
 }
