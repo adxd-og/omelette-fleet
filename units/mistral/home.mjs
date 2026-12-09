@@ -23,7 +23,11 @@
  *                home's logs/), and `[tools.bash] shell` = this home's
  *                shell.sh. Without the `models` list Vibe silently runs its own
  *                default (spec, probe 5).
- *   shell.sh     the shell every `bash` command runs through. It answers Vibe's
+ *   shell.sh     the shell every `bash` command runs through. It opens
+ *                `#!/bin/bash -p`: bash reads no `BASH_ENV`, honours no
+ *                `SHELLOPTS` and imports no function from its environment, so
+ *                nothing it inherits changes what reaches `sandbox-exec` (spec D).
+ *                It answers Vibe's
  *                login-env probe (`<shell> -lc '…mistralai-vibe-login-env-<id>…;
  *                exec env -0'`) with the probe's marker, then its own
  *                environment through `env -0` — Vibe keeps what follows the
@@ -213,7 +217,7 @@ export function renderWrapper({ profile, home }) {
     // command reaching this wrapper is an anomaly, refused, never run unsandboxed.
     : 'echo "omelette-fleet mistral/review: the review profile has no shell — command refused" >&2; exit 126';
   return [
-    '#!/bin/bash',
+    '#!/bin/bash -p',
     `# omelette-fleet mistral/${profile} shell — rendered by units/mistral/home.mjs; edits are overwritten.`,
     '# Vibe\'s login-env probe gets its marker, then this process\'s own environment: no login shell, no .zshrc exports.',
     'if [ "$1" = "-lc" ] && [[ "$2" == *mistralai-vibe-login-env* ]]; then',
