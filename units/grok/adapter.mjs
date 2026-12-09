@@ -737,6 +737,8 @@ export default defineUnit({
   label: 'Grok',
   instructions: 'This unit: Grok via the grok CLI. Inexpensive per token — volume sweeps, mechanical review, second opinions, math/STEM cross-checks, image generation and the fleet\'s only image editing (grok_image_edit). Two profiles, never both: grok_research is web-only (no local files), grok_code_review is local-only (no web). Roughly one factual answer in three is wrong on independent testing: never a sole source, verify every claim. Write mode is unsupported by design.',
   bin: { env: 'GROK_BIN', default: 'grok' },
+  // The grok version this release's live gate ran on (docs/MEASUREMENTS.md; a test compares): doctor notes a newer one.
+  measured: '1.0.62',
   riskEnv: RISK_ENV,
   // exact names (PASSTHROUGH above); the scrub runs after the passthrough and
   // removes XAI_API_KEY and the reach knobs (see above).

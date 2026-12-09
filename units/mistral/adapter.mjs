@@ -765,6 +765,8 @@ export default defineUnit({
   label: 'Mistral',
   instructions: 'This unit: Mistral via the vibe CLI, Large 4 at thinking high by default. Security review that reads the tree with read_file only (it lists directories; Vibe 3.2 has no search tool outside bash) (mistral_security_review, absolute cwd) and, behind its own gate OMELETTE_ALLOW_REPRO=1, the same brief executed in a disposable clone under a kernel sandbox (mistral_security_repro). Large 4 and GLM-5.3 Flash cost $0 on the operator\'s plan; the paid rows are named routes only, capped by maxPrice. Never a sole source: every finding is a candidate until the session has checked it.',
   bin: { env: 'VIBE_BIN', default: 'vibe' },
+  // The vibe version this release's live gate ran on (docs/MEASUREMENTS.md; a test compares): doctor notes a newer one.
+  measured: '3.2.1',
   riskEnv: ['MISTRAL_API_KEY'],
   envPassthrough: [],
   envMap: { model: 'MISTRAL_DEFAULT_MODEL', effort: 'MISTRAL_EFFORT', timeoutS: 'MISTRAL_TIMEOUT_S' },

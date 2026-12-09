@@ -24,6 +24,8 @@
  *   supportedModes: { 'read-only': true, 'workspace-write': true|null },   // null = refuse that level
  *   auth: { detect: (stderr) => bool, help: 'run `codex login`' },         // checked on empty-stdout runs only
  *   pairedEffort: true,                  // optional boolean, default false: see EFFORT below
+ *   measured: '0.166.0',                 // the vendor CLI version this release was live-gated on (docs/MEASUREMENTS.md)
+ *   floor: { version, need },            // optional: the oldest CLI whose flags the unit passes, and what it needs it for
  *   catalog: makeCatalog({...}),
  *   tools: [{ name, description, inputSchema, kind, mutateGate?, modelKey?, run(args, ctx) }],
  * })
@@ -182,6 +184,8 @@ export function defineUnit(spec) {
     supportedModes: { 'read-only': true, 'workspace-write': null },
     auth: null,
     pairedEffort: false,
+    measured: null,
+    floor: null,
     ...rest,
     bin: typeof spec.bin === 'string' ? { env: null, default: spec.bin } : spec.bin,
   };

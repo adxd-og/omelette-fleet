@@ -605,6 +605,10 @@ export default defineUnit({
   label: 'Gemini',
   instructions: 'This unit: Gemini via the Antigravity CLI (agy). Web-grounded research (gemini_research), multi-source deep research (gemini_deep_research — about 5 CLI runs and minutes per call, use deliberately), multimodal reads of local images and PDFs (absolute path, and say "view the file directly, no terminal commands" — shell tools are auto-denied — needs `read_file(*)` in the agy allow-rules, the opt-in set in SECURITY), image generation. The weakest sandbox in the fleet: its read-only posture is a permission policy, not a kernel — except gemini_test, a second tester behind OMELETTE_ALLOW_REPRO=1 on macOS, where agy runs whole under a kernel profile in a disposable copy and the unit runs the tests under another.',
   bin: { env: 'AGY_BIN', default: 'agy' },
+  // The agy version this release's live gate ran on (docs/MEASUREMENTS.md, the vendor CLI matrix; a test compares the
+  // two), and the oldest whose flags every research spawn passes: doctor notes a newer agy, and makes an older one a problem.
+  measured: '1.5.27',
+  floor: { version: '1.5.7', need: 'the Default-mode pin (--settings) every research spawn passes' },
   riskEnv: RISK_ENV,
   // exact names (PASSTHROUGH above); the scrub runs after the passthrough.
   envPassthrough: PASSTHROUGH,

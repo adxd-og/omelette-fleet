@@ -430,6 +430,8 @@ export default defineUnit({
   label: 'Codex',
   instructions: 'This unit: Codex via the codex CLI, inside a kernel-enforced read-only sandbox. The fleet\'s strongest code review and agentic terminal analysis (codex_code_review needs an absolute cwd), research that depends on running things (codex_research), image generation (codex_image). Reports real token usage per call. Default gpt-6.1-sol at xhigh; route the final pre-release security audit and the heaviest reviews here on gpt-6-astra.',
   bin: { env: 'CODEX_BIN', default: 'codex' },
+  // The codex-cli version this release's live gate ran on (docs/MEASUREMENTS.md; a test compares): doctor notes a newer one.
+  measured: '0.166.0',
   riskEnv: ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_EXEC_SERVER_URL'],
   envPassthrough: PASSTHROUGH,
   envMap: { model: 'CODEX_DEFAULT_MODEL', effort: 'CODEX_EFFORT', timeoutS: 'CODEX_TIMEOUT_S', webSearch: 'CODEX_WEB_SEARCH' },
