@@ -49,6 +49,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { absolutePathEntries, runProcess } from '../core/spawn.mjs';
+import { describeStraggler, scanStragglers } from '../core/stragglers.mjs';
 import { readRegularFile } from '../core/status.mjs';
 import { visible } from '../core/log.mjs';
 import { callUnitServer } from '../core/client.mjs';
@@ -192,6 +193,12 @@ const COMMANDS = {
       'while it is `session` and this repository looks PR-gated (a pull-request',
       'template, a CODEOWNERS file, or a protected main when `gh` is on PATH),',
       'it ends with one hint. A hint, never a fault.',
+      'A `stragglers` line names what the fleet or its tests left running:',
+      'a unit server of this package whose parent is gone (pid 1), and a',
+      "node process older than 10 minutes under the temp directory's",
+      'omelette-* scratch — one row each, pid, age, class and path, or',
+      '`none`. One `ps` (5 s); nothing is killed, and under a sandbox that',
+      'hides other processes it sees none. A note, never a fault.',
       'Then per unit: the vendor binary, its --version, the login state, the',
       'resolved fleet config with sources, the MCP registration and',
       'whether the status feed is writable. Exits 1 when a unit that is',
@@ -3038,6 +3045,16 @@ function mcpLine(name, prefix, reg, expected) {
     : `${server} registered elsewhere (${visible(reg.scope)}) → ${cmd}${visible(reg.target || '(no args)')} ${file}\n              not this clone — install here would point it at ${expected}`;
 }
 
+/**
+ * Doctor's `stragglers` rows (1.14.7): `none`, one row per process the scan found — pid, age, class, path
+ * (core/stragglers.mjs) — or `unknown (<why>)` when `ps` could not answer. A note, never a fault.
+ */
+function stragglerRows(scan) {
+  if (!scan.ok) return [`stragglers    unknown (${visible(scan.why)})`];
+  if (!scan.found.length) return ['stragglers    none'];
+  return scan.found.map((s, i) => `${i ? '              ' : 'stragglers    '}${describeStraggler(s)}`);
+}
+
 async function cmdDoctor(argv) {
   const { flags, positional, errors } = parseArgv(argv, { booleans: ['probe-models', 'probe-sandbox'], options: ['prefix'] });
   if (positional.length) errors.push(`unexpected argument: ${positional[0]}`);
@@ -3161,6 +3178,9 @@ async function cmdDoctor(argv) {
   )) {
     out(`              settings: ${path} unreadable — its values were not consulted`);
   }
+  // What the fleet or its tests left running (1.14.7): a note, never a fault — the exit code does not change, and the
+  // scan kills nothing. Under a sandbox that hides other processes it finds none.
+  for (const line of stragglerRows(scanStragglers({ root: ROOT }))) out(line);
   // ONE line, and only while something is missing — see nextStep. Never a fault.
   // The first-run steps come first and the timeout wall only once they are
   // done: "raise MCP_TOOL_TIMEOUT" is tuning advice for a machine that works,
