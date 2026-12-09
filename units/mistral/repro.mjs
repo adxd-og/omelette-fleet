@@ -94,7 +94,7 @@ export const LINKS_CAP = 20_000;
  */
 export function outsideLinks(dir) {
   const real = realpathSync(dir);
-  const found = spawnSync('/usr/bin/find', [real, '-type', 'l', '-print0'], { timeout: 60_000, maxBuffer: 256 * MB });
+  const found = spawnSync('/usr/bin/find', [real, '-type', 'l', '-print0'], { timeout: 60_000, maxBuffer: 256 * MB, env: { PATH: '/usr/bin:/bin' } });
   if (found.error) return { unchecked: `find: ${found.error.code || found.error.message}` };
   const links = found.stdout.toString().split('\0').filter(Boolean);
   if (links.length > LINKS_CAP) return { unchecked: `more than ${LINKS_CAP} symlinks` };

@@ -36,12 +36,20 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, rmdirSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { BILLING_ENV } from './spawn.mjs';
 
 const MB = 1024 * 1024;
 /** The most of the clone's diff an answer carries; the rest is the clone's, kept with the unit's keep key. */
 export const DIFF_CAP = MB;
-/** The unit's own git reads no system or global config: only the repository's. */
-export const isolatedGitEnv = () => ({ ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' });
+/**
+ * The unit's own git reads no system or global config: only the repository's. And it is handed no billing key
+ * (core/spawn.mjs's BILLING_ENV): git is found on the server's PATH, and no child of a unit holds one.
+ */
+export const isolatedGitEnv = () => {
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+  for (const name of BILLING_ENV) delete env[name];
+  return env;
+};
 /** Every git call of the unit's diff: no fsmonitor, and no repository nested in the clone is ever entered. */
 const DIFF_CONFIG = [
   '-c', 'core.fsmonitor=false', '-c', 'diff.ignoreSubmodules=all', '-c', 'submodule.recurse=false',
