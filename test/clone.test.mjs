@@ -46,7 +46,7 @@ function committed() {
   gitIn(dir, 'commit', '-qm', 'one');
   return dir;
 }
-const open = (cwd, extra = {}) => core.prepareClone({ cwd, unit: 'gemini', root: ROOT, ...extra });
+const open = (cwd, extra = {}) => core.prepareClone({ cwd, unit: 'gemini', tool: 'gemini_test', root: ROOT, ...extra });
 const runs = () => readdirSync(ROOT).filter((e) => e.startsWith('run-'));
 const gitDirOf = (run) => join(run.runDir, 'out', 'git');
 
@@ -194,7 +194,7 @@ test('untrackedPast lists an untracked file whatever the clone\'s ignore files s
     writeFileSync(join(src, 'README.md'), 'one\n');
     gitIn(src, 'add', '-A');
     gitIn(src, 'commit', '-qm', 'one');
-    const run = core.prepareClone({ cwd: src, unit: 'gemini', root: base });
+    const run = core.prepareClone({ cwd: src, unit: 'gemini', tool: 'gemini_test', root: base });
     writeFileSync(join(run.clone, '.gitignore'), '*\n');
     writeFileSync(join(run.clone, 't.test.mjs'), 'ok\n');
     mkdirSync(join(run.clone, 'deps'));
@@ -227,4 +227,21 @@ test('a commit made with CLONE_CONFIG starts no gc and no maintenance, and one m
   };
   assert.equal(spawned(core.CLONE_CONFIG), 0);
   assert.equal(spawned([]), 1, 'the control: this git starts one without the flags');
+});
+
+// honest-runs B: the clone's messages name the tool that called it, never «repro» under gemini_test.
+test('prepareClone names the calling tool in its refusal and its log line and refuses a call that names none; removeRun names it when given', () => {
+  const plain = join(BASE, `plain-${n++}`);
+  mkdirSync(plain);
+  assert.throws(() => core.prepareClone({ cwd: plain, unit: 'gemini', root: ROOT }), { message: 'prepareClone: tool must name the calling tool (gemini_test, mistral_security_repro)' });
+  assert.throws(() => core.prepareClone({ cwd: plain, unit: 'gemini', tool: 'gemini_test', root: ROOT }),
+    (e) => e.message.startsWith(`gemini: ${plain} is not a git work tree (`) && e.message.endsWith(' — gemini_test clones its HEAD, so it needs one'));
+  const src = committed();
+  const logs = [];
+  const run = core.prepareClone({ cwd: src, unit: 'gemini', tool: 'gemini_test', root: ROOT, log: (l) => logs.push(l) });
+  assert.ok(logs.some((l) => l.startsWith(`gemini_test clone of ${realpathSync(src)} at `)), logs.join('\n'));
+  const removal = [];
+  assert.equal(core.removeRun(run.runDir, { log: (l) => removal.push(l), clear: () => {}, tool: 'gemini_test' }), false, 'the clone is not empty');
+  assert.ok(removal[0].startsWith(`gemini_test run dir not removed: ${run.runDir} — `), removal[0]);
+  assert.equal(core.removeRun(run.runDir), true);
 });

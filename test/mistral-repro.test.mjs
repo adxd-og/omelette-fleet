@@ -1203,7 +1203,7 @@ test('removeRun with clear removes the clone only once empty: a clear that left 
     assert.ok(existsSync(join(run.clone, 'README.md')), 'the adapter walked the clone');
     assert.equal(existsSync(run.out), false, 'OUT, which no command can write, is removed');
     assert.equal(logs.length, 1);
-    assert.match(logs[0], /^repro run dir not removed: /);
+    assert.match(logs[0], /^mistral_security_repro run dir not removed: /);
   } finally {
     removeRun(run.runDir);
   }
@@ -1413,4 +1413,15 @@ test('the real profile check passes on the real profile: one check through the w
   assert.equal(r.isError, undefined, r.text);
   assert.deepEqual(seen, [[join(w.fleet, 'vibe', 'repro', 'shell.sh'), 0]]);
   assert.equal(w.spawns().length, 1);
+});
+
+// honest-runs B: the repro clone is logged under the tool's name.
+test('the clone mistral_security_repro makes is logged under its own name', () => {
+  const d = join(BASE, `named-${++n}`);
+  gitRepo(d);
+  const logs = [];
+  const run = prepareClone({ cwd: d, log: (l) => logs.push(l) });
+  try {
+    assert.ok(logs.some((l) => l.startsWith(`mistral_security_repro clone of ${realpathSync(d)} at `)), logs.join('\n'));
+  } finally { removeRun(run.runDir); }
 });

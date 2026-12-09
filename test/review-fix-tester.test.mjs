@@ -233,7 +233,7 @@ test('removeRun: a 000 directory and a deny-delete ACL file in the clone — the
     });
     assert.equal(done, false);
     assert.equal(logs.length, 1, logs.join('\n'));
-    assert.match(logs[0], new RegExp(`^repro run dir not removed: ${regexLiteral(s.run.runDir)} — `));
+    assert.match(logs[0], new RegExp(`^mistral_security_repro run dir not removed: ${regexLiteral(s.run.runDir)} — `));
     assert.equal(existsSync(join(clone, 'pinned')), true, 'what the profile could not remove stays');
     assert.equal(existsSync(join(clone, 'locked')), false, 'the 000 directory was given back and removed');
     assert.equal(existsSync(s.run.out), false, 'OUT, which no command can write, goes');

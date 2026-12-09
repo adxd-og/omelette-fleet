@@ -1058,3 +1058,15 @@ test('findRunLink walks the copy\'s .git and every dependency copy, and a chain 
     assert.equal(/^loop\/[ab]$/.test(findRunLink(run).link), true);
   } finally { discardRun(run); }
 });
+
+// honest-runs B: gemini_test's clone is logged under its own name.
+test('the clone gemini_test makes is logged under gemini_test\'s name, never repro\'s', MADE, () => {
+  const work = workTree();
+  writeFileSync(join(work, 'README.md'), 'two\n');
+  const logs = [];
+  const run = prepareTestRun({ cwd: work, patch: patchOf(work), home: OPERATOR, log: (l) => logs.push(l) });
+  try {
+    assert.ok(logs.some((l) => l.startsWith(`gemini_test clone of ${realpathSync(work)} at `)), logs.join('\n'));
+    assert.equal(logs.some((l) => /\brepro\b/.test(l)), false, logs.join('\n'));
+  } finally { removeRun(run.runDir); }
+});

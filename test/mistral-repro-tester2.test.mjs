@@ -304,7 +304,7 @@ test('removeRun never throws: a run it cannot remove (an immutable file) is one 
   try {
     assert.doesNotThrow(() => assert.equal(removeRun(runDir, { log: (m) => logs.push(m) }), false));
     assert.equal(logs.length, 1, logs.join('\n'));
-    assert.ok(logs[0].startsWith(`repro run dir not removed: ${runDir} — `), logs[0]);
+    assert.ok(logs[0].startsWith(`mistral_security_repro run dir not removed: ${runDir} — `), logs[0]);
     assert.equal(existsSync(f), true);
   } finally {
     spawnSync('/usr/bin/chflags', ['-R', 'nouchg', runDir]);

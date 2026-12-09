@@ -151,8 +151,12 @@ export function runsRootAt(name, unit) {
  * returns a promise is refused (the run dir removed).
  * Throws, before making anything, when `cwd` is not inside a git work tree (the
  * refusal opening with `<unit>:`); any later failure removes the run dir.
+ * `tool` is the calling tool's name (`gemini_test`, `mistral_security_repro`),
+ * which the refusal and the log line name; a call that names none is refused
+ * before anything else.
  */
-export function prepareClone({ cwd, log = () => {}, unit, root, drop = [], dirs = ['tmp', 'out'], setup = null }) {
+export function prepareClone({ cwd, log = () => {}, unit, tool, root, drop = [], dirs = ['tmp', 'out'], setup = null }) {
+  if (typeof tool !== 'string' || !tool) throw new Error('prepareClone: tool must name the calling tool (gemini_test, mistral_security_repro)');
   if (!Array.isArray(dirs)) throw new Error('prepareClone: dirs must be an array of directory names');
   for (const d of dirs) {
     if (!/^[a-z][a-z0-9-]*$/.test(d) || ['clone', 'head', 'dirty', 'ids', 'top'].includes(d)) {
@@ -168,7 +172,7 @@ export function prepareClone({ cwd, log = () => {}, unit, root, drop = [], dirs 
     inside = (e && e.stderr && e.stderr.toString().trim().split('\n')[0]) || (e && e.code) || 'failed';
   }
   if (inside !== 'true') {
-    throw new Error(`${unit}: ${cwd} is not a git work tree (git rev-parse --is-inside-work-tree: ${inside}) — repro clones its HEAD, so it needs one`);
+    throw new Error(`${unit}: ${cwd} is not a git work tree (git rev-parse --is-inside-work-tree: ${inside}) — ${tool} clones its HEAD, so it needs one`);
   }
   const top = git([...CLONE_CONFIG, '-C', cwd, 'rev-parse', '--show-toplevel'], { env }).trim();
   const dirty = git([...CLONE_CONFIG, '-C', cwd, 'status', '--porcelain'], { env }).trim() !== '';
@@ -199,7 +203,7 @@ export function prepareClone({ cwd, log = () => {}, unit, root, drop = [], dirs 
     const head = git([...CLONE_CONFIG, '-C', clone, 'rev-parse', '--short', 'HEAD'], { env }).trim();
     const idOf = (p) => { const st = lstatSync(p); return { dev: st.dev, ino: st.ino }; };
     const ids = { clone: idOf(clone), ...Object.fromEntries(dirs.filter((d) => d !== 'out').map((d) => [d, idOf(made[d])])) };
-    log(`repro clone of ${top} at ${head}${dirty ? ' (the work tree had uncommitted changes, not in the clone)' : ''}: ${clone} — LFS files are pointers, not content`);
+    log(`${tool} clone of ${top} at ${head}${dirty ? ' (the work tree had uncommitted changes, not in the clone)' : ''}: ${clone} — LFS files are pointers, not content`);
     return { runDir, clone, ...made, head, dirty, ids, top };
   } catch (e) {
     removeRun(runDir);
@@ -416,11 +420,13 @@ function removeEmptied(runDir, dirs) {
  * runs and the removal is tried once more; what still stands is one log line.
  * Without `clear` (no command ran: prepareClone's own failure) the run dir is
  * removed in one recursive pass.
+ * `tool`, the calling tool's name, opens that line; without one the line opens
+ * `run dir not removed:`.
  * @param {string} runDir
- * @param {{log?: (line: string) => void, fix?: (() => void) | null, clear?: (() => void) | null, dirs?: string[]}} [opts]
+ * @param {{log?: (line: string) => void, fix?: (() => void) | null, clear?: (() => void) | null, dirs?: string[], tool?: string}} [opts]
  * @returns {boolean} true when the directory is gone
  */
-export function removeRun(runDir, { log = () => {}, fix = null, clear = null, dirs = ['clone', 'tmp'] } = {}) {
+export function removeRun(runDir, { log = () => {}, fix = null, clear = null, dirs = ['clone', 'tmp'], tool = '' } = {}) {
   const remove = clear ? () => { clear(); removeEmptied(runDir, dirs); } : () => rmSync(runDir, { recursive: true, force: true });
   try { remove(); return true; } catch { /* fixed, then once more */ }
   if (fix) fix();
@@ -428,7 +434,7 @@ export function removeRun(runDir, { log = () => {}, fix = null, clear = null, di
     remove();
     return true;
   } catch (e) {
-    log(`repro run dir not removed: ${runDir} — ${(e && e.message) || e}`);
+    log(`${tool ? `${tool} ` : ''}run dir not removed: ${runDir} — ${(e && e.message) || e}`);
     return false;
   }
 }

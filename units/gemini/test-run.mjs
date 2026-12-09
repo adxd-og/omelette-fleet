@@ -151,7 +151,7 @@ export function prepareTestRun({ cwd, patch, home, log = () => {} }) {
       '-c', 'user.name=omelette-fleet', '-c', 'user.email=gemini-test@omelette.invalid', '-c', 'commit.gpgsign=false',
       'commit', '-q', '--no-verify', '-m', 'gemini_test: the patch under test'], { env, timeout: 60_000 });
   };
-  const run = prepareClone({ cwd: top, log, unit: 'gemini', root: testRunsRoot, drop: DROP, dirs: ['tmp', 'home', 'out'], setup });
+  const run = prepareClone({ cwd: top, log, unit: 'gemini', tool: 'gemini_test', root: testRunsRoot, drop: DROP, dirs: ['tmp', 'home', 'out'], setup });
   try {
     mkdirSync(join(run.home, 'Library'), { mode: 0o700 });
     symlinkSync(join(home, 'Library', 'Keychains'), join(run.home, 'Library', 'Keychains'));

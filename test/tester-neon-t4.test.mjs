@@ -34,7 +34,7 @@ function repo(files = {}) {
   return dir;
 }
 const MSG = 'gemini: a run directory was replaced — withheld';
-const open = (cwd, extra = {}) => prepareClone({ cwd, unit: 'gemini', root: runsRootAt(NAME, 'gemini'), ...extra });
+const open = (cwd, extra = {}) => prepareClone({ cwd, unit: 'gemini', tool: 'gemini_test', root: runsRootAt(NAME, 'gemini'), ...extra });
 const runsIn = () => readdirSync(join(tmpdir(), NAME));
 
 test('prepareClone: the run lands under the root it is given, a non-repository is refused with the unit\'s own prefix and leaves no run', () => {
@@ -42,7 +42,7 @@ test('prepareClone: the run lands under the root it is given, a non-repository i
   const before = readdirSync(root);
   const plain = join(BASE, 'plain');
   mkdirSync(plain);
-  assert.throws(() => prepareClone({ cwd: plain, unit: 'gemini', root }), (e) => /^gemini: .* is not a git work tree/.test(e.message) && !/^mistral/.test(e.message));
+  assert.throws(() => prepareClone({ cwd: plain, unit: 'gemini', tool: 'gemini_test', root }), (e) => /^gemini: .* is not a git work tree/.test(e.message) && !/^mistral/.test(e.message));
   assert.deepEqual(readdirSync(root), before, 'a refused cwd made no run dir');
   const run = open(repo());
   assert.equal(dirname(run.runDir), realpathSync(root));
@@ -208,7 +208,7 @@ test('removeRun: dirs names the directories taken once emptied — an extra one 
   assert.ok(existsSync(b.runDir) && existsSync(b.scratch));
   assert.equal(existsSync(b.out), false, 'out goes recursively whatever dirs says');
   assert.equal(logs.length, 1);
-  assert.match(logs[0], /^repro run dir not removed: /);
+  assert.match(logs[0], /^run dir not removed: /);
   // without clear the run dir goes in one pass, extra dirs and all
   const c = open(src, { dirs: ['tmp', 'out', 'scratch'] });
   assert.equal(removeRun(c.runDir), true);
@@ -335,7 +335,7 @@ test('neutraliseModelText: a tilde fence whose info string holds a backtick is s
 test('the Mistral wrapper keeps Mistral\'s own prefix on the non-repository refusal', () => {
   const plain = join(BASE, `plain-${n++}`);
   mkdirSync(plain);
-  assert.throws(() => mistralPrepareClone({ cwd: plain }), (e) => e.message.startsWith(`mistral: ${plain} is not a git work tree (git rev-parse --is-inside-work-tree: `) && e.message.endsWith(' — repro clones its HEAD, so it needs one'));
+  assert.throws(() => mistralPrepareClone({ cwd: plain }), (e) => e.message.startsWith(`mistral: ${plain} is not a git work tree (git rev-parse --is-inside-work-tree: `) && e.message.endsWith(' — mistral_security_repro clones its HEAD, so it needs one'));
 });
 
 test('cloneDiff: an untracked file named like a glob or a pathspec magic is in the diff as itself', () => {
@@ -363,9 +363,9 @@ test('prepareClone: root as a function is called once, after the work-tree check
   const calls = [];
   const plain = join(BASE, `plain-${n++}`);
   mkdirSync(plain);
-  assert.throws(() => prepareClone({ cwd: plain, unit: 'gemini', root: () => { calls.push('x'); return root; } }), /is not a git work tree/);
+  assert.throws(() => prepareClone({ cwd: plain, unit: 'gemini', tool: 'gemini_test', root: () => { calls.push('x'); return root; } }), /is not a git work tree/);
   assert.equal(calls.length, 0, 'a refused cwd never asks for the root');
-  const run = prepareClone({ cwd: repo(), unit: 'gemini', root: () => { calls.push('y'); return root; } });
+  const run = prepareClone({ cwd: repo(), unit: 'gemini', tool: 'gemini_test', root: () => { calls.push('y'); return root; } });
   assert.equal(calls.length, 1);
   assert.equal(dirname(run.runDir), realpathSync(root));
 });

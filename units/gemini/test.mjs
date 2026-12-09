@@ -524,7 +524,7 @@ function removeSandboxedRun(run, o, log) {
     if (run.profileA) underA(run, ['/bin/rm', '-rf', run.home]);
     else spawnSync('/bin/rm', ['-rf', run.home], { stdio: 'ignore', timeout: CHMOD_RM_MS });
   };
-  return removeRun(run.runDir, { log, dirs: ['clone', 'tmp', 'home'], clear, fix: chmodAll });
+  return removeRun(run.runDir, { log, dirs: ['clone', 'tmp', 'home'], clear, fix: chmodAll, tool: 'gemini_test' });
 }
 
 /**
