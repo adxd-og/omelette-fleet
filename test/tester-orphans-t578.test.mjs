@@ -57,13 +57,14 @@ test('cliVersionMarks compares numbers, not strings, and reads the first x.y.z o
   assert.deepEqual(cliVersionMarks('agy 1.5.28 and 1.5.1', agy), { note: NOTE('1.5.27'), problem: null });
 });
 
-/** A fake CLI: `--version` prints `stdout` / `stderr` and exits `code`; every other call exits 1. */
-function fakeCli(dir, name, { stdout = '', stderr = '', code = 0 }) {
+/** A fake CLI: `--version` prints `stdout` / `stderr` and exits `code`; every other call answers `other` the same way, or exits 1. */
+function fakeCli(dir, name, { stdout = '', stderr = '', code = 0, other = null }) {
   const p = join(dir, name);
+  const answer = (o) => `process.stdout.write(${JSON.stringify(o.stdout || '')}); process.stderr.write(${JSON.stringify(o.stderr || '')}); process.exit(${o.code ?? 0});`;
   writeFileSync(p, [
     `#!${process.execPath}`,
-    `if (process.argv[2] === '--version') { process.stdout.write(${JSON.stringify(stdout)}); process.stderr.write(${JSON.stringify(stderr)}); process.exit(${code}); }`,
-    'process.exit(1);',
+    `if (process.argv[2] === '--version') { ${answer({ stdout, stderr, code })} }`,
+    other ? answer(other) : 'process.exit(1);',
   ].join('\n'));
   chmodSync(p, 0o755);
   return p;
@@ -132,6 +133,13 @@ test('doctor: a version line carrying control characters is printed escaped', { 
   assert.equal(r.code, 0, r.out);
   assert.doesNotMatch(r.out, /[\u0000-\u0008\u000b-\u001f\u007f]/, 'no raw control character on the screen');
   assert.match(r.gemini, /version {5}\\u001b\[2Kagy 99\.0\.0\\u0007 · newer than measured/);
+});
+
+test("doctor: a login probe's answer carrying control characters is printed escaped", { timeout: 30_000 }, () => {
+  const r = doctor({ AGY: { stdout: 'agy 1.5.7\n', other: { stderr: '\u001b[31mquota\u0007 exceeded\n', code: 2 } } });
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /[\u0000-\u0008\u000b-\u001f\u007f]/, 'no raw control character on the screen');
+  assert.match(r.gemini, /^ {2}login {7}unknown \(exit 2\) — \\u001b\[31mquota\\u0007 exceeded$/m);
 });
 
 /**

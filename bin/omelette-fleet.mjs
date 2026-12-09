@@ -3217,7 +3217,8 @@ async function cmdDoctor(argv) {
       if (marks.problem) problems.push(marks.problem);
       const login = await probeLogin(unit, binPath);
       const label = login.label || (login.state === 'in' ? 'OK' : login.state === 'out' ? 'SIGNED OUT' : 'unknown');
-      out(`  login       ${label} — ${login.detail}`);
+      // `label` is the fleet's own words; `detail` can carry the CLI's (its last line, its error).
+      out(`  login       ${label} — ${visible(login.detail)}`);
       if (login.state === 'out') problems.push('signed out');
       // Mistral's login probe reports no CLI default: the line names what the fleet pins.
       if (name === 'mistral') {
