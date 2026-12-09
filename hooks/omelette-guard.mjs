@@ -3751,9 +3751,10 @@ function firstTable(text) {
  * the ledger of the plan in flight before the notes nobody tied to a branch.
  * Without one, every ledger by name, as before 1.7.3.
  *
- * Each as `{ section, open, mtime }`: `open` for one of the first group of a
+ * Each as `{ section, open, mtime, heading }`: `open` for one of the first group of a
  * sweep's order (without a sweep no ledger is known to be open), and `mtime` its
  * lstat's, for the newest open one the print reserves first (sessionStart).
+ * `heading` is the block's first line, the one newerHandoffLine compares.
  */
 function ledgerSections(dir, names, swept) {
   const states = new Map();
@@ -3778,6 +3779,7 @@ function ledgerSections(dir, names, swept) {
       section: `--- ${clean(name)} · last handoff ---\n${read.tailed ? `${TAIL_NOTE}\n` : ''}${block}\n`,
       open: !!swept && states.get(name) !== 'untracked',
       mtime,
+      heading: block.split('\n', 1)[0],
     });
   }
   return sections;
@@ -3847,6 +3849,27 @@ function backlogSection(dir) {
   return table ? `--- .omelette/backlog.md · first table ---\n${table}\n` : '';
 }
 
+/** The newer-handoff line's title, after clean(), is cut to this many characters. */
+const NEWER_TITLE_MAX = 120;
+
+/**
+ * A NEWER HANDOFF IN THE ARCHIVE (1.14.6): one line, `newer handoff: .omelette/archive/<ledger> (<date> <time> —
+ * <title>)\n`, when core/ledger.mjs's newerArchivedHandoff finds an archived ledger whose last handoff is later than
+ * `shown` (the last handoff heading of every open ledger; null when there is none) — '' otherwise, and '' when the
+ * module is missing or has no such function (an older core): the print is then what it was. The name and the title go
+ * through clean(); the title is cut to NEWER_TITLE_MAX characters, the last of them an ellipsis.
+ */
+function newerHandoffLine(mod, cwd, shown) {
+  if (!mod || typeof mod.newerArchivedHandoff !== 'function') return '';
+  let found;
+  try { found = mod.newerArchivedHandoff(cwd, { shown }); } catch { return ''; }
+  if (!isObject(found) || typeof found.name !== 'string' || typeof found.date !== 'string') return '';
+  const chars = [...clean(String(found.title ?? ''))];
+  const title = chars.length > NEWER_TITLE_MAX ? `${chars.slice(0, NEWER_TITLE_MAX - 1).join('')}…` : chars.join('');
+  const stamp = `${clean(found.date)}${found.time ? ` ${clean(String(found.time))}` : ''}${title ? ` — ${title}` : ''}`;
+  return `newer handoff: .omelette/archive/${clean(found.name)} (${stamp})\n`;
+}
+
 /**
  * The handoff, back into a context that just lost it: on `compact` and `clear`
  * only. A startup, a resume and a fork have a context nobody lost, and printing
@@ -3867,6 +3890,11 @@ function backlogSection(dir) {
  *      (registerSection);
  *   3. what comes next — the first table of `.omelette/backlog.md`, 2 KB by
  *      whole lines (backlogSection).
+ * Above them, when a sweep has just moved a plan's ledger to archive/ and its
+ * last handoff is later than the one reserved below, one line names it
+ * (newerHandoffLine: by date, then HH:MM, a missing time 00:00 for the reserved
+ * one and 23:59 for the archived one, a tie counted), paid for inside the
+ * reserved slot; with no handoff reserved, the line stands alone.
  * Each opens on a one-line heading naming the file it came from.
  *
  * THE PRINT IS JSON (1.8.0): one document, `{"hookSpecificOutput":
@@ -3934,8 +3962,11 @@ async function sessionStart(event) {
   const handoffs = ledgerSections(found.dir, ledgerNames(found.dir), swept);
   const newest = handoffs.reduce((at, h, k) => (h.open && (at < 0 || h.mtime > handoffs[at].mtime) ? k : at), -1);
   const others = handoffs.map((_, k) => k).filter((k) => k !== newest); // indexes into handoffs, in ledger order
+  // A later handoff in archive/ (a plan the sweep just archived): one line, paid for inside the first reserved slot.
+  const openHeadings = handoffs.filter((h) => h.open).map((h) => h.heading);
+  const newer = newerHandoffLine(mod, cwd, openHeadings.length ? openHeadings : null);
   const backlog = backlogSection(found.dir);
-  let left = room - (newest < 0 ? 0 : cost(handoffs[newest].section)) - cost(backlog);
+  let left = room - cost(newer) - (newest < 0 ? 0 : cost(handoffs[newest].section)) - cost(backlog);
   const decisions = registerSection(register, left - 1 - (others.length ? bytes(marker) : 0));
   left -= cost(decisions);
   // The other handoffs in order while they fit; the first that does not goes
@@ -3954,7 +3985,7 @@ async function sessionStart(event) {
   // Printed in the order of the three questions: the handoffs in ledger order,
   // the newest in its place, then the marker, the register, the backlog.
   const kept = new Set([...others.slice(0, admitted), newest]);
-  const parts = [];
+  const parts = newer ? [newer] : [];
   for (const [k, h] of handoffs.entries()) if (kept.has(k)) parts.push(`${parts.length ? '\n' : ''}${h.section}`);
   if (marked) parts.push(marker);
   for (const section of [decisions, backlog]) if (section) parts.push(`${parts.length ? '\n' : ''}${section}`);
