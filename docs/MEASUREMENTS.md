@@ -13,6 +13,7 @@ What has actually been measured on this project, how each number was taken, and 
 | Does medium hold against xhigh when the coder has to judge, not follow? | [The matched repeat: medium and xhigh on a judgement-heavy task](#the-matched-repeat-medium-and-xhigh-on-a-judgement-heavy-task) |
 | Which effort should a Fable coder run at, and what does a step above the Opus coder cost? | [The hard coders: Fable 5.2 by effort on a public index](#the-hard-coders-fable-52-by-effort-on-a-public-index) |
 | Which effort should the tester run at, and does a second pass or an advisor buy more depth? | [The tester's effort, a second pass and an advisor](#the-testers-effort-a-second-pass-and-an-advisor) |
+| What did one release cost agent by agent, and what did each tester and each review find? | [One release, agent by agent: 1.14.7](#one-release-agent-by-agent-1147) |
 | Where do sub-agent tokens go, by role? | [Sub-agents by role](#sub-agents-by-role) |
 | What fills a sub-agent's context — reading, its own output, the harness? | [Where a sub-agent's context goes](#where-a-sub-agents-context-goes) |
 | Who runs past 200 k tokens, and doing what? | [Past 200 k](#past-200-k) |
@@ -364,6 +365,73 @@ A directed second pass bought what effort did not: high in two passes found 13 o
 
 **Decision (1.6.1).** `agents.tester.effort` is `high`; the second pass ships in the tester template and in the rules' tester flow, sent by continuing the same tester; the tester's model is pinned by exact id; the advisor is documented, not adopted. One task's evidence, N = 1 per cell: a second task can move it ([Not measured yet](#not-measured-yet)).
 
+## One release, agent by agent: 1.14.7
+
+Where to look: [every agent](#1147-agents) · [what each task's tester found](#1147-testers) · [what the release reviews found](#1147-reviews) · [against the two releases before](#1147-before) · [what it says about the flow](#1147-reading).
+
+1.14.7 (12 tasks, 2026-12-09) was built with every agent's cost written down as it finished, to have numbers under the question the harness plan asks next: which of the flow's checks earn their place. One release, one run per cell; the figures are the harness's own task notifications ([how](#how-the-numbers-are-taken)), tokens being the context an agent ended with, not a bill.
+
+<a id="1147-agents"></a>**Every agent.** 25 sub-agents, 3 320 203 tokens, 906 tool calls, 158 minutes of agent time.
+
+| Role (model · effort) | Agents | Tokens | Tool calls | Minutes | What it did |
+|---|---:|---:|---:|---:|---|
+| planner (Opus 5.5 · xhigh) | 1 | 605 185 | 128 | 39.0 | one plan, 2221 lines, the code and tests of all 12 tasks printed |
+| `omelette-coder-medium` | 10 | 838 058 | 198 | 20.5 | Tasks 1–10, one each, executing the printed text: 74–96 k and 0.4–3.9 min apiece |
+| `omelette-coder` (xhigh) | 2 | 364 554 | 142 | 19.6 | the test-isolation fix (125 k, 3.9 min) and the release fix round, seven findings (240 k, 15.7 min) |
+| `omelette-tester` (Sonnet 5.5 · high) | 8 | 620 621 | 226 | 43.9 | seven task runs and the fix round's, each a first pass and a mutation check in one run: 54–94 k, 1.4–14.4 min |
+| `omelette-reviewer` (Opus 5.5 · xhigh) | 2 | 456 666 | 132 | 21.3 | the whole-branch review (262 k, 12.2 min) and the re-review (194 k, 9.1 min) |
+| docs (Sonnet 5.5) | 1 | 110 976 | 15 | 1.3 | Task 11, the docs of the release |
+| prompt audit (Opus 5.5) | 1 | 324 143 | 65 | 12.8 | not part of the release: the rules file and the role definitions read for the harness plan |
+
+Tasks 7 and 10 had no tester of their own (14 lines of descriptor data; three one-line option edits the session read whole), Task 11 none (docs), Task 12 is the version bump. The fleet's units are not in the table: one review each on Grok, Gemini 4 Neon and Mistral, 44 min 54 s of unit wall-clock ([units per release](#vendor-cli-versions-per-release)).
+
+<a id="1147-testers"></a>**What each task's tester found.** A mutant is a one-line change to the task's code, made and restored by the tester; "plan's rows" are the tests the plan printed and the coder typed in.
+
+| Task | Tester: tokens · min | Defects found | Mutants | Killed by the plan's rows | Only by the tester's rows | Survived |
+|---|---|---|---:|---:|---:|---:|
+| 1 — dead stdout | 72 k · 14.4 | none in seven event orders | not counted | — | 2 named, 7 rows added | 5 (equivalent or log-only, not re-run) |
+| 2 — work directories on a signal | 88 k · 4.1 | none | 9 | 1 | 6 | 2 |
+| 3 — probes settle on exit | 59 k · 5.1 | **1, introduced**: a grandchild in the leader's group left alive under `settle: 'exit'` | 9 | 5 | 4 | 0 |
+| 4 — the stragglers scan | 54 k · 1.4 | none | not counted | — | 8 rows for survivors | — |
+| 6 — the guard's line | 89 k · 3.6 | **1, introduced**: the marker printed over the line alone on an empty `.omelette/` | 10 | 4 | 6 | 0 |
+| 9 — the `GIT_*` strip | 91 k · 7.2 | none in the code; one of the plan's rows could not see `status` | 20 | 8 | 11 | 1 |
+| 5, 7, 8 — doctor's lines (one tester) | 72 k · 2.3 | **1, pre-existing**: a CLI's control bytes reached the terminal raw on the version line | 8 | 5 | 2 | 1 |
+| fix round | 94 k · 5.8 | none | 9 | 6 (the round's own rows) | 3 | 0 |
+
+Where the mutants were counted, 65 of them: 29 died on the rows the plan or the fix round wrote, 32 only on the tester's, 4 survived. Three defects, two of them introduced by the task under test, were found before any review read the branch.
+
+<a id="1147-reviews"></a>**What the release reviews found.** Four first reviews over the whole branch, then one re-review after the fix round; every finding ruled by the session, the two marked wrong by a run.
+
+| Reviewer | Findings | Changed the release | Wrong | Intentional or did not matter | To the backlog or open |
+|---|---:|---:|---:|---:|---:|
+| `omelette-reviewer` (Opus 5.5), first | 5 | 4 | 0 | 0 | 1 |
+| Gemini 4 Neon (High) | 12 | 3 | 1 | 6 | 2 |
+| Grok | 6 | 1 | 0 | 5 | 0 |
+| Mistral Large 4 (security) | 5 | 1 | 1 | 2 | 2 |
+| `omelette-reviewer`, re-review | 2 | 2 | 0 | 0 | 0 |
+
+Mistral's first finding held two claims, one wrong and one verified, and is counted in both columns: 30 findings, 11 that changed the release. What mattered: the suite's own doctor rows leaving live orphans that reddened two other tests (found by the full run and by Opus); a draining server listed as a straggler with nothing telling the reader not to kill it (Opus; Neon had its second half); the wait-end kill signalling a group id that may have been reused (Grok — in six lines the session itself had written); the reviewed repository's own clean filter running in the unit's `git status` (Mistral, pre-existing, documented and put in the backlog). The re-review found the fix round's own new sentence wrong: a draining server's calls are bounded by their tools, three of which run well past `timeoutS`.
+
+<a id="1147-before"></a>**Against the two releases before.** 1.14.4 and 1.14.5, built in one earlier session with the flow as the rules file then described it — the tester continued for a second pass after its first report:
+
+| | 1.14.4 and 1.14.5 (10 task testers) | 1.14.7 (7 task testers) |
+|---|---:|---:|
+| Tester runs per task | two (first pass, then "Second pass") | one (first pass and mutation check together) |
+| Tokens per tester, mean | 90 215 | 75 211 |
+| Minutes per tester, mean | 17.5 | 5.4 |
+| Planner | 345 786 and 365 984 tokens, 42 and 32 min | 605 185 tokens, 39 min |
+| Coder per task, mean | 92 232 tokens, 4.9 min | 83 806 tokens, 2.1 min |
+
+Different tasks, one run each, and the earlier minutes include whatever the tester waited between its two passes: a difference of this size is worth a matched pair, not a conclusion. The earlier releases' mutant counts were not kept, so depth cannot be compared at all.
+
+<a id="1147-reading"></a>**What it says about the flow.** Three things, each from this one release:
+
+- **The per-task tester found what nothing else was placed to find.** Two introduced defects and a pre-existing one, and half the killed mutants, at 54–94 k tokens a run. The release reviews read the branch after those fixes: one of them (Neon) found the third defect's class once more, on doctor's login line, and none reported the other two.
+- **The second pass costs nothing extra when it is the first pass's second half.** One run with the mutation check took a third of the wall-clock of the two-pass flow on the releases before (different tasks: see the caveat above).
+- **A plan that prints the code moves the cost into the planner.** 605 k for the plan against 838 k for ten coders who typed it in; the plan's own rows killed 23 of the 56 mutants counted on its tasks, so printed tests are not a tester.
+
+Not measured here: what the orchestrating session itself spent (its windows overlap the article review and the prompt audit), and whether the same tasks under a lighter flow — one runner pass per task, the mutation check once at the release — would have let the three defects through to the reviews.
+
 ## Sub-agents by role
 
 Every sub-agent the orchestrating session of releases 0.3.3 → 1.1.0 saw finish: 76 agents.
@@ -577,6 +645,7 @@ The versions the live gate ran on, from the ledgers' live-gate lines and the CHA
 | 1.14.4 (2026-12-05) | 1.5.25 | 1.0.62 | 0.166.0 | 3.2.1 |
 | 1.14.5 (2026-12-05) | 1.5.25 | 1.0.62 | 0.166.0 | 3.2.1 |
 | 1.14.6 (2026-12-09) | 1.5.27 | 1.0.62 | 0.166.0 | 3.2.1 |
+| 1.14.7 (2026-12-09) | 1.5.27 | 1.0.62 | 0.166.0 | 3.2.1 |
 
 Each release adds its row at the live gate (a step of the release procedure the ledger records; this repository's own checklist is the operator's, not a published file). From 1.14.7 the same step sets each unit's `measured` (`units/<unit>/adapter.mjs`) to the row's version, before the merge: `doctor` notes a CLI newer than it, and `test/cli-versions.test.mjs` fails until the two agree.
 
@@ -645,7 +714,6 @@ Run on 2026-11-20 and 21 under one date, on agy 1.5.13 (all of R and the first r
 **Patches**, six calls an arm:
 
 | Arm | Green | Diff did not apply | Median per call | Lines changed per task, against the fix's 39 / 12 / 10 |
-| 1.14.7 (2026-12-09) | 1.5.27 | 1.0.62 | 0.166.0 | 3.2.1 |
 |---|---:|---:|---:|---|
 | Gemini 4 Neon · High | 6 | 0 | 158 s | 156 / 24 / 57 |
 | Gemini 4 Hydrogen · High | 5 | 1 | 56 s | 109 / 22 / 11 |
