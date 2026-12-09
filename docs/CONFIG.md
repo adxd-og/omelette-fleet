@@ -20,7 +20,7 @@ One file, read fresh on every call, and it can only ever *narrow* what a unit ma
 | How do I open a ledger, close one, and where do binding rulings go? | [Ledgers and the decisions register](#ledgers-and-the-decisions-register) |
 | How do I move the decisions register, and what does a refused `register:` line mean? | [Ledgers and the decisions register](#ledgers-and-the-decisions-register) |
 | How do I install the fleet pane mod, and which three options does it have? | [The fleet pane mod](#the-fleet-pane-mod) |
-| How do I make the mod refuse a compaction that has no fresh handoff? | [Handoff settings](#handoff-settings) |
+| How do I make the mod refuse a compaction that has no fresh handoff, and what counts as fresh? | [Handoff settings](#handoff-settings) (a pointer), then [MODS](MODS.md#the-handoff-entry-and-the-compaction-skip) |
 | How do I set whether the session merges or opens a PR? | [Workflow settings](#workflow-settings) |
 | How long are reports kept, when is a standing ledger cut, and how do I switch either off? | [Hygiene settings](#hygiene-settings) |
 | How does `doctor` decide a repository looks PR-gated? | [Workflow settings](#workflow-settings) |
@@ -31,9 +31,10 @@ One file, read fresh on every call, and it can only ever *narrow* what a unit ma
 | What are `gemini_test`'s five keys, what do `deps` and `testCommand` take for Node and Python, and what do its `doctor` lines say? | [The Gemini unit: `gemini_test` keys and the call](#the-gemini-unit-gemini_test-keys-and-the-call) |
 | Which model does Codex pin when none is set, and what does doctor's `models` line compare? | [Which unit actually uses which key](#which-unit-actually-uses-which-key) |
 | In what order do env, file and defaults get resolved? | [Resolution order](#resolution-order) |
+| What does `show` print for one unit, with the layer each value came from? | [Worked example](#worked-example) |
 | How do I change a config value from the command line? | [Editing with `set`](#editing-with-set) |
 | Which environment variables override which config keys? | [Environment overrides](#environment-overrides) |
-| How do I point a unit at a vendor CLI that is not on `PATH` (`AGY_BIN`, `GROK_BIN`, `CODEX_BIN`)? | [Environment overrides](#environment-overrides) |
+| How do I point a unit at a vendor CLI that is not on `PATH` (`AGY_BIN`, `GROK_BIN`, `CODEX_BIN`, `VIBE_BIN`)? | [Environment overrides](#environment-overrides) |
 | What do `OMELETTE_ENV_PASSTHROUGH` and `OMELETTE_PKG_ROOT` do? | [Environment overrides](#environment-overrides) |
 | How does the self-update check work, and how do I disable it? | [Update check](#update-check) |
 | How does the write ceiling show up in resolved config? | [The ceiling, in config terms](#the-ceiling-in-config-terms) |
@@ -56,11 +57,11 @@ $OMELETTE_HOME/fleet.config.json      # OMELETTE_HOME set
 ~/.omelette/fleet.config.json         # default
 ```
 
-`OMELETTE_HOME` also holds the status feed (`status-<unit>-<pid>.json`, `fleet-log.ndjson`), the result spool (`results/<unit>/<resultId>.md`) and the update-check cache (`update-check.json`). The file is optional: with no file at all, every unit runs on built-in defaults, read-only, with no warnings. `omelette-fleet set` writes it atomically (temp file + rename) with mode `0600` and `"version": 1`.
+`OMELETTE_HOME` (the fleet home) also holds the status feed (`status-<unit>-<pid>.json`, `fleet-log.ndjson`), the result spool (`results/<unit>/<resultId>.md`, and `results/mistral/exports/`), Mistral's two Vibe homes (`vibe/review/`, `vibe/repro/`, [below](#the-mistral-unit-keys-and-homes)) and the update-check cache (`update-check.json`). The file is optional: with no file at all, every unit runs on built-in defaults, read-only, with no warnings. `omelette-fleet set` writes it atomically (temp file + rename) with mode `0600` and `"version": 1`.
 
 ## Shape
 
-The shipped `examples/fleet.config.json`, which `install` copies into a new fleet home, carries only what an operator decides — which units run, their mode, timeouts and web search, the status feed, and Gemini's model, which has no built-in default — and every key it omits follows the package's defaults, release by release:
+The shipped `examples/fleet.config.json`, which `install` copies into a new fleet home, carries only what an operator decides — which units run, their mode, timeouts and web search, the status feed, Gemini's model, which has no built-in default, and Mistral's timeout and `reproKeep` — and every key it omits follows the package's defaults, release by release:
 
 ```json
 {
@@ -86,12 +87,16 @@ The shipped `examples/fleet.config.json`, which `install` copies into a new flee
       "mode": "read-only",
       "webSearch": true,
       "timeoutS": 600
+    },
+    "mistral": {
+      "timeoutS": 1500,
+      "reproKeep": false
     }
   }
 }
 ```
 
-The full map of keys:
+The full map of the top-level blocks and the common unit keys (each unit's extras: [Unit-specific extras](#unit-specific-extras-and-built-in-overrides)):
 
 ```json
 {
@@ -113,7 +118,8 @@ The full map of keys:
   "units": {
     "gemini": { "enabled": true, "mode": "read-only", "model": "Gemini 4 Hydrogen (High)", "timeoutS": 300 },
     "grok":   { "enabled": true, "mode": "read-only", "timeoutS": 1800, "maxTurns": 30 },
-    "codex":  { "enabled": true, "mode": "read-only", "model": "gpt-6.1-sol", "webSearch": true, "timeoutS": 600 }
+    "codex":  { "enabled": true, "mode": "read-only", "model": "gpt-6.1-sol", "webSearch": true, "timeoutS": 600 },
+    "mistral": { "enabled": true, "mode": "read-only", "model": "mistral-large-4-0-3", "timeoutS": 1500 }
   }
 }
 ```
@@ -133,7 +139,7 @@ An invalid value is a warning and the built-in default stays in force, exactly a
 
 ### The contract, and why auto is the default
 
-Every unit server returns `instructions` at `initialize` — text the client puts in the model's context at connect time — and until 0.3.7 that was always the full fleet contract: about 300 tokens, three servers, every session. Including the sessions whose project already carries `.claude/rules/omelette-fleet.md`, which states everything the contract states and a great deal more. Where that file is loaded, `auto` sends this instead, plus the unit's own line:
+Every unit server returns `instructions` at `initialize` — text the client puts in the model's context at connect time — and the full fleet contract is about 300 tokens per server, every session — including the sessions whose project already carries `.claude/rules/omelette-fleet.md`, which states everything the contract states and a great deal more. Where that file is loaded, `auto` sends this instead, plus the unit's own line:
 
 ```
 omelette-fleet: read-only unit; the operating model is in your rules file (.claude/rules/omelette-fleet.md, project or global) — the units propose, you apply.
@@ -159,20 +165,20 @@ The `agents` block is the other top-level one, and it configures something diffe
 | `agents.coder.model` | one printable line | `"claude-opus-5-5"` | The `model:` line of `omelette-coder.md` |
 | `agents.coder.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"xhigh"` | Its `effort:` line — the only place a sub-agent's effort can be set |
 | `agents.coderMedium.model` | one printable line | `"claude-opus-5-5"` | The `model:` line of `omelette-coder-medium.md` — the coder's own template, rendered under a second name |
-| `agents.coderMedium.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"medium"` | Its `effort:` line. Medium because on a plan-driven task medium built the same behaviour as xhigh, which took 2.5× the cache reads and 3.6× the wall clock ([MEASUREMENTS](MEASUREMENTS.md#coder-effort-medium-high-xhigh-on-one-task), N = 1) |
+| `agents.coderMedium.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"medium"` | Its `effort:` line; why medium: [ORCHESTRATION, Effort by role and model](ORCHESTRATION.md#effort-by-role-and-model) |
 | `agents.coderHard.model` | one printable line | `"claude-fable-5-2"` | The `model:` line of `omelette-coder-hard.md` — the coder's own template under a third name |
-| `agents.coderHard.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"high"` | Its `effort:` line. High because Fable 5.2's lead over `omelette-coder` arrives by `high` on the Artificial Analysis index (62 against 57) and `xhigh` adds nothing on it ([MEASUREMENTS](MEASUREMENTS.md#the-hard-coders-fable-52-by-effort-on-a-public-index)) |
+| `agents.coderHard.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"high"` | Its `effort:` line; why high: [ORCHESTRATION, Effort by role and model](ORCHESTRATION.md#effort-by-role-and-model) |
 | `agents.coderXhard.model` | one printable line | `"claude-fable-5-2"` | The `model:` line of `omelette-coder-xhard.md` — the same template under a fourth name |
 | `agents.coderXhard.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"xhigh"` | Its `effort:` line — the rung after `hard`, for a finding a `hard` round left standing |
 | `agents.tester.model` | one printable line | `"claude-sonnet-5-5"` | The `model:` line of `omelette-tester.md` |
-| `agents.tester.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"high"` | Its `effort:` line — `high` plus the second pass the template carries, measured against one `xhigh` pass ([MEASUREMENTS](MEASUREMENTS.md#the-testers-effort-a-second-pass-and-an-advisor)) |
+| `agents.tester.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"high"` | Its `effort:` line (`high` plus the second pass the template carries) |
 | `agents.tester.maxTurns` | positive int | `80` | Its `maxTurns:` line — how many turns the tester gets before the harness stops it. It is honoured: the agent stops at the limit and the orchestrator is told it can continue it (measured 2026-09-06) |
 | `agents.reviewer.model` | one printable line | `"claude-opus-5-5"` | The `model:` line of `omelette-reviewer.md` |
 | `agents.reviewer.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"xhigh"` | Its `effort:` line — review is judgement, the thing a release pays for |
 
 **Four coders, one text.** `omelette-coder-medium`, `omelette-coder-hard` and `omelette-coder-xhard` are `omelette-coder`'s template rendered under other names: the body is the coder's word for word, the `description:` line names each one's route, and each one's `name:` and its block are its own. They ship *beside* the coder, not instead of it: one plan-driven trial suggests a medium bucket and does not license a new default, so `agents.coder.effort` stays `"xhigh"`, and the two hard coders run on Fable 5.2 as named routes from the session's own quota, never as a default. Which one a brief goes to is the rule in [ORCHESTRATION](ORCHESTRATION.md#what-each-agent-is-handed). The package does not check model access: an install without Fable points `agents.coderHard.model` and `agents.coderXhard.model` at a model it has, and `doctor` does not probe it. `set` reads the role name without regard to case, so `agents.codermedium.effort` is the same key as `agents.coderMedium.effort`, and `agents.coderhard.effort` as `agents.coderHard.effort`.
 
-**Exact ids, not aliases.** Since 1.6.1 the model defaults are exact ids — `claude-opus-5-5` and `claude-sonnet-5-5`, and since 1.10.0 `claude-fable-5-2` for the two hard coders — because on 2026-09-30, on Claude Code 2.1.284, a sub-agent spawned with the `sonnet` alias ran on Sonnet 5 two days after 5.5 shipped, while `opus` resolved to Opus 5.5 ([ORCHESTRATION](ORCHESTRATION.md#spawning-sub-agents-model-and-effort)); `omelette-fleet set agents.tester.model=sonnet` still renders the alias for an install that prefers it. These are first-party ids: on a provider that names models differently (Bedrock, Vertex, Foundry), set `agents.<role>.model` to that provider's id or back to the alias — not tested here. Which effort each role runs at, and why: [ORCHESTRATION, Effort by role and model](ORCHESTRATION.md#effort-by-role-and-model).
+**Exact ids, not aliases.** The model defaults are exact ids (`claude-opus-5-5`, `claude-sonnet-5-5`, and `claude-fable-5-2` for the two hard coders), not aliases: an alias follows the client's own mapping, which can lag a release. `omelette-fleet set agents.tester.model=sonnet` still renders the alias for an install that prefers it. These are first-party ids: on a provider that names models differently (Bedrock, Vertex, Foundry), set `agents.<role>.model` to that provider's id or back to the alias — not tested here. The measurement behind it and the effort each role runs at: [ORCHESTRATION, Effort by role and model](ORCHESTRATION.md#effort-by-role-and-model) and [Spawning sub-agents](ORCHESTRATION.md#spawning-sub-agents-model-and-effort).
 
 The templates carry `{{model}}`, `{{effort}}` and `{{maxTurns}}` where those values go, and **`rules --agents` renders from the config as it is at that moment**. So a change here does not reach a session until you re-render:
 
@@ -200,16 +206,11 @@ The `handoff` block configures the other managed file that is rendered rather th
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `handoff.enabled` | boolean | `true` | `false` renders a guard that neither sweeps nor stamps the ledgers on `PreCompact` and `SessionStart` nor prints on `SessionStart`; the git guard is unaffected, and `ledger sweep` and `doctor` still sweep |
+| `handoff.enabled` | boolean | `true` | `false` renders a guard that neither sweeps nor stamps the ledgers on `PreCompact` and `SessionStart` nor prints the handoff on `SessionStart` (the stragglers line still prints); the git guard is unaffected, and `ledger sweep` and `doctor` still sweep |
 
-**The compaction gate is not in this block.** `handoffGate` belongs to the fleet pane mod, not to `fleet.config.json`: a boolean `userConfig` option of the plugin, default `false`, a row in Claude Code's plugin config menu titled **Refuse a compaction without a fresh handoff**, described there as *"On: a manual or automatic compaction is held for three requests at most, the model told at the first, while no open ledger has a handoff block of the last 30 minutes (a dated heading counts for its day); a /compact is held once, a hold over 10 minutes old starts over, and nothing is held within 10% of the model's window. Off: nothing is held"*. Why and how it is measured: [ORCHESTRATION, "Ledger and handoff"](ORCHESTRATION.md#ledger-and-handoff).
+**The compaction gate is not in this block.** `handoffGate` belongs to the fleet pane mod, not to `fleet.config.json`: a plugin option, default `false` ([the mod's options](#the-fleet-pane-mod)). What counts as a fresh handoff, which ledgers are read and what is never held: [MODS, "The handoff entry and the compaction skip"](MODS.md#the-handoff-entry-and-the-compaction-skip).
 
-- **Fresh.** A heading's date and time within 30 minutes of now, read as the machine's local time or as UTC (`## Handoff (2026-11-03 14:05 — title)`); with `Z` after the time (`14:05Z`), as UTC only. An hour of one digit counts (`9:05`), seconds after the minutes are read past and a `T` may stand before the time (`2026-11-03T14:05:09.552Z`, the shape of the hook's own stamps); digits and a colon after the date that are no time (`14:055`) make the heading stale. The date goes with the time's reading: a UTC stamp just past local midnight counts on its UTC day. A date-only heading counts for its whole local day. Write the machine's time (`date`): the UTC reading is there because the hook's own stamps are UTC and a session copies them.
-- **Which ledgers.** The **last** `## Handoff` heading of every open ledger, a fenced code block included; one fresh among them passes. A last heading with no date, and a ledger over 4 MiB (never read), count as stale. The guard's print skips a fenced heading, so a heading written inside a fence makes the two disagree.
-- **The hold.** While no open ledger is fresh the mod answers `session.compact` with `{ skip }` and the notice `no handoff in the last 30 minutes: write one, then compact again`. The first skip of a hold hands the model one instruction, a row of the conversation sent with the next request (never the system prompt): append the handoff block now, in one tool call. An automatic compaction is held for three requests at most per hold: the fourth attempt within 10 minutes of the hold's first skip passes whatever was written. A `/compact` is held once; the second within those 10 minutes passes. One hold counts both: after any skip of it a `/compact` passes. After a skipped `/compact` the instruction waits for the person's next prompt, so a second `/compact` typed before one passes with no handoff written. After those 10 minutes the hold is over: the next attempt starts a new one and the model is told again. A fresh handoff passes at any point, and a compaction the gate lets pass ends the hold: the next attempt without a fresh handoff starts a new one. Whether the instruction moves the model depends on the model: at 1.14.5's live gate (2026-12-05, a 150 000 window) Opus 5.5 appended the block six seconds after the note and the next compactions passed, while Haiku 5.5 wrote none in three runs — it filed the plugin's note with tool output — and was compacted after each hold's three requests. The rules file names the note as the handoff rule firing ([ORCHESTRATION](ORCHESTRATION.md#ledger-and-handoff)); on Haiku that line changed nothing.
-- **Never held.** A context within 10 % of the model's own window, or one whose size the mod cannot read; a sub-agent's own compaction, a plugin's, a precompute; a project with no open ledger. The 10 % rule bounds where the gate works: an automatic attempt comes a little below the auto-compact window (Claude Code's docs: about 367K on the 400K `auto` default of a 1M model, since 2.1.334), and where that point lies above nine tenths of the model's window — the auto-compact window set to a 1M model's whole window — no automatic compaction is held.
-
-The guard is one file copied into a project, and it loads nothing from this package but the ledger sweep (`core/ledger.mjs`, from the package root rendered into it) — so the value is **substituted into the script** at `rules --hooks` time, exactly the way the agent definitions get theirs, and it reaches a session on the next `rules --hooks`, not before:
+The guard is one file copied into a project, and it loads two modules from this package, from the package root rendered into it: the ledger sweep (`core/ledger.mjs`) and the stragglers scan (`core/stragglers.mjs`) — so the value is **substituted into the script** at `rules --hooks` time, exactly the way the agent definitions get theirs, and it reaches a session on the next `rules --hooks`, not before:
 
 ```bash
 omelette-fleet show handoff                 # the value and where it came from
@@ -220,7 +221,7 @@ omelette-fleet doctor | grep '^handoff'     # what the INSTALLED guard will do
 
 `doctor` reads the value back out of the installed script rather than out of this file, because the version marker cannot tell a stale switch from a current one — a changed value renders at the same version. So `handoff       stamp and print on · ledgers: 1` is a statement about the hook, and `set` without `rules --hooks` visibly does not move it.
 
-`handoff.threshold`, `handoff.contextWindow` and `handoff.compactSummary` left with the estimator in 1.5.0: a config file that still carries one gets a warning per key and the key is ignored, and `set` refuses them. The hooks are silent unless `.omelette/` holds a ledger, the register or the backlog (since 1.7.3; before it, a ledger alone), and `doctor` says `ledgers: none (nothing to stamp — omelette-fleet ledger open <plan> starts one)` when no ledger exists. Validation is the same as everywhere else: an invalid value is a warning and the default, and `set` refuses it outright.
+`handoff.threshold`, `handoff.contextWindow` and `handoff.compactSummary` left with the estimator in 1.5.0: a config file that still carries one gets a warning per key and the key is ignored, and `set` refuses them. The hooks are silent unless `.omelette/` holds a ledger, the register or the backlog, and `doctor` says `ledgers: none (nothing to stamp — omelette-fleet ledger open <plan> starts one)` when no ledger exists. Validation is the same as everywhere else: an invalid value is a warning and the default, and `set` refuses it outright.
 
 ### Workflow settings
 
@@ -289,12 +290,14 @@ A value that is not a whole number from 0, an unknown key under `hygiene` (judge
 
 What `omelette-fleet rules --hooks` does for the ledger, event by event. The rules file keeps only the obligations; the mechanism is here. Both handlers read `<session cwd>/.omelette/ledger-*.md` — the directory the session runs in, not the repository the plan is about — so **a ledger kept in another repository gets neither the stamp nor the print**. Nothing happens unless `.omelette/` exists: a ledger, the register or the backlog in it is the opt-in. One line is the exception: the [stragglers line](#the-stragglers-line), on every `SessionStart` and `PreCompact`.
 
-| Event | What the guard does | Bounds and switch |
+| Event | What the guard does for the ledger | Switched by `handoff.enabled` |
 |---|---|---|
-| `PreToolUse` (`Bash\|Write\|Edit\|NotebookEdit`) | Exits 2 on a `git` write by a guarded role, on a Bash truncation of a [curated file](ORCHESTRATION.md#guard-v2-the-rules) or a `Write` that is not an append to one (any caller), and on a reviewer's write outside `.omelette/reports/<name>-review.md` | One event, 8 MiB at most; anything that is not a refusal exits 0. Not switched by `handoff.enabled`: the git guard runs whatever it says |
-| `PreCompact` | Writes the [stragglers line](#the-stragglers-line) to stderr first, on every compaction, whatever `handoff.enabled` says. Runs the [sweep](#ledgers-and-the-decisions-register) (which also prunes `.omelette/reports/` and cuts a standing ledger — [Hygiene settings](#hygiene-settings)), then appends `## Compaction <ISO> (trigger: <manual\|auto\|unknown>) — branch <b> · HEAD <h> · <n> dirty files — re-read this ledger before continuing` to every ledger left open or untracked, announced compaction or not | Regular files only: a symlink or a FIFO named like a ledger is skipped. The three facts come from `git rev-parse` and `git status --porcelain`, 2 s each, `unknown` on a failure. Silent when no ledger exists (nothing stamped, nothing announced); `handoff.enabled=false` turns it off |
-| `SessionStart`, every source | On every source, whatever `handoff.enabled` says and with or without `.omelette/`, the [stragglers line](#the-stragglers-line) leads: the first line after the marker when the print below prints, a JSON document of its own (`hookSpecificOutput.additionalContext`, no marker) when it does not. Runs the sweep on every source (`startup`, `resume`, `clear`, `compact`, `fork`) when `.omelette/` holds a ledger; it prints only the sweep's errors — a removal, a cut and every refusal are silent here (see `ledger sweep` and `doctor`). On `compact` and `clear` only, prints one JSON document (`hookSpecificOutput.additionalContext`) whose text opens with `--- omelette-fleet · read before continuing ---` and holds three sections in order, each under a one-line heading naming its file: the **last handoff block** of each open ledger, then of each untracked one (`--- <ledger name> · last handoff ---`); the decisions register (`--- <register path> · decisions register ---`); the first table of `.omelette/backlog.md` (`--- .omelette/backlog.md · first table ---`). When a ledger in `.omelette/archive/` has a last handoff later than the last handoff of every ledger in `.omelette/`, open or untracked — by date, then `HH:MM`, a missing time counting 00:00 for a ledger's in `.omelette/` and 23:59 for the archived one, a tie counting as later; a standing ledger's own cut (`ledger-<name>-<date>.md`) is never the one named — one line comes first: `newer handoff: .omelette/archive/<ledger> (<date> <time> — <title>)`; with no handoff in `.omelette/` to compare, the line prints alone. Control characters in a file name are shown escaped in its heading | Sweep: 2 s per git call, 2 s for the reports step, fail-soft (an error is one stderr line); the guard loads the sweep under a 2 s clock, so an import that hangs or fails is one stderr line and the stamp and print still happen. Print: 40 lines / 4 KB per ledger, 12 KB in all (the register 6 KB from its tail and the backlog table 2 KB inside it) — the newest open ledger's last handoff is reserved first (the newer-handoff line inside its slot: the newest 20 archived ledgers by modification time, each read 1 MiB from its tail, the title cut to 120 characters), then the backlog, then the register in what is left (6 KB at most), and the other handoffs take what remains, open ledgers before untracked ones, a section past the cap dropped whole, and the `[… truncated]` line itself is paid for by the last handoff admitted when there is no room left; `handoff.enabled=false` turns it off |
-| `SubagentStop` (no matcher) | For a guarded role only, writes `.omelette/reports/touched-<role>-<first 8 of the agent id>.md` — see [the touched reports](#the-touched-reports). Prints nothing and refuses nothing | One transcript, bounds below; a failure is one stderr line. Not switched by `handoff.enabled` |
+| `PreToolUse` (`Bash\|Write\|Edit\|NotebookEdit`) | Nothing for the ledger: it refuses a guarded role's `git` write, a truncation of a [curated file](ORCHESTRATION.md#guard-v2-the-rules) and the reviewer's writes outside its report | No: it runs whatever the switch says |
+| `PreCompact` | Writes the [stragglers line](#the-stragglers-line) first, runs the [sweep](#ledgers-and-the-decisions-register), then appends `## Compaction <ISO> (trigger: …) — branch <b> · HEAD <h> · <n> dirty files — re-read this ledger before continuing` to every ledger left open or untracked; nothing is stamped when no ledger exists | Sweep and stamp: yes. The stragglers line: no |
+| `SessionStart`, every source | Writes the stragglers line first, runs the sweep when `.omelette/` holds a ledger (it prints only the sweep's errors here: a removal, a cut and every refusal are silent, see `ledger sweep` and `doctor`), and on `compact` and `clear` prints the handoff: the last handoff of each open ledger, then of each untracked one, the decisions register's tail and the backlog's first table, under a marker line `--- omelette-fleet · read before continuing ---` | Sweep and print: yes. The stragglers line: no |
+| `SubagentStop` (no matcher) | For a guarded role only, writes `.omelette/reports/touched-<role>-<first 8 of the agent id>.md` — [the touched reports](#the-touched-reports) | No |
+
+What each event does and its bounds (the print's byte and line budgets, the `newer handoff:` line, the clocks and caps on the git calls and the transcript read): [SECURITY, "The guard hook"](SECURITY.md#the-guard-hook).
 
 <a id="the-stragglers-line"></a>**The stragglers line (1.14.7).** `stragglers: N — <pid> <age> <what>; …`, three processes at most, then `… <n> more`: a unit server of this package whose parent is gone (pid 1), and a node process older than 10 minutes whose command line names a path under the temp directory's `omelette-*`. The guard reads them with one `ps -axo pid=,ppid=,etime=,command=` through `core/stragglers.mjs` (`/bin/ps`, else `/usr/bin/ps`; no shell; 2 s, then `SIGKILL`) and kills nothing. Nothing is printed when it finds none, when `ps` fails or runs past 2 s, or when the guard's package has no such module. `doctor` prints the same scan with a 5 s bound, one `stragglers` row per process — pid, age, class, path — or `stragglers    none`; it is a note, never a fault, and `doctor`'s exit code does not change.
 
@@ -310,11 +313,11 @@ What it does not cover:
 
 A changed value reaches a session only through a re-render — `omelette-fleet set handoff.enabled=false && omelette-fleet rules --hooks` — because the value is substituted into the script ([Handoff settings](#handoff-settings)).
 
-**The settings snippet wires four events.** `rules --hooks` prints a `hooks` object with `PreToolUse` (matcher `Bash|Write|Edit|NotebookEdit`), `PreCompact` and `SessionStart` (no matcher), and `SubagentStop` (no matcher); the snippet and how to merge it are in [ORCHESTRATION, "Layer 3: the guard"](ORCHESTRATION.md#layer-3-the-guard). A group merged before 1.8.0 keeps working for what it covered: with the matcher `Bash` alone the `Write` rules do not run, and without `SubagentStop` there is no touched report; `doctor` names both. The mod can deliver the same refusals ([MODS](MODS.md#the-guard-delivery)).
+**The settings snippet wires four events.** `rules --hooks` prints a `hooks` object with `PreToolUse` (matcher `Bash|Write|Edit|NotebookEdit`), `PreCompact` and `SessionStart` (no matcher), and `SubagentStop` (no matcher); the snippet and how to merge it are in [ORCHESTRATION, "Layer 3: the guard"](ORCHESTRATION.md#layer-3-the-guard). A group merged with the matcher `Bash` alone does not run the `Write` rules, and without `SubagentStop` there is no touched report; `doctor` names both. The mod can deliver the same refusals ([MODS](MODS.md#the-guard-delivery)).
 
 ### The touched reports
 
-`.omelette/reports/touched-<role>-<id8>.md` is what a guarded role's loop wrote, recorded when it stops: `# touched — <role> <agent id>`, a `transcript:` line, a `skipped:` line when part of the transcript was not read, one `- <path> (<tool or bash write>)` line per file in first-seen order, then `tool calls: <n> (<tool>: <count>, …)`. The record lists what the loop asked to write: a call the guard or the harness refused is listed too (the `tool_result` is not read; that is a later release's "Reports checked"). The guard reads the agent's own transcript, `agent_transcript_path` of the event, and only from under `~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects`: it opens it read-only without following a symlink, reads at most 16 MiB in 64 KB chunks, drops a line over 1 MiB and stops at 2 s, saying what it skipped. The report is written through a temporary file renamed over the name; a symlinked `.omelette/reports` is refused, and any failure is one stderr line, never a refusal. The session opens it beside the role's report ([ORCHESTRATION, "What each agent is handed"](ORCHESTRATION.md#what-each-agent-is-handed)). The sweep removes a touched report once it is older than `hygiene.touchedKeepDays` (14) days, unless a ledger still in `.omelette/` or the backlog names it ([Hygiene settings](#hygiene-settings)).
+`.omelette/reports/touched-<role>-<id8>.md` is what a guarded role's loop wrote, recorded when it stops: `# touched — <role> <agent id>`, a `transcript:` line, a `skipped:` line when part of the transcript was not read, one `- <path> (<tool or bash write>)` line per file in first-seen order, then `tool calls: <n> (<tool>: <count>, …)`. The record lists what the loop asked to write: a call the guard or the harness refused is listed too (the `tool_result` is not read). The guard reads the agent's own transcript, `agent_transcript_path` of the event, and only from under `~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects`: it opens it read-only without following a symlink, reads at most 16 MiB in 64 KB chunks, drops a line over 1 MiB and stops at 2 s, saying what it skipped. The report is written through a temporary file renamed over the name; a symlinked `.omelette/reports` is refused, and any failure is one stderr line, never a refusal. The session opens it beside the role's report ([ORCHESTRATION, "What each agent is handed"](ORCHESTRATION.md#what-each-agent-is-handed)). The sweep removes a touched report once it is older than `hygiene.touchedKeepDays` (14) days, unless a ledger still in `.omelette/` or the backlog names it ([Hygiene settings](#hygiene-settings)).
 
 ## Ledgers and the decisions register
 
@@ -335,26 +338,25 @@ reports: removed 12 (3.4 MB), kept 2 named by an open ledger; left 1 not single 
 
 The step is one line or none. It has one 2 s deadline, checked before each entry of both passes and before each ledger file read for names. Pass 1 `lstat`s every entry before anything is removed; pass 2 takes each entry past its keep in name order and checks `.omelette`, `reports/` and the file again (device, inode, size, mtime) right before the `unlink`. The ledgers and the backlog are read for names at most 16 MiB together (the ledgers in name order, then the backlog; 4 MiB each at most). Names are printed escaped.
 
-*Every line the reports step can print* (all begin `reports: `; `<code>` is the error code, `<s>` is `2 s`; the same under `--dry-run`):
+*Every line the reports step can print* (all begin `reports: `; `<code>` is the error code, `<s>` is `2 s`; the same under `--dry-run`). Every line ending `— nothing removed` removed nothing:
 
-| Line | When | What it did |
-|---|---|---|
-| `.omelette/reports cannot be read (<code>) — nothing removed` | `.omelette` or `.omelette/reports` cannot be `lstat`ed, or `reports/` cannot be listed, for a reason other than being absent (an unreadable `.omelette` prints this same text) | Nothing removed |
-| `.omelette is not a directory of this project — nothing removed` | `.omelette` is a symlink or not a directory | Nothing removed |
-| `.omelette/reports is not a directory (a symlink is refused) — nothing removed` | `reports` is a symlink or not a directory | Nothing removed |
-| `stopped at <s> before every file was looked at — <r> not looked at; nothing removed` | The deadline passed during pass 1 | Nothing removed |
-| `<name> is dated after now — the clock may have jumped; nothing removed` | A file in `reports/` is dated more than a minute after now | Nothing removed |
-| `the hygiene settings could not be read whole (<warning>) — nothing removed` | A file is past its keep and the hygiene settings carry a warning ([Hygiene settings](#hygiene-settings)); `<warning>` is the first one, cut at 200 characters | Nothing removed |
-| `.omelette could not be listed for its ledgers (<code>) — nothing removed` | The directory listing that finds ledgers left out of the read failed | Nothing removed |
-| `<n> ledger file(s) in .omelette could not be read (<name>) — nothing removed` | A `ledger-*.md` in `.omelette/` is neither among the ledgers read nor one the sweep moved (unreadable, a link, not a regular file); `<name>` is the first | Nothing removed: a name it holds may keep a file |
-| `<name> could not be read for the names it holds (<code>) — nothing removed` | A ledger could not be read whole; `<code>` is `EFBIG` for one over 4 MiB | Nothing removed |
-| `backlog.md could not be read for the names it holds (<code>) — nothing removed` | The backlog exists and could not be read whole (a link, a directory, unreadable, `EFBIG` over 4 MiB); an absent one does not stop the step | Nothing removed |
-| `the ledgers and the backlog hold more than 16 MiB to read for names — nothing removed` | The files to read for names together pass 16 MiB | Nothing removed |
-| `stopped at <s> reading the ledgers for names — nothing removed` | The deadline passed before a ledger or the backlog was read | Nothing removed |
-| `removed <n> (<size>), kept <m> named by an open ledger` | At least one entry past its keep was removed, kept by a name, or left (see the next row); `<size>` is `999 B`, `2 KB` or `9.6 MB`; `--dry-run` counts what would go | Removed the `<n>` entries; the `<m>` are named by a ledger left in `.omelette/` or by the backlog |
-| `…; left <j> not single regular files: <name>, …` | Suffix: an entry past its keep is a link, a directory or has a second hard link; five names are shown, then `, +N more` | Left it, named |
-| `…; stopped at <s> — <r> left` | Suffix: the deadline passed in pass 2 | Removed up to there; `<r>` entries past their keep were not handled |
-| `…; stopped — .omelette/reports changed under the sweep` | Suffix: before an `unlink`, `.omelette` or `reports/` was a link or no longer the directory pass 1 saw | Stopped there; a non-zero `<n>` removed before it stays removed |
+| Line | When |
+|---|---|
+| `.omelette/reports cannot be read (<code>) — nothing removed` | `.omelette` or `.omelette/reports` cannot be `lstat`ed, or `reports/` cannot be listed, for a reason other than being absent (an unreadable `.omelette` prints this same text) |
+| `.omelette is not a directory of this project — nothing removed` | `.omelette` is a symlink or not a directory |
+| `.omelette/reports is not a directory (a symlink is refused) — nothing removed` | `reports` is a symlink or not a directory |
+| `stopped at <s> before every file was looked at — <r> not looked at; nothing removed` | The deadline passed during pass 1 |
+| `<name> is dated after now — the clock may have jumped; nothing removed` | A file in `reports/` is dated more than a minute after now |
+| `the hygiene settings could not be read whole (<warning>) — nothing removed` | A file is past its keep and the hygiene settings carry a warning ([Hygiene settings](#hygiene-settings)); `<warning>` is the first one, cut at 200 characters |
+| `.omelette could not be listed for its ledgers (<code>) — nothing removed` | The directory listing that finds ledgers left out of the read failed |
+| `<n> ledger file(s) in .omelette could not be read (<name>) — nothing removed` | A `ledger-*.md` in `.omelette/` is neither among the ledgers read nor one the sweep moved (unreadable, a link, not a regular file); `<name>` is the first. A name it holds may keep a file |
+| `<name> could not be read for the names it holds (<code>) — nothing removed` | A ledger, or `backlog.md`, could not be read whole (`EFBIG` for one over 4 MiB; for the backlog also a link, a directory, unreadable); an absent backlog does not stop the step |
+| `the ledgers and the backlog hold more than 16 MiB to read for names — nothing removed` | The files to read for names together pass 16 MiB |
+| `stopped at <s> reading the ledgers for names — nothing removed` | The deadline passed before a ledger or the backlog was read |
+| `removed <n> (<size>), kept <m> named by an open ledger` | At least one entry past its keep was removed, kept by a name, or left (next row); `<size>` is `999 B`, `2 KB` or `9.6 MB`; `--dry-run` counts what would go. The `<m>` are named by a ledger left in `.omelette/` or by the backlog |
+| `…; left <j> not single regular files: <name>, …` | Suffix: an entry past its keep is a link, a directory or has a second hard link; it is left and named, five names shown, then `, +N more` |
+| `…; stopped at <s> — <r> left` | Suffix: the deadline passed in pass 2; `<r>` entries past their keep were not handled |
+| `…; stopped — .omelette/reports changed under the sweep` | Suffix: before an `unlink`, `.omelette` or `reports/` was a link or no longer the directory pass 1 saw; a non-zero `<n>` removed before it stays removed |
 
 Nothing is printed, and nothing is removed, when `.omelette` or `reports/` is absent, when no entry is past its keep, and when entries were past it but nothing was removed, kept, left or stopped (each was gone or changed before its turn; such a file is skipped without a word).
 
@@ -362,32 +364,32 @@ Nothing is printed, and nothing is removed, when `.omelette` or `reports/` is ab
 
 **The lane cut.** A standing ledger over `hygiene.laneMaxKB` (64) KB that holds two `## Handoff` headings or more (fenced ones do not count) has everything above its last heading moved to `.omelette/archive/<ledger name>-<date of that handoff>.md` — the date from the heading, else the sweep's day; the file is created new, synced and read back, never over an existing one — and is rewritten through a temporary file as its header, one line `earlier lines: archive/<file>`, and the last handoff with what follows it. The ledgers are tried in name order and **at most one is cut per sweep**: a refusal is not a cut, so the next standing ledger is tried; after a cut the ones not yet examined wait for the next sweep. The cut leaves the ledger its access and modification times — a cut is not an event in the ledger, and the SessionStart print shows the handoff of the newest open ledger by modification time, which a fresh time would have given to the lane ledger instead of an open plan. The two forms and the refusals are in the table below. This is the one sanctioned rewrite of a curated file; the guard's rule for sessions and roles is unchanged ([ORCHESTRATION, "Guard v2: the rules"](ORCHESTRATION.md#guard-v2-the-rules)). Nothing reads `.omelette/archive/`, so after a cut a report named only in the archived part is no longer protected: the next sweep removes it once it is past its keep. A `Ruling(binding):` line in a standing ledger is never taken to the register (only closed ledgers are read for them); after a cut it sits in the archive piece.
 
-*Every line the lane cut can print* (all begin `lane: `; `<name>` is the ledger's name, `<file>` the archive file `<ledger name>-<date>.md`, `<code>` an error code; the same under `--dry-run` as far as the refusal does not depend on a write — a dry run stops before the archive is created):
+*Every line the lane cut can print* (all begin `lane: `; `<name>` is the ledger's name, `<file>` the archive file `<ledger name>-<date>.md`, `<code>` an error code; the same under `--dry-run` as far as the refusal does not depend on a write — a dry run stops before the archive is created). Every `not cut` line leaves the ledger whole; where an archive file had been created it is removed:
 
-| Line | When | What it did |
-|---|---|---|
-| `<name> cut at its last handoff — the lines above it → .omelette/archive/<file>` | A cut | Archive written, ledger rewritten |
-| `…; bytes appended during the cut were not carried over (<code>)` | Suffix on the line above: another writer appended to the old file during the cut and the append to the new one failed | Cut done; those bytes are in the old file only, which the rename replaced |
-| `<n> more standing ledger(s) not looked at in this sweep` | After a cut, when standing ledgers after it in name order were not examined — whether or not any of them is over its limit | Nothing; the next sweep looks at them |
-| `<name> not cut — its name is not a plan name` | The name after `ledger-` does not start with a letter or digit and hold only letters, digits, `.`, `_`, `-`, in 64 characters at most | Left whole |
-| `<name> not cut — not a single regular file` | The ledger has a second hard link | Left whole |
-| `<name> not cut — over 16 MiB — cut it by hand` | The ledger is over 16 MiB | Left whole |
-| `<name> not cut — not valid UTF-8` | The bytes do not round-trip through UTF-8 | Left whole |
-| `<name> not cut — the hygiene settings could not be read whole (<warning>)` | The ledger is over `laneMaxKB` with two handoffs or more, and the hygiene settings carry a warning | Left whole |
-| `<name> not cut — its branch: line is not above its last handoff` | No `branch:` line in the header lines, or it sits after the last handoff | Left whole |
-| `<name> not cut — its last handoff would not read as one after the cut (a fence opens in its header)` | The rewritten text would not show the last handoff as a heading | Left whole |
-| `<name> not cut — .omelette/archive/<file> exists; left in place` | The archive name is taken (found before the write, or when the create meets an existing file) | Left whole; the existing file untouched |
-| `<name> not cut — .omelette cannot be read (<code>)` | `.omelette` cannot be `lstat`ed | Left whole |
-| `<name> not cut — .omelette is not a directory of this project` | `.omelette` is a symlink or not a directory | Left whole |
-| `<name> not cut — .omelette/archive is not a directory` | `archive` exists and is a symlink or not a directory (checked before and after it is made) | Left whole |
-| `<name> not cut — .omelette/archive cannot be made (<code>)` | `mkdir` of `archive` failed for a reason other than it existing | Left whole |
-| `<name> not cut — .omelette/archive/<file> cannot be created (<code>)` | The exclusive create failed for a reason other than the name existing | Left whole |
-| `<name> not cut — .omelette/archive/<file> could not be written (<code>)` | The write or sync of the archive failed | Archive file removed; ledger whole |
-| `<name> not cut — .omelette/archive/<file> did not read back whole` | The archive's bytes differ from the lines it was to hold | Archive file removed; ledger whole |
-| `<name> not cut — .omelette/archive/<file> could not be read back (<code>)` | The read-back failed | Archive file removed; ledger whole |
-| `<name> not cut — it changed while it was being cut; the next sweep tries again` | The second read found another file or other bytes | Archive file removed; ledger whole |
-| `<name> not cut — it could not be read again (<code>)` | The second read of the ledger failed | Archive file removed; ledger whole |
-| `<name> not cut — it could not be rewritten (<code>)` | The rewrite through the temporary file and rename failed | Archive file removed; ledger whole |
+| Line | When |
+|---|---|
+| `<name> cut at its last handoff — the lines above it → .omelette/archive/<file>` | A cut: archive written, ledger rewritten |
+| `…; bytes appended during the cut were not carried over (<code>)` | Suffix on the line above: another writer appended to the old file during the cut and the append to the new one failed. The cut is done; those bytes are in the old file only, which the rename replaced |
+| `<n> more standing ledger(s) not looked at in this sweep` | After a cut, when standing ledgers after it in name order were not examined, whether or not any of them is over its limit; the next sweep looks at them |
+| `<name> not cut — its name is not a plan name` | The name after `ledger-` does not start with a letter or digit and hold only letters, digits, `.`, `_`, `-`, in 64 characters at most |
+| `<name> not cut — not a single regular file` | The ledger has a second hard link |
+| `<name> not cut — over 16 MiB — cut it by hand` | The ledger is over 16 MiB |
+| `<name> not cut — not valid UTF-8` | The bytes do not round-trip through UTF-8 |
+| `<name> not cut — the hygiene settings could not be read whole (<warning>)` | The ledger is over `laneMaxKB` with two handoffs or more, and the hygiene settings carry a warning |
+| `<name> not cut — its branch: line is not above its last handoff` | No `branch:` line in the header lines, or it sits after the last handoff |
+| `<name> not cut — its last handoff would not read as one after the cut (a fence opens in its header)` | The rewritten text would not show the last handoff as a heading |
+| `<name> not cut — .omelette/archive/<file> exists; left in place` | The archive name is taken (found before the write, or when the create meets an existing file); the existing file is untouched |
+| `<name> not cut — .omelette cannot be read (<code>)` | `.omelette` cannot be `lstat`ed |
+| `<name> not cut — .omelette is not a directory of this project` | `.omelette` is a symlink or not a directory |
+| `<name> not cut — .omelette/archive is not a directory` | `archive` exists and is a symlink or not a directory (checked before and after it is made) |
+| `<name> not cut — .omelette/archive cannot be made (<code>)` | `mkdir` of `archive` failed for a reason other than it existing |
+| `<name> not cut — .omelette/archive/<file> cannot be created (<code>)` | The exclusive create failed for a reason other than the name existing |
+| `<name> not cut — .omelette/archive/<file> could not be written (<code>)` | The write or sync of the archive failed |
+| `<name> not cut — .omelette/archive/<file> did not read back whole` | The archive's bytes differ from the lines it was to hold |
+| `<name> not cut — .omelette/archive/<file> could not be read back (<code>)` | The read-back failed |
+| `<name> not cut — it changed while it was being cut; the next sweep tries again` | The second read found another file or other bytes |
+| `<name> not cut — it could not be read again (<code>)` | The second read of the ledger failed |
+| `<name> not cut — it could not be rewritten (<code>)` | The rewrite through the temporary file and rename failed |
 
 Nothing is printed when `hygiene.laneMaxKB` is 0, when the entry is not a regular file or cannot be opened, when it is not over the limit, or when it holds fewer than two handoff headings. The hygiene-warning row appears only for a ledger that would otherwise have been cut.
 
@@ -433,7 +435,7 @@ Every unit understands these. Adapters may add their own (below).
 | `model` | string | `""` (vendor default) | Default model id for this unit. Must be in the unit's catalog, or it is ignored with a warning |
 | `effort` | string | `""` (vendor default) | Default reasoning effort. Only meaningful for units whose catalog declares effort levels |
 | `timeoutS` | positive int | `300` | Wall-clock bound for one vendor run. See the per-unit note below |
-| `maxTurns` | positive int | `30` | Tool-loop cap. Consumed by Grok only |
+| `maxTurns` | positive int | `30` | Tool-loop cap. Consumed by Grok and Mistral (`--max-turns`; Mistral's built-in is `150`) |
 | `outputCap` | positive int | `400000` | Characters of a run's stdout kept. The **last** ones — see the note below |
 | `webSearch` | boolean | `true` | Whether the unit's web tools are available. grok: affects research only (review is local-only and never has web tools); `false` makes `grok_research` refuse (it is web-only and never gets read tools instead). codex: affects research only; review is always without |
 | `status` | boolean | `true` | Write the status feed for this unit |
@@ -442,7 +444,7 @@ Every unit understands these. Adapters may add their own (below).
 | `resultsMaxBytes` | positive int | `52428800` | Byte budget for this unit's spool (50 MB). The newest result is never dropped for size |
 | `cancel` | `"finish"` \| `"kill"` | `"finish"` | What a client's cancellation does to a run already in flight — see [Cancellation](#cancellation) |
 
-Booleans accept JSON booleans and the strings `1/true/on/yes` and `0/false/off/no`, so the same values work from a file or an environment variable. Every **positive int** key — `timeoutS`, `maxTurns`, `outputCap`, `resultsKeep`, `resultsMaxBytes`, `imageMaxTurns`, `agents.tester.maxTurns` — is a WHOLE number above zero, given as a number or a numeric string. A fraction is refused rather than rounded (`0.5` used to floor to the very `0` these keys forbid, and `1.9` to a `1` nobody wrote), and so are zero, negatives and anything that is not a number.
+Booleans accept JSON booleans and the strings `1/true/on/yes` and `0/false/off/no`, so the same values work from a file or an environment variable. Every key typed **positive int** in these tables (the common ones above, `agents.tester.maxTurns`, and the unit extras) is a WHOLE number above zero, given as a number or a numeric string. A fraction is refused rather than rounded, and so are zero, negatives and anything that is not a number.
 
 ### Unit-specific extras and built-in overrides
 
@@ -478,6 +480,7 @@ Leaving `model` unset means "the vendor's own default" for Gemini and Grok. **No
 | grok | the `Default model:` line of `grok models` | a default the catalog lacks is what every call that omits `model` runs on |
 | codex | the `visibility: "list"` entry with the smallest `priority` in `codex debug models --bundled` | the model the fleet pins — `(fleet config)` when `codex.model` is set and in the catalog, `(env CODEX_DEFAULT_MODEL)` when that variable set it, else `(catalog head)`. Codex always passes `-m`, so a default the catalog lacks leaves calls unaffected and only says the catalog is behind. When the pinned model is not in the bundled list the line ends `— NOT in this CLI's bundled catalog: update codex (codex-cli 0.157.1 refused a model its bundle lacked)` and no longer says calls are unaffected. `doctor` reads `CODEX_DEFAULT_MODEL` — and every other environment key — from its own shell, not from the MCP registration's `env` block, so its line can differ from what a running server pins |
 | gemini | — | no line |
+| mistral | — | no comparison: the line names the catalog head and the number of aliases (`models      <head> (catalog head) · <n> aliases · call mistral_models`) |
 
 The codex line reads `--bundled`: the installed binary's catalog, not the server's, read with no network — `codex debug models` without the flag is the one refreshed from the server. It says what this binary ships with. The probe is a second process after `codex login status`, best-effort: a failure prints no line and never changes the login verdict.
 
@@ -603,14 +606,14 @@ An invalid value does not poison the key — it warns and falls through to the n
 |---|---|---|---|
 | `<unit>.<key>=<value>` | `omelette-fleet set codex.timeoutS=900 gemini.model="Gemini 4 Hydrogen (High)"` | `units.<unit>`, merged | The next call ([Live reload](#live-reload)) |
 | A three-part path with `agents` in front | `omelette-fleet set agents.tester.maxTurns=120` | The [agent block](#agent-settings) | `rules --agents` |
-| A two-part path with `handoff` or `workflow` in front | `omelette-fleet set handoff.enabled=false`, `omelette-fleet set workflow.merge=pr` | The [handoff block](#handoff-settings) or the [workflow block](#workflow-settings) | `rules --hooks` (handoff), `rules` (workflow) |
+| A two-part path with `handoff`, `workflow` or `hygiene` in front | `omelette-fleet set handoff.enabled=false`, `omelette-fleet set workflow.merge=pr`, `omelette-fleet set hygiene.reportsKeepDays=0` | The [handoff](#handoff-settings), [workflow](#workflow-settings) or [hygiene](#hygiene-settings) block | `rules --hooks` (handoff), `rules` (workflow), the next sweep (hygiene: nothing to re-render) |
 | A bare `key=value` with no dot at all | `omelette-fleet set contract=short` | A [fleet-wide key](#top-level-settings) | The next server start (`contract`; `updateCheck` also on the next `doctor` or `update`) |
 
-`agents`, `handoff` and `workflow` are the only words accepted in the first position that are not unit names, and the only bare keys accepted are `contract` and `updateCheck`. Three refusals:
+`agents`, `handoff`, `workflow` and `hygiene` are the only words accepted in the first position that are not unit names, and the only bare keys accepted are `contract` and `updateCheck`. Three refusals:
 
 - A name that is not declared in the schema is refused whatever it is, an inherited one (`constructor`, `toString`) included.
-- An `effort` the unit's catalog does not list is refused with the list, as a call refuses it: codex takes `low`…`ultra`, grok `low`…`xhigh`, and gemini, whose catalog declares no levels, any string; an empty value (`set <unit>.effort=`) writes an empty string, which the runtime reads as unset — `show` prints `(unset) file`. A value written by hand (a 1.6.0 config may hold `none`) is marked by `show` and `doctor` — `effort  none  file — not in the catalog's list: ignored at call time, the model's pairing applies` (grok: the vendor default applies).
-- It refuses to touch a file it cannot merge into — one that is not valid JSON, or whose `units` / `agents` / `handoff` / `workflow` (or the `units.<unit>` / `agents.<agent>` it would edit) is something other than an object — because writing there would delete what is present rather than edit it. Fix those by hand.
+- An `effort` the unit's catalog does not list is refused with the list, as a call refuses it: codex takes `low`…`ultra`, grok `low`…`xhigh`, mistral `low`…`max` (`low | medium | high | max`), and gemini, whose catalog declares no levels, any string; an empty value (`set <unit>.effort=`) writes an empty string, which the runtime reads as unset — `show` prints `(unset) file`. A value written by hand (a 1.6.0 config may hold `none`) is marked by `show` and `doctor` — `effort  none  file — not in the catalog's list: ignored at call time, the model's pairing applies` (grok: the vendor default applies).
+- It refuses to touch a file it cannot merge into — one that is not valid JSON, or whose `units` / `agents` / `handoff` / `workflow` / `hygiene` (or the `units.<unit>` / `agents.<agent>` it would edit) is something other than an object — because writing there would delete what is present rather than edit it. Fix those by hand.
 
 On success it prints the before/after with sources:
 
@@ -641,13 +644,14 @@ Fleet-wide:
 
 | Variable | Effect |
 |---|---|
-| `OMELETTE_HOME` | Config + status-feed directory. Default `~/.omelette` |
+| `OMELETTE_HOME` | The fleet home: [Location](#location) lists what it holds. Default `~/.omelette` |
 | `OMELETTE_STATUS` | Overrides `status` for **every** unit (boolean words accepted). Source is reported as `env:OMELETTE_STATUS` |
 | `OMELETTE_ALLOW_WRITE` | Comma-separated list of units whose `workspace-write` request is honoured. **The second key of the write ceiling** — see [SECURITY.md](SECURITY.md) |
 | `ORION_ALLOW_GEMINI_MUTATE=1` | Legacy alias: opens the ceiling for `gemini` only |
 | `OMELETTE_ALLOW_REPRO` | `1`/`true`/`on`/`yes` opens `mistral_security_repro` and `gemini_test`, each on the registration it is set on (a registration's env is per server). Its own gate: `OMELETTE_ALLOW_WRITE` does not open either, and it opens no write. The operator sets it, once, on the registration; no session sets it for a command of its own |
 | `OMELETTE_ENV_PASSTHROUGH` | Comma-separated exact names or `PREFIX_*` patterns added to the child-environment allowlist for **every** unit. The escape hatch for a CLI that needs one more variable; add narrowly, and note the billing scrub still runs after it |
 | `OMELETTE_UPDATE_CHECK` | `0`/`false`/`off`/`no` switches the release check off for every unit and for the CLI. It can only turn the check **off**: it is the machine-local kill switch, so setting it to `1` does not re-enable a config file that says `"updateCheck": false` |
+| `OMELETTE_DEBUG_META` | `1`/`true`/`on`/`yes` makes a unit server log each `tools/call`'s `_meta` to stderr, to see whether a client sends a progress token. A debugging aid; no other effect |
 | `CLAUDE_CONFIG_DIR` | Not a fleet setting, but `doctor` honours it: it looks for `.claude.json` there before `~/`, and prints which file it read |
 | `OMELETTE_PKG_ROOT` | A **test hook**, documented as such in the CLI: it makes `update` (and the git-vs-npm install detection it uses) treat that directory as the package root instead of the real checkout, so the whole flow can be exercised against a throwaway fixture repo. Nothing else honours it — server paths, the shipped example config and `doctor` all still come from the real root, and a running MCP server keeps reporting its own version |
 
@@ -679,15 +683,7 @@ With the check off, `doctor` prints `latest check disabled` and `omelette-fleet 
 
 `omelette-fleet rules --mods` prints how to install the fleet pane (a Claude Code mod shipped in this package) and writes nothing: no file, no setting. What the pane shows and how to install, update and remove it: [MODS](MODS.md).
 
-The mod's three options are not in `fleet.config.json`. They belong to the plugin and are rows in Claude Code's plugin config menu:
-
-| Option | Type | Default | Meaning |
-|---|---|---|---|
-| `autoOpen` | boolean | `true` | Open the pane when a session starts, on a wide terminal. `false` leaves the `/omelette-fleet` command and the status-line entry. |
-| `animate` | boolean | `true` | A spinner on a running agent or unit, a faster tick while anything runs, and on the desktop moving live lines and a pulsing frame. `false` draws the same pane without motion. |
-| `handoffGate` | boolean | `false` | Hold a manual or automatic compaction while no open ledger has a handoff block of the last 30 minutes: per hold, three requests at most for an automatic one, the model told at the first, a `/compact` once; a hold over 10 minutes old starts again, the model told again; never within 10 % of the model's window. [Handoff settings](#handoff-settings) has the freshness rule. |
-
-Two more things the mod does read, neither a setting: the project's rendered `.claude/hooks/omelette-guard.mjs` (else the user's `$HOME` copy), which it runs with `node` from the absolute entries of `PATH` to deliver the guard and to add the handoff print as a `SessionStart` context entry when the settings hook did not (startup, resume, or no hook wired), and each guarded role's definition, `.claude/agents/<role>.md` in the project, then the user's `$HOME`, for the model pin and the effort flag. What each does: [MODS](MODS.md#what-it-reads-and-writes). `doctor`'s `guard` line says whether the mod's copy is installed, enabled and current ([ORCHESTRATION, "What doctor says about the wiring"](ORCHESTRATION.md#what-doctor-says-about-the-wiring)).
+The mod's three options (`autoOpen`, `animate`, `handoffGate`) are not in `fleet.config.json`: they belong to the plugin and are rows in Claude Code's plugin config menu. Defaults, effects and what else the mod reads: [MODS, "Commands and options"](MODS.md#commands-and-options) and ["What it reads and writes"](MODS.md#what-it-reads-and-writes). `doctor`'s `guard` line says whether the mod's copy is installed, enabled and current ([ORCHESTRATION, "What doctor says about the wiring"](ORCHESTRATION.md#what-doctor-says-about-the-wiring)).
 
 ## The ceiling, in config terms
 
@@ -699,7 +695,7 @@ The file is `stat`ed on **every** resolution and re-parsed only when its mtime c
 
 A malformed file is a **warning, never an exception**: the last good parse of that same file stays in force, and if there never was one, the built-in defaults do. The config layer cannot throw into a tool call. Warnings are logged once per process (stderr, prefixed with the unit name) rather than repeated on every call.
 
-The `agents`, `handoff` and `workflow` blocks are the exception, and for a plain reason: nothing reads any of them at call time. They are rendered into files on disk — `agents` into the sub-agent definitions by `rules --agents`, `handoff` into the guard script by `rules --hooks`, `workflow` into the rules file by `rules` — and until you run that command, the config and the files a session is reading disagree.
+`contract` is read when a unit server starts, and the `agents`, `handoff` and `workflow` blocks are the other exception, for a plain reason: nothing reads any of them at call time. They are rendered into files on disk — `agents` into the sub-agent definitions by `rules --agents`, `handoff` into the guard script by `rules --hooks`, `workflow` into the rules file by `rules` — and until you run that command, the config and the files a session is reading disagree. (`hygiene` is read at every sweep and is not an exception.)
 
 What is rendered into files — the rules, the agent definitions, the skill, the guard — reaches a session on a different clock:
 
@@ -731,8 +727,7 @@ One thing in the package ignores that setting, on purpose and for its own call o
 
 The default is `finish` on purpose. The units run on subscriptions with the
 billing keys scrubbed out of every child environment, so a run that finishes
-after a cancel costs window quota, not money — and the incident this release
-exists for was a *lost answer*, not a wasted one. An operator who mostly regrets
+after a cancel costs window quota, not money — and what the default protects against is a *lost answer*, not a wasted one. An operator who mostly regrets
 the runs they cancel sets `kill`:
 
 ```bash
@@ -740,7 +735,7 @@ omelette-fleet set codex.cancel=kill        # one unit
 omelette-fleet set defaults.cancel=kill     # not accepted: `defaults` is edited by hand
 ```
 
-`set` takes `<unit>.<key>` only; to change it fleet-wide put `"cancel": "kill"`
+`set` does not edit `defaults`; to change it fleet-wide put `"cancel": "kill"`
 in the file's `defaults` block.
 
 Two related guarantees, neither of them configurable:
@@ -751,10 +746,10 @@ Two related guarantees, neither of them configurable:
   (each bounded by that unit's `timeoutS`) and only then exits. The drain runs
   only if no stop signal arrives first. On `SIGTERM` or `SIGHUP`
   — the code notes that Claude Code sends `SIGTERM` when a server outlives its
-  closed stdin — the server kills the vendor process groups, removes the throwaway directories of the calls it was running (since 1.14.7: a research run's without a `cwd`, deep research's, an image run's, Mistral's review spool — never a `cwd` you passed, never a `run-*`) and exits within 1 s,
+  closed stdin — the server kills the vendor process groups, removes the throwaway directories of the calls it was running (a research run's without a `cwd`, deep research's, an image run's, Mistral's review spool — never a `cwd` you passed, never a `run-*`) and exits within 1 s,
   without draining. `finish` therefore survives a client that closes stdin and
   waits; it does not survive a signal, or a `kill` of the server process.
-- **A client that stops reading counts as gone** (since 1.14.7). The first write the server cannot deliver to stdout stops it reading stdin; the calls in flight finish and are spooled (`<unit>_result` serves them), and it exits 0 with one log line, `stdout closed by the client — finishing N call(s), then exit`. A stderr nobody reads is written no more. Before, every failed write raised another error and the server spun.
+- **A client that stops reading counts as gone.** The first write the server cannot deliver to stdout stops it reading stdin; the calls in flight finish and are spooled (`<unit>_result` serves them), and it exits 0 with one log line, `stdout closed by the client — finishing N call(s), then exit`. A stderr nobody reads is written no more.
 - **What a stop does not remove.** `SIGKILL` or a crash still leaves the work directories; a `run-*` directory is not removed on a signal either.
 
 ## How `timeoutS` differs per unit
@@ -781,29 +776,32 @@ mcp timeout   wall-clock: MCP_TOOL_TIMEOUT=2000000 ms (~/.claude/settings.json e
               idle: CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT unset → 30 min default; grok.timeoutS=1800 s reaches it — units send progress every 30 s when the client passes a progress token; otherwise set CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0 or a per-server "timeout"
 ```
 
-**Wall-clock — `MCP_TOOL_TIMEOUT`.** Milliseconds, one tool call. Unset means Claude Code's documented default of about 28 hours, which nothing here reaches; doctor reports that as `unset (default ~28 h) · ok`. What the fleet *needs* is the longest a single call can honestly take: the largest over the **enabled** units of `timeoutS`, in milliseconds, with 60 s added for gemini only — its hard kill sits that far above the timeout it hands agy. With the example config (`grok.timeoutS: 1800`, `gemini.timeoutS: 300`, `codex.timeoutS: 600`) that is grok's 1 800 000 ms, because gemini's 300 + 60 s is nowhere near it. Below the needed value, the line ends `· TOO LOW` and doctor prints the snippet to merge — `{"env":{"MCP_TOOL_TIMEOUT":"1800000"}}` — into `.claude/settings.json` or `~/.claude/settings.json`. It is a paste: this package reads those files and never writes them.
+**Wall-clock — `MCP_TOOL_TIMEOUT`.** Milliseconds, one tool call. Unset means Claude Code's documented default of about 28 hours, which nothing here reaches; doctor reports that as `unset (default ~28 h) · ok`. What the fleet *needs* is the longest a single call can honestly take: the largest over the **enabled** units of `timeoutS`, in milliseconds, with 60 s added for gemini only — its hard kill sits that far above the timeout it hands agy. With the example config (`grok.timeoutS: 1800`, `gemini.timeoutS: 300`, `codex.timeoutS: 600`, `mistral.timeoutS: 1500`) that is grok's 1 800 000 ms, because gemini's 300 + 60 s is nowhere near it. Below the needed value, the line ends `· TOO LOW` and doctor prints the snippet to merge — `{"env":{"MCP_TOOL_TIMEOUT":"1800000"}}` — into `.claude/settings.json` or `~/.claude/settings.json`. It is a paste: this package reads those files and never writes them.
 
 Doctor resolves the variable the way the client does — the process environment first, then the `env` block of `.claude/settings.local.json`, `.claude/settings.json`, and the user scope's files under `$CLAUDE_CONFIG_DIR` or `~/.claude` — and names the file it came from, because a wall read out of the wrong file is worse than no reading at all. A file that exists and cannot be read, or does not parse, is named rather than skipped in silence — `settings: <path> unreadable — its values were not consulted`, once per file however many of doctor's readers opened it — because a variable written into a file with a trailing comma is a variable the client never saw. Three readers can trip over the same file and only one of them is after `env` values: the wall lookups here, the hook-wiring report behind the `hooks` line, and the ceiling lookup behind the `handoff` line, which is why the sentence names the file rather than the block.
 
 **Per server.** A registration entry may carry its own `"timeout"` (milliseconds, at least 1000), which overrides the variable for that one server. Doctor reads it off the registration it already found and gives it a line of its own; a value the client would refuse is reported as ignored rather than counted as a bound.
 
-**Idle — `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`.** Milliseconds; `0` disables it. A stdio tool call that sends neither a response nor a `notifications/progress` for **30 minutes** is aborted for idleness whatever the wall-clock limit says, so a unit whose `timeoutS` reaches 1800 s sits exactly on it. Since 0.3.3 the units send progress every 30 s **while the client passes a progress token** with the call, which is what keeps a long review alive. Claude Code ≥ 2.1.263 passes `_meta.progressToken` on every `tools/call`, and each progress notification resets the idle watchdog — verified in the shipped binary on 2026-09-08 — so this wall only bites on a client that does not; where one does not, set the variable to `0` or give that server its own `"timeout"`. Doctor names the unit that reaches the window.
+**Idle — `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`.** Milliseconds; `0` disables it. A stdio tool call that sends neither a response nor a `notifications/progress` for **30 minutes** is aborted for idleness whatever the wall-clock limit says, so a unit whose `timeoutS` reaches 1800 s sits exactly on it. The units send progress every 30 s **while the client passes a progress token** with the call, which is what keeps a long review alive. Claude Code ≥ 2.1.263 passes `_meta.progressToken` on every `tools/call`, and each progress notification resets the idle watchdog — verified in the shipped binary on 2026-09-08 — so this wall only bites on a client that does not; where one does not, set the variable to `0` or give that server its own `"timeout"`. Doctor names the unit that reaches the window.
 
 **Deep research** gets one more line while gemini is enabled: `gemini_deep_research` runs three stages, each retried once, each bounded by `timeoutS + 60 s`, so the worst case is `3 × 2 × (timeoutS + 60)` seconds. It is informational — that tool is one to run deliberately — and it never produces a `next` line.
 
 **`gemini_test`** gets one more line while gemini is enabled: the worst case is `gemini.testTimeoutS + 300 s`, 1800 s by default: from the end of the rounds or of the budget, whichever comes first, everything after them — a kept round's diff, the diff and its lists, the removal — shares one deadline 300 s later, each step at its own bound (a chmod or rm 30 s, a git call 60 s) and none past what is left; the diff's steps have the first 180 s, the removal the rest. A diff step the deadline cuts makes the diff unavailable in one line naming the step; a removal it cuts leaves the run, in one log line. A usual run spends a few seconds there. The line ends `within the wall-clock limit` or `ABOVE the wall-clock limit (<ms> ms) — lower gemini.testTimeoutS or raise MCP_TOOL_TIMEOUT`. A call the client's wall cuts short keeps running, and its answer is spooled: `gemini_result`. Under the default `cancel: finish` a call the client dropped runs on to its budget and spends Gemini quota with no reader; `omelette-fleet set gemini.cancel=kill` ends it with the client. A first round that fails with nothing written — a failed sign-in, an exhausted pool, a brief too large for one command line, an agy output past `gemini.outputCap` — is an error result that names what to do; a later round that fails returns the answer marked partial. A `prompt` past 256 KB is refused, and a test program inside a `deps` copy must be a regular file of at most 1 GB. The 40 lines under a round line are the last of the 16 KB of output the unit keeps for the model, so very long lines leave fewer.
 
+**`mistral_security_repro`** has no line of its own and is not part of the wall `doctor` recommends: that wall is the largest `timeoutS`, and a repro call runs to `mistral.reproTimeoutS`, 2400 s by default. With a wall at `doctor`'s 1 800 000 ms the client can drop a repro call that is still inside its own bound. The run keeps going under the default `cancel: finish` and its answer is spooled, so `mistral_result` serves it; to let the client wait for it, set `MCP_TOOL_TIMEOUT` (or the registration's `"timeout"`) above `reproTimeoutS` in milliseconds.
+
 ## What `outputCap` does
 
 Each run's stdout is held in memory, so it is bounded: the fleet keeps the **last** `outputCap` characters and drops what came before, which is what stops a runaway model from exhausting the server. The default of 400 000 characters is far above any answer a unit gives; the cap exists for the pathological run.
 
-Keeping the *tail* is the right half for every unit here: a finished run's answer is the last thing it prints (Grok's `result` line, agy's envelope, Codex's final item), so a cap that bites takes the narration ahead of the answer rather than the answer. What it does mean is that a capped run's output starts mid-stream — and if the answer alone is bigger than the cap, it is cut open too. Every unit says which of the two happened rather than passing either off as a whole answer. The shape is the same in all three: a capped answer carries `[<unit>: output capped at <N> chars — the beginning of the stream was dropped; treat the answer as partial]` and `partial: true` in the status feed, and a capped run whose answer the cap cut open is an error naming that unit's key rather than a fragment returned as prose. What differs is where each CLI puts the answer:
+Keeping the *tail* is the right half for every unit here: a finished run's answer is the last thing it prints (Grok's `result` line, agy's envelope, Codex's final item), so a cap that bites takes the narration ahead of the answer rather than the answer. What it does mean is that a capped run's output starts mid-stream — and if the answer alone is bigger than the cap, it is cut open too. The units that parse a stream or an envelope (grok, codex, gemini) say which of the two happened rather than passing either off as a whole answer; Mistral's answer is plain stdout, so it only has the first case. The shape is the same in all four units: a capped answer carries `[<unit>: output capped at <N> chars — the beginning of the stream was dropped; treat the answer as partial]` and `partial: true` in the status feed. In grok, codex and gemini a capped run whose answer the cap cut open is an error naming that unit's key rather than a fragment returned as prose. What differs is where each CLI puts the answer:
 
-- **grok** raises the built-in to **10 000 000** characters, because its streaming NDJSON carries thinking deltas, tool calls and one JSON envelope per text delta alongside the answer — the stream is many times the size of what you read, and 2 000 000 was not enough: an 869-second `grok_code_review` during the 0.3.4 release reached it, and its answer survived only because the authoritative `result` line is the last thing printed. The cost is memory, bounded per call by the cap: the tail queue holds the cap plus at most one chunk, measured in characters. Requests can overlap — one grok process per call in flight — so the bound multiplies by the calls running at once. Whole lines still parse: the answer is there, marked. Not one line parses — the answer rode one `result` line longer than the cap — and the call fails with `grok output exceeded the <N> char cap and the final result line was lost — raise grok.outputCap or narrow the task`. That last case is for the streaming research and review runs only: an image run's plain stdout has no lines to parse, so a capped one comes back marked like any other capped answer.
-- **codex** raises the built-in to **4 000 000** characters (0.3.6; it was on the 400 000 default before). Its JSONL is one line per ITEM rather than one envelope per delta, so the stream is far closer to the answer's size than Grok's — but an agentic review prints a line for every reasoning item, every read-only command it ran in the sandbox and every file it read, and the answer is the LAST `agent_message`. A cap that bites therefore usually takes narration and leaves the answer, marked. When it cut into the answer's own line no `agent_message` survives, and the call fails with `codex output exceeded the <N> char cap and the final message was lost — raise codex.outputCap or narrow the task` — where before 0.3.3 it reported "produced no answer", naming a cause that was not the cause.
+- **grok** raises the built-in to **10 000 000** characters, because its streaming NDJSON carries thinking deltas, tool calls and one JSON envelope per text delta alongside the answer — the stream is many times the size of what you read, and 2 000 000 was not enough: an 869-second `grok_code_review` reached it, and its answer survived only because the authoritative `result` line is the last thing printed. The cost is memory, bounded per call by the cap: the tail queue holds the cap plus at most one chunk, measured in characters. Requests can overlap — one grok process per call in flight — so the bound multiplies by the calls running at once. Whole lines still parse: the answer is there, marked. Not one line parses — the answer rode one `result` line longer than the cap — and the call fails with `grok output exceeded the <N> char cap and the final result line was lost — raise grok.outputCap or narrow the task`. That last case is for the streaming research and review runs only: an image run's plain stdout has no lines to parse, so a capped one comes back marked like any other capped answer.
+- **codex** raises the built-in to **4 000 000** characters. Its JSONL is one line per ITEM rather than one envelope per delta, so the stream is far closer to the answer's size than Grok's — but an agentic review prints a line for every reasoning item, every read-only command it ran in the sandbox and every file it read, and the answer is the LAST `agent_message`. A cap that bites therefore usually takes narration and leaves the answer, marked. When it cut into the answer's own line no `agent_message` survives, and the call fails with `codex output exceeded the <N> char cap and the final message was lost — raise codex.outputCap or narrow the task`.
+- **mistral** keeps the 400 000 default. `--output text` makes stdout the answer itself, so a capped run is returned as the last `outputCap` characters with the marker; there is no envelope to lose.
 - **gemini** keeps the 400 000 default. agy prints ONE JSON envelope, so a capped run usually leaves a front-truncated object that no longer parses, and the fail-open to raw stdout would hand back the middle of that object as the answer: it fails with `agy output exceeded the <N> char cap and the answer envelope was lost — raise gemini.outputCap or narrow the task` instead. The capped run that still parses is the one whose dropped front was a preamble the envelope survived intact; it comes back marked.
 
-In every unit a hard kill is answered first — the salvaged text under both markers — and only a killed run with nothing to salvage names the cap, in an error naming both bounds. Every one of these cap errors is deterministic: the bounded retry skips it, because a second full run would be paid for and would hit the same cap. And a `gemini_deep_research` report built on any partial stage carries `[gemini: N of M stages returned partial answers]` under its title and `partial: true` with it.
+In grok, codex and gemini a hard kill is answered first — the salvaged text under both markers — and only a killed run with nothing to salvage names the cap, in an error naming both bounds. Every one of these cap errors is deterministic: the bounded retry skips it, because a second full run would be paid for and would hit the same cap. And a `gemini_deep_research` report built on any partial stage carries `[gemini: N of M stages returned partial answers]` under its title and `partial: true` with it.
 
 Raise it per unit (`omelette-fleet set codex.outputCap=2000000`) when a legitimately huge review is being truncated; narrowing the task is usually the better answer.
 
@@ -837,7 +835,7 @@ Retention is per unit and runs after every write and at server start: `resultsKe
 
 ### The `usage:` line
 
-A record carries `usage: input=<n> output=<n> [cachedInput=<n>] [reasoning=<n>]` — directly under `effort:` — when, and only when, the run reported an input/output pair: Codex reports all four counts, Gemini and Grok the pair; `codex_image` and `gemini_image` report usage when the CLI prints it, and `grok_image` / `grok_image_edit` never do. It is the same object the status feed's `end` event carries, so a snapshot and a spooled file can never disagree about what a call cost. **A missing line means the vendor said nothing, not that the call was free**, which is why `--stats` refuses to total a column that has one, and why a half-reported run (output tokens but no input) writes no line at all. A record written before 0.3.7 has no line and reads as exactly that; a reader from before 0.3.7 skips the line, because an unknown header key was always skipped.
+A record carries `usage: input=<n> output=<n> [cachedInput=<n>] [reasoning=<n>]` — directly under `effort:` — when, and only when, the run reported an input/output pair: Codex reports all four counts, Mistral input, output and `cachedInput` (from Vibe's `export.json`), Gemini and Grok the pair; `codex_image` and `gemini_image` report usage when the CLI prints it, and `grok_image` / `grok_image_edit` never do. It is the same object the status feed's `end` event carries, so a snapshot and a spooled file can never disagree about what a call cost. **A missing line means the vendor said nothing, not that the call was free**, which is why `--stats` refuses to total a column that has one, and why a half-reported run (output tokens but no input) writes no line at all.
 
 ### `omelette-fleet results --stats [<unit>] [--since <when>]`
 

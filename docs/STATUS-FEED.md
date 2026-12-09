@@ -50,7 +50,7 @@ One file per unit server process, rewritten on every event.
 | Field | Meaning |
 |---|---|
 | `schema` | Always `2` for this contract |
-| `unit` | The unit name (`gemini`, `grok`, `codex`, …) |
+| `unit` | The unit name (`gemini`, `grok`, `codex`, `mistral`) |
 | `pid` | The server process that owns this file; one file per process, so two Claude Code sessions running the same unit show two files |
 | `active[]` | Tool calls running **in this process** right now. Parallel calls are possible, so this is an array; a multi-spawn pipeline like `gemini_deep_research` is **one** entry for the whole run, not one per spawn |
 | `active[].id` | `<pid>-<seq>` — unique within the process, and the join key to the log |
@@ -65,7 +65,7 @@ One file per unit server process, rewritten on every event.
 | `lastEvent.endedAt` | ISO-8601 UTC |
 | `lastEvent.durationMs` | Wall-clock milliseconds |
 | `lastEvent.error` | Error text, truncated to **500** characters, or `null` |
-| `lastEvent.usage` | Present only when the unit reports token usage — Codex: `{input, cachedInput, output, reasoning}`; Gemini and Grok: `{input, output}`. Grok reported none before 0.3.1; its research and review runs now read the counts off the streaming output, merging the lines that carry them, so a run whose last message reported only output tokens does not erase the input count. Of the image tools, `codex_image` and `gemini_image` report usage when the CLI prints it; `grok_image` and `grok_image_edit` never do. The same object is written to the spooled result as its `usage:` header line (`input=<n> output=<n> [cachedInput=<n>] [reasoning=<n>]`), which is what `omelette-fleet results --stats` totals |
+| `lastEvent.usage` | Present only when the unit reports token usage — Codex: `{input, cachedInput, output, reasoning}`; Mistral: `{input, output, cachedInput}`, read from Vibe's `export.json`; Gemini and Grok: `{input, output}`. Grok's research and review runs read the counts off the streaming output, merging the lines that carry them, so a run whose last message reported only output tokens does not erase the input count. Of the image tools, `codex_image` and `gemini_image` report usage when the CLI prints it; `grok_image` and `grok_image_edit` never do. The same object is written to the spooled result as its `usage:` header line (`input=<n> output=<n> [cachedInput=<n>] [reasoning=<n>]`), which is what `omelette-fleet results --stats` totals |
 | `lastEvent.partial` | `true` if and only if the answer's text carries an incompleteness marker from [the table below](#what-ok-error-and-cancelled-mean) (`core/partial.mjs`, one rule for the four units) — more than one on a run that managed more than one; the image tools carry the flag with no marker (the table's last row). Absent on a normal call — never `false`. The flag says what the adapter observed; a model that quotes one of these markers inside its own answer is not flagged. |
 | `lastEvent.resultId` | The same id as the matching `active[]` entry and the `start` line — the join key to the result itself |
 | `lastEvent.detached` | `true` when the client cancelled the request and the unit's `cancel` is `finish`: the run was left to finish and its result was recorded, but no response was sent. Absent otherwise — never `false` |
@@ -75,7 +75,7 @@ Only tools that **spawn a CLI** are tracked. `<unit>_models` and any other local
 
 ### What changed from schema 1
 
-**Schema 1 → 2 (1.6.0).** One file per process instead of one per unit: two server processes of one unit used to overwrite each other's `active` and `lastEvent`. A reader asking *what is running now* takes the union of `active` over `status-*.json` (the recipes below already do); a reader asking *the last event of a unit* takes the newest `endedAt` across that unit's files. A process removes its file when it exits cleanly; a file left by a killed process is swept when the next process of that unit boots (a pid the OS has reused delays that sweep; the file's `updatedAt` shows its age). A `status-<unit>.json` left by a pre-1.6.0 server is not touched by the sweep; delete it once after every server of that install has restarted.
+**Schema 1 → 2 (1.6.0).** One file per process instead of one per unit. A reader asking *what is running now* takes the union of `active` over `status-*.json` (the recipes below already do); a reader asking *the last event of a unit* takes the newest `endedAt` across that unit's files. A process removes its file when it exits cleanly; a killed one's is swept at the next boot of that unit ([Guarantees](#guarantees)). A `status-<unit>.json` left by a pre-1.6.0 server is not touched by the sweep: delete it once after every server of that install has restarted.
 
 ### What ok, error and cancelled mean
 
@@ -88,10 +88,12 @@ A run that had already produced text is **not** an error — except a codex turn
 | Non-zero exit, or any other failed run | none | `"error"` | — | — | none: the error text | yes, as an error |
 | Codex `turn.failed`, text or none — the vendor declared the turn failed and names the cause (a rejected model, an HTTP 400) | discarded | `"error"` | — | — | none: the error is `codex turn failed: <cause>` | yes, as an error |
 | Early stop | yes | `"ok"` | `true` | — | `[grok: run ended early — stopReason=<s>]`, `[gemini: run ended early — status=<s>]`, `[codex: run ended before turn.completed — treat as partial]` | yes |
-| Hard kill at the wall clock (`timeoutS`) | yes | `"ok"` | `true` | — | `[<unit>: hard-killed after <N>s …]` | yes |
+| Hard kill at the wall clock (`timeoutS`; `reproTimeoutS` for `mistral_security_repro`, `testTimeoutS` for `gemini_test`) | yes | `"ok"` | `true` | — | `[<unit>: hard-killed after <N>s …]`, naming the key to raise | yes |
+| Mistral stopped itself at `--time-limit` (`timeoutS - 15`, `reproTimeoutS - 15` for repro) and still wrote its answer | yes | `"ok"` | `true` | — | `[mistral: stopped at the <N>s time limit — treat the answer as partial; raise mistral.<key> in the fleet config]` | yes |
+| `gemini_test`, a round after the first (or a first one that left files) whose CLI failed | yes | `"ok"` | `true` | — | `[gemini: CLI failed in round <n> — treat the answer as partial]` | yes |
 | Hard kill | none | `"error"` | — | — | none: the error names the unit and the limit | yes, as an error |
 | Output cap, the answer intact | yes | `"ok"` | `true` | — | `[<unit>: output capped at <N> chars …]` | yes |
-| Output cap cut into the answer itself — Grok's final `result` line, agy's envelope, Codex's last `agent_message` — so nothing parses at all; the same exception in all four units | no answer left to read | `"error"` | — | — | none: the error names the unit's `outputCap` key | yes, as an error |
+| Output cap cut into the answer itself — Grok's final `result` line, agy's envelope, Codex's last `agent_message` — so nothing parses at all; the same exception in those three units (Mistral's answer is plain stdout: a capped run is the row above) | no answer left to read | `"error"` | — | — | none: the error names the unit's `outputCap` key | yes, as an error |
 | `gemini_deep_research` with a partial stage or a failed gather | yes | `"ok"` | `true` | — | `[gemini: N of M stages returned partial answers]`, `[gemini: N of M gathers failed: …]` | yes |
 | Client cancel under `cancel: finish` | whatever the run produced | the run's own (`"ok"` / `"error"`) | as the run produced | `true` | as the run produced | **no**: recorded, not sent |
 | Client cancel under `cancel: kill` | yes, or none | `"cancelled"` | `true` with text | — | `[<unit>: cancelled by the client …]` with text | **no** |
@@ -144,4 +146,4 @@ jq -s 'map(select(.event=="end")) | group_by(.unit)[] | {unit: .[0].unit, calls:
 watch -n2 'jq -r ".unit + \": \" + (.active | length | tostring) + \" active\"" ~/.omelette/status-*.json'
 ```
 
-A menu-bar app wants the snapshots: they are small, fixed-size, and answer "is anything running, and what happened last" in one read per process (a unit's state is the union over its `status-<unit>-*.json` files). The log is for history and for anything that needs to notice events as they happen. The shipped fleet pane (the `omelette-fleet` mod) reads snapshots of `gemini`, `grok` and `codex` only; a snapshot from any other unit name is dropped, however valid it is.
+A menu-bar app wants the snapshots: they are small, fixed-size, and answer "is anything running, and what happened last" in one read per process (a unit's state is the union over its `status-<unit>-*.json` files). The log is for history and for anything that needs to notice events as they happen. The shipped fleet pane (the `omelette-fleet` mod) reads snapshots of the four units (`gemini`, `grok`, `codex`, `mistral`); a snapshot from any other unit name is dropped, however valid it is.
