@@ -600,6 +600,28 @@ export function profileBArgs(run, { home, fleet, reach }) {
 }
 
 /**
+ * An inherited PATH without its entries under a place the test profile denies
+ * reading (readDenied(`tmproot`): the temp read root, `/private/tmp`,
+ * `/private/var/tmp`, `/Volumes`, `/Users/Shared`), by spelling or by real path
+ * — under repro.sb a same-named file there shadows the one after it and fails
+ * `Operation not permitted`, and a spelling through a link there ends node's
+ * search with EPERM (spec C). The lookup of a bare program name uses it, so the
+ * program the test command runs is one the profile reads. An entry that is not
+ * absolute, or does not resolve, is kept as given: locateBin reads absolute
+ * entries only.
+ * @returns {string}
+ */
+export function pathWithoutDenied(inherited, { tmproot = realpathSync(tmpdir()) } = {}) {
+  const places = readDenied(tmproot);
+  const under = (p) => places.some((d) => within(p, d));
+  return String(inherited ?? '').split(':').filter((entry) => {
+    if (!entry || !isAbsolute(entry)) return true;
+    if (under(entry)) return false;
+    try { return !under(realpathSync(entry)); } catch { return true; }
+  }).join(':');
+}
+
+/**
  * The test command's PATH (the session's ruling on T7's probe, 2026-11-25):
  * under repro.sb a stat through a symlink inside the home is EPERM, not ENOENT,
  * and a PATH search stops at it — npm's spawn of `sh` failed with the
@@ -608,15 +630,18 @@ export function profileBArgs(run, { home, fleet, reach }) {
  * directories the program needs (node's `bin` for nvm's npm), taken even under
  * the home: the reach re-allows them; each entry of `inherited` that is
  * absolute and resolves, kept only when neither its spelling nor its real path
- * is the home or under it (the home as given and resolved); then `/usr/bin` and
+ * is the home or under it (the home as given and resolved), nor under a place
+ * readDenied(`tmproot`) lists (pathWithoutDenied's rule); then `/usr/bin` and
  * `/bin`. Nothing else under the home is searched.
- * @param {{program: string, home: string, inherited?: string, extra?: string[]}} o `program` the absolute path the runner executes
+ * @param {{program: string, home: string, inherited?: string, extra?: string[], tmproot?: string}} o `program` the absolute path the runner executes
  * @returns {string}
  */
-export function testPath({ program, home, inherited = process.env.PATH || '', extra = [] }) {
+export function testPath({ program, home, inherited = process.env.PATH || '', extra = [], tmproot = realpathSync(tmpdir()) }) {
   const homes = [home];
   try { homes.push(realpathSync(home)); } catch { /* the spelling alone */ }
   const under = (p) => homes.some((h) => p === h || p.startsWith(h.endsWith('/') ? h : `${h}/`));
+  const places = readDenied(tmproot);
+  const denied = (p) => places.some((d) => within(p, d));
   const path = [];
   const add = (d) => { if (!path.includes(d)) path.push(d); };
   add(dirname(program));
@@ -625,7 +650,7 @@ export function testPath({ program, home, inherited = process.env.PATH || '', ex
     if (!entry || !isAbsolute(entry)) continue;
     let real;
     try { real = realpathSync(entry); } catch { continue; }
-    if (under(entry) || under(real)) continue;
+    if (under(entry) || under(real) || denied(entry) || denied(real)) continue;
     add(entry);
   }
   add('/usr/bin');

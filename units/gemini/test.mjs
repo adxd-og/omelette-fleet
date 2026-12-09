@@ -87,7 +87,7 @@ import { PROFILE_NOT_LOADED, SANDBOX_EXEC, assertNodeReach, profileNotLoaded, pr
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { EXHAUSTED_PATTERNS, HARD_KILL_GRACE_MS, parseAgyResult } from './agy.mjs';
 import {
-  WALK_MAX, checkDeps, checkTestCommand, copyDeps, discardRun, findRunLink, parsePrograms, prepareTestRun, profileBArgs, programNeeds, resolveProgram,
+  WALK_MAX, checkDeps, checkTestCommand, copyDeps, discardRun, findRunLink, parsePrograms, pathWithoutDenied, prepareTestRun, profileBArgs, programNeeds, resolveProgram,
   runTestCommand, safeOutput, testChangedPaths, testDiff, testGuards, testIgnored, testRunsRoot, toolchainReach, writeProfileA,
 } from './test-run.mjs';
 
@@ -653,7 +653,8 @@ export async function runGeminiTest(args, ctx) {
   try {
     copyDeps(run, deps, { log: ctx.log });
     // The program, its PATH directories and its reach: once, with one env, before agy first runs.
-    const env = process.env;
+    // The lookup leaves out what the test profile cannot read: a same-named program there would shadow the one after it.
+    const env = { ...process.env, PATH: pathWithoutDenied(process.env.PATH || '') };
     const word = argv[0];
     const program = resolveProgram({ word, programs, deps, run, env });
     const needs = programNeeds({ word, program, env });

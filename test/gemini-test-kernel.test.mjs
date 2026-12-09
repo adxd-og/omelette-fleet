@@ -299,9 +299,9 @@ test('testPath puts the program\'s directory first, drops entries under the home
     '',
     '/bin',
   ].join(':');
-  assert.equal(testPath({ program, home, inherited }), [join(root, 'prog', 'bin'), join(root, 'sys', 'a'), join(root, 'sys', 'b'), '/bin', '/usr/bin'].join(':'));
+  assert.equal(testPath({ program, home, inherited, tmproot: '/nonexistent-temp-root' }), [join(root, 'prog', 'bin'), join(root, 'sys', 'a'), join(root, 'sys', 'b'), '/bin', '/usr/bin'].join(':'));
   // The home given through a link: its resolved form counts as well.
-  assert.equal(testPath({ program, home: homeLink, inherited: `${join(home, 'bin')}:${join(homeLink, 'bin')}:${join(root, 'sys', 'a')}` }), [join(root, 'prog', 'bin'), join(root, 'sys', 'a'), '/usr/bin', '/bin'].join(':'));
+  assert.equal(testPath({ program, home: homeLink, inherited: `${join(home, 'bin')}:${join(homeLink, 'bin')}:${join(root, 'sys', 'a')}`, tmproot: '/nonexistent-temp-root' }), [join(root, 'prog', 'bin'), join(root, 'sys', 'a'), '/usr/bin', '/bin'].join(':'));
   // The program's own directory is kept even under the home, once.
   assert.equal(testPath({ program: join(home, 'bin', 'node'), home, inherited: join(home, 'bin') }), [join(home, 'bin'), '/usr/bin', '/bin'].join(':'));
 });

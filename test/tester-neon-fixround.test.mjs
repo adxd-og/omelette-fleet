@@ -616,17 +616,18 @@ test('11: a chmod that could not even start (a spawn error, no signal) makes the
   assert.equal(w.logs.some((l) => /exited/.test(l) && /chmod/.test(l)), false, 'an error that never started is not an exit');
 });
 
-test('1/2: a test program or an agy binary that lives under /Users/Shared is refused before any agy spawn, naming where it lives, and the run is removed', STUB_ROW, async () => {
+test('1/2: a node under /Users/Shared first on PATH shadows nothing: the entry is left off the lookup and the test command\'s PATH, and the call goes on; an agy binary there is refused before any agy spawn, naming where it lives, and the run is removed', STUB_ROW, async () => {
   const shared = keep(realpathSync(mkdtempSync('/Users/Shared/neon-test-fix-')));
   const fakeNode = join(shared, 'node');
   writeFileSync(fakeNode, '#!/bin/sh\n');
   chmodSync(fakeNode, 0o755);
   const before = runs();
-  const w = toolWorld({ stub: () => { throw new Error('no spawn may happen'); } });
+  const w = toolWorld({ stub: rounds({ agy: [() => agyOk({ response: 'wrote a test\nDONE' })] }) });
   const r = await withEnv({ PATH: `${shared}:${process.env.PATH}` }, () => w.call());
-  assert.equal(r.isError, true, r.text);
-  assert.ok(r.text.includes(`which lives under /Users/Shared`) && r.text.includes(JSON.stringify(fakeNode)), r.text);
-  assert.equal(w.spawns.length, 0);
+  assert.equal(r.isError, undefined, r.text);
+  const [run] = w.spawns.filter((o) => !isAgy(o));
+  assert.notEqual(run.args[0], fakeNode, 'the shadowing node is not the program');
+  assert.equal(run.extraEnv.PATH.split(':').includes(shared), false, run.extraEnv.PATH);
   assert.deepEqual(runs(), before);
 
   // agy itself: the refusal is writeProfileA's, raised inside the first round's wrap.

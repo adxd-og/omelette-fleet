@@ -715,15 +715,17 @@ test('a test run is reported as not started only for exit 65 or 71 with sandbox-
   assert.deepEqual(ends, ['not started \u{2014} sandbox-exec: sandbox_apply: Operation not permitted', 'exit 1', 'exit 71', 'exit 65', 'signal SIGSEGV']);
 });
 
-test('a PATH directory of the work tree that holds the program\'s link is refused like a program in the work tree, before any spawn', STUB_ROW, async () => {
-  const w = world({ stub: noSpawn });
+// honest-runs C: this file's work trees lie under its temp root, a place the profile denies; a PATH directory there is
+// dropped before the lookup, so the work-tree refusal (resolveProgram's, pinned in its own rows) is not reached.
+test('a PATH directory of a work tree under the temp root that holds a node link is dropped: the program is the next node, the test command\'s PATH does not name it', STUB_ROW, async () => {
+  const w = world({ stub: scripted({ agy: [agyOk()] }) });
   const bin = join(w.work, 'pathbin');
   mkdirSync(bin);
   symlinkSync(realpathSync(process.execPath), join(bin, 'node'));
   const r = await w.call({}, { PATH: `${bin}:${process.env.PATH}` });
-  assert.equal(r.isError, true);
-  assert.ok(r.text.includes(`needs ${JSON.stringify(bin)}, which is in the work tree`), r.text);
-  assert.equal(w.spawns.length, 0);
+  assert.equal(r.isError, undefined, r.text);
+  const [run] = w.spawns.filter((o) => !isAgy(o));
+  assert.equal(run.extraEnv.PATH.split(':').includes(bin), false, run.extraEnv.PATH);
   assert.deepEqual(runs(), []);
 });
 

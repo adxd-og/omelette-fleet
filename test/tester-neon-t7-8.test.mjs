@@ -561,19 +561,19 @@ test('testPath: the home itself and a spelling that merely starts like it are to
   symlinkSync(join(root, 'sys', 'out'), join(home, 'leaves'));
   const program = join(root, 'prog', 'tool');
   const inherited = [home, join(home, 'leaves'), join(root, 'home-other', 'bin'), join(root, 'sys', 'out')].join(':');
-  assert.equal(testPath({ program, home, inherited }), [join(root, 'prog'), join(root, 'home-other', 'bin'), join(root, 'sys', 'out'), '/usr/bin', '/bin'].join(':'));
-  assert.equal(testPath({ program, home: `${home}/`, inherited }), [join(root, 'prog'), join(root, 'home-other', 'bin'), join(root, 'sys', 'out'), '/usr/bin', '/bin'].join(':'));
+  assert.equal(testPath({ program, home, inherited, tmproot: '/nonexistent-temp-root' }), [join(root, 'prog'), join(root, 'home-other', 'bin'), join(root, 'sys', 'out'), '/usr/bin', '/bin'].join(':'));
+  assert.equal(testPath({ program, home: `${home}/`, inherited, tmproot: '/nonexistent-temp-root' }), [join(root, 'prog'), join(root, 'home-other', 'bin'), join(root, 'sys', 'out'), '/usr/bin', '/bin'].join(':'));
   const saved = process.env.PATH;
   process.env.PATH = [join(root, 'sys', 'out'), join(home, 'real')].join(':');
-  try { assert.equal(testPath({ program, home }), [join(root, 'prog'), join(root, 'sys', 'out'), '/usr/bin', '/bin'].join(':')); } finally { process.env.PATH = saved; }
+  try { assert.equal(testPath({ program, home, tmproot: '/nonexistent-temp-root' }), [join(root, 'prog'), join(root, 'sys', 'out'), '/usr/bin', '/bin'].join(':')); } finally { process.env.PATH = saved; }
   // A relative entry that exists in the working directory is still not a PATH entry the command gets.
   const cwdDir = realpathSync(mkdtempSync(join(BASE, 'cwd-')));
   mkdirSync(join(cwdDir, 'rel'));
   const savedCwd = process.cwd();
   process.chdir(cwdDir);
-  try { assert.equal(testPath({ program, home, inherited: `rel:./rel:${join(root, 'sys', 'out')}` }), [join(root, 'prog'), join(root, 'sys', 'out'), '/usr/bin', '/bin'].join(':')); } finally { process.chdir(savedCwd); }
+  try { assert.equal(testPath({ program, home, inherited: `rel:./rel:${join(root, 'sys', 'out')}`, tmproot: '/nonexistent-temp-root' }), [join(root, 'prog'), join(root, 'sys', 'out'), '/usr/bin', '/bin'].join(':')); } finally { process.chdir(savedCwd); }
   assert.equal(testPath({ program, home, inherited: '' }), [join(root, 'prog'), '/usr/bin', '/bin'].join(':'));
-  assert.equal(testPath({ program, home, inherited, extra: [join(root, 'sys', 'out'), join(root, 'prog')] }), [join(root, 'prog'), join(root, 'sys', 'out'), join(root, 'home-other', 'bin'), '/usr/bin', '/bin'].join(':'), 'extra entries are not repeated');
+  assert.equal(testPath({ program, home, inherited, extra: [join(root, 'sys', 'out'), join(root, 'prog')], tmproot: '/nonexistent-temp-root' }), [join(root, 'prog'), join(root, 'sys', 'out'), join(root, 'home-other', 'bin'), '/usr/bin', '/bin'].join(':'), 'extra entries are not repeated');
 });
 
 // ─── resolveProgram, checkTestCommand, parsePrograms, shebangOf ───────────────────────────────────────────
