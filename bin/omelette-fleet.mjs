@@ -437,10 +437,13 @@ function whichBin(bin, env = process.env) {
  */
 const probeEnv = (unit) => ({ envPassthrough: unit.envPassthrough, scrubEnv: unit.riskEnv });
 
-/** `<bin> --version`, hard-killed at 10s — a hung version probe must not hang doctor. */
+/**
+ * `<bin> --version`, hard-killed at 10s — a hung version probe must not hang doctor — and settled on the CLI's own
+ * exit (1.14.7): a child it left holding the pipes does not hang it either.
+ */
 async function probeVersion(unit, binPath) {
   let r;
-  try { r = await runProcess({ bin: binPath, args: ['--version'], hardKillMs: 10000, ...probeEnv(unit) }); }
+  try { r = await runProcess({ bin: binPath, args: ['--version'], hardKillMs: 10000, settle: 'exit', ...probeEnv(unit) }); }
   catch (e) { return `unknown (${(e && e.message) || e})`; }
   if (r.killed) return 'timeout (no answer in 10s)';
   // A CLI that exits non-zero is not reporting its version — it is failing, and
@@ -526,7 +529,7 @@ async function probeLogin(unit, binPath) {
   const argsFor = { codex: ['login', 'status'], grok: ['models'], gemini: ['models'] }[name];
   const cmd = `${name === 'gemini' ? 'agy' : name} ${argsFor.join(' ')}`;
   let r;
-  try { r = await runProcess({ bin: binPath, args: argsFor, hardKillMs: 20000, ...probeEnv(unit) }); }
+  try { r = await runProcess({ bin: binPath, args: argsFor, hardKillMs: 20000, settle: 'exit', ...probeEnv(unit) }); }
   catch (e) { return { state: 'unknown', detail: `${cmd}: ${(e && e.message) || e}` }; }
   if (r.killed) return { state: 'unknown', detail: `${cmd}: timeout (no answer in 20s)` };
   const both = `${r.stdout}\n${r.stderr}`;
@@ -595,7 +598,7 @@ async function probeCodexBundled(unit, binPath) {
   let r;
   try {
     r = await runProcess({
-      bin: binPath, args: ['debug', 'models', '--bundled'], hardKillMs: 20000, outputCap: unit.builtin.outputCap, ...probeEnv(unit),
+      bin: binPath, args: ['debug', 'models', '--bundled'], hardKillMs: 20000, outputCap: unit.builtin.outputCap, settle: 'exit', ...probeEnv(unit),
     });
   } catch { return none; }
   if (r.killed || r.capped || r.code !== 0) return none;

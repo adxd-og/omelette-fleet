@@ -72,6 +72,8 @@ import { delimiter, isAbsolute } from 'node:path';
 
 export const OUTPUT_CAP = 400000;
 export const STDERR_CAP = 8192;
+/** settle 'exit': how long the pipes get to close after the child's own exit before they are destroyed (1.14.7). */
+export const SETTLE_PIPE_WAIT_MS = 1000;
 
 /** Exact env names every child may see. Extend per unit with `envPassthrough`, not here. */
 export const ALLOWED_ENV = [
@@ -291,6 +293,10 @@ export function buildChildEnv({ env = process.env, allow = ALLOWED_ENV, passthro
  *     when the child exits and no longer waits for a process it left behind —
  *     pass `killGroupOnExit` when the child may leave one, or it keeps writing
  *     into the file after the call returned.
+ *   settle: 'close' (the default) resolves once the child's pipes have closed — every process holding them gone;
+ *     'exit' (1.14.7) resolves at the latest SETTLE_PIPE_WAIT_MS after the child's own exit, its pipes then
+ *     destroyed: a CLI that left a detached child holding them answers when it exits (doctor's version and login
+ *     probes). A unit's calls keep 'close': a call's output is its answer, and its group is killed at the bound anyway.
  * @returns {Promise<{stdout:string, stderr:string, code:number|null, signal:string|null,
  *                    killed:boolean, capped:boolean, cancelled:boolean}>}
  *   capped: the cap dropped characters, so `stdout` starts mid-stream.
@@ -299,6 +305,7 @@ export function buildChildEnv({ env = process.env, allow = ALLOWED_ENV, passthro
 export function runProcess({
   bin, args, cwd, env = process.env, envPassthrough = [], extraEnv, scrubEnv = [], inheritEnv = false,
   hardKillMs = 0, outputCap = OUTPUT_CAP, stdinText, notFoundHelp, log = () => {}, signal, killGroupOnExit = false, outFd,
+  settle = 'close',
 }) {
   return new Promise((resolve, reject) => {
     const childEnv = inheritEnv
@@ -406,12 +413,17 @@ export function runProcess({
       }
       reject(new Error(`${bin} process error: ${(e && e.message) || e}`));
     });
-    child.on('close', (code, sig) => {
+    // Settled once: on `close` — or, under settle 'exit', at the latest SETTLE_PIPE_WAIT_MS after the child's own
+    // `exit`, its pipes destroyed first: what a detached grandchild still holds is no longer this call's to wait for.
+    let pipeWait = null;
+    const done = (code, sig) => {
       if (timer) clearTimeout(timer);
+      if (pipeWait) clearTimeout(pipeWait);
       detachAbort();
       LIVE.delete(child);
       // The leader is gone; the signal reaches what stayed in its group (ESRCH when nothing did).
-      if (killGroupOnExit) killGroup();
+      // Once: a `close` that arrives after the settle would signal a group id the system may have handed on.
+      if (killGroupOnExit && !settled) killGroup();
       if (settled) return;
       settled = true;
       // `capped` counts characters DROPPED, not slices attempted: output that
@@ -424,6 +436,20 @@ export function runProcess({
       const out = chunks.join('');
       log(`exit ${bin} · code=${code} · signal=${sig || '-'}${killed ? ' · HARD-KILLED' : ''}${cancelled ? ' · CANCELLED' : ''}${capped ? ` · OUTPUT-CAPPED at ${outputCap}` : ''}`);
       resolve({ stdout: out, stderr: errBuf, code, signal: sig, killed, capped, cancelled });
-    });
+    };
+    if (settle === 'exit') {
+      child.on('exit', (code, sig) => {
+        if (settled) return;
+        pipeWait = setTimeout(() => {
+          // What still holds the pipes a second after the leader went is what it left in its group: the `close`
+          // path killed that at the bound, so this one kills it here — a probe leaves nothing running.
+          killGroup();
+          if (child.stdout) child.stdout.destroy();
+          if (child.stderr) child.stderr.destroy();
+          done(code, sig);
+        }, SETTLE_PIPE_WAIT_MS);
+      });
+    }
+    child.on('close', done);
   });
 }
