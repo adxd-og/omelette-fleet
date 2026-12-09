@@ -654,7 +654,7 @@ export async function runGeminiTest(args, ctx) {
     copyDeps(run, deps, { log: ctx.log });
     // The program, its PATH directories and its reach: once, with one env, before agy first runs.
     // The lookup leaves out what the test profile cannot read: a same-named program there would shadow the one after it.
-    const env = { ...process.env, PATH: pathWithoutDenied(process.env.PATH || '') };
+    const env = { ...process.env, PATH: pathWithoutDenied(process.env.PATH || '', { home }) };
     const word = argv[0];
     const program = resolveProgram({ word, programs, deps, run, env });
     const needs = programNeeds({ word, program, env });

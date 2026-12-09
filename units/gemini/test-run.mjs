@@ -608,16 +608,22 @@ export function profileBArgs(run, { home, fleet, reach }) {
  * search with EPERM (spec C). The lookup of a bare program name uses it, so the
  * program the test command runs is one the profile reads. An entry that is not
  * absolute, or does not resolve, is kept as given: locateBin reads absolute
- * entries only.
+ * entries only. An entry under `home` (given or resolved) is kept whatever
+ * place the home lies under: the reach re-allows what the program needs there.
  * @returns {string}
  */
-export function pathWithoutDenied(inherited, { tmproot = realpathSync(tmpdir()) } = {}) {
+export function pathWithoutDenied(inherited, { tmproot = realpathSync(tmpdir()), home = null } = {}) {
   const places = readDenied(tmproot);
   const under = (p) => places.some((d) => within(p, d));
+  // An entry under the home is the reach's business (nvm's npm), also where the home itself lies under a denied place.
+  const homes = home === null ? [] : [home, (() => { try { return realpathSync(home); } catch { return home; } })()];
+  const inHome = (p) => homes.some((h) => within(p, h));
   return String(inherited ?? '').split(':').filter((entry) => {
     if (!entry || !isAbsolute(entry)) return true;
-    if (under(entry)) return false;
-    try { return !under(realpathSync(entry)); } catch { return true; }
+    let real = entry;
+    try { real = realpathSync(entry); } catch { return !under(entry) || inHome(entry); }
+    if (inHome(entry) || inHome(real)) return true;
+    return !under(entry) && !under(real);
   }).join(':');
 }
 
