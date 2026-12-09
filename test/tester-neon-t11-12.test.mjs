@@ -881,11 +881,11 @@ test('doctor: the gemini test line says sandbox-exec found where it is; the gemi
   const dir = realpathSync(mkdtempSync(join(HOMES, 'neon-test-doctor-')));
   homesMade.push(dir);
   writeFileSync(join(dir, 'fleet.config.json'), JSON.stringify(ONLY_GEMINI));
-  const on = doctorIn(dir, { MCP_TOOL_TIMEOUT: '2580000' });
+  const on = doctorIn(dir, { MCP_TOOL_TIMEOUT: '1800000' });
   assert.match(on.out, /^ {2}test {8}gemini_test .* \u{b7} sandbox-exec found \u{b7} model /mu);
-  assert.match(on.out, /gemini_test: worst case gemini\.testTimeoutS = 1500 s \+ 1080 s for the diff and the cleanup = 2580 s \u{b7} within the wall-clock limit$/mu);
-  const short = doctorIn(dir, { MCP_TOOL_TIMEOUT: '2579999' });
-  assert.match(short.out, /gemini_test: .* \u{b7} ABOVE the wall-clock limit \(2579999 ms\) /mu);
+  assert.match(on.out, /gemini_test: worst case gemini\.testTimeoutS = 1500 s \+ 300 s for the diff and the cleanup = 1800 s \u{b7} within the wall-clock limit$/mu);
+  const short = doctorIn(dir, { MCP_TOOL_TIMEOUT: '1799999' });
+  assert.match(short.out, /gemini_test: .* \u{b7} ABOVE the wall-clock limit \(1799999 ms\) /mu);
 });
 
 test('doctor: a gemini registration with its own timeout decides the gemini_test line, whatever the env says', { timeout: 60_000, skip: !DARWIN }, () => {

@@ -862,21 +862,17 @@ const GEMINI_HARD_KILL_S = 60;
 const DEEP_STAGES = 3;
 const DEEP_ATTEMPTS = 2;
 /**
- * gemini_test: what can run past its budget (gemini.testTimeoutS), each step at
- * its own bound — the sum, in seconds (units/gemini/test.mjs, test-run.mjs,
- * core/clone.mjs):
- *    30  the chmod under profile B before a round's link check, started with up to 1 s of the budget left
- *    30  the chmod under profile B before the diff
- *   180  testDiff: ls-files, add --intent-to-add, diff (60 each)
- *   180  testChangedPaths: the same three calls
- *   300  testGuards: untrackedPast (60), testChangedPaths (180), ignoreRules' check-ignore (60)
- *    60  testIgnored: one ls-files
- *   300  the removal: chmod and rm under profiles B and A (4 × 30), the fix's two chmods (2 × 30), the four once more (4 × 30)
- * = 1080. gemini.testKeep's diff of the last round (a chmod and testDiff, 210) is not in it: a kept run is not
- * removed, and the removal it replaces is the longer (with it, the link check's chmod is that round's own). The
- * link walk itself (findRunLink) is bounded by entries, not time.
+ * gemini_test: what can run past its budget (gemini.testTimeoutS). From the
+ * rounds' end or the budget's, whichever is first, everything after them —
+ * a kept round's diff, the chmod before the diff and its four git steps, the
+ * removal (chmod and rm under profiles B and A) — ends within one deadline
+ * TEST_TAIL_S later (units/gemini/test.mjs, TAIL_MS): the diff's steps within
+ * its first 180 s, the removal by its end. Each step keeps its own bound (a
+ * chmod or rm 30 s, a git call 60 s) and gets no more than what is left; one
+ * with nothing left is not run. The link walk before a round (findRunLink) is
+ * bounded by entries, not time.
  */
-const TEST_TAIL_S = 1080;
+const TEST_TAIL_S = 300;
 
 /**
  * The settings files a read tripped over, each named ONCE. Two readers open
