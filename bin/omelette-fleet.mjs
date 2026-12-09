@@ -57,7 +57,7 @@ import { AGENT_SETTINGS_SCHEMA, HANDOFF_SCHEMA, HYGIENE_SCHEMA, KEY_SCHEMA, SETT
 import { changedSince, checkPointers, parseCommit, parsePointers, readBoundedFile } from '../core/check.mjs';
 import { OMELETTE_WARN_BYTES, PLAN_NAME, hygieneWarning, omeletteStats, openLedger, registerStats, sizeLabel, sweepLedgers } from '../core/ledger.mjs';
 import { createResultStore, formatEntry, isValidResultId, renderResultHeader } from '../core/results.mjs';
-import { cachedCheck, compareSemver, currentVersion, detectInstall, packageRoot, updateCheckEnabled } from '../core/update.mjs';
+import { cachedCheck, cliVersionMarks, compareSemver, currentVersion, detectInstall, packageRoot, updateCheckEnabled } from '../core/update.mjs';
 import { HOOK_EVENTS, HOOK_FILES, KINDS, MERGE_SENTENCES, RETIRED_HOOK_EVENTS, agentSettings, contractFor, hookSettingsSnippet, parseHookHandoff, parseHookPackage, parseRulesMarker, readRulesFile, rulesTarget, settingsTarget, settingsTargets, shellWord } from '../core/rules.mjs';
 import { createUnitRuntime, resolveBin } from '../core/unit.mjs';
 import codexUnit, { buildArgs as buildCodexArgs, extractResult as extractCodexResult } from '../units/codex/adapter.mjs';
@@ -199,10 +199,13 @@ const COMMANDS = {
       'omelette-* scratch — one row each, pid, age, class and path, or',
       '`none`. One `ps` (5 s); nothing is killed, and under a sandbox that',
       'hides other processes it sees none. A note, never a fault.',
-      'Then per unit: the vendor binary, its --version, the login state, the',
+      'Then per unit: the vendor binary, its --version — with a note when',
+      'the CLI is newer than the version this release was measured on —',
+      'the login state, the',
       'resolved fleet config with sources, the MCP registration and',
       'whether the status feed is writable. Exits 1 when a unit that is',
-      'enabled AND registered has a missing binary, is signed out, is',
+      'enabled AND registered has a missing binary, is signed out, runs a',
+      'CLI older than the oldest version whose flags the unit passes, is',
       'registered against a server file that no longer exists, or came',
       'back BREACHED from --probe-sandbox.',
       '--probe-models spends real Codex calls to test every catalog id.',
@@ -3204,7 +3207,14 @@ async function cmdDoctor(argv) {
     const binEnv = unit.bin.env ? `${unit.bin.env}=${process.env[unit.bin.env] ? process.env[unit.bin.env] : '(unset)'}` : '(no env override)';
     out(`  bin         ${bin} → ${binPath || 'not found in PATH'}   [${binEnv}]`);
     if (binPath) {
-      out(`  version     ${await probeVersion(unit, binPath)}`);
+      const version = await probeVersion(unit, binPath);
+      // Against the release's measured version and the unit's floor (1.14.7): newer is a note, older than the floor a
+      // problem; a probe that failed, or a line with no x.y.z, changes nothing.
+      const marks = /^(unknown|timeout) \(/.test(version)
+        ? { note: '', problem: null }
+        : cliVersionMarks(version, { cli: unit.bin.default, measured: unit.measured, floor: unit.floor });
+      out(`  version     ${visible(version)}${marks.note}`);
+      if (marks.problem) problems.push(marks.problem);
       const login = await probeLogin(unit, binPath);
       const label = login.label || (login.state === 'in' ? 'OK' : login.state === 'out' ? 'SIGNED OUT' : 'unknown');
       out(`  login       ${label} — ${login.detail}`);
