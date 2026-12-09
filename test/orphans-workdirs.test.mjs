@@ -11,6 +11,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { releaseWorkDir, removeWorkDirs, takeWorkDir } from '../core/spawn.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const DEADLINE_MS = 10_000;
@@ -116,4 +117,19 @@ test('SIGTERM during a call that names its own cwd: that directory stays, and no
     try { s.child.kill('SIGKILL'); } catch { /* already gone */ }
     if (fake) killQuietly(fake.pid);
   }
+});
+
+test('releaseWorkDir removes only what takeWorkDir listed: a directory never taken survives, and a second release is a no-op', () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-orphans-b-release-')));
+  const callers = join(base, 'callers');
+  mkdirSync(callers);
+  releaseWorkDir(callers);
+  assert.equal(existsSync(callers), true, 'a directory takeWorkDir never listed was removed');
+  const taken = takeWorkDir(join(base, 'w-'));
+  releaseWorkDir(taken);
+  assert.equal(existsSync(taken), false, 'a listed directory is removed at its release');
+  mkdirSync(taken); // the same path again, made by someone else
+  releaseWorkDir(taken);
+  assert.equal(existsSync(taken), true, 'a second release of the same directory removed it again');
+  assert.equal(removeWorkDirs(), 0, 'nothing is left listed');
 });

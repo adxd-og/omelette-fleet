@@ -146,10 +146,12 @@ export function takeWorkDir(prefix) {
 
 /**
  * The call is done with `dir`: no longer listed, and removed (recursive, force) — or, with `keep`, left to the caller
- * (an image run's directory holds the artifact the tool returns). A removal that throws throws, as the bare rmSync did.
+ * (an image run's directory holds the artifact the tool returns). Only a directory takeWorkDir listed is removed: one it
+ * never listed (a caller's `cwd` passed by mistake) and a second release of the same one are left alone. A removal
+ * that throws throws, as the bare rmSync did.
  */
 export function releaseWorkDir(dir, { keep = false } = {}) {
-  WORK_DIRS.delete(dir);
+  if (!WORK_DIRS.delete(dir)) return;
   if (!keep) rmSync(dir, { recursive: true, force: true });
 }
 
