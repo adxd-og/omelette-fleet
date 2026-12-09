@@ -345,6 +345,7 @@ let tw = 0;
  * changes its README, the fleet config `config` for gemini, and a runtime over the gemini unit with AGY_BIN the fake.
  * `stub` replaces gemini_test's ctx.spawn; `signal` its ctx.signal; `syncStub` the spawnSync of the profile check
  * before round 1 and of the chmod before the diff (ctx.spawnSync). Records are kept, or spooled with `spool`.
+ * `logs` holds what the tool logged.
  */
 function toolWorld({ files = {}, ignored = [], untracked = {}, config = {}, stub = null, signal, spool = false, syncStub = null, minRoundMs } = {}) {
   const home = realpathSync(mkdtempSync(join(HOMES, 'neon-test-home-')));
@@ -372,6 +373,7 @@ function toolWorld({ files = {}, ignored = [], untracked = {}, config = {}, stub
   const patch = join(BASE, `tp${tw}.patch`);
   writeFileSync(patch, gitIn(work, 'diff', 'HEAD'));
   const records = [];
+  const logs = [];
   const spawns = [];
   let retries = 0;
   const unit = {
@@ -380,6 +382,7 @@ function toolWorld({ files = {}, ignored = [], untracked = {}, config = {}, stub
       ...t,
       run: (a, ctx) => t.run(a, {
         ...ctx,
+        log: (l) => { logs.push(String(l)); ctx.log(l); },
         retry: (fn, o) => { retries++; return ctx.retry(fn, o); },
         ...(signal ? { signal } : {}),
         ...(syncStub ? { spawnSync: syncStub } : {}),
@@ -391,7 +394,7 @@ function toolWorld({ files = {}, ignored = [], untracked = {}, config = {}, stub
   };
   const rt = createUnitRuntime(unit, { env: { PATH: process.env.PATH, HOME: home, OMELETTE_HOME: fleet, AGY_BIN: FAKE_AGY }, ...(spool ? {} : { onResult: (r) => records.push(r) }) });
   const call = (args = {}, vars = {}) => withEnv({ OMELETTE_ALLOW_REPRO: '1', HOME: home, ...vars }, () => rt.callTool('gemini_test', { prompt: BRIEF, cwd: work, patch, testCommand: TEST_CMD, ...args }));
-  return { home, fleet, work, patch, rt, call, records, spawns, retries: () => retries };
+  return { home, fleet, work, patch, rt, call, records, spawns, logs, retries: () => retries };
 }
 
 /** A stub agy round's result: one envelope on stdout. */
@@ -1042,7 +1045,7 @@ test('after a diff that fails the other two git calls are not made', STUB_ROW, a
 
 test('the diff-unavailable line names no git arguments', STUB_ROW, async () => {
   const timedOut = Object.assign(new Error('git --git-dir /x/out/git --work-tree /x/clone ls-files --others -z: spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' });
-  assert.equal(unavailableOf(timedOut), 'git did not finish in 60 s on what the run left in the copy — set gemini.testKeep=true and call again to read the run, or ask for fewer and smaller files');
+  assert.equal(unavailableOf(timedOut, 'listing the ignored files'), 'git did not finish listing the ignored files in the time it had (60 s a call, 180 s for the whole diff once the rounds end) — set gemini.testKeep=true and call again to read the run, or ask for fewer and smaller files');
   assert.equal(unavailableOf(new Error('git --git-dir /x/out/git -c a=b diff: warning: w error: bad index')), 'error: bad index');
   assert.equal(unavailableOf(new Error('git --git-dir /x/out/git -c a=b diff: exit 3')), 'git: exit 3');
   const w = toolWorld({
@@ -1219,7 +1222,7 @@ test('a chmod before the diff that did not finish makes the diff unavailable; on
   const w = toolWorld({ stub: scripted({ agy: [agyOk()] }), syncStub: timedOut });
   const r = await w.call();
   assert.equal(r.isError, undefined, r.text);
-  assert.match(r.text, /^_\(diff unavailable: the copy could not be made readable in 30 s\)_$/m);
+  assert.ok(r.text.split('\n').includes(`_(diff unavailable: ${UNREADABLE_COPY})_`), r.text);
   assert.equal(r.text.includes(TEST_HEADING), false);
   const exit1 = toolWorld({ stub: scripted({ agy: [agyOk()] }), syncStub: () => ({ status: 1, signal: null }) });
   const e = await exit1.call();
@@ -1317,5 +1320,75 @@ test('a round with 61 to 89 s of the budget left is not started: a round 1 that 
     assert.equal(w.spawns.filter(isAgy).length, 1, 'no round 2');
     assert.equal(w.spawns.filter((o) => !isAgy(o)).length, 1, 'round 1\'s test command ran');
     assert.ok(headerOf(r.text).includes(' · 1 of at most 3 rounds · ended: the call\'s budget (gemini.testTimeoutS) was spent · '), headerOf(r.text));
+  });
+});
+
+// honest-runs A: from the rounds' end or the budget's, the chmod and four git steps of the diff share 180 s and the
+// removal ends 300 s after it. The clock is moved with withSkew; the default budget is 1500 s.
+import { UNREADABLE_COPY } from '../units/gemini/test.mjs';
+
+test('past the diff\'s 180 s after the budget the diff is unavailable in one line, and the removal still runs in its 120 s', STUB_ROW, async () => {
+  assert.equal(UNREADABLE_COPY, 'the copy could not be made readable for the diff in the time it had (30 s, inside the 180 s of the whole diff once the rounds end)');
+  const before = runs();
+  await withSkew(async (skew) => {
+    const w = toolWorld({ stub: scripted({ agy: [agyOk()], test: [() => { skew.ms += (1500 + 200) * 1000; return { code: 0 }; }] }) });
+    const r = await w.call();
+    assert.equal(r.isError, undefined, r.text);
+    assert.ok(r.text.split('\n').includes(`_(diff unavailable: ${UNREADABLE_COPY})_`), r.text);
+    assert.equal(r.text.includes(TEST_HEADING), false);
+    assert.deepEqual(runs(), before, 'the run is removed');
+  });
+});
+
+test('a git step the deadline cuts makes all four unavailable in one line naming the step', STUB_ROW, async () => {
+  const before = runs();
+  await withSkew(async (skew) => {
+    // The chmod before the diff runs for real, then 181 s pass: the diff's first git call has nothing left.
+    const syncStub = (bin, args, opts) => {
+      const r = spawnSync(bin, args, opts);
+      if (args.includes('/bin/chmod')) skew.ms += 181_000;
+      return r;
+    };
+    const w = toolWorld({ stub: scripted({ agy: [agyOk()] }), syncStub });
+    const r = await w.call();
+    assert.equal(r.isError, undefined, r.text);
+    assert.equal(r.text.split('\n').find((l) => l.startsWith('_(diff unavailable: ')),
+      '_(diff unavailable: git did not finish taking the diff in the time it had (60 s a call, 180 s for the whole diff once the rounds end) — set gemini.testKeep=true and call again to read the run, or ask for fewer and smaller files)_');
+    for (const gone of ['_(changed outside', '_(no file outside', TEST_HEADING]) assert.equal(r.text.includes(gone), false, gone);
+    assert.deepEqual(runs(), before, 'the removal still had its 120 s');
+  });
+});
+
+test('a removal the deadline 300 s after the budget cuts is one log line, and the run stays', STUB_ROW, async () => {
+  const before = runs();
+  await withSkew(async (skew) => {
+    const w = toolWorld({ stub: scripted({ agy: [agyOk()], test: [() => { skew.ms += (1500 + 310) * 1000; return { code: 0 }; }] }) });
+    const r = await w.call();
+    const left = runs().filter((d) => !before.includes(d));
+    try {
+      assert.equal(r.isError, undefined, r.text);
+      assert.equal(left.length, 1, 'the run stays');
+      const lines = w.logs.filter((l) => l.startsWith('gemini_test run dir not removed: '));
+      assert.equal(lines.length, 1, w.logs.join('\n'));
+      assert.ok(lines[0].startsWith(`gemini_test run dir not removed: ${join(RUNS, left[0])} — `), lines[0]);
+    } finally {
+      for (const d of left) {
+        execFileSync('/bin/chmod', ['-R', 'u+rwX', join(RUNS, d)], { timeout: 5_000 });
+        rmSync(join(RUNS, d), { recursive: true, force: true });
+      }
+    }
+  });
+});
+
+test('a kept round\'s diff past the budget shares the diff\'s 180 s: past them it is not kept, and says so in the log', STUB_ROW, async () => {
+  await withSkew(async (skew) => {
+    const w = toolWorld({ config: { testKeep: true }, stub: scripted({ agy: [agyOk()], test: [() => { skew.ms += (1500 + 200) * 1000; return { code: 0 }; }] }) });
+    const r = await w.call();
+    try {
+      assert.equal(r.isError, undefined, r.text);
+      const runDir = /^_\(run kept: (.+)\)_$/m.exec(r.text)[1];
+      assert.equal(existsSync(join(runDir, 'out', 'round-1.diff')), false);
+      assert.ok(w.logs.some((l) => l.startsWith('gemini_test · round 1 diff not kept: ')), w.logs.join('\n'));
+    } finally { dropKept(r.text); }
   });
 });

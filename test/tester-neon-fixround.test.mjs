@@ -20,7 +20,7 @@ import { SANDBOX_EXEC, nodeEnv } from '../core/seatbelt.mjs';
 import {
   checkDeps, copyDeps, discardRun, findRunLink, prepareTestRun, runTestCommand, testGuards, testIgnored, testRunsRoot, toolchainReach, writeProfileA,
 } from '../units/gemini/test-run.mjs';
-import { assembleAnswer, cutCopyPath, readRound } from '../units/gemini/test.mjs';
+import { UNREADABLE_COPY, assembleAnswer, cutCopyPath, readRound } from '../units/gemini/test.mjs';
 
 const DARWIN = process.platform === 'darwin';
 // sandbox-exec cannot nest: inside a sandbox even an allow-everything profile fails, and the kernel rows skip.
@@ -597,7 +597,7 @@ test('4: with testKeep a directory the test shut is made listable by the round\'
 test('11: a chmod before the diff that a signal ended makes the diff unavailable, as an error does; one that finished with a non-zero exit leaves the diff and the outside list', STUB_ROW, async () => {
   const w = toolWorld({ stub: rounds({ agy: [agyOk] }), syncStub: () => ({ status: null, signal: 'SIGKILL', error: undefined }) });
   const r = await w.call();
-  assert.match(r.text, /^_\(diff unavailable: the copy could not be made readable in 30 s\)_$/m);
+  assert.ok(r.text.split('\n').includes(`_(diff unavailable: ${UNREADABLE_COPY})_`), r.text);
   assert.equal(r.text.includes('## proposed tests'), false);
   assert.equal(r.text.includes('_(changed outside'), false, 'the lists are not printed beside an unavailable diff');
   const code = toolWorld({ stub: rounds({ agy: [agyOk] }), syncStub: () => ({ status: 2, signal: null }) });
@@ -609,7 +609,7 @@ test('11: a chmod before the diff that a signal ended makes the diff unavailable
 test('11: a chmod that could not even start (a spawn error, no signal) makes the diff unavailable; one that exited non-zero is logged and nothing more', STUB_ROW, async () => {
   const w = toolWorld({ stub: rounds({ agy: [agyOk] }), syncStub: () => ({ status: null, signal: null, error: Object.assign(new Error('spawnSync sandbox-exec ENOENT'), { code: 'ENOENT' }) }) });
   const r = await w.call();
-  assert.match(r.text, /^_\(diff unavailable: the copy could not be made readable in 30 s\)_$/m);
+  assert.ok(r.text.split('\n').includes(`_(diff unavailable: ${UNREADABLE_COPY})_`), r.text);
   const code = toolWorld({ stub: rounds({ agy: [agyOk] }), syncStub: () => ({ status: 2, signal: null }) });
   await code.call();
   assert.ok(code.logs.some((l) => /chmod/.test(l) && /exited 2/.test(l)), JSON.stringify(code.logs));

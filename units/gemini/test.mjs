@@ -56,14 +56,20 @@
  * testIgnored, after `chmod -R u+rwX` over the clone under profile B (git skips
  * a mode-000 directory silently; a chmod killed at its bound makes the diff
  * unavailable); the first that fails stops the others, and is one line
- * of the answer (unavailableOf), never the answer's loss. Every chmod and rm
- * the tool runs is bounded at 30 s.
+ * of the answer (unavailableOf, naming the step), never the answer's loss.
+ * Every chmod and rm the tool runs is bounded at 30 s, every git call at 60 s.
+ * ONE DEADLINE AFTER THE BUDGET (spec A): from the rounds' end or the budget's,
+ * whichever is first, a kept round's diff, the chmod and the four steps of the
+ * diff share its first 180 s (TAIL_MS − REMOVAL_MS) and the cleanup ends by
+ * its 300 s (TAIL_MS, doctor's TEST_TAIL_S); each step gets no more than what
+ * is left, and one with nothing left is not run (boundBy).
  *
  * THE CLEANUP — a failure before any sandboxed spawn: discardRun. After one:
  * `chmod -R u+rwX` then `rm -rf` under profile B for the clone and tmp and
  * under profile A for the scratch home (rm's own unlink of each directory is
  * denied: it exits 1, and success is the directory being empty), then removeRun
- * removes the emptied directories. `gemini.testKeep` keeps the run.
+ * removes the emptied directories, each step within the tail's deadline: a
+ * removal it cuts leaves the run, in one log line. `gemini.testKeep` keeps the run.
  *
  * Never retried: a second run would execute the model's tests again.
  *
@@ -259,14 +265,17 @@ export function testPreamble({ argv, rounds, deps }) {
 const messageOf = (e) => String((e && e.message) || e).trim().split(/\r\n|\r|\n/)[0];
 
 /**
- * The `diff unavailable` line's text for a git call that failed: what to do
- * when it timed out (gitRun's 60 s); otherwise the error's first line made safe
- * (cliSafe), its `git --git-dir …` argument list cut, from git's own `fatal:`
- * or `error:` when there is one.
+ * The `diff unavailable` line's text for a git call that failed: when it timed
+ * out (its own 60 s, or the diff's share of the deadline after the budget), the
+ * step it was taking and what to do; otherwise the error's first line made safe
+ * (cliSafe), its `git --git-dir …` argument list cut, from git's own `fatal:` or
+ * `error:` when there is one.
+ * @param {unknown} e
+ * @param {string} [step] one of `taking the diff`, `listing the changed files`, `listing the ignore and attributes files`, `listing the ignored files`
  */
-export function unavailableOf(e) {
+export function unavailableOf(e, step = 'taking the diff') {
   if ((e && e.code === 'ETIMEDOUT') || /\bETIMEDOUT\b/.test(messageOf(e))) {
-    return 'git did not finish in 60 s on what the run left in the copy — set gemini.testKeep=true and call again to read the run, or ask for fewer and smaller files';
+    return `git did not finish ${step} in the time it had (60 s a call, 180 s for the whole diff once the rounds end) — set gemini.testKeep=true and call again to read the run, or ask for fewer and smaller files`;
   }
   const rest = oneSafeLine(cliSafe(messageOf(e))).replace(/^git --git-dir .*?: /, 'git: ');
   const at = rest.search(/\b(?:fatal|error):/);
@@ -484,25 +493,41 @@ function readyRun(run) {
   chmodSync(run.tmp, 0o700);
 }
 
-/** The bound on every chmod and rm the tool runs (doctor's TEST_TAIL_S counts it). */
+/** The bound on every chmod and rm the tool runs. */
 const CHMOD_RM_MS = 30_000;
+/** From the rounds' end or the budget's, whichever is first, everything after them ends within this (doctor's TEST_TAIL_S, spec A). */
+const TAIL_MS = 300_000;
+/** …and the removal keeps this much of it: a kept round's diff, the chmod before the diff and its four git steps share the rest, 180 s. */
+const REMOVAL_MS = 120_000;
+
+/** A step's bound: its own, or what is left before `by` when that is less; null when nothing is left — the step is cut, not run. */
+const boundBy = (own, by) => {
+  const left = by - Date.now();
+  return left > 0 ? Math.min(own, left) : null;
+};
+
+/** spawnSync's result for a step the deadline cut before it ran: what a spawn killed at its bound returns. */
+const cutResult = () => ({ status: null, signal: null, error: Object.assign(new Error('cut by the deadline after the budget'), { code: 'ETIMEDOUT' }) });
 
 /**
  * `cmd` under profile B over the run (the clone and tmp writable), no shell,
- * 30 s; spawnSync's result, which every caller but the diff's and the profile
- * check's ignores. `spawn` is spawnSync's seam for a test; `stdio` is
+ * `timeout` ms (30 s unless the tail's deadline leaves less; null: not run,
+ * cutResult); spawnSync's result, which every caller but the diff's and the
+ * profile check's ignores. `spawn` is spawnSync's seam for a test; `stdio` is
  * spawnSync's (the check pipes stderr to read sandbox-exec's line).
  */
-function underB(run, { home, fleet, reach }, cmd, spawn = spawnSync, stdio = 'ignore') {
-  return spawn(SANDBOX_EXEC, [...profileBArgs(run, { home, fleet, reach }), ...cmd], { cwd: '/', env: { PATH: '/usr/bin:/bin', HOME: run.tmp }, stdio, timeout: CHMOD_RM_MS });
+function underB(run, { home, fleet, reach }, cmd, spawn = spawnSync, stdio = 'ignore', timeout = CHMOD_RM_MS) {
+  if (timeout === null) return cutResult();
+  return spawn(SANDBOX_EXEC, [...profileBArgs(run, { home, fleet, reach }), ...cmd], { cwd: '/', env: { PATH: '/usr/bin:/bin', HOME: run.tmp }, stdio, timeout });
 }
 
 /** The diff's refusal when the copy could not be made readable before it. */
-export const UNREADABLE_COPY = 'the copy could not be made readable in 30 s';
+export const UNREADABLE_COPY = 'the copy could not be made readable for the diff in the time it had (30 s, inside the 180 s of the whole diff once the rounds end)';
 
-/** `cmd` under the run's profile A (the scratch home writable), no shell, 30 s, its exit ignored. */
-function underA(run, cmd) {
-  spawnSync(SANDBOX_EXEC, ['-f', run.profileA.profile, ...cmd], { cwd: '/', env: { PATH: '/usr/bin:/bin', HOME: run.home }, stdio: 'ignore', timeout: CHMOD_RM_MS });
+/** `cmd` under the run's profile A (the scratch home writable), no shell, `timeout` ms (null: not run), its exit ignored. */
+function underA(run, cmd, timeout = CHMOD_RM_MS) {
+  if (timeout === null) return;
+  spawnSync(SANDBOX_EXEC, ['-f', run.profileA.profile, ...cmd], { cwd: '/', env: { PATH: '/usr/bin:/bin', HOME: run.home }, stdio: 'ignore', timeout });
 }
 
 /**
@@ -512,17 +537,22 @@ function underA(run, cmd) {
  * rm exits 1 on each directory itself, whose unlink the profile denies — the
  * directories are emptied, and removeRun removes them outside the sandbox. A
  * profile that cannot be built leaves its directories as they are, logged.
+ * Every step ends by `endBy`, the tail's deadline: one with nothing left is not
+ * run, and what it would have removed stays, in removeRun's one log line.
  */
-function removeSandboxedRun(run, o, log) {
+function removeSandboxedRun(run, o, log, endBy) {
   const chmodAll = () => {
-    try { underB(run, o, ['/bin/chmod', '-R', 'u+rwX', run.clone, run.tmp]); } catch (e) { log(`gemini_test: profile B for the cleanup: ${messageOf(e)}`); }
-    if (run.profileA) underA(run, ['/bin/chmod', '-R', 'u+rwX', run.home]);
+    try { underB(run, o, ['/bin/chmod', '-R', 'u+rwX', run.clone, run.tmp], spawnSync, 'ignore', boundBy(CHMOD_RM_MS, endBy)); } catch (e) { log(`gemini_test: profile B for the cleanup: ${messageOf(e)}`); }
+    if (run.profileA) underA(run, ['/bin/chmod', '-R', 'u+rwX', run.home], boundBy(CHMOD_RM_MS, endBy));
   };
   const clear = () => {
     chmodAll();
-    try { underB(run, o, ['/bin/rm', '-rf', run.clone, run.tmp]); } catch { /* logged by chmodAll */ }
-    if (run.profileA) underA(run, ['/bin/rm', '-rf', run.home]);
-    else spawnSync('/bin/rm', ['-rf', run.home], { stdio: 'ignore', timeout: CHMOD_RM_MS });
+    try { underB(run, o, ['/bin/rm', '-rf', run.clone, run.tmp], spawnSync, 'ignore', boundBy(CHMOD_RM_MS, endBy)); } catch { /* logged by chmodAll */ }
+    if (run.profileA) underA(run, ['/bin/rm', '-rf', run.home], boundBy(CHMOD_RM_MS, endBy));
+    else {
+      const ms = boundBy(CHMOD_RM_MS, endBy);
+      if (ms !== null) spawnSync('/bin/rm', ['-rf', run.home], { stdio: 'ignore', timeout: ms });
+    }
   };
   return removeRun(run.runDir, { log, dirs: ['clone', 'tmp', 'home'], clear, fix: chmodAll, tool: 'gemini_test' });
 }
@@ -610,6 +640,8 @@ export async function runGeminiTest(args, ctx) {
   const keep = ctx.cfg.testKeep === true;
   const run = prepareTestRun({ cwd: c.cwd, patch: args.patch, home, log: ctx.log });
   let reach = null;
+  // The tail's end (ONE DEADLINE AFTER THE BUDGET): set once the rounds end; the removal in `finally` keeps to it.
+  let tailEnd = null;
   try {
     copyDeps(run, deps, { log: ctx.log });
     // The program, its PATH directories and its reach: once, with one env, before agy first runs.
@@ -728,8 +760,10 @@ export async function runGeminiTest(args, ctx) {
       if (keep) {
         try {
           assertRun(run, WITHHELD);
-          underB(run, { home, fleet, reach }, ['/bin/chmod', '-R', 'u+rwX', run.clone]);
-          writeFileSync(join(run.out, `round-${k}.diff`), testDiff(run), { flag: 'wx', mode: 0o600 });
+          // A kept round's diff that runs past the budget shares the diff's 180 s after it.
+          const keepBy = deadline + TAIL_MS - REMOVAL_MS;
+          underB(run, { home, fleet, reach }, ['/bin/chmod', '-R', 'u+rwX', run.clone], spawnSync, 'ignore', boundBy(CHMOD_RM_MS, keepBy));
+          writeFileSync(join(run.out, `round-${k}.diff`), testDiff(run, { deadline: keepBy }), { flag: 'wx', mode: 0o600 });
         } catch (e) {
           if (e && e.message === WITHHELD) throw e;
           ctx.log(`gemini_test · round ${k} diff not kept: ${messageOf(e)}`);
@@ -756,25 +790,34 @@ export async function runGeminiTest(args, ctx) {
     }
     if (ended === 'cancelled') marker = partialMark('gemini', 'cancelled');
 
+    // ONE DEADLINE AFTER THE BUDGET: from the rounds' end or the budget's, whichever is first, the chmod and the four
+    // git steps of the diff get its first 180 s and the removal ends by its 300 s.
+    const tailFrom = Math.min(Date.now(), deadline);
+    const gitBy = tailFrom + TAIL_MS - REMOVAL_MS;
+    tailEnd = tailFrom + TAIL_MS;
     assertRun(run, WITHHELD);
     let diff = '';
     let changed = [];
     let guards = [];
     let ignored = [];
     let unavailable = null;
+    let step = 'taking the diff';
     try {
       // git skips a directory the test left mode 000 silently: the clone is made readable first, under profile B — and a
       // chmod that did not finish makes the diff unavailable rather than silently short.
-      const made = underB(run, { home, fleet, reach }, ['/bin/chmod', '-R', 'u+rwX', run.clone], ctx.spawnSync);
+      const made = underB(run, { home, fleet, reach }, ['/bin/chmod', '-R', 'u+rwX', run.clone], ctx.spawnSync, 'ignore', boundBy(CHMOD_RM_MS, gitBy));
       if (made.error || made.signal) throw new Error(UNREADABLE_COPY);
       if (made.status !== 0) ctx.log(`gemini_test: chmod -R u+rwX over the copy exited ${made.status} before the diff — what it could not reach may be missing from it`);
-      diff = testDiff(run);
-      changed = testChangedPaths(run);
-      guards = testGuards(run);
-      ignored = testIgnored(run);
+      diff = testDiff(run, { deadline: gitBy });
+      step = 'listing the changed files';
+      changed = testChangedPaths(run, { deadline: gitBy });
+      step = 'listing the ignore and attributes files';
+      guards = testGuards(run, { deadline: gitBy });
+      step = 'listing the ignored files';
+      ignored = testIgnored(run, { deadline: gitBy });
     } catch (e) {
-      // The first git call that fails stops the others: one line says why.
-      unavailable = e && e.message === UNREADABLE_COPY ? UNREADABLE_COPY : unavailableOf(e);
+      // The first git call that fails, or that the deadline cuts, stops the others: one line says why, naming the step.
+      unavailable = e && e.message === UNREADABLE_COPY ? UNREADABLE_COPY : unavailableOf(e, step);
     }
     // A CLI failure: in round 1 with nothing in the copy, an error saying what to do; otherwise the answer, marked partial.
     const last = rounds[rounds.length - 1];
@@ -794,7 +837,9 @@ export async function runGeminiTest(args, ctx) {
     throw e;
   } finally {
     if (!keep) {
-      if (run.sandboxed) removeSandboxedRun(run, { home, fleet, reach: reach || toolchainReach({ home, binaries: [] }) }, ctx.log);
+      // A call that threw before the rounds ended still keeps to a tail counted from now or the budget's end.
+      const endBy = tailEnd ?? Math.min(Date.now(), deadline) + TAIL_MS;
+      if (run.sandboxed) removeSandboxedRun(run, { home, fleet, reach: reach || toolchainReach({ home, binaries: [] }) }, ctx.log, endBy);
       else discardRun(run);
     }
   }

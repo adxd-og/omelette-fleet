@@ -839,7 +839,7 @@ test('a sign-in is recognised by accounts.google.com whatever its case, or an oa
 });
 
 test('unavailableOf names the timeout from the error\'s code or from its message, cuts git\'s argument list, keeps git\'s own words; gitRun carries the spawn\'s code', () => {
-  const timeout = 'git did not finish in 60 s on what the run left in the copy \u{2014} set gemini.testKeep=true and call again to read the run, or ask for fewer and smaller files';
+  const timeout = 'git did not finish taking the diff in the time it had (60 s a call, 180 s for the whole diff once the rounds end) \u{2014} set gemini.testKeep=true and call again to read the run, or ask for fewer and smaller files';
   assert.equal(unavailableOf(Object.assign(new Error('git add: some stderr first'), { code: 'ETIMEDOUT' })), timeout);
   assert.equal(unavailableOf(new Error('git add: spawnSync git ETIMEDOUT')), timeout);
   assert.equal(unavailableOf(new Error('git --git-dir /a/b --work-tree /c status -z: fatal: bad object HEAD')), 'fatal: bad object HEAD');
