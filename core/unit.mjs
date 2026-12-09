@@ -24,6 +24,8 @@
  *   supportedModes: { 'read-only': true, 'workspace-write': true|null },   // null = refuse that level
  *   auth: { detect: (stderr) => bool, help: 'run `codex login`' },         // checked on empty-stdout runs only
  *   pairedEffort: true,                  // optional boolean, default false: see EFFORT below
+ *   measured: '0.166.0',                 // the vendor CLI version this release was live-gated on (docs/MEASUREMENTS.md)
+ *   floor: { version, need },            // optional: the oldest CLI whose flags the unit passes, and what it needs it for
  *   catalog: makeCatalog({...}),
  *   tools: [{ name, description, inputSchema, kind, mutateGate?, modelKey?, run(args, ctx) }],
  * })
@@ -103,7 +105,7 @@ import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, isAbsolute, resolve as resolvePath } from 'node:path';
 import { serve } from './jsonrpc.mjs';
 import { contractFor, unitInstructions } from './rules.mjs';
-import { killLiveGroups, runProcess } from './spawn.mjs';
+import { killLiveGroups, removeWorkDirs, runProcess } from './spawn.mjs';
 import { createStatus, previewText } from './status.mjs';
 import { KEY_SCHEMA, unitConfig } from './config.mjs';
 import { createResultStore, formatEntry, isValidResultId, renderResult } from './results.mjs';
@@ -182,6 +184,8 @@ export function defineUnit(spec) {
     supportedModes: { 'read-only': true, 'workspace-write': null },
     auth: null,
     pairedEffort: false,
+    measured: null,
+    floor: null,
     ...rest,
     bin: typeof spec.bin === 'string' ? { env: null, default: spec.bin } : spec.bin,
   };
@@ -656,7 +660,9 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
    * The server is going away: the calls still running end in the feed first,
    * as `cancelled` (no spool record: there is no answer to keep), then the
    * vendor process groups it still runs go (their hard-kill timers die with
-   * this process), then this process's status snapshot. Never throws.
+   * this process), then the work directories those calls took (their
+   * `finally` never runs after the exit: core/spawn.mjs's removeWorkDirs),
+   * then this process's status snapshot. Never throws.
    */
   function shutdown() {
     for (const token of openTokens) {
@@ -666,6 +672,10 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
     try {
       const n = killLiveGroups();
       if (n) log(`shutdown: killed ${n} process group(s)`);
+    } catch { /* fail-soft */ }
+    try {
+      const n = removeWorkDirs();
+      if (n) log(`shutdown: removed ${n} work dir(s)`);
     } catch { /* fail-soft */ }
     try { status.dispose(); } catch { /* fail-soft */ }
   }

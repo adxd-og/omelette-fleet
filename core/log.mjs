@@ -31,8 +31,22 @@ export const visible = (s) => String(s ?? '').replace(INVISIBLE_ALL, (c) => {
   return cp > 0xffff ? `\\u{${cp.toString(16)}}` : `\\u${cp.toString(16).padStart(4, '0')}`;
 });
 
+/**
+ * Whether a log line still goes to stderr: false once stderr reported an error — its reader is gone, and every later
+ * write would raise another (1.14.7: a server that logged each one to the same dead stderr spun for days). Set by
+ * core/jsonrpc.mjs's serve, never set back.
+ */
+let stderrOpen = true;
+
+/** stderr's reader is gone: no log line is written to it again in this process. */
+export function stderrClosed() { stderrOpen = false; }
+
+/** Whether a log line still goes to stderr. */
+export const stderrWritable = () => stderrOpen;
+
 export function makeLog(prefix) {
   return (msg) => {
+    if (!stderrOpen) return;
     // A unit's log line carries config warnings and vendor text: printed through
     // `visible`, so none of it reaches the operator's terminal as a control.
     try { process.stderr.write(`[${prefix}] ${visible(msg)}\n`); } catch { /* never throw from a log */ }

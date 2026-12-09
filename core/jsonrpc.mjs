@@ -10,8 +10,10 @@
  * keeps it in an in-flight table keyed by its id, hands the tool a context
  * (id, progress token, abort signal, notify) and drops the response of a
  * request the client cancelled. `serve` drains that table before it exits
- * when stdin closes; on SIGTERM or SIGHUP it exits at once.
+ * when stdin closes or stdout fails (the client stopped reading); on SIGTERM
+ * or SIGHUP it exits at once.
  */
+import { stderrClosed, stderrWritable } from './log.mjs';
 /**
  * The MCP revisions this server implements, newest first. Handshake era only
  * (`initialize`): 2025-03-26 is left out because it made receiving JSON-RPC
@@ -216,13 +218,14 @@ export function createLineSplitter(onLine, onOverflow = () => {}) {
  * `instructions` is passed straight through to `createHandler`; `send` doubles
  * as the notification sink, so progress reaches the client on the same stream.
  * `onShutdown` runs right before every exit this function makes: after stdin
- * closed and the calls in flight drained, or on SIGTERM / SIGHUP.
+ * closed or stdout failed and the calls in flight drained, or on SIGTERM / SIGHUP.
  */
 export function serve({ serverInfo, tools, callTool, instructions, log = () => {}, env = process.env, onShutdown = () => {} }) {
-  const send = (m) => { process.stdout.write(JSON.stringify(m) + '\n'); };
+  // THE CLIENT STOPPED READING (1.14.7): stdout's first `error` (EPIPE) sets this, and nothing is written there again —
+  // every later write would raise another error, and a handler that logged each one kept a server spinning for days.
+  let stdoutGone = false;
+  const send = (m) => { if (!stdoutGone) process.stdout.write(JSON.stringify(m) + '\n'); };
   const handle = createHandler({ serverInfo, tools, callTool, instructions, notify: send, log, env });
-  process.on('uncaughtException', (e) => log('uncaught: ' + ((e && e.stack) || e)));
-  process.on('unhandledRejection', (e) => log('unhandledRejection: ' + ((e && e.stack) || e)));
   const feed = createLineSplitter(
     (line) => {
       let msg;
@@ -254,19 +257,53 @@ export function serve({ serverInfo, tools, callTool, instructions, log = () => {
   // exits on the last byte of the answer, not on the first. A client that
   // keeps the pipe open without ever reading it never lets that callback run,
   // so `capMs` bounds the wait and the server still goes away by itself.
+  // With stdout gone there is nothing to flush: the exit is at once.
   const flushAndExit = (capMs) => {
+    if (stdoutGone) { shutdownAndExit(); return; }
     const t = setTimeout(shutdownAndExit, capMs);
     if (t.unref) t.unref();
     process.stdout.write('', () => { clearTimeout(t); shutdownAndExit(); });
   };
+  // One drain at most: stdin closing and stdout failing both mean the client is gone, and the first one leads.
+  let draining = false;
+  const stopReading = () => {
+    process.stdin.removeListener('data', feed);
+    process.stdin.pause();
+  };
+  // stdout's first error: the stdin-closed path below, minus the flush — the calls in flight finish (each bounded by
+  // its unit's timeoutS, its answer spooled before the response reaches `send`, which now drops it), then
+  // onShutdown and exit 0. After stdin closed it only turns that path's flush into an exit at once.
+  const clientGone = () => {
+    if (stdoutGone) return;
+    stdoutGone = true;
+    if (draining) return;
+    draining = true;
+    stopReading();
+    log(`stdout closed by the client — finishing ${handle.inflight()} call(s), then exit`);
+    const exit = () => setImmediate(shutdownAndExit);
+    handle.drain().then(exit, exit);
+  };
+  process.stdout.on('error', clientGone);
+  // A stderr nobody reads is swallowed, and the log writes to it no more (core/log.mjs); the server goes on serving.
+  process.stderr.on('error', stderrClosed);
+  // An EPIPE or a destroyed-stream error that reaches here after stdout or stderr reported its own is theirs — the
+  // error names no stream (measured on node 20.19.5, which sends both to the streams' listeners above): it takes
+  // stdout's way out, and no log line is written. Anything else is logged as before.
+  process.on('uncaughtException', (e) => {
+    const code = e && e.code;
+    if ((code === 'EPIPE' || code === 'ERR_STREAM_DESTROYED') && (stdoutGone || !stderrWritable())) { clientGone(); return; }
+    log('uncaught: ' + ((e && e.stack) || e));
+  });
+  process.on('unhandledRejection', (e) => log('unhandledRejection: ' + ((e && e.stack) || e)));
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', feed);
   process.stdin.on('end', () => {
     // A client that closed stdin has said goodbye — but a run it already paid
     // for may still be in flight, and each one is bounded by the unit's
     // timeoutS. Stop reading, let them land, then go.
-    process.stdin.removeListener('data', feed);
-    process.stdin.pause();
+    if (draining) return;
+    draining = true;
+    stopReading();
     const n = handle.inflight();
     if (n) log(`stdin closed with ${n} call(s) in flight — finishing them before exit`);
     // setImmediate, not a bare exit: the drain resolves inside the handler's

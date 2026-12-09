@@ -15,7 +15,9 @@
  *   - ENOENT surfaced as an actionable "install X" message, never a stack;
  *   - every live group listed in this process, so a server that is told to
  *     stop (SIGTERM/SIGHUP, see core/jsonrpc.mjs `serve`) can kill them all
- *     with `killLiveGroups()` instead of leaving them to run unbounded.
+ *     with `killLiveGroups()` instead of leaving them to run unbounded — and
+ *     every throwaway work directory a call takes (`takeWorkDir`), which the
+ *     same server removes with `removeWorkDirs()` (1.14.7).
  *
  * Never rejects on a non-zero exit — the unit's own parser decides what an
  * exit code means for that CLI. Rejects only when the process could not run.
@@ -65,10 +67,13 @@
  * one in `codex exec`.
  */
 import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { delimiter, isAbsolute } from 'node:path';
 
 export const OUTPUT_CAP = 400000;
 export const STDERR_CAP = 8192;
+/** settle 'exit': how long the pipes get to close after the child's own exit before they are destroyed (1.14.7). */
+export const SETTLE_PIPE_WAIT_MS = 1000;
 
 /** Exact env names every child may see. Extend per unit with `envPassthrough`, not here. */
 export const ALLOWED_ENV = [
@@ -122,6 +127,46 @@ export function killLiveGroups() {
 
 /** How many groups are listed as live (tests). */
 export const liveGroupCount = () => LIVE.size;
+
+/**
+ * THE WORK DIRECTORIES of the calls running now (1.14.7): a unit's throwaway directory — a research run's without a
+ * `cwd`, deep research's, an image run's, Mistral's review spool — taken through takeWorkDir and listed here until
+ * its call releases it. A server told to stop removes what is left (removeWorkDirs, after killLiveGroups): a call's
+ * `finally` never runs once the server has exited. A directory the caller passed is never taken here, and neither is
+ * a `run-*`: removing one needs its profile.
+ */
+const WORK_DIRS = new Set();
+
+/** `mkdtempSync(prefix)`, listed as live until releaseWorkDir: the path. Throws as mkdtempSync does. */
+export function takeWorkDir(prefix) {
+  const dir = mkdtempSync(prefix);
+  WORK_DIRS.add(dir);
+  return dir;
+}
+
+/**
+ * The call is done with `dir`: no longer listed, and removed (recursive, force) — or, with `keep`, left to the caller
+ * (an image run's directory holds the artifact the tool returns). Only a directory takeWorkDir listed is removed: one it
+ * never listed (a caller's `cwd` passed by mistake) and a second release of the same one are left alone. A removal
+ * that throws throws, as the bare rmSync did.
+ */
+export function releaseWorkDir(dir, { keep = false } = {}) {
+  if (!WORK_DIRS.delete(dir)) return;
+  if (!keep) rmSync(dir, { recursive: true, force: true });
+}
+
+/**
+ * Remove every listed work directory, each in its own try, and forget them all — for a process going away. Never
+ * throws; returns how many were removed.
+ */
+export function removeWorkDirs() {
+  let n = 0;
+  for (const dir of WORK_DIRS) {
+    try { rmSync(dir, { recursive: true, force: true }); n++; } catch { /* left: the second release's sweep */ }
+  }
+  WORK_DIRS.clear();
+  return n;
+}
 
 /** Fleet-wide operator extension of the allowlist. */
 export const ENV_PASSTHROUGH_VAR = 'OMELETTE_ENV_PASSTHROUGH';
@@ -250,6 +295,10 @@ export function buildChildEnv({ env = process.env, allow = ALLOWED_ENV, passthro
  *     when the child exits and no longer waits for a process it left behind —
  *     pass `killGroupOnExit` when the child may leave one, or it keeps writing
  *     into the file after the call returned.
+ *   settle: 'close' (the default) resolves once the child's pipes have closed — every process holding them gone;
+ *     'exit' (1.14.7) resolves at the latest SETTLE_PIPE_WAIT_MS after the child's own exit, its pipes then
+ *     destroyed: a CLI that left a detached child holding them answers when it exits (doctor's version and login
+ *     probes). A unit's calls keep 'close': a call's output is its answer, and its group is killed at the bound anyway.
  * @returns {Promise<{stdout:string, stderr:string, code:number|null, signal:string|null,
  *                    killed:boolean, capped:boolean, cancelled:boolean}>}
  *   capped: the cap dropped characters, so `stdout` starts mid-stream.
@@ -258,6 +307,7 @@ export function buildChildEnv({ env = process.env, allow = ALLOWED_ENV, passthro
 export function runProcess({
   bin, args, cwd, env = process.env, envPassthrough = [], extraEnv, scrubEnv = [], inheritEnv = false,
   hardKillMs = 0, outputCap = OUTPUT_CAP, stdinText, notFoundHelp, log = () => {}, signal, killGroupOnExit = false, outFd,
+  settle = 'close',
 }) {
   return new Promise((resolve, reject) => {
     const childEnv = inheritEnv
@@ -365,12 +415,17 @@ export function runProcess({
       }
       reject(new Error(`${bin} process error: ${(e && e.message) || e}`));
     });
-    child.on('close', (code, sig) => {
+    // Settled once: on `close` — or, under settle 'exit', at the latest SETTLE_PIPE_WAIT_MS after the child's own
+    // `exit`, its pipes destroyed first: what a detached grandchild still holds is no longer this call's to wait for.
+    let pipeWait = null;
+    const done = (code, sig) => {
       if (timer) clearTimeout(timer);
+      if (pipeWait) clearTimeout(pipeWait);
       detachAbort();
       LIVE.delete(child);
       // The leader is gone; the signal reaches what stayed in its group (ESRCH when nothing did).
-      if (killGroupOnExit) killGroup();
+      // Once: a `close` that arrives after the settle would signal a group id the system may have handed on.
+      if (killGroupOnExit && !settled) killGroup();
       if (settled) return;
       settled = true;
       // `capped` counts characters DROPPED, not slices attempted: output that
@@ -383,6 +438,23 @@ export function runProcess({
       const out = chunks.join('');
       log(`exit ${bin} · code=${code} · signal=${sig || '-'}${killed ? ' · HARD-KILLED' : ''}${cancelled ? ' · CANCELLED' : ''}${capped ? ` · OUTPUT-CAPPED at ${outputCap}` : ''}`);
       resolve({ stdout: out, stderr: errBuf, code, signal: sig, killed, capped, cancelled });
-    });
+    };
+    if (settle === 'exit') {
+      child.on('exit', (code, sig) => {
+        if (settled) return;
+        // Whether the CLI left anything in its group: a group empty now has a free id, another's a moment later.
+        const groupStayed = groupExists(child.pid);
+        pipeWait = setTimeout(() => {
+          // What is still in the CLI's group a second after it exited is killed here, as the `close` path's bound
+          // would. A child the CLI detached into a group of its own is not reached: it keeps running. The signal goes
+          // only to a group that had a member at the exit (an empty one's id was free from then on) and still has one.
+          if (groupStayed && groupExists(child.pid)) killGroup();
+          if (child.stdout) child.stdout.destroy();
+          if (child.stderr) child.stderr.destroy();
+          done(code, sig);
+        }, SETTLE_PIPE_WAIT_MS);
+      });
+    }
+    child.on('close', done);
   });
 }

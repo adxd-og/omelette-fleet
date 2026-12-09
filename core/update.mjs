@@ -94,6 +94,30 @@ export function compareSemver(a, b) {
   return 0;
 }
 
+/** The first `x.y.z` in a vendor CLI's `--version` line, or null. */
+export function cliVersionOf(line) {
+  const m = /(\d+)\.(\d+)\.(\d+)/.exec(String(line ?? ''));
+  return m ? `${m[1]}.${m[2]}.${m[3]}` : null;
+}
+
+/**
+ * What doctor's `version` line says about a vendor CLI (1.14.7): `note`, appended to the line, when the installed
+ * version is above `measured` — the one this release was measured on; `problem` when it is below `floor.version`, the
+ * oldest one whose flags the unit passes. A line with no `x.y.z` changes nothing. Newer is never a problem: the CLIs
+ * update themselves, by the operator's policy.
+ * @param {string} line the version probe's line
+ * @param {{cli: string, measured?: string|null, floor?: {version: string, need: string}|null}} o
+ * @returns {{note: string, problem: string|null}}
+ */
+export function cliVersionMarks(line, { cli, measured = null, floor = null } = {}) {
+  const v = cliVersionOf(line);
+  if (!v) return { note: '', problem: null };
+  return {
+    note: measured && compareSemver(v, measured) > 0 ? ` · newer than measured ${measured}: read its changelog for changed defaults` : '',
+    problem: floor && floor.version && compareSemver(v, floor.version) < 0 ? `${cli} older than ${floor.version}: ${floor.need}` : null,
+  };
+}
+
 /** Reject as soon as the deadline fires, even for a fetch that ignores the signal. */
 function withDeadline(promise, signal, timeoutMs) {
   const aborted = () => new Error(`update check timed out after ${timeoutMs}ms`);

@@ -1434,3 +1434,27 @@ test('a test program named through deps lives in the copy, under the temp root, 
   const [run] = w.spawns.filter((o) => !isAgy(o));
   assert.equal(run.args[0], join(run.cwd, 'tools', 'run.sh'));
 });
+
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+
+/** `fn` run with node:child_process's `name` replaced by a recorder that hands every call to the real one: the calls. */
+async function recording(name, fn) {
+  const real = childProcess[name];
+  const calls = [];
+  childProcess[name] = function (bin, args, opts) { calls.push({ bin, args, env: opts && opts.env }); return real.apply(this, arguments); };
+  syncBuiltinESMExports();
+  try { await fn(); } finally { childProcess[name] = real; syncBuiltinESMExports(); }
+  return calls;
+}
+
+// orphans F: after a stub round no profile A was written, so the scratch home goes by a plain /bin/rm — with PATH only.
+test("the cleanup's plain rm of the scratch home runs with PATH=/usr/bin:/bin and nothing else", STUB_ROW, async () => {
+  const w = toolWorld({ stub: scripted({ agy: [agyOk()] }) });
+  let r;
+  const calls = await recording('spawnSync', async () => { r = await w.call(); });
+  assert.equal(r.isError, undefined, r.text);
+  const rm = calls.filter((c) => c.bin === '/bin/rm');
+  assert.equal(rm.length, 1, JSON.stringify(calls.map((c) => c.bin)));
+  assert.deepEqual(rm[0].env, { PATH: '/usr/bin:/bin' });
+});

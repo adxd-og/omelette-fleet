@@ -245,3 +245,50 @@ test('prepareClone names the calling tool in its refusal and its log line and re
   assert.ok(removal[0].startsWith(`gemini_test run dir not removed: ${run.runDir} — `), removal[0]);
   assert.equal(core.removeRun(run.runDir), true);
 });
+
+// orphans F: the unit's git takes nothing GIT_* from the server's environment — every name, not a list.
+test("isolatedGitEnv drops every GIT_* name of the server's environment and the billing keys, and sets its two; cloneGitEnv adds the LFS one", () => {
+  const vars = {
+    GIT_DIR: '/elsewhere/.git', GIT_INDEX_FILE: '/elsewhere/index', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'filter.x.clean',
+    GIT_CONFIG_VALUE_0: 'touch /elsewhere/x', GIT_CONFIG_PARAMETERS: "'core.pager'='x'", GIT_ATTRIBUTES_FILE: '/elsewhere/attributes',
+    GIT_EXEC_PATH: '/elsewhere/libexec', MISTRAL_API_KEY: 'sk-x', OMELETTE_SERVER_ONLY: 'kept',
+  };
+  const saved = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, vars);
+  let env;
+  let clone;
+  try {
+    env = core.isolatedGitEnv();
+    clone = core.cloneGitEnv();
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+  assert.deepEqual(Object.keys(env).filter((k) => k.startsWith('GIT_')).sort(), ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM']);
+  assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
+  assert.equal(env.GIT_CONFIG_GLOBAL, '/dev/null');
+  assert.equal('MISTRAL_API_KEY' in env, false);
+  assert.equal(env.OMELETTE_SERVER_ONLY, 'kept');
+  assert.deepEqual(Object.keys(clone).filter((k) => k.startsWith('GIT_')).sort(), ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_LFS_SKIP_SMUDGE']);
+});
+
+// orphans F, measured on git 2.38.1 and 2.54.0: a clean filter defined through GIT_CONFIG_COUNT for a repository whose
+// .gitattributes names it ran in the work tree's status and in the clone's diff, outside every sandbox.
+test("a clean filter the server's environment defines through GIT_CONFIG_COUNT runs in neither the work tree's status nor the clone's diff", () => {
+  const dir = committed();
+  writeFileSync(join(dir, '.gitattributes'), '*.txt filter=x\n');
+  gitIn(dir, 'add', '-A');
+  gitIn(dir, 'commit', '-qm', 'attributes');
+  writeFileSync(join(dir, 'b.txt'), 'changed in the work tree\n');
+  const marker = join(BASE, `filter-ran-${n++}`);
+  const vars = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'filter.x.clean', GIT_CONFIG_VALUE_0: `touch '${marker}'; cat` };
+  const saved = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, vars);
+  try {
+    const run = open(dir);
+    writeFileSync(join(run.clone, 'b.txt'), 'changed in the clone\n');
+    assert.match(core.cloneDiff(run.clone, gitDirOf(run)), /^\+changed in the clone$/m);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+  assert.equal(existsSync(marker), false, 'the filter ran');
+});

@@ -3255,6 +3255,9 @@ const AUTO_HANDOFF = {
 const PACKAGE_ROOT = {{package}};
 const LEDGER_MODULE = join(String(PACKAGE_ROOT), 'core', 'ledger.mjs');
 const IMPORT_CLOCK_MS = 2000;
+/** The stragglers scan (1.14.7): core/stragglers.mjs from the same root, its `ps` bounded at 2 s here (5 s in doctor). */
+const STRAGGLERS_MODULE = join(String(PACKAGE_ROOT), 'core', 'stragglers.mjs');
+const STRAGGLERS_PS_MS = 2000;
 
 /** A file name in a heading of the print: C0 and C1 controls, DEL and the line separators shown as `\xNN` / `\uNNNN`, never raw. */
 const clean = (name) => String(name).replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, (c) => c.charCodeAt(0) < 0x100 ? `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}` : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
@@ -3430,6 +3433,36 @@ async function loadLedgerModule(skipped = 'ledger sweep skipped') {
   return ledgerModule;
 }
 
+let stragglersModule; // undefined until the first load; the module, or null, after it
+
+/**
+ * THE STRAGGLERS LINE (1.14.7): `stragglers: N — <pid> <age> <what>; …` when core/stragglers.mjs's scan finds a unit
+ * server of this package with no parent or a node process under a fleet scratch older than 10 minutes; '' when it
+ * finds none, when ps fails or runs past STRAGGLERS_PS_MS, and when the module is missing or older (no such function).
+ * Silent on every failure — a note is not worth a stderr line — and it kills nothing.
+ */
+async function stragglersLine() {
+  if (stragglersModule === undefined) {
+    let timer;
+    const clock = new Promise((resolve) => { timer = setTimeout(() => resolve(null), IMPORT_CLOCK_MS); });
+    try {
+      stragglersModule = await Promise.race([import(pathToFileURL(STRAGGLERS_MODULE).href), clock]);
+    } catch {
+      stragglersModule = null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const mod = stragglersModule;
+  if (!mod || typeof mod.scanStragglers !== 'function' || typeof mod.stragglerLine !== 'function') return '';
+  try {
+    const line = mod.stragglerLine(mod.scanStragglers({ root: String(PACKAGE_ROOT), timeoutMs: STRAGGLERS_PS_MS }));
+    return typeof line === 'string' ? clean(line) : '';
+  } catch {
+    return '';
+  }
+}
+
 /**
  * One sweep of the project at `cwd`: its result, with the line that says why
  * nothing was swept on stderr when there is one — or null, and one stderr
@@ -3542,6 +3575,9 @@ function repoFacts(cwd) {
  * 1.7.3.
  */
 async function preCompact(event) {
+  // The stragglers line first, whatever the handoff switch and the ledgers say: it is about processes, not ledgers.
+  const strays = await stragglersLine();
+  if (strays) say(process.stderr, `${strays}\n`);
   if (!AUTO_HANDOFF.enabled) return;
   const found = ledgerDir(event);
   if (!found) return; // a `.omelette` that is not ours to write: no marker, and nothing to announce
@@ -3946,19 +3982,22 @@ function newerHandoffLine(mod, cwd, shown) {
  * and the register, then the handoffs.
  *
  * Nothing to print is printed as nothing: no header, no blank line, exit 0 —
- * and nothing at all is read while `handoff.enabled` is false.
+ * and nothing at all is read while `handoff.enabled` is false. `lead` (1.14.7)
+ * is the stragglers line or '': the print's first line after the marker, paid
+ * for inside the reserved first slot before the newer-handoff line. Returns
+ * whether it printed: sessionStart prints the lead alone when it did not.
  */
-async function sessionStart(event) {
-  if (!AUTO_HANDOFF.enabled) return;
+async function handoffPrint(event, lead = '') {
+  if (!AUTO_HANDOFF.enabled) return false;
   const found = ledgerDir(event);
-  if (!found || !found.exists) return;
+  if (!found || !found.exists) return false;
   const cwd = str(event.cwd, process.cwd());
   const printing = PRINT_SOURCES.has(str(event.source));
   const names = ledgerNames(found.dir);
-  if (!names.length && !printing) return;
+  if (!names.length && !printing) return false;
   const mod = await loadLedgerModule();
   const swept = mod && names.length ? runSweep(mod, cwd) : null;
-  if (!printing) return;
+  if (!printing) return false;
 
   // null means one thing only: the module did not load.
   let register = null;
@@ -3982,7 +4021,7 @@ async function sessionStart(event) {
   // is compared with every handoff found in the root, open or untracked, whether the room below admits it or not.
   const rootHeadings = handoffs.map((h) => h.heading);
   const newer = newerHandoffLine(mod, cwd, rootHeadings.length ? rootHeadings : null);
-  let left = room - cost(newer) - (newest < 0 ? 0 : cost(handoffs[newest].section)) - cost(backlog);
+  let left = room - cost(lead) - cost(newer) - (newest < 0 ? 0 : cost(handoffs[newest].section)) - cost(backlog);
   const decisions = registerSection(register, left - 1 - (others.length ? bytes(marker) : 0));
   left -= cost(decisions);
   // The other handoffs in order while they fit; the first that does not goes
@@ -4001,12 +4040,26 @@ async function sessionStart(event) {
   // Printed in the order of the three questions: the handoffs in ledger order,
   // the newest in its place, then the marker, the register, the backlog.
   const kept = new Set([...others.slice(0, admitted), newest]);
-  const parts = newer ? [newer] : [];
+  const parts = [...(lead ? [lead] : []), ...(newer ? [newer] : [])];
   for (const [k, h] of handoffs.entries()) if (kept.has(k)) parts.push(`${parts.length ? '\n' : ''}${h.section}`);
   if (marked) parts.push(marker);
   for (const section of [decisions, backlog]) if (section) parts.push(`${parts.length ? '\n' : ''}${section}`);
-  if (!parts.length) return;
+  // The lead alone is not a print: the caller sends it as its own context, without the marker.
+  if (parts.length === (lead ? 1 : 0)) return false;
   say(process.stdout, JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${head}${parts.join('')}` } }));
+  return true;
+}
+
+/**
+ * SessionStart: the stragglers line first (1.14.7) — on every source, whatever `handoff.enabled` says and whether
+ * `.omelette/` exists — then the handoff print, which carries the line as its first one after the marker. When the
+ * print prints nothing the line goes alone, as a SessionStart context of its own; with no line nothing changes.
+ */
+async function sessionStart(event) {
+  const strays = await stragglersLine();
+  const lead = strays ? `${strays}\n` : '';
+  if (await handoffPrint(event, lead)) return;
+  if (lead) say(process.stdout, JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: lead } }));
 }
 
 /**

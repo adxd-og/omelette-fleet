@@ -218,10 +218,11 @@
  * kill is answered first either way: 0.3.1's salvage keeps its promise, and the
  * cap error surfaces only when the killed run had nothing to salvage.
  */
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { defineUnit } from '../../core/unit.mjs';
+import { releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
 import { makeCatalog } from '../../core/catalog.mjs';
 import { artifactMiss, extractImagePath, unfinishedRun } from '../../core/artifact.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
@@ -736,6 +737,8 @@ export default defineUnit({
   label: 'Grok',
   instructions: 'This unit: Grok via the grok CLI. Inexpensive per token — volume sweeps, mechanical review, second opinions, math/STEM cross-checks, image generation and the fleet\'s only image editing (grok_image_edit). Two profiles, never both: grok_research is web-only (no local files), grok_code_review is local-only (no web). Roughly one factual answer in three is wrong on independent testing: never a sole source, verify every claim. Write mode is unsupported by design.',
   bin: { env: 'GROK_BIN', default: 'grok' },
+  // The grok version this release's live gate ran on (docs/MEASUREMENTS.md; a test compares): doctor notes a newer one.
+  measured: '1.0.62',
   riskEnv: RISK_ENV,
   // exact names (PASSTHROUGH above); the scrub runs after the passthrough and
   // removes XAI_API_KEY and the reach knobs (see above).
@@ -790,11 +793,11 @@ export default defineUnit({
         if (!tools) return { text: RESEARCH_WEB_ONLY, isError: true };
         // No `cwd`: a fresh empty directory for this call, never the MCP
         // server's own cwd (the operator's project) — see the header.
-        const cwd = c.cwd || mkdtempSync(join(tmpdir(), 'omelette-grok-research-'));
+        const cwd = c.cwd || takeWorkDir(join(tmpdir(), 'omelette-grok-research-'));
         try {
           return await ctx.retry(() => runGrok(ctx, { prompt: RESEARCH_PREFIX + neutraliseAt(prompt), cwd, tools, maxTurns: ctx.cfg.maxTurns }), { skipIf: isDeterministic });
         } finally {
-          if (!c.cwd) rmSync(cwd, { recursive: true, force: true });
+          if (!c.cwd) releaseWorkDir(cwd);
         }
       },
     },

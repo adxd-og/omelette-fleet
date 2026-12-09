@@ -49,6 +49,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { absolutePathEntries, runProcess } from '../core/spawn.mjs';
+import { describeStraggler, scanStragglers } from '../core/stragglers.mjs';
 import { readRegularFile } from '../core/status.mjs';
 import { visible } from '../core/log.mjs';
 import { callUnitServer } from '../core/client.mjs';
@@ -56,7 +57,7 @@ import { AGENT_SETTINGS_SCHEMA, HANDOFF_SCHEMA, HYGIENE_SCHEMA, KEY_SCHEMA, SETT
 import { changedSince, checkPointers, parseCommit, parsePointers, readBoundedFile } from '../core/check.mjs';
 import { OMELETTE_WARN_BYTES, PLAN_NAME, hygieneWarning, omeletteStats, openLedger, registerStats, sizeLabel, sweepLedgers } from '../core/ledger.mjs';
 import { createResultStore, formatEntry, isValidResultId, renderResultHeader } from '../core/results.mjs';
-import { cachedCheck, compareSemver, currentVersion, detectInstall, packageRoot, updateCheckEnabled } from '../core/update.mjs';
+import { cachedCheck, cliVersionMarks, compareSemver, currentVersion, detectInstall, packageRoot, updateCheckEnabled } from '../core/update.mjs';
 import { HOOK_EVENTS, HOOK_FILES, KINDS, MERGE_SENTENCES, RETIRED_HOOK_EVENTS, agentSettings, contractFor, hookSettingsSnippet, parseHookHandoff, parseHookPackage, parseRulesMarker, readRulesFile, rulesTarget, settingsTarget, settingsTargets, shellWord } from '../core/rules.mjs';
 import { createUnitRuntime, resolveBin } from '../core/unit.mjs';
 import codexUnit, { buildArgs as buildCodexArgs, extractResult as extractCodexResult } from '../units/codex/adapter.mjs';
@@ -192,10 +193,24 @@ const COMMANDS = {
       'while it is `session` and this repository looks PR-gated (a pull-request',
       'template, a CODEOWNERS file, or a protected main when `gh` is on PATH),',
       'it ends with one hint. A hint, never a fault.',
-      'Then per unit: the vendor binary, its --version, the login state, the',
+      'A `stragglers` line names what the fleet or its tests left running:',
+      'a unit server of this package whose parent is gone (pid 1), and a',
+      "node process older than 10 minutes under the temp directory's",
+      'omelette-* scratch — one row each, pid, age, class and path, or',
+      '`none`. One `ps` (5 s); nothing is killed, and under a sandbox that',
+      'hides other processes it sees none. A note, never a fault. A listed',
+      'server may still be finishing the calls of a client that went away —',
+      "each bounded by its own tool's timeout, which for gemini_test,",
+      'mistral_security_repro and deep research is well past timeoutS — and',
+      'a call older than 10 minutes whose CLI runs under node is listed too:',
+      'look before killing.',
+      'Then per unit: the vendor binary, its --version — with a note when',
+      'the CLI is newer than the version this release was measured on —',
+      'the login state, the',
       'resolved fleet config with sources, the MCP registration and',
       'whether the status feed is writable. Exits 1 when a unit that is',
-      'enabled AND registered has a missing binary, is signed out, is',
+      'enabled AND registered has a missing binary, is signed out, runs a',
+      'CLI older than the oldest version whose flags the unit passes, is',
       'registered against a server file that no longer exists, or came',
       'back BREACHED from --probe-sandbox.',
       '--probe-models spends real Codex calls to test every catalog id.',
@@ -437,10 +452,13 @@ function whichBin(bin, env = process.env) {
  */
 const probeEnv = (unit) => ({ envPassthrough: unit.envPassthrough, scrubEnv: unit.riskEnv });
 
-/** `<bin> --version`, hard-killed at 10s — a hung version probe must not hang doctor. */
+/**
+ * `<bin> --version`, hard-killed at 10s — a hung version probe must not hang doctor — and settled on the CLI's own
+ * exit (1.14.7): a child it left holding the pipes does not hang it either.
+ */
 async function probeVersion(unit, binPath) {
   let r;
-  try { r = await runProcess({ bin: binPath, args: ['--version'], hardKillMs: 10000, ...probeEnv(unit) }); }
+  try { r = await runProcess({ bin: binPath, args: ['--version'], hardKillMs: 10000, settle: 'exit', ...probeEnv(unit) }); }
   catch (e) { return `unknown (${(e && e.message) || e})`; }
   if (r.killed) return 'timeout (no answer in 10s)';
   // A CLI that exits non-zero is not reporting its version — it is failing, and
@@ -526,7 +544,7 @@ async function probeLogin(unit, binPath) {
   const argsFor = { codex: ['login', 'status'], grok: ['models'], gemini: ['models'] }[name];
   const cmd = `${name === 'gemini' ? 'agy' : name} ${argsFor.join(' ')}`;
   let r;
-  try { r = await runProcess({ bin: binPath, args: argsFor, hardKillMs: 20000, ...probeEnv(unit) }); }
+  try { r = await runProcess({ bin: binPath, args: argsFor, hardKillMs: 20000, settle: 'exit', ...probeEnv(unit) }); }
   catch (e) { return { state: 'unknown', detail: `${cmd}: ${(e && e.message) || e}` }; }
   if (r.killed) return { state: 'unknown', detail: `${cmd}: timeout (no answer in 20s)` };
   const both = `${r.stdout}\n${r.stderr}`;
@@ -595,7 +613,7 @@ async function probeCodexBundled(unit, binPath) {
   let r;
   try {
     r = await runProcess({
-      bin: binPath, args: ['debug', 'models', '--bundled'], hardKillMs: 20000, outputCap: unit.builtin.outputCap, ...probeEnv(unit),
+      bin: binPath, args: ['debug', 'models', '--bundled'], hardKillMs: 20000, outputCap: unit.builtin.outputCap, settle: 'exit', ...probeEnv(unit),
     });
   } catch { return none; }
   if (r.killed || r.capped || r.code !== 0) return none;
@@ -3035,6 +3053,16 @@ function mcpLine(name, prefix, reg, expected) {
     : `${server} registered elsewhere (${visible(reg.scope)}) → ${cmd}${visible(reg.target || '(no args)')} ${file}\n              not this clone — install here would point it at ${expected}`;
 }
 
+/**
+ * Doctor's `stragglers` rows (1.14.7): `none`, one row per process the scan found — pid, age, class, path
+ * (core/stragglers.mjs) — or `unknown (<why>)` when `ps` could not answer. A note, never a fault.
+ */
+function stragglerRows(scan) {
+  if (!scan.ok) return [`stragglers    unknown (${visible(scan.why)})`];
+  if (!scan.found.length) return ['stragglers    none'];
+  return scan.found.map((s, i) => `${i ? '              ' : 'stragglers    '}${describeStraggler(s)}`);
+}
+
 async function cmdDoctor(argv) {
   const { flags, positional, errors } = parseArgv(argv, { booleans: ['probe-models', 'probe-sandbox'], options: ['prefix'] });
   if (positional.length) errors.push(`unexpected argument: ${positional[0]}`);
@@ -3158,6 +3186,9 @@ async function cmdDoctor(argv) {
   )) {
     out(`              settings: ${path} unreadable — its values were not consulted`);
   }
+  // What the fleet or its tests left running (1.14.7): a note, never a fault — the exit code does not change, and the
+  // scan kills nothing. Under a sandbox that hides other processes it finds none.
+  for (const line of stragglerRows(scanStragglers({ root: ROOT }))) out(line);
   // ONE line, and only while something is missing — see nextStep. Never a fault.
   // The first-run steps come first and the timeout wall only once they are
   // done: "raise MCP_TOOL_TIMEOUT" is tuning advice for a machine that works,
@@ -3181,10 +3212,18 @@ async function cmdDoctor(argv) {
     const binEnv = unit.bin.env ? `${unit.bin.env}=${process.env[unit.bin.env] ? process.env[unit.bin.env] : '(unset)'}` : '(no env override)';
     out(`  bin         ${bin} → ${binPath || 'not found in PATH'}   [${binEnv}]`);
     if (binPath) {
-      out(`  version     ${await probeVersion(unit, binPath)}`);
+      const version = await probeVersion(unit, binPath);
+      // Against the release's measured version and the unit's floor (1.14.7): newer is a note, older than the floor a
+      // problem; a probe that failed, or a line with no x.y.z, changes nothing.
+      const marks = /^(unknown|timeout) \(/.test(version)
+        ? { note: '', problem: null }
+        : cliVersionMarks(version, { cli: unit.bin.default, measured: unit.measured, floor: unit.floor });
+      out(`  version     ${visible(version)}${marks.note}`);
+      if (marks.problem) problems.push(marks.problem);
       const login = await probeLogin(unit, binPath);
       const label = login.label || (login.state === 'in' ? 'OK' : login.state === 'out' ? 'SIGNED OUT' : 'unknown');
-      out(`  login       ${label} — ${login.detail}`);
+      // `label` is the fleet's own words; `detail` can carry the CLI's (its last line, its error).
+      out(`  login       ${label} — ${visible(login.detail)}`);
       if (login.state === 'out') problems.push('signed out');
       // Mistral's login probe reports no CLI default: the line names what the fleet pins.
       if (name === 'mistral') {

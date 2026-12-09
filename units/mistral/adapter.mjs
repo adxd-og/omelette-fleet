@@ -97,10 +97,11 @@
  * AUTH — a signed-out run prints nothing on stdout and a login hint on stderr;
  * the runtime turns that into the operator action below (never a retry).
  */
-import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { defineUnit } from '../../core/unit.mjs';
+import { releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
 import { makeCatalog } from '../../core/catalog.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
@@ -609,7 +610,7 @@ async function reviewOnce(ctx, { prompt, workdir, requested }) {
   const { dir: vibeHome } = ensureHome({ home: ctx.home, profile: 'review', log: ctx.log });
   // A run of either profile lasts at most its timeout: a session younger than the longer one, plus a minute, may be live.
   capVibeLogs(vibeHome, { liveS: Math.max(ctx.cfg.timeoutS, ctx.cfg.reproTimeoutS) + 60, log: ctx.log });
-  const outDir = mkdtempSync(join(runsRoot(), 'review-'));
+  const outDir = takeWorkDir(join(runsRoot(), 'review-'));
   try {
     const promptFile = join(outDir, 'prompt.md');
     writeFileSync(promptFile, REVIEW_PREFIX + prompt, { flag: 'wx', mode: 0o600 });
@@ -626,7 +627,7 @@ async function reviewOnce(ctx, { prompt, workdir, requested }) {
     });
     return answerFrom(ctx, res, { outDir, requested, profile: 'review', timeoutS: ctx.cfg.timeoutS, wrapper: join(vibeHome, 'shell.sh') });
   } finally {
-    rmSync(outDir, { recursive: true, force: true });
+    releaseWorkDir(outDir);
   }
 }
 
@@ -764,6 +765,8 @@ export default defineUnit({
   label: 'Mistral',
   instructions: 'This unit: Mistral via the vibe CLI, Large 4 at thinking high by default. Security review that reads the tree with read_file only (it lists directories; Vibe 3.2 has no search tool outside bash) (mistral_security_review, absolute cwd) and, behind its own gate OMELETTE_ALLOW_REPRO=1, the same brief executed in a disposable clone under a kernel sandbox (mistral_security_repro). Large 4 and GLM-5.3 Flash cost $0 on the operator\'s plan; the paid rows are named routes only, capped by maxPrice. Never a sole source: every finding is a candidate until the session has checked it.',
   bin: { env: 'VIBE_BIN', default: 'vibe' },
+  // The vibe version this release's live gate ran on (docs/MEASUREMENTS.md; a test compares): doctor notes a newer one.
+  measured: '3.2.1',
   riskEnv: ['MISTRAL_API_KEY'],
   envPassthrough: [],
   envMap: { model: 'MISTRAL_DEFAULT_MODEL', effort: 'MISTRAL_EFFORT', timeoutS: 'MISTRAL_TIMEOUT_S' },

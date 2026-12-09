@@ -77,10 +77,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, chmodSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix } from 'node:path';
-import { CLONE_CONFIG, changedPaths, cloneDiff, cloneGitEnv, gitRun, ignoreRules, ignoredPast, prepareClone, removeRun, runsRootAt, untrackedPast } from '../../core/clone.mjs';
+import { CLONE_CONFIG, changedPaths, cloneDiff, cloneGitEnv, gitRun, ignoreRules, ignoredPast, prepareClone, removeRun, runsRootAt, untrackedPast, withoutGitVars } from '../../core/clone.mjs';
 import { INVISIBLE_CHARS } from '../../core/log.mjs';
 import { NODEUP_NONE, SANDBOX_EXEC, SHARED_DENIED, nodeEnv, nodeUp, readDenied, readEnv, regexLiteral, tempReadRoot } from '../../core/seatbelt.mjs';
-import { BILLING_ENV } from '../../core/spawn.mjs';
 import { locateBin } from '../../core/unit.mjs';
 import { REPRO_PROFILE } from '../mistral/profile.mjs';
 
@@ -169,7 +168,7 @@ export function prepareTestRun({ cwd, patch, home, log = () => {} }) {
  * happens under a kernel profile). When the one recursive pass fails (a
  * directory a copied dependency holds 0555, which rm cannot empty), `fix` makes
  * what is under the run's `clone`, `tmp` and `home` removable — `/bin/chmod -R
- * u+rwX` on those three paths, no shell, 60 s, errors ignored; `chmod -R`
+ * u+rwX` on those three paths, no shell, `PATH=/usr/bin:/bin` its only variable, 60 s, errors ignored; `chmod -R`
  * follows no link, so the scratch home's Keychains link is not followed — and
  * the removal is tried once more.
  * @param {{runDir: string}} run prepareTestRun's result
@@ -178,7 +177,7 @@ export function prepareTestRun({ cwd, patch, home, log = () => {} }) {
 export function discardRun(run) {
   const fix = () => {
     try {
-      execFileSync('/bin/chmod', ['-R', 'u+rwX', join(run.runDir, 'clone'), join(run.runDir, 'tmp'), join(run.runDir, 'home')], { timeout: 60_000, stdio: 'ignore' });
+      execFileSync('/bin/chmod', ['-R', 'u+rwX', join(run.runDir, 'clone'), join(run.runDir, 'tmp'), join(run.runDir, 'home')], { env: { PATH: '/usr/bin:/bin' }, timeout: 60_000, stdio: 'ignore' });
     } catch { /* what chmod could not reach, the second pass reports */ }
   };
   return removeRun(run.runDir, { dirs: ['clone', 'tmp', 'home'], fix });
@@ -274,14 +273,11 @@ export function testIgnored(run, { deadline } = {}) {
 const SCRIPT_MAX = 64 * 1024;
 
 /**
- * git with no system config but the operator's global one, so his `core.excludesFile` counts in «ignored»; handed no
- * billing key (core/spawn.mjs's BILLING_ENV). The rest of the server's environment reaches it.
+ * git with no system config but the operator's global one, so his `core.excludesFile` counts in «ignored»; like the
+ * unit's other git (core/clone.mjs's withoutGitVars) it takes no GIT_* name of the server's environment and no billing
+ * key. The rest of the server's environment reaches it.
  */
-const excludesEnv = () => {
-  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1' };
-  for (const name of BILLING_ENV) delete env[name];
-  return env;
-};
+const excludesEnv = () => ({ ...withoutGitVars(), GIT_CONFIG_NOSYSTEM: '1' });
 
 /** `p`'s lstat, or null when nothing stands there. */
 function lstatOrNull(p) {
@@ -385,7 +381,7 @@ export function checkDeps({ top, deps, root, devOf = (p) => statSync(p).dev, wal
  * stands there: each directory from the clone down to the copy's parent must be
  * absent (then made, one level at a time, 0755) or, by lstat, a real directory,
  * and the copy's own path absent by lstat — a link, a file or a directory there
- * is refused, never written through or into. Then `/bin/cp -Rc` (APFS clones,
+ * is refused, never written through or into. Then `/bin/cp -Rc` (`PATH=/usr/bin:/bin` its only variable; APFS clones,
  * links copied as links; no shell, 120 s), `/<entry>/` appended to the out-dir
  * `.git`'s `info/exclude` (the ordinary case's fast path; testDiff leaves the
  * copy out whatever the clone's ignore files say), and a venv's console scripts
@@ -416,7 +412,7 @@ export function copyDeps(run, deps, { log = () => {} } = {}) {
       if (lstatOrNull(copy)) throw new Error(`gemini: deps entry ${q} cannot be copied: it already exists in the patched tree (HEAD plus the patch) — a dependency directory is one git ignores whole`);
       const t0 = Date.now();
       try {
-        execFileSync('/bin/cp', ['-Rc', src, copy], { timeout: 120_000, stdio: ['ignore', 'ignore', 'pipe'] });
+        execFileSync('/bin/cp', ['-Rc', src, copy], { env: { PATH: '/usr/bin:/bin' }, timeout: 120_000, stdio: ['ignore', 'ignore', 'pipe'] });
       } catch (e) {
         if (e && e.code === 'ETIMEDOUT') throw new Error(`gemini: copying deps entry ${q} did not finish in 120 s`);
         throw new Error(`gemini: copying deps entry ${q} failed: ${lastLine(e, e.message)}`);

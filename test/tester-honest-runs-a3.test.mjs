@@ -31,7 +31,8 @@ const homesMade = [];
 after(() => {
   if (SAVED_TMPDIR === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = SAVED_TMPDIR;
   for (const d of homesMade) rmSync(d, { recursive: true, force: true });
-  rmSync(BASE, { recursive: true, force: true });
+  // A git the remainder cut may still be dying inside BASE: macOS CI saw ENOTEMPTY here once (main, 1.14.6).
+  rmSync(BASE, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 const GENV = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };

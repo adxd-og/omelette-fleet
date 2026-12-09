@@ -150,10 +150,11 @@
  * signed-out run fails with a login hint on stderr and nothing on stdout,
  * which the runtime turns into an actionable message (never a retry).
  */
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineUnit } from '../../core/unit.mjs';
+import { releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
 import { makeCatalog } from '../../core/catalog.mjs';
 import { artifactMiss, extractImagePath, unfinishedRun } from '../../core/artifact.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
@@ -429,6 +430,8 @@ export default defineUnit({
   label: 'Codex',
   instructions: 'This unit: Codex via the codex CLI, inside a kernel-enforced read-only sandbox. The fleet\'s strongest code review and agentic terminal analysis (codex_code_review needs an absolute cwd), research that depends on running things (codex_research), image generation (codex_image). Reports real token usage per call. Default gpt-6.1-sol at xhigh; route the final pre-release security audit and the heaviest reviews here on gpt-6-astra.',
   bin: { env: 'CODEX_BIN', default: 'codex' },
+  // The codex-cli version this release's live gate ran on (docs/MEASUREMENTS.md; a test compares): doctor notes a newer one.
+  measured: '0.166.0',
   riskEnv: ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_EXEC_SERVER_URL'],
   envPassthrough: PASSTHROUGH,
   envMap: { model: 'CODEX_DEFAULT_MODEL', effort: 'CODEX_EFFORT', timeoutS: 'CODEX_TIMEOUT_S', webSearch: 'CODEX_WEB_SEARCH' },
@@ -476,14 +479,14 @@ export default defineUnit({
         if (c.error) return { text: c.error, isError: true };
         // No `cwd`: a fresh empty directory for this call, never the MCP
         // server's own cwd (the operator's project) — see the header.
-        const cwd = c.cwd || mkdtempSync(join(tmpdir(), 'omelette-codex-research-'));
+        const cwd = c.cwd || takeWorkDir(join(tmpdir(), 'omelette-codex-research-'));
         try {
           // Research is read-only no matter what the config says, and a directory to
           // point at is not a reason to widen it: `-C` says WHERE the run happens,
           // `-s read-only` says what it may do there.
           return await ctx.retry(() => runOnce(ctx, { prompt: (ctx.cfg.webSearch ? RESEARCH_PREFIX : RESEARCH_PREFIX_NOWEB) + prompt, cwd, mode: 'read-only' }), { skipIf: isDeterministic });
         } finally {
-          if (!c.cwd) rmSync(cwd, { recursive: true, force: true });
+          if (!c.cwd) releaseWorkDir(cwd);
         }
       },
     },
@@ -559,7 +562,7 @@ export default defineUnit({
         // The sandbox is opened for exactly one directory, created here, empty,
         // and outside every project — see IMAGE in the header for why this is
         // deliberately not routed through the fleet write ceiling.
-        const cwd = mkdtempSync(join(tmpdir(), 'omelette-codex-image-'));
+        const cwd = takeWorkDir(join(tmpdir(), 'omelette-codex-image-'));
         // The run's own start: an image file older than it is one the CLI
         // merely named, never one it saved (core/artifact.mjs).
         const since = Date.now();
@@ -591,6 +594,10 @@ export default defineUnit({
           if (!saved) throw e;
           ctx.log(`codex_image · artifact=${saved} (the run itself failed: ${(e && e.message) || e})`);
           return { text: saved, partial: true };
+        } finally {
+          // The directory holds the artifact this tool returns: from here on it is the caller's — released, never
+          // removed (core/spawn.mjs). A server stopped while the run ran removed it with the run.
+          releaseWorkDir(cwd, { keep: true });
         }
         // Then the model's own answer, still stat-ed.
         const artifact = onDisk() || extractImagePath(out.text, '', since);

@@ -42,15 +42,20 @@ const MB = 1024 * 1024;
 /** The most of the clone's diff an answer carries; the rest is the clone's, kept with the unit's keep key. */
 export const DIFF_CAP = MB;
 /**
- * The unit's own git reads no system or global config: only the repository's. And it is handed no billing key
- * (core/spawn.mjs's BILLING_ENV): git is found on the server's PATH, and no git child of a unit holds one (gemini_test's
- * check-ignore, which reads the global config, drops the same names).
+ * The unit's own git reads no system or global config: only the repository's. It takes nothing of the server's
+ * environment whose name starts with GIT_ — every one, not a list, so the next variable git learns goes too (1.14.7:
+ * a GIT_CONFIG_COUNT pair defined a clean filter a foreign repository's .gitattributes named, and git ran it in the
+ * diff, outside every sandbox — measured on git 2.38.1 and 2.54.0; GIT_DIR, GIT_INDEX_FILE or GIT_ATTRIBUTES_FILE would
+ * point it elsewhere). And it is handed no billing key (core/spawn.mjs's BILLING_ENV): git is found on the server's
+ * PATH, and no git child of a unit holds one.
  */
-export const isolatedGitEnv = () => {
-  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
-  for (const name of BILLING_ENV) delete env[name];
-  return env;
+export const withoutGitVars = (env = process.env) => {
+  const out = {};
+  for (const [name, value] of Object.entries(env)) if (!name.startsWith('GIT_')) out[name] = value;
+  for (const name of BILLING_ENV) delete out[name];
+  return out;
 };
+export const isolatedGitEnv = () => ({ ...withoutGitVars(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' });
 /** Every git call of the unit's diff: no fsmonitor, and no repository nested in the clone is ever entered. */
 const DIFF_CONFIG = [
   '-c', 'core.fsmonitor=false', '-c', 'diff.ignoreSubmodules=all', '-c', 'submodule.recurse=false',
