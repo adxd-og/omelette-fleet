@@ -64,6 +64,7 @@ Then merge the settings snippet that step 4 printed into the project's `.claude/
 | Deep research across many sources, about five CLI runs and several minutes per call | `gemini_deep_research` (Gemini) |
 | A cheap second opinion or a mechanical review sweep; verify every fact it states | `grok_research`, `grok_code_review` (Grok) |
 | The strongest code review, given an absolute `cwd` | `codex_code_review` (Codex), on `gpt-6.1-sol` (xhigh) by default |
+| Research that depends on running things, read-only | `codex_research` (Codex) |
 | A security review that reads the tree with Mistral Large 4 (no shell, no web) | `mistral_security_review` (Mistral) |
 | The same review, with the model running its findings in a disposable clone under a kernel sandbox; macOS only, behind `OMELETTE_ALLOW_REPRO=1`, returns a diff the session applies or not | `mistral_security_repro` (Mistral) |
 | A second tester on Gemini 4 Neon: it writes tests in a disposable copy of the project and the unit runs them under a kernel profile; macOS only, behind `OMELETTE_ALLOW_REPRO=1`, returns the tests as a diff the session reads and keeps or not (on trial, not yet in the tester flow) | `gemini_test` (Gemini) |
@@ -126,6 +127,8 @@ New here? Read [INSTALL](docs/INSTALL.md), then [ORCHESTRATION](docs/ORCHESTRATI
 | How to see the fleet at work in a pane, and what the pane reads | [docs/MODS.md](docs/MODS.md) |
 | How the pieces fit, why four servers, and what one call goes through | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | How to add a fifth unit, and what a unit that executes code adds | [docs/ADAPTERS.md](docs/ADAPTERS.md) |
+| How to contribute: tests, the rules for a change | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| How to report a security issue | [SECURITY.md](SECURITY.md) |
 | What has been measured — planning cost, review yield, `check` before and after — and what has not | [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md) |
 | What changed release to release | [CHANGELOG.md](CHANGELOG.md) |
 
@@ -138,7 +141,7 @@ Billing and safety. Each vendor CLI signs in to the subscription you already pay
 A review peer that can also write is one you have to supervise twice. Units read, search, analyse and propose; Claude Code applies the change, where your approval flow already sits. It also contains prompt injection: a unit that reads a hostile web page or repository can only report back, not act.
 
 **Can I let a unit write?**
-Only on purpose, with both keys (for Gemini alone, the legacy `ORION_ALLOW_GEMINI_MUTATE=1` still counts as the second). Even then Codex writes only inside the `cwd` you pass to `codex_code_review`, Gemini uses agy's own permission layer, and Grok refuses: [SECURITY, "The ceiling"](docs/SECURITY.md#the-ceiling).
+Only on purpose, with both keys (for Gemini alone, the legacy `ORION_ALLOW_GEMINI_MUTATE=1` still counts as the second). Even then Codex writes only inside the `cwd` you pass to `codex_code_review`, Gemini uses agy's own permission layer, and Grok and Mistral refuse: [SECURITY, "The ceiling"](docs/SECURITY.md#the-ceiling).
 
 **How does it compare to codex-plugin-cc or pal?**
 Both drive vendor CLIs from inside Claude Code. [codex-plugin-cc](https://github.com/openai/codex-plugin-cc) is OpenAI's own plugin: Codex only, reviews run read-only with approvals off, one command (`/codex:rescue`) writes to the workspace, and a Stop hook can run a review and hold the session until it passes. [pal](https://github.com/BeehiveInnovations/pal-mcp-server) is one MCP server over several CLIs: it starts Codex with `--dangerously-bypass-approvals-and-sandbox`, Gemini with `--yolo` and Claude with `--permission-mode acceptEdits`, and a client timeout loses the answer (its docs say to raise `MCP_TOOL_TIMEOUT`). What this package does differently, on purpose:
@@ -149,7 +152,7 @@ Both drive vendor CLIs from inside Claude Code. [codex-plugin-cc](https://github
 - **One child environment**, built from an allowlist with the billing keys scrubbed, and a status feed that shows what each unit is doing ([STATUS-FEED](docs/STATUS-FEED.md)).
 
 **How do I add a unit?**
-Three files and a test, plus a few places in the CLI and the pane that name the units by hand: [docs/ADAPTERS.md](docs/ADAPTERS.md).
+Three files and a test, plus a few places in the CLI, the pane, the child-env scrub and the stragglers scan that name the units by hand: [docs/ADAPTERS.md](docs/ADAPTERS.md).
 
 ## License
 
