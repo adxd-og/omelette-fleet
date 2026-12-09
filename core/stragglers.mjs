@@ -1,0 +1,172 @@
+/**
+ * omelette-fleet :: core/stragglers.mjs
+ * What the fleet or its tests left running (1.14.7, spec docs/superpowers/specs/2026-12-09-orphans-design.md, D):
+ * one `ps -axo pid=,ppid=,etime=,command=`, no shell, bounded (5 s for doctor, 2 s for the guard), read for two
+ * classes — and nothing is killed: a pid's command line is not proof of ownership.
+ *   1. a unit server with no parent: the command names `<root>/servers/<unit>.mjs` of this package as a word of its
+ *      own, and the parent is pid 1;
+ *   2. a node process under a fleet scratch, older than 10 minutes: the command names a path under the temp root's
+ *      `omelette-*` — the root as given and as its real path (on macOS /var is /private/var).
+ * The scan sees what `ps` shows it: under a sandbox that hides other processes it finds nothing.
+ *
+ * The row's shape and the self-and-ancestors walk are scripts/mutants.mjs's (`processTable`, `findProcesses`), copied
+ * rather than imported: that script's reporter copy stands alone on node built-ins (its `copyFileSync(SELF`).
+ *
+ * Zero deps. Read by bin/omelette-fleet.mjs (doctor) and hooks/omelette-guard.mjs (SessionStart, PreCompact).
+ */
+import { spawnSync } from 'node:child_process';
+import { accessSync, constants, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, resolve } from 'node:path';
+import { visible } from './log.mjs';
+
+/** The one `ps` the scan runs (spec D), its arguments as given. */
+export const PS_ARGV = Object.freeze(['-axo', 'pid=,ppid=,etime=,command=']);
+/** doctor's bound on that `ps`; the guard passes its own, 2 s. */
+export const DOCTOR_PS_MS = 5000;
+/** A scratch process is a straggler past this age, in seconds: 10 minutes. */
+export const SCRATCH_MIN_AGE_S = 600;
+/** The unit servers whose files class 1 looks for. */
+export const SERVER_UNITS = Object.freeze(['gemini', 'grok', 'codex', 'mistral']);
+/** The guard's line names this many processes at most. */
+export const LINE_MAX = 3;
+/** A path in a printed row is cut to this many characters, the last of them an ellipsis. */
+const PATH_SHOWN = 160;
+const PS_MAX_BYTES = 16 * 1024 * 1024;
+const KIND_LABEL = Object.freeze({ server: 'unit server with no parent', scratch: 'node under a fleet scratch' });
+
+/** `ps`'s elapsed time, `[[dd-]hh:]mm:ss`, in seconds — or null for anything else. */
+export function etimeSeconds(etime) {
+  const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(String(etime ?? '').trim());
+  if (!m) return null;
+  return Number(m[1] || 0) * 86400 + Number(m[2] || 0) * 3600 + Number(m[3]) * 60 + Number(m[4]);
+}
+
+/** `ps -o pid=,ppid=,etime=,command=` output as rows `{ pid, ppid, etime, ageS, command }`; a line of another shape is skipped. */
+export function parsePs(text) {
+  const rows = [];
+  for (const line of String(text ?? '').split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(line);
+    if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), etime: m[3], ageS: etimeSeconds(m[3]), command: m[4] });
+  }
+  return rows;
+}
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** `p` as given (resolved, no trailing separator) and as its real path, each once; [] for no path. */
+function spellings(p) {
+  if (typeof p !== 'string' || !p) return [];
+  const given = resolve(p);
+  let real = given;
+  try { real = realpathSync(given); } catch { /* absent: the given spelling only */ }
+  return [...new Set([given, real])];
+}
+
+/** The `<root>/servers/<unit>.mjs` a command names as a word of its own, or ''. */
+function serverNamed(command, roots) {
+  for (const root of roots) {
+    for (const unit of SERVER_UNITS) {
+      const file = `${root}/servers/${unit}.mjs`;
+      if (new RegExp(`(?:^|\\s)${escapeRe(file)}(?:\\s|$)`).test(command)) return file;
+    }
+  }
+  return '';
+}
+
+/** The `<temp root>/omelette-…` directory a command names (as a word, after `=`, or in a file URL), or ''. */
+function scratchNamed(command, tmpRoots) {
+  for (const t of tmpRoots) {
+    const m = new RegExp(`(?:^|[\\s=]|file://)(${escapeRe(t)}/omelette-[^/\\s]+)`).exec(command);
+    if (m) return m[1];
+  }
+  return '';
+}
+
+/** A command whose first word is node: `node` or `nodejs`, bare or by path. */
+const isNode = (command) => /^(node|nodejs)$/.test(basename(command.split(/\s/, 1)[0] || ''));
+
+/**
+ * The stragglers among `rows` (parsePs's), oldest first: `{ pid, ppid, ageS, kind, path }` — kind `server` (class 1,
+ * which wins when a row is both) or `scratch` (class 2: age above `minAgeS`). `self` and every ancestor of it in the
+ * table are never listed: the scanning process and the shell or session that started it.
+ * @param {object[]} rows
+ * @param {{ roots?: string[], tmpRoots?: string[], minAgeS?: number, self?: number }} [o]
+ */
+export function classifyStragglers(rows, { roots = [], tmpRoots = [], minAgeS = SCRATCH_MIN_AGE_S, self = process.pid } = {}) {
+  const parentOf = new Map(rows.map((r) => [r.pid, r.ppid]));
+  const mine = new Set([self]);
+  for (let p = parentOf.get(self); p !== undefined && p > 1 && !mine.has(p); p = parentOf.get(p)) mine.add(p);
+  const found = [];
+  for (const r of rows) {
+    if (mine.has(r.pid)) continue;
+    const server = r.ppid === 1 ? serverNamed(r.command, roots) : '';
+    if (server) { found.push({ pid: r.pid, ppid: r.ppid, ageS: r.ageS, kind: 'server', path: server }); continue; }
+    if (!isNode(r.command) || !(typeof r.ageS === 'number' && r.ageS > minAgeS)) continue;
+    const scratch = scratchNamed(r.command, tmpRoots);
+    if (scratch) found.push({ pid: r.pid, ppid: r.ppid, ageS: r.ageS, kind: 'scratch', path: scratch });
+  }
+  return found.sort((a, b) => (b.ageS ?? -1) - (a.ageS ?? -1) || a.pid - b.pid);
+}
+
+/** The `ps` the scan runs: /bin/ps, else /usr/bin/ps — an absolute path, never a PATH lookup — or null. */
+export function psBinary() {
+  for (const p of ['/bin/ps', '/usr/bin/ps']) {
+    try { accessSync(p, constants.X_OK); return p; } catch { /* not here */ }
+  }
+  return null;
+}
+
+/**
+ * One scan: `{ ok: true, found }` (classifyStragglers' rows) or `{ ok: false, why }` — no ps, a ps that could not
+ * start, ran past `timeoutMs` (SIGKILL) or exited non-zero. `ps` runs with no shell, `PATH=/usr/bin:/bin` and
+ * `LC_ALL=C` only. `root` is the package whose servers class 1 names; `tmpRoot` the temp root class 2 reads.
+ * Never throws.
+ */
+export function scanStragglers({ root, tmpRoot = tmpdir(), timeoutMs = DOCTOR_PS_MS, minAgeS = SCRATCH_MIN_AGE_S, ps = psBinary(), self = process.pid } = {}) {
+  if (!ps) return { ok: false, why: 'no ps at /bin/ps or /usr/bin/ps' };
+  let r;
+  try {
+    r = spawnSync(ps, [...PS_ARGV], {
+      encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: PS_MAX_BYTES,
+      stdio: ['ignore', 'pipe', 'ignore'], env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' },
+    });
+  } catch (e) {
+    return { ok: false, why: `ps could not start: ${(e && e.message) || e}` };
+  }
+  if (r.error && r.error.code === 'ETIMEDOUT') return { ok: false, why: `ps ran past ${timeoutMs / 1000} s` };
+  if (r.error) return { ok: false, why: `ps: ${r.error.code || r.error.message}` };
+  if (r.status !== 0) return { ok: false, why: `ps exited ${r.status === null ? r.signal : r.status}` };
+  try {
+    return { ok: true, found: classifyStragglers(parsePs(r.stdout), { roots: spellings(root), tmpRoots: spellings(tmpRoot), minAgeS, self }) };
+  } catch (e) {
+    return { ok: false, why: `the scan failed: ${(e && e.message) || e}` };
+  }
+}
+
+/** An age in seconds as doctor and the guard print it: `45s`, `11m`, `8h03m`, `1d2h`; `?` for none. */
+export function formatAge(s) {
+  if (typeof s !== 'number' || !Number.isFinite(s) || s < 0) return '?';
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
+  return `${Math.floor(s / 86400)}d${Math.floor((s % 86400) / 3600)}h`;
+}
+
+/** One straggler as a row says it: `<pid> <age> <class> <path>`, the path cut to PATH_SHOWN and escaped (visible). */
+export function describeStraggler(s) {
+  const chars = [...String(s.path ?? '')];
+  const path = chars.length > PATH_SHOWN ? `${chars.slice(0, PATH_SHOWN - 1).join('')}…` : chars.join('');
+  return `${s.pid} ${formatAge(s.ageS)} ${KIND_LABEL[s.kind] || s.kind} ${visible(path)}`;
+}
+
+/**
+ * The guard's line: `stragglers: N — <row>; <row>; <row>`, LINE_MAX rows at most, then `; … <n> more`; '' for a scan
+ * that failed or found none.
+ */
+export function stragglerLine(scan) {
+  if (!scan || scan.ok !== true || !Array.isArray(scan.found) || !scan.found.length) return '';
+  const n = scan.found.length;
+  const rows = scan.found.slice(0, LINE_MAX).map(describeStraggler);
+  return `stragglers: ${n} — ${rows.join('; ')}${n > LINE_MAX ? `; … ${n - LINE_MAX} more` : ''}`;
+}
