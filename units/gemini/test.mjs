@@ -572,18 +572,26 @@ export function cutCopyPath(text, clone) {
   return String(text).replace(new RegExp(`(?:file://)?(?:${alt})(?:(/)|(?![A-Za-z0-9_~-]|\\.[A-Za-z0-9_~-]))`, 'g'), (_m, slash) => (slash ? '' : '.'));
 }
 
+/** What a link findRunLink found is, by its kind (spec B); the link follows through nameList. */
+const LINK_KINDS = {
+  run: 'a link in the copy leads into the run\'s directory outside the copy',
+  ancestor: 'a link in the copy leads to a directory that holds the run\'s directory',
+  vol: 'a link in the copy leads into /.vol, which reaches any file by its id',
+  unplaced: 'a link in the copy leads where the check cannot follow (its target or a parent of it cannot be read)',
+};
+
 /**
- * Before agy's round `k`: why it may not run, or null — a link in the copy into
- * the run's directory outside the copy (findRunLink), or a walk that could not
- * finish. Round 1's text is a refusal (the link came with HEAD, the patch or a dependency copy);
- * a later round's ends the loop.
+ * Before agy's round `k`: why it may not run, or null — a link in the copy
+ * findRunLink found, in its kind's words (LINK_KINDS; one it cannot follow
+ * adds `— remove the link`), or a walk that could not finish. Round 1's text
+ * is a refusal (the link came with HEAD, the patch or a dependency copy); a
+ * later round's ends the loop.
  */
 function linkStop(run, k) {
   const found = findRunLink(run);
   if (found.link !== undefined) {
-    return k === 1
-      ? `a link in the copy leads into the run's directory outside the copy: ${nameList([found.link])} — HEAD, the patch or a dependency copy holds it; agy is not run`
-      : `a link out of the copy into the run's directory was found: ${nameList([found.link])} — agy is not run again`;
+    const said = `${LINK_KINDS[found.kind]}: ${nameList([found.link])}${found.kind === 'unplaced' ? ' — remove the link' : ''}`;
+    return k === 1 ? `${said} — HEAD, the patch or a dependency copy holds it; agy is not run` : `${said} — agy is not run again`;
   }
   if (found.tooMany) return `the copy holds more than ${WALK_MAX} entries — the link check before each agy round reads at most that many; agy is not run`;
   if (found.unreadable !== undefined) return `a directory in the copy could not be read for the link check: ${nameList([found.unreadable])} — agy is not run`;

@@ -153,7 +153,7 @@ test('a round with less than 90 s left ends the call before the link walk of tha
   await frozen(async (clock) => {
     const control = world({ config: { testTimeoutS: 150 }, agy: (k, o) => { if (k === 1) plant(o); clock.ms += 0; } });
     const c = await control.call();
-    assert.ok(headerOf(c.text).includes('ended: a link out of the copy into the run\'s directory was found: lk'), headerOf(c.text));
+    assert.ok(headerOf(c.text).includes('ended: a link in the copy leads into the run\'s directory outside the copy: lk — agy is not run again'), headerOf(c.text));
   });
   await frozen(async (clock) => {
     const w = world({ config: { testTimeoutS: 150 }, agy: (k, o) => { if (k === 1) { plant(o); clock.ms += 60_001; } } });

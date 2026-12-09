@@ -1128,13 +1128,13 @@ test('a link into the run\'s directory refuses before agy when HEAD holds it, an
   const made = toolWorld({ stub: scripted({ agy: [NO_DONE], test: [(o) => { symlinkSync('../../home', join(o.cwd, 'test', 'h')); return { code: 0 }; }] }) });
   const m = await made.call();
   assert.equal(made.spawns.filter(isAgy).length, 1, 'no round 2');
-  assert.ok(headerOf(m.text).includes(' · ended: a link out of the copy into the run\'s directory was found: test/h \u{2014} agy is not run again · '), headerOf(m.text));
+  assert.ok(headerOf(m.text).includes(' · ended: a link in the copy leads into the run\'s directory outside the copy: test/h \u{2014} agy is not run again · '), headerOf(m.text));
 
   // In a directory the test shut: the copy is made listable under profile B before the walk, and the link is found.
   const shut = toolWorld({ stub: scripted({ agy: [NO_DONE], test: [(o) => { mkdirSync(join(o.cwd, 'test', 'shut')); symlinkSync('../../../home', join(o.cwd, 'test', 'shut', 'h')); chmodSync(join(o.cwd, 'test', 'shut'), 0); return { code: 0 }; }] }) });
   const sh = await shut.call();
   assert.equal(shut.spawns.filter(isAgy).length, 1, 'no round 2');
-  assert.ok(headerOf(sh.text).includes(' · ended: a link out of the copy into the run\'s directory was found: test/shut/h \u{2014} agy is not run again · '), headerOf(sh.text));
+  assert.ok(headerOf(sh.text).includes(' · ended: a link in the copy leads into the run\'s directory outside the copy: test/shut/h \u{2014} agy is not run again · '), headerOf(sh.text));
   assert.deepEqual(runs().filter((d) => !before.includes(d)), [], 'the run is removed');
 
   const fine = toolWorld({ ignored: ['node_modules'], untracked: { 'node_modules/pkg/index.js': '1\n' }, files: { inside: 'x\n' }, stub: scripted({ agy: [NO_DONE, agyOk()] }) });
@@ -1155,7 +1155,7 @@ test('a link a test planted in the copy\'s .git or in a dependency copy ends the
     const w = toolWorld({ ignored: ['node_modules'], untracked: { 'node_modules/pkg/index.js': '1\n' }, stub: scripted({ agy: [NO_DONE], test: [(o) => { symlinkSync(join(o.cwd, '..', 'home', '.gemini'), join(o.cwd, at)); return { code: 0 }; }] }) });
     const r = await w.call({ deps: ['node_modules'] });
     assert.equal(w.spawns.filter(isAgy).length, 1, `no round 2: ${r.text}`);
-    assert.ok(headerOf(r.text).includes(` · ended: a link out of the copy into the run's directory was found: ${at} \u{2014} agy is not run again · `), headerOf(r.text));
+    assert.ok(headerOf(r.text).includes(` · ended: a link in the copy leads into the run's directory outside the copy: ${at} \u{2014} agy is not run again · `), headerOf(r.text));
   }
 });
 
@@ -1391,4 +1391,28 @@ test('a kept round\'s diff past the budget shares the diff\'s 180 s: past them i
       assert.ok(w.logs.some((l) => l.startsWith('gemini_test · round 1 diff not kept: ')), w.logs.join('\n'));
     } finally { dropKept(r.text); }
   });
+});
+
+// honest-runs B: one text per kind of link the check finds, the round's ending after it.
+test('the link check names what it found: a directory that holds the run, /.vol, a link it cannot follow — before round 1 and after it', STUB_ROW, async () => {
+  const { symlinkSync } = await import('node:fs');
+  const refusedFor = async (target) => {
+    const w = toolWorld({ stub: () => { throw new Error('no spawn may happen'); } });
+    symlinkSync(target, join(w.work, 'lnk'));
+    gitIn(w.work, 'add', 'lnk');
+    gitIn(w.work, 'commit', '-qm', 'link');
+    const r = await w.call();
+    assert.equal(r.isError, true, r.text);
+    assert.equal(w.spawns.length, 0);
+    return r.text;
+  };
+  assert.equal(await refusedFor('/'), 'Error: gemini_test: a link in the copy leads to a directory that holds the run\'s directory: lnk — HEAD, the patch or a dependency copy holds it; agy is not run');
+  assert.equal(await refusedFor('missing/../README.md'), 'Error: gemini_test: a link in the copy leads where the check cannot follow (its target or a parent of it cannot be read): lnk — remove the link — HEAD, the patch or a dependency copy holds it; agy is not run');
+  if (existsSync('/.vol')) {
+    assert.equal(await refusedFor('/.vol'), 'Error: gemini_test: a link in the copy leads into /.vol, which reaches any file by its id: lnk — HEAD, the patch or a dependency copy holds it; agy is not run');
+  }
+  const made = toolWorld({ stub: scripted({ agy: [NO_DONE], test: [(o) => { symlinkSync('/', join(o.cwd, 'test', 'up')); return { code: 0 }; }] }) });
+  const m = await made.call();
+  assert.equal(made.spawns.filter(isAgy).length, 1, 'no round 2');
+  assert.ok(headerOf(m.text).includes(' · ended: a link in the copy leads to a directory that holds the run\'s directory: test/up — agy is not run again · '), headerOf(m.text));
 });

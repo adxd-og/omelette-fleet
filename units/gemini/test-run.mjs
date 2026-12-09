@@ -1178,18 +1178,18 @@ function up(dir) {
  * (linkLanding: the deepest existing directory, and whether a tail is left),
  * and the landing is compared by identity (dev and inode), never by its
  * spelling — `/System/Volumes/Data/private/var/…` is the same directory as
- * `/private/var/…`. The finding: a link linkLanding cannot place; a landing
- * whose chain of `..` (up) holds the run dir and not the copy (in the run,
- * outside the copy, whatever the tail); a landing with no tail that is an
- * ancestor of the run dir (through it agy's own path reaches `…/run-X/home/…`)
- * — the run dir's `..` chain, plus `/System/Volumes/Data` and its own `..`
- * chain (`/System/Volumes`, `/System`) when that spelling of the run dir is the
- * run dir (none of the three is on the run's `..` chain); a landing in `/.vol`
- * (volfs names a directory by device and inode, and no component under it can
- * be looked up to place it); a stat that fails on the way. An ancestor with a missing tail, a sibling of
+ * `/private/var/…`. The finding and its kind: a link linkLanding cannot place,
+ * or a stat that fails on the way (unplaced); a landing in `/.vol` (vol: volfs
+ * names a directory by device and inode, and no component under it can be
+ * looked up to place it); a landing whose chain of `..` (up) holds the run dir
+ * and not the copy, whatever the tail (run); a landing with no tail that is an
+ * ancestor of the run dir (ancestor: through it agy's own path reaches
+ * `…/run-X/home/…`) — the run dir's `..` chain, plus `/System/Volumes/Data` and
+ * its own `..` chain (`/System/Volumes`, `/System`) when that spelling of the
+ * run dir is the run dir. Checked in that order. An ancestor with a missing tail, a sibling of
  * the run, a toolchain outside it are not this check's business.
  * @param {{runDir: string, clone: string}} run
- * @returns {{link?: string, tooMany?: true, unreadable?: string}} the link relative to the copy, or why the walk stopped; `{}` when none
+ * @returns {{link?: string, kind?: 'run'|'ancestor'|'vol'|'unplaced', tooMany?: true, unreadable?: string}} the link relative to the copy and what it is, or why the walk stopped; `{}` when none
  */
 export function findRunLink(run, { max = WALK_MAX } = {}) {
   const clone = realpathSync.native(run.clone);
@@ -1209,18 +1209,20 @@ export function findRunLink(run, { max = WALK_MAX } = {}) {
   let volId = null;
   try { volId = idOf('/.vol'); } catch { /* no volfs here */ }
   const chains = new Map();
-  const into = (link) => {
+  /** The kind of finding `link` is, or null when it is none. */
+  const kindOf = (link) => {
     const landing = linkLanding(link);
-    if (landing === null) return true;
+    if (landing === null) return 'unplaced';
     if (!chains.has(landing.dir)) chains.set(landing.dir, up(landing.dir));
     const chain = chains.get(landing.dir);
-    if (chain === null) return true;
-    if (chain[0] === volId) return true;
-    if (chain.includes(runId) && !chain.includes(cloneId)) return true;
-    return !landing.tail && above.has(chain[0]);
+    if (chain === null) return 'unplaced';
+    if (chain[0] === volId) return 'vol';
+    if (chain.includes(runId) && !chain.includes(cloneId)) return 'run';
+    return !landing.tail && above.has(chain[0]) ? 'ancestor' : null;
   };
-  const found = walkCopy(clone, (_name, path, d) => d.isSymbolicLink() && into(join(clone, path)), { max });
-  return found.hit !== undefined ? { link: found.hit } : found;
+  let kind = null;
+  const found = walkCopy(clone, (_name, path, d) => d.isSymbolicLink() && (kind = kindOf(join(clone, path))) !== null, { max });
+  return found.hit !== undefined ? { link: found.hit, kind } : found;
 }
 
 /**

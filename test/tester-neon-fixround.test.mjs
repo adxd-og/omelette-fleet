@@ -194,11 +194,11 @@ test('4: findRunLink: the run dir itself, tmp/, out/, a dangling link through th
     assert.deepEqual(findRunLink(run), {});
     // The walk covers the whole copy, its .git included (second fix round: the earlier skip is taken back).
     writeTree(run.clone, { '.git/planted': { link: '../../home' } });
-    assert.deepEqual(findRunLink(run), { link: '.git/planted' });
+    assert.deepEqual(findRunLink(run), { link: '.git/planted', kind: 'run' });
     rmSync(join(run.clone, '.git', 'planted'));
     for (const [name, target] of [['up', '../..'], ['t', '../../tmp'], ['o', '../../out/'], ['h', '../../home/.gemini/missing'], ['abs', join(run.runDir, 'tmp', 'gone')]]) {
       writeTree(run.clone, { [`z/${name}`]: { link: target } });
-      assert.deepEqual(findRunLink(run), { link: `z/${name}` }, `${name} -> ${target}`);
+      assert.deepEqual(findRunLink(run), { link: `z/${name}`, kind: 'run' }, `${name} -> ${target}`);
       rmSync(join(run.clone, 'z', name));
     }
     // A chain: a -> b, b -> out/missing. A create through a lands in out/ too, so the walk reports whichever it meets first.
@@ -229,7 +229,7 @@ test('4: a link whose real path, as the kernel resolves it (`..` after a link of
     // sub -> a/b/c is three directories deep: four `..` from it reach the run dir, though four `..` from sub's own place reach beyond it.
     writeTree(run.clone, { 'a/b/c/x': 'x\n', sub: { link: 'a/b/c' }, lnk: { link: 'sub/../../../../home/.gemini/settings.json' } });
     assert.equal(readFileSync(join(run.clone, 'lnk'), 'utf8'), 'SETTINGS', 'the kernel reads agy\'s settings through the link');
-    assert.deepEqual(findRunLink(run), { link: 'lnk' });
+    assert.deepEqual(findRunLink(run), { link: 'lnk', kind: 'run' });
   } finally { discardRun(run); }
 });
 
@@ -240,7 +240,7 @@ test('4: a link to a directory above the run in its Data-volume spelling (/Syste
     const under = realpathSync(run.runDir).slice(1);
     for (const [name, text] of [['v', '/System/Volumes'], ['s', '/System'], ['d', '/System/Volumes/Data'], ['r', '/']]) {
       symlinkSync(text, join(run.clone, name));
-      assert.deepEqual(findRunLink(run), { link: name }, `${name} -> ${text}`);
+      assert.deepEqual(findRunLink(run), { link: name, kind: 'ancestor' }, `${name} -> ${text}`);
       rmSync(join(run.clone, name));
     }
     // The same spelling with a missing tail lands outside the run and is no finding.
@@ -264,7 +264,7 @@ test('4: a link whose landing is /.vol with no tail is a finding too, in every s
     if (same('/SYSTEM', '/System')) texts.push('/SYSTEM');
     for (const text of texts) {
       symlinkSync(text, join(run.clone, 'v'));
-      assert.deepEqual(findRunLink(run), { link: 'v' }, text);
+      assert.deepEqual(findRunLink(run), { link: 'v', kind: /^\/system/i.test(text) ? 'ancestor' : 'vol' }, text);
       rmSync(join(run.clone, 'v'));
     }
   } finally { discardRun(run); }
@@ -551,7 +551,7 @@ test('4: a link of a committed name with a newline refuses on one line, the name
   const g = toolWorld({ stub: rounds({ agy: [(o) => { symlinkSync('../../home', join(o.cwd, '.git', 'planted')); return noDone(); }, () => agyOk({ response: 'DONE' })] }) });
   const done = await g.call();
   assert.equal(g.spawns.filter(isAgy).length, 1, 'no round 2');
-  assert.ok(headerOf(done.text).includes('ended: a link out of the copy into the run\'s directory was found: .git/planted \u{2014} agy is not run again'), headerOf(done.text));
+  assert.ok(headerOf(done.text).includes('ended: a link in the copy leads into the run\'s directory outside the copy: .git/planted \u{2014} agy is not run again'), headerOf(done.text));
   assert.deepEqual(runs(), []);
 
   const k = toolWorld({ config: { testKeep: true }, files: { cfg: { link: '../home/.gemini' } }, stub: () => { throw new Error('no spawn may happen'); } });
@@ -588,7 +588,7 @@ test('4: with testKeep a directory the test shut is made listable by the round\'
   const kept = /^_\(run kept: (.+)\)_$/m.exec(r.text);
   try {
     assert.equal(w.spawns.filter(isAgy).length, 1, r.text);
-    assert.ok(headerOf(r.text).includes('ended: a link out of the copy into the run\'s directory was found: test/shut/h \u{2014} agy is not run again'), headerOf(r.text));
+    assert.ok(headerOf(r.text).includes('ended: a link in the copy leads into the run\'s directory outside the copy: test/shut/h \u{2014} agy is not run again'), headerOf(r.text));
   } finally {
     if (kept) { spawnSync('/bin/chmod', ['-R', 'u+rwX', kept[1]], { timeout: 5_000 }); rmSync(kept[1], { recursive: true, force: true }); }
   }
