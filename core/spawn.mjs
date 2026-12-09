@@ -442,10 +442,13 @@ export function runProcess({
     if (settle === 'exit') {
       child.on('exit', (code, sig) => {
         if (settled) return;
+        // Whether the CLI left anything in its group: a group empty now has a free id, another's a moment later.
+        const groupStayed = groupExists(child.pid);
         pipeWait = setTimeout(() => {
-          // What still holds the pipes a second after the leader went is what it left in its group: the `close`
-          // path killed that at the bound, so this one kills it here — a probe leaves nothing running.
-          killGroup();
+          // What is still in the CLI's group a second after it exited is killed here, as the `close` path's bound
+          // would. A child the CLI detached into a group of its own is not reached: it keeps running. The signal goes
+          // only to a group that had a member at the exit (an empty one's id was free from then on) and still has one.
+          if (groupStayed && groupExists(child.pid)) killGroup();
           if (child.stdout) child.stdout.destroy();
           if (child.stderr) child.stderr.destroy();
           done(code, sig);
