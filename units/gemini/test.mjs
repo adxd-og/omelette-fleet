@@ -40,8 +40,11 @@
  * cancel and a test run that did not end exit 65 with sandbox-exec's own line
  * (the profile did not load: no round changes that); the test command runs
  * after every round but a quota, failed or cancelled one. One budget,
- * gemini.testTimeoutS: no round starts with less than a second left, and no
- * spawn's kill bound passes what is left. A round killed or cancelled marks
+ * gemini.testTimeoutS, at least MIN_ROUND_MS (a smaller one is refused before
+ * the clone): no round, the first included, starts with less than MIN_ROUND_MS
+ * left — agy's kill grace and thirty seconds of its own — and no spawn's kill
+ * bound passes what is left (`ctx.minRoundMs`, a test world's seam the runtime
+ * never sets, stands in for it). A round killed or cancelled marks
  * the answer partial (core/partial.mjs), as does a cancel in a test run; a
  * CLI failure (sign-in, quota, `failed — …`) in round 1 that left nothing in
  * the copy is an error saying what to do, and anywhere else marks the answer
@@ -227,6 +230,9 @@ const WITHHELD = 'gemini: the copy, its tmp or its scratch home was replaced dur
 
 /** The ended word when no round may start. */
 const BUDGET_SPENT = 'the call\'s budget (gemini.testTimeoutS) was spent';
+
+/** The least of the budget a round is started with: agy's kill grace and thirty seconds of its own (spec A). */
+export const MIN_ROUND_MS = HARD_KILL_GRACE_MS + 30_000;
 
 /**
  * One round's agy argv: headless, JSON out, the model, no slash-command
@@ -588,6 +594,9 @@ export async function runGeminiTest(args, ctx) {
   if (entry && entry.family === 'claude') return refuse(`Error: gemini_test does not run on a Claude model ("${ctx.model}"): a call is up to five agy runs on Antigravity's small, separate Claude quota`);
   if (entry && entry.family !== 'gemini') return refuse(`Error: gemini_test does not run on a non-Gemini model ("${ctx.model}"): it runs on Gemini models only`);
   if (args.deps !== undefined && !Array.isArray(args.deps)) return refuse('Error: "deps" must be an array of paths relative to cwd');
+  // A budget below one round's floor would clone, copy and check the profile only to spend nothing: refused first.
+  const minRoundMs = ctx.minRoundMs ?? MIN_ROUND_MS;
+  if (ctx.cfg.testTimeoutS * 1000 < minRoundMs) return refuse(`Error: gemini.testTimeoutS must be at least ${minRoundMs / 1000} — a round needs agy's kill grace and 30 s more (configured: ${ctx.cfg.testTimeoutS})`);
   const home = operatorHome();
   // toolchainReach's base is this server's node: a prefix outside the home that is or holds a denied place is refused
   // (assertNodeReach). It is a property of the server, not of the call: refused before checkDeps makes the runs root,
@@ -643,7 +652,7 @@ export async function runGeminiTest(args, ctx) {
     const own = timeoutS * 1000 + HARD_KILL_GRACE_MS;
     const limit = ctx.cfg.testRunTimeoutS * 1000;
     for (let k = 1; ; k++) {
-      if (deadline - Date.now() < 1000) { ended = BUDGET_SPENT; break; }
+      if (deadline - Date.now() < minRoundMs) { ended = BUDGET_SPENT; break; }
       // A link in the copy into the run's own directory would turn agy's workspace writes into writes to its own settings.
       // From round 2 the test has run: the copy is made listable first under profile B, never by this process (a child
       // the test left could swap a directory for a link); with testKeep the round's own chmod did it.
@@ -656,7 +665,7 @@ export async function runGeminiTest(args, ctx) {
         break;
       }
       const left = deadline - Date.now();
-      if (left < 1000) { ended = BUDGET_SPENT; break; }
+      if (left < minRoundMs) { ended = BUDGET_SPENT; break; }
       const printS = Math.max(1, Math.min(timeoutS, Math.floor((left - HARD_KILL_GRACE_MS) / 1000)));
       const hardKillMs = Math.min(own, left);
       const roundText = k === 1

@@ -99,7 +99,7 @@ let tw = 0;
  * fleet config `config` for gemini, and a runtime over the gemini unit. `stub` replaces gemini_test's ctx.spawn,
  * `signal` its ctx.signal; `env` adds names to the runtime's env (the parent env the allowlist selects from).
  */
-function world({ files = {}, ignored = [], untracked = {}, config = {}, stub = null, signal, env = {} } = {}) {
+function world({ files = {}, ignored = [], untracked = {}, config = {}, stub = null, signal, env = {}, minRoundMs } = {}) {
   const home = realpathSync(mkdtempSync(join(HOMES, 'neon-test-home-')));
   homesMade.push(home);
   const fleet = join(home, '.omelette');
@@ -134,6 +134,7 @@ function world({ files = {}, ignored = [], untracked = {}, config = {}, stub = n
       run: (a, ctx) => t.run(a, {
         ...ctx,
         ...(signal ? { signal } : {}),
+        ...(minRoundMs !== undefined ? { minRoundMs } : {}),
         ...(stub ? { spawn: async (o) => { spawns.push(o); return stub(o, spawns.length); } } : {}),
       }),
     } : t)),
@@ -376,15 +377,15 @@ test('the budget: a window shorter than agy\'s own bound shortens --print-timeou
   const printS = Number(/^(\d+)s$/.exec(agy.args[agy.args.indexOf('--print-timeout') + 1])[1]);
   assert.ok(printS === 139 || printS === 140, String(printS));
   assert.ok(agy.hardKillMs > 199_000 && agy.hardKillMs <= 200_000, String(agy.hardKillMs));
-  // 1 s of budget is gone by the time the run is made: no round starts, and the answer says so
-  const spent = world({ config: { testTimeoutS: 1 }, stub: noSpawn });
+  // a budget of 90 s has less than 90 s left once the run is made: no round starts, and the answer says so
+  const spent = world({ config: { testTimeoutS: 90 }, stub: noSpawn });
   const s = await spent.call();
   assert.equal(s.isError, undefined, s.text);
   assert.ok(headerOf(s.text).includes(' \u{b7} 0 of at most 3 rounds \u{b7} ended: the call\'s budget (gemini.testTimeoutS) was spent \u{b7} '), headerOf(s.text));
   assert.equal(spent.spawns.length, 0);
   assert.deepEqual(runs(), []);
-  // an agy round that outlives the whole budget: its test command is not run
-  const late = world({ config: { testTimeoutS: 2 }, stub: scripted({ agy: [agyOk({ response: 'wrote a test' })], delayMs: 2_300 }) });
+  // an agy round that outlives the whole budget: its test command is not run (a 2 s budget, through the test world's seam)
+  const late = world({ config: { testTimeoutS: 2 }, minRoundMs: 1_000, stub: scripted({ agy: [agyOk({ response: 'wrote a test' })], delayMs: 2_300 }) });
   const l = await late.call();
   assert.equal(late.spawns.filter((o) => !isAgy(o)).length, 0);
   assert.match(roundLines(l.text)[0], /test command: not run \u{2014} the call's budget was spent$/u);

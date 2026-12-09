@@ -346,7 +346,7 @@ let tw = 0;
  * `stub` replaces gemini_test's ctx.spawn; `signal` its ctx.signal; `syncStub` the spawnSync of the profile check
  * before round 1 and of the chmod before the diff (ctx.spawnSync). Records are kept, or spooled with `spool`.
  */
-function toolWorld({ files = {}, ignored = [], untracked = {}, config = {}, stub = null, signal, spool = false, syncStub = null } = {}) {
+function toolWorld({ files = {}, ignored = [], untracked = {}, config = {}, stub = null, signal, spool = false, syncStub = null, minRoundMs } = {}) {
   const home = realpathSync(mkdtempSync(join(HOMES, 'neon-test-home-')));
   homesMade.push(home);
   const fleet = join(home, '.omelette');
@@ -383,6 +383,8 @@ function toolWorld({ files = {}, ignored = [], untracked = {}, config = {}, stub
         retry: (fn, o) => { retries++; return ctx.retry(fn, o); },
         ...(signal ? { signal } : {}),
         ...(syncStub ? { spawnSync: syncStub } : {}),
+        // The floor's seam (units/gemini/test.mjs, MIN_ROUND_MS): a row whose budget is a few seconds names 1 000 ms.
+        ...(minRoundMs !== undefined ? { minRoundMs } : {}),
         ...(stub ? { spawn: async (o) => { spawns.push(o); return stub(o, spawns.length); } } : {}),
       }),
     } : t)),
@@ -808,7 +810,7 @@ test('the budget: no round starts once testTimeoutS is spent, and no spawn\'s ha
   const seen = [];
   // agy's round holds until 500 ms before the budget ends (its hardKillMs is what is left): the run's setup has up to
   // 2 s of the 3 before round 1 would not start, and the test run gets the last half second whatever setup took.
-  const w = toolWorld({ config: { testTimeoutS: 3 }, stub: scripted({ agy: [NO_DONE], delayMs: (o) => o.hardKillMs - 500, seen }) });
+  const w = toolWorld({ config: { testTimeoutS: 3 }, minRoundMs: 1_000, stub: scripted({ agy: [NO_DONE], delayMs: (o) => o.hardKillMs - 500, seen }) });
   const t0 = Date.now();
   const r = await w.call();
   assert.equal(w.spawns.filter(isAgy).length, 1);
@@ -822,10 +824,10 @@ test('the budget: no round starts once testTimeoutS is spent, and no spawn\'s ha
 
 test('an agy round killed at the budget marks the answer partial naming gemini.testTimeoutS, one killed at its own bound names timeoutS', STUB_ROW, async () => {
   const killed = { ...agyOk(), stdout: '', code: null, signal: 'SIGKILL', killed: true };
-  const w = toolWorld({ config: { testTimeoutS: 5 }, stub: scripted({ agy: [killed] }) });
+  const w = toolWorld({ config: { testTimeoutS: 100 }, stub: scripted({ agy: [killed] }) });
   const r = await w.call();
   assert.match(roundLines(r.text)[0], /^round 1 · agy: hard-killed \(/);
-  assert.ok(r.text.endsWith('[gemini: hard-killed after 5s — treat the answer as partial; raise gemini.testTimeoutS in the fleet config]'), r.text.slice(-200));
+  assert.ok(r.text.endsWith('[gemini: hard-killed after 100s — treat the answer as partial; raise gemini.testTimeoutS in the fleet config]'), r.text.slice(-200));
   assert.match(r.text, PARTIAL_MARK_RE);
   assert.equal(w.records.at(-1).partial, true);
   assert.ok(headerOf(r.text).includes('ended: the call\'s budget (gemini.testTimeoutS) was spent'), headerOf(r.text));
@@ -876,7 +878,7 @@ test('testKeep keeps round-1.diff and round-2.diff in out/', STUB_ROW, async () 
 });
 
 test('a test run sandbox-exec could not start says so, a kill names the limit that bound it, and an empty log is no output', STUB_ROW, async () => {
-  const w = toolWorld({ config: { testTimeoutS: 60, testRunTimeoutS: 300 }, stub: scripted({ agy: [NO_DONE], test: [{ out: 'sandbox-exec: sandbox_apply: Operation not permitted\n', code: 71 }, { killed: true }, { code: 0 }] }) });
+  const w = toolWorld({ config: { testTimeoutS: 120, testRunTimeoutS: 300 }, stub: scripted({ agy: [NO_DONE], test: [{ out: 'sandbox-exec: sandbox_apply: Operation not permitted\n', code: 71 }, { killed: true }, { code: 0 }] }) });
   const r = await w.call();
   const lines = roundLines(r.text);
   assert.match(lines[0], /test command: not started — sandbox-exec: sandbox_apply: Operation not permitted \(\d+\.\d s\)$/);
@@ -1284,4 +1286,36 @@ test('a round whose test command still ends exit 65 with sandbox-exec\'s line en
   assert.equal(w.spawns.filter(isAgy).length, 1);
   assert.ok(headerOf(r.text).includes(` · 1 of at most 3 rounds · ended: the sandbox profile did not load — ${LOAD_LINE} · `), headerOf(r.text));
   assert.match(roundLines(r.text)[0], /test command: not started — sandbox-exec: invalid data type of path filter; expected pattern, got boolean \(\d+\.\d s\)$/);
+});
+
+// ─── honest-runs A (spec docs/superpowers/specs/2026-12-09-honest-runs-design.md) ───────────────────────────
+// A round needs agy's kill grace and thirty seconds (MIN_ROUND_MS, 90 s); a budget below it is refused before the copy.
+
+/** Runs `fn(skew)` with Date.now moved forward by `skew.ms`, which `fn` may raise as it goes; Date.now put back after. */
+async function withSkew(fn) {
+  const realNow = Date.now;
+  const skew = { ms: 0 };
+  Date.now = () => realNow() + skew.ms;
+  try { return await fn(skew); } finally { Date.now = realNow; }
+}
+
+test('a gemini.testTimeoutS below 90 is refused before the copy is made, in the words Mistral\'s budget refusal has', STUB_ROW, async () => {
+  const before = runs();
+  const w = toolWorld({ config: { testTimeoutS: 89 }, stub: () => { throw new Error('no spawn may happen'); } });
+  const r = await w.call();
+  assert.equal(r.isError, true, r.text);
+  assert.equal(r.text, 'Error: gemini.testTimeoutS must be at least 90 — a round needs agy\'s kill grace and 30 s more (configured: 89)');
+  assert.equal(w.spawns.length, 0);
+  assert.deepEqual(runs(), before, 'nothing was made');
+});
+
+test('a round with 61 to 89 s of the budget left is not started: a round 1 that leaves 75 s ends the call there, its test run done', STUB_ROW, async () => {
+  await withSkew(async (skew) => {
+    const w = toolWorld({ config: { testTimeoutS: 150 }, stub: scripted({ agy: [() => { skew.ms += 75_000; return NO_DONE; }] }) });
+    const r = await w.call();
+    assert.equal(r.isError, undefined, r.text);
+    assert.equal(w.spawns.filter(isAgy).length, 1, 'no round 2');
+    assert.equal(w.spawns.filter((o) => !isAgy(o)).length, 1, 'round 1\'s test command ran');
+    assert.ok(headerOf(r.text).includes(' · 1 of at most 3 rounds · ended: the call\'s budget (gemini.testTimeoutS) was spent · '), headerOf(r.text));
+  });
 });
