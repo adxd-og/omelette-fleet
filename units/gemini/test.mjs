@@ -533,7 +533,7 @@ function underA(run, cmd, timeout = CHMOD_RM_MS) {
 /**
  * The run removed after a sandboxed spawn: `chmod -R u+rwX` then `rm -rf` over
  * the clone and tmp under profile B and over the scratch home under profile A
- * (plainly, when no profile A was written: nothing sandboxed ran agy there);
+ * (plainly, `PATH=/usr/bin:/bin` its only variable, when no profile A was written: nothing sandboxed ran agy there);
  * rm exits 1 on each directory itself, whose unlink the profile denies — the
  * directories are emptied, and removeRun removes them outside the sandbox. A
  * profile that cannot be built leaves its directories as they are, logged.
@@ -551,7 +551,7 @@ function removeSandboxedRun(run, o, log, endBy) {
     if (run.profileA) underA(run, ['/bin/rm', '-rf', run.home], boundBy(CHMOD_RM_MS, endBy));
     else {
       const ms = boundBy(CHMOD_RM_MS, endBy);
-      if (ms !== null) spawnSync('/bin/rm', ['-rf', run.home], { stdio: 'ignore', timeout: ms });
+      if (ms !== null) spawnSync('/bin/rm', ['-rf', run.home], { env: { PATH: '/usr/bin:/bin' }, stdio: 'ignore', timeout: ms });
     }
   };
   return removeRun(run.runDir, { log, dirs: ['clone', 'tmp', 'home'], clear, fix: chmodAll, tool: 'gemini_test' });
