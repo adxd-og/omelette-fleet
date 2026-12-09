@@ -723,7 +723,7 @@ test('toolchainReach: a binary is resolved first (a link that leaves the home ad
   symlinkSync(home, homeLink);
   const base = nodeEnv({ home, prefix: '/opt/fleet-node', binary: '/opt/fleet-node/bin/node' });
   const same = { node: base.OMELETTE_REPRO_NODE, up: base.OMELETTE_REPRO_NODEUP };
-  assert.deepEqual(toolchainReach({ home, binaries: [join(home, 'bin', 'leaves'), join(root, 'outside', 'plain'), join(home, 'missing'), null, undefined], base }), same);
+  assert.deepEqual(toolchainReach({ home, binaries: [join(home, 'bin', 'leaves'), '/usr/bin/true', join(home, 'missing'), null, undefined], base }), same);
   const reach = toolchainReach({ home, binaries: [join(root, 'outside', 'arrives')], base });
   covers(reach.node, [join(home, '.local/share/t'), join(home, '.local/share/t/bin/tool')], [join(home, '.local/share/u'), join(home, 'bin/leaves'), home]);
   const viaLink = toolchainReach({ home: homeLink, binaries: [join(homeLink, '.local/share/t/bin/tool')], base });

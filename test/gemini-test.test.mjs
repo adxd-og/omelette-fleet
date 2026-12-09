@@ -1425,3 +1425,12 @@ test('the copy\'s path in a round\'s test output is cut: the runner\'s own locat
   assert.ok(r.text.includes("\n  location: 'test/r1.test.mjs:1:1'\nin .\n"), r.text);
   assert.equal(r.text.includes('omelette-gemini-test/run-'), false, r.text);
 });
+
+// honest-runs C: the runner a call names through deps lives in the copy, under the temp root, and the profile re-allows it.
+test('a test program named through deps lives in the copy, under the temp root, and is not refused', STUB_ROW, async () => {
+  const w = toolWorld({ ignored: ['tools'], untracked: { 'tools/run.sh': '#!/bin/sh\necho ran\n' }, stub: scripted({ agy: [agyOk()] }) });
+  const r = await w.call({ deps: ['tools'], testCommand: ['tools/run.sh'] });
+  assert.equal(r.isError, undefined, r.text);
+  const [run] = w.spawns.filter((o) => !isAgy(o));
+  assert.equal(run.args[0], join(run.cwd, 'tools', 'run.sh'));
+});

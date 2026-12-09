@@ -662,7 +662,7 @@ export async function runGeminiTest(args, ctx) {
       if (p && within(p, top)) throw new Error(`gemini: ${JSON.stringify(word)} needs ${JSON.stringify(p)}, which is in the work tree — the test command cannot read the work tree`);
     }
     const venvs = run.deps.filter((d) => existsSync(join(d.copy, 'pyvenv.cfg'))).map((d) => join(d.copy, 'bin', 'python'));
-    reach = toolchainReach({ home, binaries: [program, ...(needs.interpreter ? [needs.interpreter] : []), ...venvs] });
+    reach = toolchainReach({ home, binaries: [program, ...(needs.interpreter ? [needs.interpreter] : []), ...venvs], copy: run.clone });
     const testArgs = [program, ...argv.slice(1)];
     const timeoutS = ctx.cfg.timeoutS;
     // agy whole under profile A: the profile written once per run, the binary it resolved — every round the same.

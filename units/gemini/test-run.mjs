@@ -1012,7 +1012,12 @@ function alternation(re, close) {
  *     `~/.local/share/uv/python/cpython-…`): the prefix whole.
  * A binary that does not resolve, or resolves outside the home, adds nothing;
  * one that resolves under `/Volumes` or `/Users/Shared`, which profile B denies
- * reading, is refused — the one place every binary of the test command passes.
+ * reading, is refused — the one place every binary of the test command passes —
+ * and so is one outside the home under any other place readDenied(`tmproot`)
+ * lists (the temp read root, `/private/tmp`, `/private/var/tmp`), but for one in
+ * `copy` (this run's copy, which the profile re-allows after its deny: a runner
+ * named through `deps`) and one the base NODE regex matches (the server's own
+ * node prefix, re-allowed by NODE) (spec C).
  * The directories from the home down to each allowed path's parent are
  * stat-able (nodeUp). `binaries`: the program, its shebang interpreter (one
  * level) and, for each copied venv, `realpath(<copy>/bin/python)`. The tool
@@ -1020,11 +1025,14 @@ function alternation(re, close) {
  * `interpreter` here and its `dirs` to runTestCommand as `pathDirs`: one lookup,
  * so the interpreter re-allowed is the one the PATH will find.
  * Called once per run, before the first test run; runTestCommand refuses values that differ from the first run's.
- * @param {{home: string, binaries: string[], base?: {OMELETTE_REPRO_NODE: string, OMELETTE_REPRO_NODEUP: string}}} o
+ * @param {{home: string, binaries: string[], base?: {OMELETTE_REPRO_NODE: string, OMELETTE_REPRO_NODEUP: string}, copy?: string|null, tmproot?: string}} o
  * @returns {{node: string, up: string}} `node` one `^(…)(/|$)` regex, `up` one `^(…)$` regex (NODEUP_NONE when empty)
  */
-export function toolchainReach({ home, binaries, base = nodeEnv({ home }) }) {
+export function toolchainReach({ home, binaries, base = nodeEnv({ home }), copy = null, tmproot = realpathSync(tmpdir()) }) {
   const realHome = realpathSync(home);
+  const realCopy = copy === null ? null : realpathSync(copy);
+  const baseNode = new RegExp(base.OMELETTE_REPRO_NODE);
+  const denied = readDenied(tmproot);
   const nodeParts = [alternation(base.OMELETTE_REPRO_NODE, ')(/|$)')];
   const upParts = [alternation(base.OMELETTE_REPRO_NODEUP, ')$')].filter((p) => p !== null);
   const allowed = [];
@@ -1041,7 +1049,14 @@ export function toolchainReach({ home, binaries, base = nodeEnv({ home }) }) {
       const where = shared === '/Volumes' ? 'on a mounted volume' : 'under /Users/Shared';
       throw new Error(`gemini: the test command needs ${JSON.stringify(real)}, which lives ${where} — the test profile does not read it; install the toolchain elsewhere`);
     }
-    if (!within(real, realHome) || real === realHome) continue;
+    if (real === realHome) continue;
+    if (!within(real, realHome)) {
+      const place = denied.find((d) => within(real, d));
+      if (place !== undefined && !(realCopy !== null && within(real, realCopy)) && !baseNode.test(real)) {
+        throw new Error(`gemini: the test command needs ${JSON.stringify(real)}, which lives under ${place} — the test profile does not read it; install the toolchain elsewhere`);
+      }
+      continue;
+    }
     const dir = dirname(real);
     const inBin = basename(dir) === 'bin';
     const prefix = inBin ? dirname(dir) : dir;
