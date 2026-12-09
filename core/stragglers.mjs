@@ -161,8 +161,9 @@ export function describeStraggler(s) {
 }
 
 /**
- * Closes the guard's line. A server with no parent may be draining the calls of a client that went away (spec A, for
- * up to its unit's `timeoutS`), and a live call older than 10 minutes under a node CLI is class 2: the line reaches a
+ * Closes the guard's line. A server with no parent may be draining the calls of a client that went away (spec A; each
+ * for as long as its tool's own bound — `timeoutS`, or the longer `testTimeoutS`, `reproTimeoutS` and deep research's
+ * stages), and a live call older than 10 minutes under a node CLI is class 2: the line reaches a
  * model's context, and a kill there loses the answer the drain exists to keep.
  */
 const LINE_NOTE = ' (nothing killed: a server with no parent may still be finishing a call)';
