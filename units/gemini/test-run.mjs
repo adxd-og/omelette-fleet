@@ -317,7 +317,9 @@ export function walkCopy(root, match, { max = WALK_MAX } = {}) {
  * character (`*`, `?`, `[`, `]`, `\`): it is named literally; no component
  * named `.git` or `.omelette` and no such direct child (lstat); a directory
  * (lstat: a link is not followed) whose real path is the top's real path joined
- * with it; no entry of either name at any depth in it (walkCopy, no link
+ * with it — one reached through a linked parent is refused, as `is reached
+ * through a link` when the link stays in the tree and `resolves outside the
+ * work tree` when it leaves it; no entry of either name at any depth in it (walkCopy, no link
  * followed, a link of that name included; at most `walkMax` entries, past which,
  * or at a directory it cannot read, it is refused); holding no file git
  * tracks; ignored by git whole (`check-ignore` of
@@ -347,7 +349,9 @@ export function checkDeps({ top, deps, root, devOf = (p) => statSync(p).dev, wal
     }
     const st = lstatOrNull(abs);
     if (!st || !st.isDirectory()) throw refused('is not a directory (a symlink is not followed)');
-    if (realpathSync(abs) !== abs) throw refused('resolves outside the work tree');
+    const real = realpathSync(abs);
+    // A parent directory that is a link: one that stays in the tree is named as a link, one that leaves it as outside.
+    if (real !== abs) throw refused(within(real, realTop) ? 'is reached through a link — name the directory itself' : 'resolves outside the work tree');
     const found = walkCopy(abs, (name) => reserved(name), { max: walkMax });
     if (found.tooMany) throw refused(`holds more than ${walkMax} entries — gemini_test walks at most that many looking for .git or .omelette`);
     if (found.unreadable !== undefined) throw refused(`cannot be walked: ${JSON.stringify(posix.join(rel, found.unreadable))} is not readable`);

@@ -1084,3 +1084,9 @@ test('testDiff, testChangedPaths, testGuards and testIgnored hand their deadline
     assert.equal(testDiff(run, { deadline: Date.now() + 60_000 }), testDiff(run));
   } finally { removeRun(run.runDir); }
 });
+
+// honest-runs B: a dependency reached through a link that stays in the work tree is named for what it is.
+test('checkDeps refuses an entry under a symlinked parent that stays inside the work tree: it is reached through a link', CHECKED, () => {
+  const work = writeTree(workTree({ '.gitignore': 'node_modules/\nnm\n' }), { 'node_modules/m/i.js': '1\n', nm: { link: 'node_modules' } });
+  assert.throws(() => check(work, ['nm/m']), refusal('nm/m', 'is reached through a link — name the directory itself'));
+});
