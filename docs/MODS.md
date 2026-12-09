@@ -1,6 +1,6 @@
 # Mods
 
-The fleet pane: an optional Claude Code mod, shipped in this package, that draws the orchestrator, its sub-agents and the four units, and who is calling whom. Since 1.8.0 it also delivers the guard's answer (the same rendered script the settings hook runs), pins a guarded role's model to its definition, hands the handoff back as a `SessionStart` context entry when the settings hook did not and, if you switch it on, holds a compaction that has no fresh handoff and tells the model to write one. The pane itself still only reads.
+The fleet pane: an optional Claude Code mod, shipped in this package, that draws the orchestrator, its sub-agents and the four units, and who is calling whom. It also delivers the guard's answer (the same rendered script the settings hook runs), pins a guarded role's model to its definition, hands the handoff back as a `SessionStart` context entry when the settings hook did not and, if you switch it on, holds a compaction that has no fresh handoff and tells the model to write one. The pane itself only reads.
 
 | Question | Where |
 |---|---|
@@ -19,31 +19,31 @@ The fleet pane: an optional Claude Code mod, shipped in this package, that draws
 
 ## What the pane shows
 
-One pane, three zones: a header line, the graph, the history. This is the graph at 53 columns, the narrowest width that draws it:
+One pane, three zones: a header line, the graph, the history. The graph needs 71 columns: four unit boxes of 17 cells side by side with one cell between them (4 × 18 − 1). This is the pane at 71 columns:
 
 ```
 ctx 31% · 5h 11% · 7d 71%
 
-┌───────────────┐ ┌───────────────┐ ┌───────────────┐
-│ ⠋ coder-medium│ │ · tester      │ │ ⠋ reviewer    │
-│ opus · medium │ │ sonnet · high │ │ opus · xhigh  │
-│ Bash: npm test│ │ reported 3:10 │ │ Read models.js│
-└───────┬───────┘ └───────┬───────┘ └───────┬───────┘
-        └─────────────────┼─────────────────┘
-             ┌────────────┴────────────┐
-             │ ● orchestrator          │
-             │ fable-5-2 · high · 31%  │
-             └────────────┬────────────┘
-        ┌─────────────────┼─────────────────┐
-┌───────┴───────┐ ┌───────┴───────┐ ┌───────┴───────┐
-│ · gemini      │ │ ⠋ grok        │ │ · codex       │
-│ idle 12m      │ │ code_review   │ │ idle          │
-│               │ │ grok-4.7 2:17 │ │               │
-└───────────────┘ └───────────────┘ └───────────────┘
+         ┌───────────────┐ ┌───────────────┐ ┌───────────────┐
+         │ ⠋ coder-medium│ │ · tester      │ │ ⠋ reviewer    │
+         │ opus · medium │ │ sonnet · high │ │ opus · xhigh  │
+         │ Bash: npm test│ │ reported 2:30 │ │ Read models.js│
+         └───────┬───────┘ └───────┬───────┘ └───────┬───────┘
+                 └─────────────────┼─────────────────┘
+                      ┌────────────┴────────────┐
+                      │ ● orchestrator          │
+                      │ fable-5-2 · high · 31%  │
+                      └────────────┬────────────┘
+        ┌─────────────────┬────────┴────────┬─────────────────┐
+┌───────┴───────┐ ┌───────┴───────┐ ┌───────┴───────┐ ┌───────┴───────┐
+│ · gemini      │ │ ⠋ grok        │ │ · codex       │ │ · mistral     │
+│ idle          │ │ code_review   │ │ idle          │ │ idle          │
+│               │ │ grok-4.7 0:00 │ │               │ │               │
+└───────────────┘ └───────────────┘ └───────────────┘ └───────────────┘
 
-12:05:40 orchestrator → grok · code_review
-12:04:52 coder-medium → orchestrator · report
-12:04:10 orchestrator → coder-medium · Agent
+12:05:30 orchestrator → grok · code_review
+12:04:00 orchestrator → reviewer · Agent
+12:03:10 tester → orchestrator · report
 ```
 
 | Part | What it says |
@@ -53,7 +53,7 @@ ctx 31% · 5h 11% · 7d 71%
 | Box, line 2 | Model and effort (`claude-opus-5-5` reads `opus`). A unit shows its tool here. |
 | Box, line 3 | What it is doing now (`Bash: npm test`, `Edit adapter.mjs`), or its state with a time (`reported 3:10`, `idle 12m`). A unit shows its model and the elapsed time. |
 | Lines between boxes | Who called whom. Sub-agents above, the orchestrator in the middle, the units below. A line is bold and in the accent colour while the call is live; every other line is dim. |
-| Sub-agent row | One row, as many boxes as the width holds (three at 53 columns, up to six). Running and waiting ones come first; the rest fold into a last box, `+N more`. A sub-agent leaves the pane 10 minutes after it reported; the history keeps its role. Forgetting runs while the pane ticks, so a pane opened again drops at once whatever reported more than 10 minutes before. |
+| Sub-agent row | One row, as many boxes as the width holds (one box per 18 columns: four at 71, up to six). Running and waiting ones come first; the rest fold into a last box, `+N more`. A sub-agent leaves the pane 10 minutes after it reported; the history keeps its role. Forgetting runs while the pane ticks, so a pane opened again drops at once whatever reported more than 10 minutes before. |
 | History | The newest links first, as many as the pane's height leaves under the graph (on a short terminal pane that can be one; the desktop shows at least three): time, caller, callee, tool. Kept for the session, the last 200. A unit called from a sub-agent is marked `← coder-medium`. |
 
 State glyphs:
@@ -89,7 +89,10 @@ The call goes to the script for the main thread too, with `agent_type` only when
 ## The handoff entry and the compaction skip
 
 - **The entry.** The mod adds the print as a `SessionStart` context entry when the settings hook did not (the hook prints on `compact` and `clear`; the mod covers startup, resume, or no hook wired): on every source it reads the context the hooks beneath it returned, adds nothing when an entry there starts with the print's marker line, `--- omelette-fleet · read before continuing ---`, and otherwise runs the same script as a `SessionStart` on `clear` (5 s) and appends its text — the open ledgers' last handoffs, the decisions register's tail and the backlog's first table, under the guard's 12 KB. One copy by construction; empty output, a failed run or no rendered script adds nothing, and nothing reaches a sub-agent.
-- **The hold, off by default.** With the `handoffGate` option on, a manual or automatic compaction of the main conversation is held (the plugin config menu calls the option "Refuse a compaction"; the mechanism is the engine's `{ skip }`, with the notice `no handoff in the last 30 minutes: write one, then compact again`) while no open ledger has a fresh handoff. The first skip appends one instruction to the conversation, a `user` row sent with the next request; an automatic compaction is held for three requests at most within 10 minutes of the hold's first skip, a `/compact` once, one hold counting both; a compaction the gate lets pass ends the hold, and after it or after those 10 minutes the next attempt without a fresh handoff starts a new hold, the model told again. A context within 10 % of the model's window, or one the mod cannot measure, is never held. What fresh means, the two clocks and the fenced-heading caveat: [CONFIG, "Handoff settings"](CONFIG.md#handoff-settings). A sub-agent's own compaction, a plugin's, a precompute pass and a project with no open ledger are never held.
+- **Fresh.** A heading's date and time within 30 minutes of now, read as the machine's local time or as UTC (`## Handoff (2026-11-03 14:05 — title)`); with `Z` after the time (`14:05Z`), as UTC only. An hour of one digit counts (`9:05`), seconds after the minutes are read past and a `T` may stand before the time (`2026-11-03T14:05:09.552Z`, the shape of the hook's own stamps); digits and a colon after the date that are no time (`14:055`) make the heading stale. The date goes with the time's reading: a UTC stamp just past local midnight counts on its UTC day. A date-only heading counts for its whole local day. Write the machine's time (`date`): the UTC reading is there because the hook's own stamps are UTC and a session copies them.
+- **Which ledgers.** The **last** `## Handoff` heading of every open ledger, a fenced code block included; one fresh among them passes. A last heading with no date, and a ledger over 4 MiB (never read), count as stale. The guard's print skips a fenced heading, so a heading written inside a fence makes the two disagree.
+- **The hold, off by default.** With the `handoffGate` option on, a manual or automatic compaction of the main conversation is held (the plugin config menu calls the option "Refuse a compaction without a fresh handoff"; the mechanism is the engine's `{ skip }`, with the notice `no handoff in the last 30 minutes: write one, then compact again`) while no open ledger is fresh. The first skip appends one instruction to the conversation, a `user` row sent with the next request, never the system prompt: append the handoff block now, in one tool call. An automatic compaction is held for three requests at most within 10 minutes of the hold's first skip, a `/compact` once, one hold counting both; a fresh handoff passes at any point, and a compaction the gate lets pass ends the hold. After those 10 minutes the next attempt without a fresh handoff starts a new hold, the model told again. After a skipped `/compact` the instruction waits for the person's next prompt, so a second `/compact` typed before one passes with no handoff written. Whether the instruction moves the model depends on the model: at 1.14.5's live gate (2026-12-05, a 150 000 window) Opus 5.5 appended the block six seconds after the note and the next compactions passed, while Haiku 5.5 wrote none in three runs and was compacted after each hold's three requests. The rules file names the note as the handoff rule firing ([ORCHESTRATION](ORCHESTRATION.md#ledger-and-handoff)).
+- **Never held.** A context within 10 % of the model's own window, or one whose size the mod cannot read; a sub-agent's own compaction, a plugin's, a precompute pass; a project with no open ledger. The 10 % rule bounds where the gate works: an automatic attempt comes a little below the auto-compact window (Claude Code's docs: about 367K on the 400K `auto` default of a 1M model, since 2.1.334), and where that point lies above nine tenths of the model's window — the auto-compact window set to a 1M model's whole window — no automatic compaction is held.
 
 ## Install, update and removal
 
@@ -122,16 +125,16 @@ At session start the mod asks for the pane unasked. Claude Code seats it on its 
 |---|---|---|
 | `autoOpen` | `true` | `false` stops the pane opening at session start. The command and the status-line entry stay. |
 | `animate` | `true` | `false` turns all motion off: no spinner, no fast tick, no moving lines on the desktop. The accent frames stay. |
-| `handoffGate` | `false` | `true` holds a manual or automatic compaction while no open ledger has a handoff block of the last 30 minutes (a date-only heading counts for its whole day): per hold, three requests at most for an automatic one, the model told at the first, a `/compact` once. |
+| `handoffGate` | `false` | `true` holds a manual or automatic compaction while no open ledger has a fresh handoff ([The handoff entry and the compaction skip](#the-handoff-entry-and-the-compaction-skip)). |
 
-All three are rows in Claude Code's plugin config menu. Defaults are also listed in [CONFIG](CONFIG.md#the-fleet-pane-mod).
+All three are rows in Claude Code's plugin config menu, not `fleet.config.json` keys.
 
 ## Terminals
 
 | Case | What you get |
 |---|---|
-| 53 columns or more, and tall enough | The graph above. |
-| Fewer than 53 columns, or too short for the graph | The same actors as an indented tree, two lines each. The orchestrator first, then the sub-agents, then the units. |
+| 71 columns or more, and tall enough | The graph above. |
+| Fewer than 71 columns, or too short for the graph | The same actors as an indented tree, two lines each. The orchestrator first, then the sub-agents, then the units. |
 | `NO_COLOR` set, or `TERM=dumb` | ASCII frames and glyphs (`+ - \|`, the `\|/-\` spinner — or `>` with `animate` off — for running, `*` for the orchestrator). A running box is marked by its glyph alone, since there is no colour. |
 | Motion | The spinner turns at a 250 ms tick, only while something runs and only on a pane the terminal draws. With nothing running the tick is one second, so an idle session pays nothing extra. |
 
@@ -180,7 +183,7 @@ On another build the event shapes may differ. The hooks then fail and the engine
 
 ## The road after
 
-1.7.0 refused, rewrote and blocked nothing; 1.8.0 added the guard delivery, the pins and the handoff block. The slices that follow, each with its own spec:
+The slices planned after the pane, each with its own spec:
 
 | Slice | What |
 |---|---|
