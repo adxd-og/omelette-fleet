@@ -1090,3 +1090,19 @@ test('checkDeps refuses an entry under a symlinked parent that stays inside the 
   const work = writeTree(workTree({ '.gitignore': 'node_modules/\nnm\n' }), { 'node_modules/m/i.js': '1\n', nm: { link: 'node_modules' } });
   assert.throws(() => check(work, ['nm/m']), refusal('nm/m', 'is reached through a link — name the directory itself'));
 });
+
+// orphans F: the deps check's check-ignore keeps the operator's global config (his core.excludesFile) but takes no GIT_*
+// of the server's environment — an excludes file named only there ignores nothing.
+test("the deps check is not steered by the server's GIT_CONFIG_*: an excludes file named only there ignores nothing", CHECKED, () => {
+  const work = writeTree(workTree(), { 'node_modules/m/i.js': '1\n' });
+  const excludes = join(BASE, `excludes-${++n}`);
+  writeFileSync(excludes, 'node_modules/\n');
+  const vars = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.excludesFile', GIT_CONFIG_VALUE_0: excludes };
+  const saved = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, vars);
+  try {
+    assert.throws(() => check(work, ['node_modules']), refusal('node_modules', 'is not ignored by git — only a directory git ignores whole is copied'));
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+});
