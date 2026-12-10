@@ -357,7 +357,7 @@ export const AGENT_TEMPLATES = {
  * effort, which are config and may differ. An unquoted YAML scalar: no `: ` and
  * no backtick inside.
  */
-const CODER_DESCRIPTION = 'Implements ONE task from a written brief — code and tests only, no commits unless the brief says so. Spawned by the orchestrating session; reviewed by it afterwards.';
+const CODER_DESCRIPTION = 'Implements ONE task from a written brief — code and tests only; it never commits, the session does. Spawned by the orchestrating session; reviewed by it afterwards.';
 export const AGENT_DESCRIPTIONS = Object.freeze({
   'omelette-coder.md': CODER_DESCRIPTION,
   'omelette-coder-medium.md': `${CODER_DESCRIPTION} The medium coder, for a brief that prints the exact text, diff and tests.`,

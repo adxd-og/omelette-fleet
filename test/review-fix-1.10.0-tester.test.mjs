@@ -16,8 +16,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const BIN = join(ROOT, 'bin', 'omelette-fleet.mjs');
 const SIX = ['omelette-coder', 'omelette-coder-medium', 'omelette-coder-hard', 'omelette-coder-xhard', 'omelette-tester', 'omelette-reviewer'];
-// 1.9.0 shipped this line for the one coder; it is the first words of every coder's description now.
-const CODER_DESCRIPTION = 'Implements ONE task from a written brief — code and tests only, no commits unless the brief says so. Spawned by the orchestrating session; reviewed by it afterwards.';
+// The coder's line since the 2026-12-10 harness spec (H1); it is the first words of every coder's description.
+const CODER_DESCRIPTION = 'Implements ONE task from a written brief — code and tests only; it never commits, the session does. Spawned by the orchestrating session; reviewed by it afterwards.';
 
 function sandbox() {
   return mkdtempSync(join(tmpdir(), 'omelette-reviewfix-'));

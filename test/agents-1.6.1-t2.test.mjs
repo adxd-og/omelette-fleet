@@ -65,15 +65,15 @@ test('the agent defaults: exact model ids for every role, the tester at high wit
 
 // ── the tester template: the second pass and the stop rule ───────────────────
 
-const SECOND_PASS_HEAD = 'Second pass — only when the orchestrator continues you with the words "Second pass" after your first report, or when a brief OPENS with those words and hands you another tester\'s test file (then skip your own first pass and take that file as your own):';
+const SECOND_PASS_HEAD = 'Second pass — when the brief says "Second pass in the same run", straight after your first pass and in the same report; when the orchestrator continues you with the words "Second pass"; or when a brief OPENS with those words and hands you another tester\'s test file (then skip your own first pass and take that file as your own):';
 const SECOND_PASS = [
-  "1. **Mutation check.** In a plain copy of the repository outside the tree under test (not a `git worktree`), make about a dozen small breaking changes to the code the diff touches, one at a time, and run your tests and the implementer's against each — as several shorter commands, not one long sweep: a command running past about five minutes lets your cache go cold. Report every mutation no test catches, and add a test to your own file for each miss the spec requires — a behaviour test, as in step 2 of the first pass.",
+  "1. **Mutation check.** In a plain copy of the repository outside the tree under test (not a `git worktree`), make about a dozen small breaking changes to the code the diff touches, one at a time, and run your tests and the implementer's against each — as several shorter commands, each under step 3's 8 minutes, not one long sweep. Report every mutation no test catches, and add a test to your own file for each miss the spec requires — a behaviour test, as in step 2 of the first pass.",
   "2. **Reviewer pass over what the diff writes** — strings, docs, changelog, examples, config. Is each claim consistent with the rest of the diff and with the spec's stated facts? Is any stale, undated, unverified, inferred rather than checked, or contradicted elsewhere? What does an operator upgrading meet that nothing tells them? Which behaviour did neither test file exercise? Each finding in four parts — `location · scenario · consequence · how to confirm` — the location a pointer line as in your first report. These are findings only: no test pins a string or a doc.",
   '3. **Report only what is new**: `## NEW FINDINGS`, `## MUTATIONS` (each mutation, and which test file caught it or that none did), `## DIFF`, `## TEST RESULTS`.',
 ];
 const STOP_CORE = 'When the work asked for is done and its checks pass, stop and report: no extra rounds of review, no features, files, docs or refactors that were not asked for';
 const STOP_TAIL = 'Say at the end of your report what you think is worth doing instead.';
-const TESTER_STOP = `${STOP_CORE}, and no second pass until the orchestrator sends one. ${STOP_TAIL}`;
+const TESTER_STOP = `${STOP_CORE}, and no second pass unless the brief or the orchestrator asks for one. ${STOP_TAIL}`;
 const CODER_STOP = `${STOP_CORE} — the task's scope is the brief, and a fix you noticed along the way is outside it. ${STOP_TAIL}`;
 
 test('the rendered tester: claude-sonnet-5-5 at high, 80 turns, and the second pass in three parts after the Procedure list', () => {
@@ -91,7 +91,7 @@ test('the rendered tester: claude-sonnet-5-5 at high, 80 turns, and the second p
   assert.ok(head < agentLine, 'and comes before the rest of the definition');
 });
 
-test('the rendered tester carries the stop paragraph, and the second pass is the orchestrator\'s to send', () => {
+test('the rendered tester carries the stop paragraph, and the second pass is the brief\'s or the orchestrator\'s to ask for', () => {
   const lines = rendered('omelette-tester.md').split('\n');
   const stop = lines.indexOf(TESTER_STOP);
   assert.notEqual(stop, -1, 'the stop paragraph, whole');
@@ -128,6 +128,19 @@ test('rules --agents in a throwaway project writes the pinned ids and the tester
   const agent = (name) => readFileSync(join(dir, '.claude', 'agents', name), 'utf8');
   assert.match(agent('omelette-tester.md'), /^model: claude-sonnet-5-5\neffort: high\nmaxTurns: 80$/m);
   for (const name of ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-reviewer.md']) assert.match(agent(name), /^model: claude-opus-5-5$/m, name);
+});
+
+// Harness 2026-12-10, G5: the tester's body names its turn limit, the configured one.
+test('the rendered tester names its turn limit in the body: 80 by default, the configured number when agents.tester.maxTurns is set', () => {
+  const limitLine = (text) => text.split('\n').find((l) => l.startsWith('If you hit the turn limit'));
+  assert.match(limitLine(rendered('omelette-tester.md')), /^If you hit the turn limit \(80 turns\) the orchestrator is told/);
+  const dir = home({ version: 1, agents: { tester: { maxTurns: 120 } } });
+  const r = spawnSync(process.execPath, [BIN, 'rules', '--agents'], { cwd: dir, encoding: 'utf8', timeout: 5000, env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } });
+  assert.equal(r.status, 0, r.stderr);
+  const text = readFileSync(join(dir, '.claude', 'agents', 'omelette-tester.md'), 'utf8');
+  assert.match(text, /^maxTurns: 120$/m, 'the frontmatter');
+  assert.match(limitLine(text), /^If you hit the turn limit \(120 turns\) the orchestrator is told/, 'and the body, the same number');
+  assert.ok(!text.includes('{{maxTurns}}'), 'no placeholder left');
 });
 
 // ── the rules file ───────────────────────────────────────────────────────────

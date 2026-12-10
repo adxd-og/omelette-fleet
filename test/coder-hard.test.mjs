@@ -72,8 +72,8 @@ test('each hard coder is the coder\'s text with its own name, claude-fable-5-2 a
   }
 });
 
-/** The coder's `description:` as 1.10.0 shipped it, byte for byte. */
-const CODER_DESCRIPTION = 'Implements ONE task from a written brief — code and tests only, no commits unless the brief says so. Spawned by the orchestrating session; reviewed by it afterwards.';
+/** The coder's `description:` since the 2026-12-10 harness spec (H1), byte for byte. */
+const CODER_DESCRIPTION = 'Implements ONE task from a written brief — code and tests only; it never commits, the session does. Spawned by the orchestrating session; reviewed by it afterwards.';
 
 test('each coder\'s description is its own: four distinct, the coder\'s unchanged, the hard one a named route only, the extra-hard one never a first dispatch — and no definition renders a placeholder', () => {
   const description = (name) => field(renderAgentFile(name, '1.10.0'), 'description');

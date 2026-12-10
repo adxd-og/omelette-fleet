@@ -212,15 +212,15 @@ test('set refuses an invalid agents.coderMedium value and a key the role does no
   assert.equal(existsSync(join(dir, 'fleet.config.json')), false);
 });
 
-// ── 1.8.0 Task 10: every red test is a finding, FINDINGS about ten lines ─────
+// ── 1.8.0 Task 10: every red test is a finding; FINDINGS lead with what matters (harness M9) ─
 
 /** p29, a rule of its own in the coder's list. */
-const RED_TESTS = '- Report every red test you saw in the full run, yours or not, as a pointer line in `## FINDINGS`.';
+const RED_TESTS = '- Report every red test you saw in any run, yours or not, as a pointer line in `## FINDINGS`.';
 
-test('1.8.0: both coders report every red test of the full run as a pointer line and keep FINDINGS to about ten lines', () => {
+test('1.8.0: both coders report every red test of the full run as a pointer line and put the FINDINGS that matter most first', () => {
   for (const name of ['omelette-coder.md', 'omelette-coder-medium.md']) {
     const text = renderAgentFile(name, '1.8.0');
     assert.ok(text.split('\n').includes(RED_TESTS), `${name}: the red-test rule, a line of its own`);
-    assert.match(text, /`## FINDINGS` \(about ten lines — the pointers that matter, the rest listed under `## DIFF`;/, `${name}: FINDINGS bounded`);
+    assert.match(text, /`## FINDINGS` \(the pointers that matter most, first; the rest listed under `## DIFF`;/, `${name}: FINDINGS ordered`);
   }
 });
