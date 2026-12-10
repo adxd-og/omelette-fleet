@@ -402,12 +402,14 @@ export function unitsOffInConfig(env = process.env) {
  * `configMaxBytes` bounds the config read for a caller that must not wait on
  * a large file (the guard passes its own cap); past it, no answer.
  *
- * @returns {{rendered:string[], config:string[], path:string}|null} null when
- *   there is no rules file of ours, the config cannot be read, or they agree.
+ * @returns {{rendered:string[], config:string[], path:string, scope:'project'|'global'}|null}
+ *   `scope` is the file's, so the line names the command that re-renders THAT
+ *   file; null when there is no rules file of ours, the config cannot be read,
+ *   or they agree.
  */
 export function unitsOffDrift({ cwd = process.cwd(), env = process.env, configMaxBytes = Infinity } = {}) {
-  for (const scope of [{}, { global: true }]) {
-    const { path } = rulesTarget({ ...scope, cwd, env });
+  for (const at of [{}, { global: true }]) {
+    const { path, scope } = rulesTarget({ ...at, cwd, env });
     const text = readRulesFile(path);
     if (text === null || !parseRulesMarker(text)) continue;
     if (Number.isFinite(configMaxBytes)) {
@@ -416,7 +418,7 @@ export function unitsOffDrift({ cwd = process.cwd(), env = process.env, configMa
     const config = unitsOffInConfig(env);
     if (config === null) return null;
     const rendered = parseUnitsOff(text);
-    return rendered.join() === config.join() ? null : { rendered, config, path };
+    return rendered.join() === config.join() ? null : { rendered, config, path, scope };
   }
   return null;
 }

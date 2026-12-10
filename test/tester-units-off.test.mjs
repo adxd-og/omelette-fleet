@@ -153,10 +153,10 @@ test('a file that is not ours in the project does not hide a global file of ours
   const a = setup(off('codex'));
   put(projectRules(a), '# my own rules\n');
   put(globalRules(a), renderRulesFile(VERSION, {}, []));
-  assert.deepEqual(doctor(a), [DRIFT('none', 'codex')], 'doctor: the global file answers');
+  assert.deepEqual(doctor(a), [`${DRIFT('none', 'codex')} --global`], 'doctor: the global file answers');
   const r = fire(g, start(a.proj), a.dir);
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(contextOf(r), `${GUARD_LINE('none', 'codex')}\n`, 'guard: the global file answers');
+  assert.equal(contextOf(r), `${GUARD_LINE('none', 'codex')} --global\n`, 'guard: the global file answers');
   // Project: ours and in step. Global: ours and behind. The project's is the one a session reads.
   const b = setup(off('codex'));
   put(projectRules(b), renderRulesFile(VERSION, {}, ['codex']));

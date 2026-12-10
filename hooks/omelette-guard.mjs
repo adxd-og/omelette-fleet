@@ -3484,7 +3484,8 @@ let rulesModule; // undefined until the first load; the module, or null, after i
  * agree, when there is no rules file of ours, when the config cannot be read or is larger than LEDGER_READ_MAX, and
  * when the module is missing or older (no such function). core/rules.mjs answers: it writes the marker this compares,
  * and it resolves `enabled` as the unit servers do. It reads the rules file's first 8 KiB and the config, and spawns
- * nothing.
+ * nothing. The command ends in `--global` when the answer's `scope` says the global file answered; an answer without
+ * one (an older module) gets the plain command, as before.
  */
 async function unitsOffLine(event) {
   if (rulesModule === undefined) rulesModule = await importQuietly(RULES_MODULE);
@@ -3494,7 +3495,8 @@ async function unitsOffLine(event) {
     const drift = mod.unitsOffDrift({ cwd: str(event.cwd, process.cwd()), configMaxBytes: LEDGER_READ_MAX });
     if (!isObject(drift) || !Array.isArray(drift.rendered) || !Array.isArray(drift.config)) return '';
     const set = (units) => (units.length ? units.join(', ') : 'none');
-    return clean(`omelette-fleet: the rules file was rendered with ${set(drift.rendered)} switched off, the fleet config says ${set(drift.config)} — run omelette-fleet rules`);
+    const command = drift.scope === 'global' ? 'omelette-fleet rules --global' : 'omelette-fleet rules';
+    return clean(`omelette-fleet: the rules file was rendered with ${set(drift.rendered)} switched off, the fleet config says ${set(drift.config)} — run ${command}`);
   } catch {
     return '';
   }

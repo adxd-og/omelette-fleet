@@ -119,13 +119,13 @@ test('an unmarked file at the project path is not ours: no rules file, unless a 
   mkdirSync(join(p.proj, '.claude', 'rules'), { recursive: true });
   writeFileSync(ruleFile(p), '# my own rules, no marker\n');
   assert.deepEqual(policyLines(run(p, ['doctor']).out), NONE, 'unmarked project file only');
-  // A marked global file of the previous version beside it: THAT one answers.
+  // A marked global file of the previous version beside it: THAT one answers, and the command re-renders it.
   const q = setup();
   assert.equal(run(q, ['rules']).code, 0);
   const fresh = readFileSync(ruleFile(q), 'utf8');
   mkdirSync(join(p.dir, '.claude', 'rules'), { recursive: true });
   writeFileSync(join(p.dir, '.claude', 'rules', 'omelette-fleet.md'), fresh.replace('ready. Pushing', 'ready; pushing'));
-  assert.deepEqual(policyLines(run(p, ['doctor']).out), [`merge policy  session (${AGAIN})`, `push policy   operator (${AGAIN})`]);
+  assert.deepEqual(policyLines(run(p, ['doctor']).out), [`merge policy  session (${AGAIN} --global)`, `push policy   operator (${AGAIN} --global)`]);
   // ... and a current one makes both lines plain.
   writeFileSync(join(p.dir, '.claude', 'rules', 'omelette-fleet.md'), fresh);
   assert.deepEqual(policyLines(run(p, ['doctor']).out), [`merge policy  session (rules rendered)`, `push policy   operator (rules rendered)`]);

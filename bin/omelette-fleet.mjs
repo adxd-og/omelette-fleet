@@ -251,9 +251,9 @@ const COMMANDS = {
       '`updateCheck` — which a unit server reads when it STARTS. An agent',
       'setting reaches a session on the next `omelette-fleet rules',
       '--agents`, a handoff setting on the next `omelette-fleet rules',
-      '--hooks`, and the merge and push policies on the next',
-      '`omelette-fleet rules`, which re-render those files; a hygiene',
-      'setting reaches the next sweep.',
+      '--hooks`, and the merge and push policies and a unit\'s `enabled`',
+      'on the next `omelette-fleet rules`, which re-render those files; a',
+      'hygiene setting reaches the next sweep.',
     ],
   },
   call: {
@@ -1432,28 +1432,34 @@ async function ghBranchProtected({ cwd = process.cwd(), env = process.env } = {}
  * and that gap is precisely what the line has to show.
  *
  * @param {Record<string,string>} sentences `MERGE_SENTENCES` or `PUSH_SENTENCES`
- * @returns {string|null|undefined} the policy the file spells; undefined when a
- *   rendered file of ours is there and spells none of them — another version of
- *   the package wrote it, with other sentences; null when there is no such file.
+ * @returns {{policy: string|null|undefined, scope: 'project'|'global'|null}}
+ *   `policy`: the one the file spells; undefined when a rendered file of ours is
+ *   there and spells none of them — another version of the package wrote it,
+ *   with other sentences; null when there is no such file. `scope`: that of the
+ *   file that answered, null when none did.
  */
 function renderedPolicy(sentences, { cwd = process.cwd(), env = process.env } = {}) {
-  for (const scope of [{}, { global: true }]) {
-    const { path } = rulesTarget({ ...scope, cwd, env });
+  for (const at of [{}, { global: true }]) {
+    const { path, scope } = rulesTarget({ ...at, cwd, env });
     const text = readRulesFile(path, RULES_READ_MAX);
     if (text === null || !parseRulesMarker(text)) continue;
     // The first file of ours is the one a session reads: it answers, also when it spells none.
     const found = Object.entries(sentences).find(([, sentence]) => text.includes(sentence));
-    return found ? found[0] : undefined;
+    return { policy: found ? found[0] : undefined, scope };
   }
-  return null;
+  return { policy: null, scope: null };
 }
 
-/** Where the rendered file stands beside the configured policy: the parenthesis of both policy lines. */
-function renderedWhere(configured, rendered) {
-  return rendered === configured ? 'rules rendered'
-    : rendered === null ? 'config; no rules file'
-    : rendered === undefined ? 'config; rules from another version — run rules'
-      : 'config; rules not re-rendered — run rules';
+/**
+ * Where the rendered file stands beside the configured policy: the parenthesis
+ * of both policy lines. A file from another version is re-rendered at its own
+ * scope, so a global one gets `--global`.
+ */
+function renderedWhere(configured, { policy, scope }) {
+  return policy === configured ? 'rules rendered'
+    : policy === null ? 'config; no rules file'
+    : policy === undefined ? `config; rules from another version — run rules${scope === 'global' ? ' --global' : ''}`
+      : `config; rules not re-rendered — run rules${scope === 'global' ? ' --global' : ''}`;
 }
 
 /**
@@ -3239,10 +3245,12 @@ async function cmdDoctor(argv) {
   out(`push policy   ${pushPolicy({ cwd: process.cwd(), env: process.env })}`);
   // Which units the rules file was rendered without, against the config's —
   // one line while they differ, none otherwise. Never a fault, like the two above.
+  // The command is the one for the file that answered: a global file is not
+  // brought into step by writing a project one beside it.
   const unitsOff = unitsOffDrift({ cwd: process.cwd(), env: process.env });
   if (unitsOff) {
     const set = (units) => (units.length ? units.join(', ') : 'none');
-    out(`rules         rendered with ${set(unitsOff.rendered)} switched off, the config says ${set(unitsOff.config)} — run omelette-fleet rules`);
+    out(`rules         rendered with ${set(unitsOff.rendered)} switched off, the config says ${set(unitsOff.config)} — run ${refreshCommand('rules', unitsOff.scope)}`);
   }
   // The client's own two walls, against what the enabled units can take.
   // Informational, exactly like the lines above it: an operator whose client
@@ -3771,8 +3779,12 @@ function cmdSet(argv) {
     out(`workflow.${a.key}  ${fmtValue(beforeWorkflow[a.key])} [${beforeWorkflow.sources[a.key]}] → ${fmtValue(a.value)} [file]`);
   }
   // The rules file on disk was rendered from the OLD value: until it is written
-  // again, the sentence the session reads is the other one.
-  if (workflowAssignments.length) out('  note: `omelette-fleet rules` re-renders the rules file with the new value.');
+  // again, the sentence the session reads is the other one — and so is the
+  // routing table, which drops a unit switched off by its `enabled`. One note
+  // for both.
+  if (workflowAssignments.length || assignments.some((a) => a.key === 'enabled')) {
+    out('  note: `omelette-fleet rules` re-renders the rules file with the new value.');
+  }
   for (const a of hygieneAssignments) {
     out(`hygiene.${a.key}  ${fmtValue(beforeHygiene[a.key])} [${beforeHygiene.sources[a.key]}] → ${fmtValue(a.value)} [file]`);
   }

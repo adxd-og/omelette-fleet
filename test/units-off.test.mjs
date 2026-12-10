@@ -217,6 +217,15 @@ test('`enabled` as the config schema reads it: the true/false words count, any o
   }
 });
 
+test('set <unit>.enabled says once that `rules` re-renders the rules file, also beside a workflow key; another unit key says nothing of it', () => {
+  const NOTE = '  note: `omelette-fleet rules` re-renders the rules file with the new value.';
+  const notes = (r) => { assert.equal(r.code, 0, r.err); return r.out.split('\n').filter((l) => l === NOTE); };
+  const p = setup();
+  assert.deepEqual(notes(cli(p, ['set', 'codex.enabled=false'])), [NOTE]);
+  assert.deepEqual(notes(cli(p, ['set', 'grok.enabled=false', 'workflow.push=session', 'codex.enabled=true'])), [NOTE]);
+  assert.deepEqual(notes(cli(p, ['set', 'codex.timeoutS=300'])), []);
+});
+
 // ── doctor ────────────────────────────────────────────────────────────────────
 
 test('doctor: no line while the rendered file and the config agree, all on or codex off', () => {
@@ -244,11 +253,12 @@ test('doctor: the config changed after the render, either way, is one line', () 
   assert.deepEqual(driftLines(cli(q, ['doctor']).out), [], 'and a fresh render clears it');
 });
 
-test('doctor: the project file answers before the global one, a file that is not ours answers nothing, and no file is no line', () => {
+test('doctor: the project file answers before the global one, a file that is not ours answers nothing, and no file is no line; the command names the scope that answered', () => {
   const p = setup(off('codex'));
   assert.equal(cli(p, ['rules', '--global']).code, 0); // the global file: codex off, in step
   assert.deepEqual(driftLines(cli(p, ['doctor']).out), [], 'the global file alone, in step');
   writeConfig(p.dir, { version: 1 });
+  assert.deepEqual(driftLines(cli(p, ['doctor']).out), ['rules         rendered with codex switched off, the config says none — run omelette-fleet rules --global'], 'the global file alone, behind: the command that re-renders IT');
   assert.equal(cli(p, ['rules']).code, 0); // the project file: every unit on
   writeConfig(p.dir, off('codex'));
   assert.deepEqual(driftLines(cli(p, ['doctor']).out), ['rules         rendered with none switched off, the config says codex — run omelette-fleet rules'], 'the project file answers');
@@ -311,6 +321,21 @@ test('guard SessionStart: out of step, either way, is the one line, on every sou
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout, '', JSON.stringify(config));
   }
+});
+
+test('guard SessionStart: the command names the scope that answered — `--global` for the global file, none for the project\'s or from a rules module that names no scope', () => {
+  const p = setup(off('codex'));
+  mkdirSync(dirname(globalRules(p)), { recursive: true });
+  writeFileSync(globalRules(p), renderRulesFile(VERSION, {}, []));
+  const g = guard();
+  assert.equal(fire(g, start(p.proj), p.dir).stdout, context(`${GUARD_LINE('none', 'codex')} --global`), 'the global file alone, behind');
+  // An older core/rules.mjs: the same answer without `scope` keeps the line as it was.
+  const older = pkg();
+  writeFileSync(join(older, 'core', 'rules.mjs'), `export * from ${JSON.stringify(pathToFileURL(join(ROOT, 'core', 'rules.mjs')).href)};\nexport const unitsOffDrift = () => ({ rendered: [], config: ['codex'], path: '/x' });\n`);
+  assert.equal(fire(guard(older), start(p.proj), p.dir).stdout, context(GUARD_LINE('none', 'codex')), 'no scope in the answer');
+  mkdirSync(dirname(projectRules(p)), { recursive: true });
+  writeFileSync(projectRules(p), renderRulesFile(VERSION, {}, ['grok']));
+  assert.equal(fire(g, start(p.proj), p.dir).stdout, context(GUARD_LINE('grok', 'codex')), 'the project file answers');
 });
 
 test('guard SessionStart: on clear the line rides the print, after the marker and before the newest handoff', () => {
