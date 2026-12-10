@@ -172,7 +172,7 @@ The `agents` block is the other top-level one, and it configures something diffe
 | `agents.coderXhard.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"xhigh"` | Its `effort:` line — the rung after `hard`, for a finding a `hard` round left standing |
 | `agents.tester.model` | one printable line | `"claude-sonnet-5-5"` | The `model:` line of `omelette-tester.md` |
 | `agents.tester.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"high"` | Its `effort:` line (`high` plus the second pass the template carries) |
-| `agents.tester.maxTurns` | positive int | `80` | Its `maxTurns:` line — how many turns the tester gets before the harness stops it. It is honoured: the agent stops at the limit and the orchestrator is told it can continue it (measured 2026-09-06) |
+| `agents.tester.maxTurns` | positive int | `80` | Its `maxTurns:` line — how many turns the tester gets before the harness stops it. It is honoured: the agent stops at the limit and the orchestrator is told it can continue it (measured 2026-09-06). Raise it and continue: `omelette-fleet set agents.tester.maxTurns=<n> && omelette-fleet rules --agents` — the new definition is picked up by Claude Code's watcher, usually within seconds, sometimes minutes — then **continue the same tester** rather than re-dispatching, so its context is kept (in Claude Code, `SendMessage` to the tester's agent id). Do it yourself: it is a config change, not a code change. |
 | `agents.reviewer.model` | one printable line | `"claude-opus-5-5"` | The `model:` line of `omelette-reviewer.md` |
 | `agents.reviewer.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"xhigh"` | Its `effort:` line — review is judgement, the thing a release pays for |
 

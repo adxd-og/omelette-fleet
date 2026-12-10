@@ -132,7 +132,8 @@ test('rules --agents in a throwaway project writes the pinned ids and the tester
 
 // ── the rules file ───────────────────────────────────────────────────────────
 
-const SECOND_PASS_STEP = '4. **The second pass, at once, in the same tester.** After the first report the orchestrator continues the SAME tester with "Second pass" (`SendMessage` to its agent id) — a mutation check, then a reviewer\'s read of what the diff writes — before arbitration. Send it at once: the one long pause measured (31.5 minutes) restarted on a cold cache, as did tool calls past about five minutes. Only hand-dispatched testers were continued so far; where the first cannot be (a skill-forked one is untried), dispatch a fresh `omelette-tester` with the same words, the spec, the diff and the first tester\'s test file — it pays for a first read again. Skipped, with a ledger line, for a docs-only diff or one the small-change exception covers.';
+// Harness 2026-12-10, rules line 51: the second pass rides the tester's one run.
+const SECOND_PASS_STEP = '4. **The mutation check and the reviewer\'s read ride the tester\'s one run** — say so in its brief ("Second pass in the same run") — before arbitration. Skipped, with a ledger line, for a docs-only diff or a data-only task.';
 const DEFINITIONS_1_6_1 = "- `omelette-fleet rules --agents` installs six definitions — **`omelette-coder`** (Opus 5.5, `effort: xhigh`), **`omelette-coder-medium`** (Opus 5.5, `effort: medium`), **`omelette-coder-hard`** (Fable 5.2, `effort: high`), **`omelette-coder-xhard`** (Fable 5.2, `effort: xhigh`), **`omelette-tester`** (Sonnet 5.5, `effort: high`, `maxTurns: 80` by default (config)) and **`omelette-reviewer`** (Opus 5.5, `effort: xhigh`), each model pinned by exact id (`claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5`) — plus the `/omelette-test` skill. Select a definition with `subagent_type: omelette-coder` / `omelette-coder-medium` / `omelette-coder-hard` / `omelette-coder-xhard` / `omelette-tester` / `omelette-reviewer`.";
 
 for (const merge of ['session', 'pr']) {
@@ -145,7 +146,8 @@ for (const merge of ['session', 'pr']) {
     assert.ok(flow[at + 1].startsWith('5. **Arbitration comes first, and it belongs to the orchestrator.**'), 'before arbitration');
     const numbers = flow.filter((l) => /^\d+\. /.test(l)).map((l) => Number(l.split('.')[0]));
     assert.deepEqual(numbers, [1, 2, 3, 4, 5, 6]);
-    assert.ok(flow.some((l) => l.startsWith('1. ') && l.includes('(Sonnet-class, high — the shipped `omelette-tester`)')), 'step 1 names the new effort');
+    // Harness 2026-12-10 (prompt audit M4): step 1 names the shipped tester without its effort; the definitions line is the one place.
+    assert.ok(flow.some((l) => l.startsWith('1. ') && l.includes('(the shipped `omelette-tester`)')), 'step 1 names the shipped tester');
   });
 
   test(`the definitions line names Sonnet 5.5 at high and the exact ids (${merge})`, () => {

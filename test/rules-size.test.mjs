@@ -44,9 +44,9 @@ const EVIDENCE = '- **Evidence travels with pointers.** Coder and tester reports
 
 /** The ledger obligations, each by its full sentence (1.7.3 rewrote three and added two; 1.8.0 Task 10 pins the handoff line, rewritten with its six fields). */
 const DUTIES = [
-  "**Keep a ledger from the first step of a plan**, one line per event: `omelette-fleet ledger open <plan>` writes `<project>/.omelette/ledger-<plan>.md` headed `branch: <the current branch>` (add `.omelette/` to `.gitignore`). A ledger is open while its branch exists and closed once the branch is deleted; `branch: main` (or `master`, `trunk`) never closes.",
+  "**Keep a ledger from the first step of a plan**, one line per event, appended in the same message as the action it records: `omelette-fleet ledger open <plan>` writes `<project>/.omelette/ledger-<plan>.md` headed `branch: <the current branch>` (add `.omelette/` to `.gitignore`). A ledger is open while its branch exists and closed once the branch is deleted; `branch: main` (or `master`, `trunk`) never closes.",
   "**Mark a binding ruling when you write it:** `Ruling(binding): <what> — <why> — <cost if wrong>` for a decision that outlives its plan, constrains later work and names the cost of being wrong; one line of about 200 characters, with a pointer (`path:line` · `fragment`, before the marker or at the end) where one exists. Plain `Ruling:` stays in its ledger.",
-  "**Before a compaction** — announced or suspected — **and at every natural pause, append a handoff block**, `## Handoff (<date> — <title>)`, its six fields in this order, each a line that opens with its label in bold: `State` (branch, HEAD, tree, what is done) · `Open findings` (unruled, by pointer) · `Agents in flight` (their ids and what each holds) · `Gotchas` (what will bite the next reader, three lines at most) · `Tried` (the `tried:` lines still worth knowing) · `Next action` (one sentence, then the step after it).",
+  "**Before a compaction** — announced or suspected — **and at a goal's boundary, append a handoff block**; where the compaction gate is off, at every natural pause too: `## Handoff (<date> — <title>)`, its six fields in this order, each a line that opens with its label in bold: `State` (branch, HEAD, tree, what is done) · `Open findings` (unruled, by pointer) · `Agents in flight` (their ids and what each holds) · `Gotchas` (what will bite the next reader, three lines at most) · `Tried` (the `tried:` lines still worth knowing) · `Next action` (one sentence, then the step after it).",
   "**After a compaction or a `/clear`, read in order before doing anything else:** the open ledger's last handoff, the decisions register, the backlog's map — the hook prints all three. At a goal's boundary — a release out, a new plan next — write the handoff, delete the merged branch, and suggest `/clear` to the operator.",
   "**A plan closes when its branch is merged and deleted.** `omelette-fleet ledger sweep` does the rest, and the hook runs it at every session start: the binding rulings go to the register (`.omelette/decisions.md`, or the file its `register:` line names), the ledger is marked closed and moves to `.omelette/archive/`. A register line that stops binding gets `superseded by …` appended, never deleted.",
   "The hooks reach only this repository's `.omelette/` and miss some compactions: the handoff blocks are yours to write; the hook is a net, not a replacement.",
@@ -77,10 +77,11 @@ const DUTIES = [
 // 1.14.1: 20 788 -> 20 900 — the `hard` bucket's clause (operator, 2026-11-28): the bucket is what a task leaves the coder to work out, never its topic (+157: 20 829 / 20 797), plus headroom.
 // keep-clean: 20 900 -> 21 900 — the ledger line's 400 characters, the sweep's housekeeping (reports past their keep, the lane cut, the one rewrite of a curated file) and what the session removes at a plan's close and at a release (+943: 21 772 / 21 740), plus headroom.
 // lane, 2026-12-05: 21 900 -> 22 300 — the effort order's wording (+81) and the long-runs line (operator, 2026-12-05; +338): 22 191 / 22 159, plus headroom.
-test('the rendered rules file is at most 22 300 characters under either merge policy', () => {
+// harness, 2026-12-10: 22 300 -> 21 150 — table A and G2–G3 of the harness spec cut the file (`rules --print | wc -c` 21 114 bytes, rounded up to the next 50). The ceiling no longer grows: an addition needs a deletion.
+test('the rendered rules file is at most 21 150 characters under either merge policy', () => {
   for (const merge of ['session', 'pr']) {
     const text = renderRulesFile('1.2.0', { merge });
-    assert.ok(text.length <= 22300,`${merge}: ${text.length} characters`);
+    assert.ok(text.length <= 21150,`${merge}: ${text.length} characters`);
   }
 });
 
@@ -152,7 +153,8 @@ const P1_REVIEWS_LINE = "- **A sub-agent review goes to `omelette-reviewer`.** I
 // Re-pinned in 1.6.1 Task 2: the tester at high, the models named by generation
 // and pinned by exact id. 1.10.0: six, the two hard coders on Fable 5.2.
 const P1_DEFINITIONS_LINE = "- `omelette-fleet rules --agents` installs six definitions — **`omelette-coder`** (Opus 5.5, `effort: xhigh`), **`omelette-coder-medium`** (Opus 5.5, `effort: medium`), **`omelette-coder-hard`** (Fable 5.2, `effort: high`), **`omelette-coder-xhard`** (Fable 5.2, `effort: xhigh`), **`omelette-tester`** (Sonnet 5.5, `effort: high`, `maxTurns: 80` by default (config)) and **`omelette-reviewer`** (Opus 5.5, `effort: xhigh`), each model pinned by exact id (`claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5`) — plus the `/omelette-test` skill. Select a definition with `subagent_type: omelette-coder` / `omelette-coder-medium` / `omelette-coder-hard` / `omelette-coder-xhard` / `omelette-tester` / `omelette-reviewer`.";
-const CODER_LINE = "- **Code changes go to a strong coding sub-agent** (Opus-class, xhigh — the shipped `omelette-coder`), briefed with the approved plan and the constraints. Never to a fleet unit.";
+// Harness 2026-12-10 (prompt audit M3, M4): the coder line drops "Opus-class, xhigh" and says why the buckets exist.
+const CODER_LINE = "- **Code changes go to a coding sub-agent** (the `omelette-coder` buckets below), briefed with the approved plan and the constraints: the Opus buckets keep code off the session's own Fable quota, and a coder's diff is what the tester checks. Never to a fleet unit.";
 
 for (const merge of ['session', 'pr']) {
   test(`"Reviews" names the shipped reviewer, its one file and the git status check, right after the plan-review line (${merge})`, () => {
@@ -195,7 +197,7 @@ for (const merge of ['session', 'pr']) {
 }
 
 test('the operating model\'s coder line stays byte for byte, and no 1.3.0 line carries a hook-mechanics string', () => {
-  assert.ok(section(rules(), '## Operating model for the session').split('\n').includes(CODER_LINE), 'the "Opus-class, xhigh" line is unchanged');
+  assert.ok(section(rules(), '## Operating model for the session').split('\n').includes(CODER_LINE), 'the "Code changes go to a coding sub-agent" line is unchanged');
   for (const line of [P1_REVIEWS_LINE, P1_DEFINITIONS_LINE, P1_BRANCH_LINE_HEAD, P1_NESTING_LINE, P1_GUARD_LINE]) {
     for (const mechanism of MECHANICS) assert.ok(!line.includes(mechanism), `${mechanism} stays out of: ${line.slice(0, 50)}`);
   }
@@ -212,13 +214,13 @@ test('the operating model\'s coder line stays byte for byte, and no 1.3.0 line c
 const CODER_1_2_0 = "- A coder gets its task's plan section and pointers, not the spec, whose path covers what the plan left open.";
 const CODER_BUCKETS = "- A coder gets its task's plan section and pointers, not the spec, whose path covers what the plan left open. Brief `omelette-coder-medium` when the section prints the exact text, diff, tests and expected numbers (the coder executes), `omelette-coder` otherwise (a new thing with no written shape, debugging with no known cause, a decision the brief explicitly delegates), `omelette-coder-hard` (Fable-class, the session's own quota) by name only, one task at a time: the plan's `hard` bucket (logic the coder must still work out in refusal or parser code, a sandbox profile or concurrency, or a cause two attempts missed — the topic alone is not the bucket: a plan that prints the rules and the tests the session probed goes to `omelette-coder`) or the third fix round, fresh, after two failed on the same finding; `omelette-coder-xhard` only for the one round after a `hard` fix round failed on the same finding, or on the operator's word; a Fable coder gets one fix round; a brief leaving a required decision open gets `NEEDS_CONTEXT` at any effort; the bucket and its reason go into the brief and the ledger line.";
 
-test('the coder line carries the bucket clause after its 1.2.0 words, whole, under either merge policy — and the "Opus-class, xhigh" line is untouched', () => {
+test('the coder line carries the bucket clause after its 1.2.0 words, whole, under either merge policy — and the "Code changes go to a coding sub-agent" line is untouched', () => {
   assert.ok(CODER_BUCKETS.startsWith(`${CODER_1_2_0} `), 'the clause is appended; the 1.2.0 words are its first words');
   for (const merge of ['session', 'pr']) {
     const lines = renderRulesFile('1.2.0', { merge }).split('\n');
     assert.ok(lines.includes(CODER_BUCKETS), `${merge}: the coder line with its bucket clause, whole`);
     assert.equal(lines.filter((l) => l.startsWith(CODER_1_2_0)).length, 1, `${merge}: one coder line, not an old one beside the new`);
-    assert.ok(lines.includes(CODER_LINE), `${merge}: "Opus-class, xhigh — the shipped omelette-coder" stays byte for byte`);
+    assert.ok(lines.includes(CODER_LINE), `${merge}: the "Code changes go to a coding sub-agent" line stays byte for byte`);
   }
 });
 
@@ -241,7 +243,8 @@ const LINES_1_8_0 = {
     "- **The curated files are appended to, never rewritten:** `.omelette/ledger-*.md`, `.omelette/backlog.md`, `.omelette/decisions.md` and the file its `register:` line names — the guard refuses a Bash write that truncates one and a Write that is not an append, for the session and every role; use Edit for a change in place, and move one first to replace it on purpose.",
   ],
   '## Reviews': [
-    "- **When a coder or tester reports, open `.omelette/reports/touched-<role>-<id>.md`** — the files its loop wrote, recorded by the guard from its transcript when it stops — and compare it with the report's `## DIFF` by eye.",
+    // Harness 2026-12-10, G2: the touched-record line gives way to a git comparison.
+    "- **Before a coder or tester starts, note `git rev-parse HEAD`, `git symbolic-ref -q HEAD`, the count of `git stash list` and `git status --porcelain`; after its report, compare:** anything moved, or a changed file its `## DIFF` does not name, is a finding.",
     "- **Write BASE in the dispatch's ledger line before a coder starts** (the commit it builds on), and give a re-review the diff `base..HEAD`, never `HEAD~1`: a fix round can span several commits.",
     "- **A review brief never pre-judges:** no \"do not flag X\", no \"nothing above minor\" — the reviewer finds, the session rules.",
     "- **A coder fixes `important` + `introduced` findings only:** a `nit` or a `pre-existing` one goes to the ledger as one line and to the release's whole-branch review, and a release's final review gets one fix dispatch for all its findings, not one per finding — save a finding in code a Fable coder built or fixed, which goes to the operator (step 6).",
@@ -272,7 +275,8 @@ for (const merge of ['session', 'pr']) {
 // ── 1.10.0: the hard coders' route in the tester flow ───────────────────────
 
 /** Tester flow step 6 with the two Fable rungs (spec 2026-11-10, "2. Routing", row 3), pinned whole. */
-const STEP_6_1_10_0 = "6. The ruling, with the findings, goes back to the coder (continue the same sub-agent where the harness supports resuming one, so its context is kept), **at most 2–3 rounds**, then escalate to the operator. After a review past five minutes the coder's cache is gone: brief a fresh coder (task, diff, findings) — a 30–50 k write, not a 310 k rewrite. After two rounds failed on the same finding the third may go to a fresh `omelette-coder-hard`; if the tester's or reviewer's finding still stands after it, one more to a fresh `omelette-coder-xhard`, then the operator. A Fable coder gets one fix round — also on a task it built: the same finding still standing goes to the next rung, a new finding to the operator. A report that holds both sends the whole task to the operator: no `xhard` round starts while a new finding waits.";
+// Harness 2026-12-10 (prompt audit M1): the first half rewritten — a fresh coder by default, a resume only under five minutes; the ladder after it unchanged.
+const STEP_6_1_10_0 = "6. The ruling, with the findings, goes back to a coder, **at most 2–3 rounds**, then escalate to the operator: brief a fresh coder (task, diff, findings — a 30–50 k write), and resume the same one only while its report is under five minutes old; past that its cache is gone and a resume rewrites about 310 k. After two rounds failed on the same finding the third may go to a fresh `omelette-coder-hard`; if the tester's or reviewer's finding still stands after it, one more to a fresh `omelette-coder-xhard`, then the operator. A Fable coder gets one fix round — also on a task it built: the same finding still standing goes to the next rung, a new finding to the operator. A report that holds both sends the whole task to the operator: no `xhard` round starts while a new finding waits.";
 
 test('1.10.0: the tester flow sends the third round to a fresh hard coder, then one more to the extra-hard one, then the operator, under either merge policy', () => {
   for (const merge of ['session', 'pr']) {
