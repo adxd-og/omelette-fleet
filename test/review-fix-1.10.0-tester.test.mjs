@@ -2,7 +2,7 @@
 // coder definition renders its own `description:` from a map in core/rules.mjs;
 // a template that carries `{{description}}` and a file with no entry is a thrown
 // error, never a rendered placeholder. What coder-hard.test.mjs does not pin:
-// the throw, "the coder's text plus one sentence" for the other three, and the
+// the throw, "the coder's text plus one sentence" for the other two, and the
 // frontmatter being valid (one line, an unquoted YAML scalar) on every path that
 // renders a definition — `rules --agents`, `rules --print --agents`, `--global`.
 import { test } from 'node:test';
@@ -15,7 +15,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const BIN = join(ROOT, 'bin', 'omelette-fleet.mjs');
-const SIX = ['omelette-coder', 'omelette-coder-medium', 'omelette-coder-hard', 'omelette-coder-xhard', 'omelette-tester', 'omelette-reviewer'];
+// Harness 2026-12-10, G1: five — omelette-coder-xhard is no longer rendered.
+const FIVE = ['omelette-coder', 'omelette-coder-medium', 'omelette-coder-hard', 'omelette-tester', 'omelette-reviewer'];
 // The coder's line since the 2026-12-10 harness spec (H1); it is the first words of every coder's description.
 const CODER_DESCRIPTION = 'Implements ONE task from a written brief — code and tests only; it never commits, the session does. Spawned by the orchestrating session; reviewed by it afterwards.';
 
@@ -56,32 +57,31 @@ function assertValidDescription(text, where) {
   return value;
 }
 
-/** The six definitions `rules --agents` wrote under <dir>/.claude/agents. */
+/** The five definitions `rules --agents` wrote under <dir>/.claude/agents. */
 function written(dir) {
   const agents = join(dir, '.claude', 'agents');
   return Object.fromEntries(readdirSync(agents).map((f) => [f.replace(/\.md$/, ''), readFileSync(join(agents, f), 'utf8')]));
 }
 
-test('rules --agents writes six definitions whose frontmatter is valid and whose coder descriptions are the coder\'s text plus its own route', () => {
+test('rules --agents writes five definitions whose frontmatter is valid and whose coder descriptions are the coder\'s text plus its own route', () => {
   const dir = sandbox();
   const r = cli(['rules', '--agents'], { dir });
   assert.equal(r.code, 0, r.err);
   const files = written(dir);
-  assert.deepEqual(Object.keys(files).sort(), [...SIX].sort());
-  const desc = Object.fromEntries(SIX.map((n) => [n, assertValidDescription(files[n], n)]));
+  assert.deepEqual(Object.keys(files).sort(), [...FIVE].sort());
+  const desc = Object.fromEntries(FIVE.map((n) => [n, assertValidDescription(files[n], n)]));
   assert.equal(desc['omelette-coder'], CODER_DESCRIPTION, 'the coder\'s line is byte for byte what 1.9.0 shipped');
-  for (const n of ['omelette-coder-medium', 'omelette-coder-hard', 'omelette-coder-xhard']) {
+  for (const n of ['omelette-coder-medium', 'omelette-coder-hard']) {
     assert.ok(desc[n].startsWith(`${CODER_DESCRIPTION} `), `${n}: the coder's text first, then one sentence of its own: ${desc[n]}`);
     assert.ok(desc[n].length > CODER_DESCRIPTION.length + 20, `${n}: the added sentence is not empty`);
   }
-  assert.equal(new Set(SIX.map((n) => desc[n])).size, SIX.length, 'six distinct descriptions');
+  assert.equal(new Set(FIVE.map((n) => desc[n])).size, FIVE.length, 'five distinct descriptions');
   // The route, never the model or the effort: both are config (the re-review's R3, ruled by the session).
   assert.match(desc['omelette-coder-medium'], /medium coder/);
   assert.match(desc['omelette-coder-hard'], /named route only/);
-  assert.match(desc['omelette-coder-xhard'], /never a first dispatch/);
 });
 
-test('a --global render and a --print render hold the same six valid descriptions as the project one', () => {
+test('a --global render and a --print render hold the same five valid descriptions as the project one', () => {
   const dir = sandbox();
   assert.equal(cli(['rules', '--agents'], { dir }).code, 0);
   const project = written(dir);
@@ -90,7 +90,7 @@ test('a --global render and a --print render hold the same six valid description
   const g = cli(['rules', '--agents', '--global'], { dir: gdir });
   assert.equal(g.code, 0, g.err);
   const global = written(gdir);
-  for (const n of SIX) {
+  for (const n of FIVE) {
     assertValidDescription(global[n], `global ${n}`);
     assert.equal(global[n], project[n], `${n}: --global renders the same definition`);
   }
@@ -99,7 +99,7 @@ test('a --global render and a --print render hold the same six valid description
   assert.equal(p.code, 0, p.err);
   assert.ok(!p.out.includes('{{'), 'the print shows no placeholder');
   const printed = p.out.split('\n').filter((l) => /^description: /.test(l)).map((l) => l.slice('description: '.length));
-  for (const n of SIX) {
+  for (const n of FIVE) {
     const d = frontmatter(project[n]).find((l) => l.startsWith('description:')).slice('description: '.length);
     assert.ok(printed.includes(d), `${n}: its description is in the print`);
   }

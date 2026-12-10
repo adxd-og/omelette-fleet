@@ -79,11 +79,12 @@ const DUTIES = [
 // lane, 2026-12-05: 21 900 -> 22 300 — the effort order's wording (+81) and the long-runs line (operator, 2026-12-05; +338): 22 191 / 22 159, plus headroom.
 // harness, 2026-12-10: 22 300 -> 21 150 — table A and G2–G3 of the harness spec cut the file (`rules --print | wc -c` 21 114 bytes, rounded up to the next 50). The ceiling no longer grows: an addition needs a deletion.
 // harness T3, 2026-12-10: the push sentence is its own key — the ceiling holds under every merge and push policy (longest: pr + push session, 21 046).
-test('the rendered rules file is at most 21 150 characters under either merge policy and either push policy', () => {
+// harness T4, 2026-12-10: 21 150 -> 20 700 — G1, the xhard rung goes: the coder line's clause, the superpowers paragraph's extra round, step 6's round and its last clause, the sixth definition and the sixth guarded name (longest: pr + push session, 20 678, rounded up to the next 50).
+test('the rendered rules file is at most 20 700 characters under either merge policy and either push policy', () => {
   for (const merge of ['session', 'pr']) {
     for (const push of ['operator', 'session']) {
       const text = renderRulesFile('1.2.0', { merge, push });
-      assert.ok(text.length <= 21150,`${merge} / ${push}: ${text.length} characters`);
+      assert.ok(text.length <= 20700,`${merge} / ${push}: ${text.length} characters`);
     }
   }
 });
@@ -115,7 +116,8 @@ test('"Ledger and handoff" states the six hook obligations in full, one line eac
  */
 const HANDED = [
   "- A planner gets its spec section and the pointers the session hands it, and the plan header lists what it read.",
-  "- A coder gets its task's plan section and pointers, not the spec, whose path covers what the plan left open. Brief `omelette-coder-medium` when the section prints the exact text, diff, tests and expected numbers (the coder executes), `omelette-coder` otherwise (a new thing with no written shape, debugging with no known cause, a decision the brief explicitly delegates), `omelette-coder-hard` (Fable-class, the session's own quota) by name only, one task at a time: the plan's `hard` bucket (logic the coder must still work out in refusal or parser code, a sandbox profile or concurrency, or a cause two attempts missed — the topic alone is not the bucket: a plan that prints the rules and the tests the session probed goes to `omelette-coder`) or the third fix round, fresh, after two failed on the same finding; `omelette-coder-xhard` only for the one round after a `hard` fix round failed on the same finding, or on the operator's word; a Fable coder gets one fix round; a brief leaving a required decision open gets `NEEDS_CONTEXT` at any effort; the bucket and its reason go into the brief and the ledger line.",
+  // Harness 2026-12-10, G1: the xhard clause is gone, every other word stays.
+  "- A coder gets its task's plan section and pointers, not the spec, whose path covers what the plan left open. Brief `omelette-coder-medium` when the section prints the exact text, diff, tests and expected numbers (the coder executes), `omelette-coder` otherwise (a new thing with no written shape, debugging with no known cause, a decision the brief explicitly delegates), `omelette-coder-hard` (Fable-class, the session's own quota) by name only, one task at a time: the plan's `hard` bucket (logic the coder must still work out in refusal or parser code, a sandbox profile or concurrency, or a cause two attempts missed — the topic alone is not the bucket: a plan that prints the rules and the tests the session probed goes to `omelette-coder`) or the third fix round, fresh, after two failed on the same finding; a Fable coder gets one fix round; a brief leaving a required decision open gets `NEEDS_CONTEXT` at any effort; the bucket and its reason go into the brief and the ledger line.",
   "- Pay for judgement, not for repetition: planners do not dry-run plans.",
 ];
 
@@ -155,7 +157,8 @@ const P1_REVIEWS_LINE = "- **A sub-agent review goes to `omelette-reviewer`.** I
 // 1.3.0 P2: four definitions, the medium coder right after the coder.
 // Re-pinned in 1.6.1 Task 2: the tester at high, the models named by generation
 // and pinned by exact id. 1.10.0: six, the two hard coders on Fable 5.2.
-const P1_DEFINITIONS_LINE = "- `omelette-fleet rules --agents` installs six definitions — **`omelette-coder`** (Opus 5.5, `effort: xhigh`), **`omelette-coder-medium`** (Opus 5.5, `effort: medium`), **`omelette-coder-hard`** (Fable 5.2, `effort: high`), **`omelette-coder-xhard`** (Fable 5.2, `effort: xhigh`), **`omelette-tester`** (Sonnet 5.5, `effort: high`, `maxTurns: 80` by default (config)) and **`omelette-reviewer`** (Opus 5.5, `effort: xhigh`), each model pinned by exact id (`claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5`) — plus the `/omelette-test` skill. Select a definition with `subagent_type: omelette-coder` / `omelette-coder-medium` / `omelette-coder-hard` / `omelette-coder-xhard` / `omelette-tester` / `omelette-reviewer`.";
+// Harness 2026-12-10, G1: five, the xhard entry and its subagent_type out.
+const P1_DEFINITIONS_LINE = "- `omelette-fleet rules --agents` installs five definitions — **`omelette-coder`** (Opus 5.5, `effort: xhigh`), **`omelette-coder-medium`** (Opus 5.5, `effort: medium`), **`omelette-coder-hard`** (Fable 5.2, `effort: high`), **`omelette-tester`** (Sonnet 5.5, `effort: high`, `maxTurns: 80` by default (config)) and **`omelette-reviewer`** (Opus 5.5, `effort: xhigh`), each model pinned by exact id (`claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5`) — plus the `/omelette-test` skill. Select a definition with `subagent_type: omelette-coder` / `omelette-coder-medium` / `omelette-coder-hard` / `omelette-tester` / `omelette-reviewer`.";
 // Harness 2026-12-10 (prompt audit M3, M4): the coder line drops "Opus-class, xhigh" and says why the buckets exist.
 const CODER_LINE = "- **Code changes go to a coding sub-agent** (the `omelette-coder` buckets below), briefed with the approved plan and the constraints: the Opus buckets keep code off the session's own Fable quota, and a coder's diff is what the tester checks. Never to a fleet unit.";
 
@@ -167,10 +170,10 @@ for (const merge of ['session', 'pr']) {
     assert.equal(lines[plan + 1], P1_REVIEWS_LINE, 'the reviewer line follows it, whole');
   });
 
-  test(`"Spawning sub-agents" says six definitions, each with its model and effort (${merge})`, () => {
+  test(`"Spawning sub-agents" says five definitions, each with its model and effort (${merge})`, () => {
     const lines = section(renderRulesFile('1.2.0', { merge }), '## Spawning sub-agents: model and effort').split('\n');
     assert.ok(lines.includes(P1_DEFINITIONS_LINE), 'the definitions line, whole');
-    assert.ok(!lines.some((l) => l.includes('installs two definitions') || l.includes('installs three definitions') || l.includes('installs four definitions')), 'the old counts are gone');
+    assert.ok(!lines.some((l) => l.includes('installs two definitions') || l.includes('installs three definitions') || l.includes('installs four definitions') || l.includes('installs six definitions')), 'the old counts are gone');
   });
 }
 
@@ -186,7 +189,8 @@ const P1_BRANCH_LINE_HEAD = "- **Branch per feature; main is gated.** Work on a 
 const BRANCH_LINE_CI_1_10_1 = " Where the project has CI, the branch is pushed — on the operator's approval where pushing waits for it — and seen green there before the merge.";
 const P1_NESTING_LINE = "- Sub-agents may nest up to three levels deep, but every shipped definition carries `disallowedTools: Agent`: they cannot spawn anything, so the **orchestrator** spawns the tester, never the coder.";
 // 1.3.0 P2: the fourth name, and only that (the session's ruling). 1.10.0: the fifth and sixth.
-const P1_GUARD_LINE = "Full text with the model catalogs and escalation rules: `docs/ORCHESTRATION.md` in the omelette-fleet package. The git guard and the compaction hook are one script: `omelette-fleet rules --hooks` writes it and prints the settings snippet that calls it, and omelette-fleet never edits your settings files itself. The guard covers `omelette-coder`, `omelette-coder-medium`, `omelette-coder-hard`, `omelette-coder-xhard`, `omelette-tester` and `omelette-reviewer` and names the one it caught.";
+// Harness 2026-12-10, G1: xhard leaves the sentence (the guard itself still covers it).
+const P1_GUARD_LINE = "Full text with the model catalogs and escalation rules: `docs/ORCHESTRATION.md` in the omelette-fleet package. The git guard and the compaction hook are one script: `omelette-fleet rules --hooks` writes it and prints the settings snippet that calls it, and omelette-fleet never edits your settings files itself. The guard covers `omelette-coder`, `omelette-coder-medium`, `omelette-coder-hard`, `omelette-tester` and `omelette-reviewer` and names the one it caught.";
 
 for (const merge of ['session', 'pr']) {
   test(`the three lines that counted two roles name every shipped role, each whole (${merge})`, () => {
@@ -216,7 +220,7 @@ test('the operating model\'s coder line stays byte for byte, and no 1.3.0 line c
  * which P2 leaves byte for byte.
  */
 const CODER_1_2_0 = "- A coder gets its task's plan section and pointers, not the spec, whose path covers what the plan left open.";
-const CODER_BUCKETS = "- A coder gets its task's plan section and pointers, not the spec, whose path covers what the plan left open. Brief `omelette-coder-medium` when the section prints the exact text, diff, tests and expected numbers (the coder executes), `omelette-coder` otherwise (a new thing with no written shape, debugging with no known cause, a decision the brief explicitly delegates), `omelette-coder-hard` (Fable-class, the session's own quota) by name only, one task at a time: the plan's `hard` bucket (logic the coder must still work out in refusal or parser code, a sandbox profile or concurrency, or a cause two attempts missed — the topic alone is not the bucket: a plan that prints the rules and the tests the session probed goes to `omelette-coder`) or the third fix round, fresh, after two failed on the same finding; `omelette-coder-xhard` only for the one round after a `hard` fix round failed on the same finding, or on the operator's word; a Fable coder gets one fix round; a brief leaving a required decision open gets `NEEDS_CONTEXT` at any effort; the bucket and its reason go into the brief and the ledger line.";
+const CODER_BUCKETS = "- A coder gets its task's plan section and pointers, not the spec, whose path covers what the plan left open. Brief `omelette-coder-medium` when the section prints the exact text, diff, tests and expected numbers (the coder executes), `omelette-coder` otherwise (a new thing with no written shape, debugging with no known cause, a decision the brief explicitly delegates), `omelette-coder-hard` (Fable-class, the session's own quota) by name only, one task at a time: the plan's `hard` bucket (logic the coder must still work out in refusal or parser code, a sandbox profile or concurrency, or a cause two attempts missed — the topic alone is not the bucket: a plan that prints the rules and the tests the session probed goes to `omelette-coder`) or the third fix round, fresh, after two failed on the same finding; a Fable coder gets one fix round; a brief leaving a required decision open gets `NEEDS_CONTEXT` at any effort; the bucket and its reason go into the brief and the ledger line.";
 
 test('the coder line carries the bucket clause after its 1.2.0 words, whole, under either merge policy — and the "Code changes go to a coding sub-agent" line is untouched', () => {
   assert.ok(CODER_BUCKETS.startsWith(`${CODER_1_2_0} `), 'the clause is appended; the 1.2.0 words are its first words');
@@ -280,12 +284,15 @@ for (const merge of ['session', 'pr']) {
 
 /** Tester flow step 6 with the two Fable rungs (spec 2026-11-10, "2. Routing", row 3), pinned whole. */
 // Harness 2026-12-10 (prompt audit M1): the first half rewritten — a fresh coder by default, a resume only under five minutes; the ladder after it unchanged.
-const STEP_6_1_10_0 = "6. The ruling, with the findings, goes back to a coder, **at most 2–3 rounds**, then escalate to the operator: brief a fresh coder (task, diff, findings — a 30–50 k write), and resume the same one only while its report is under five minutes old; past that its cache is gone and a resume rewrites about 310 k. After two rounds failed on the same finding the third may go to a fresh `omelette-coder-hard`; if the tester's or reviewer's finding still stands after it, one more to a fresh `omelette-coder-xhard`, then the operator. A Fable coder gets one fix round — also on a task it built: the same finding still standing goes to the next rung, a new finding to the operator. A report that holds both sends the whole task to the operator: no `xhard` round starts while a new finding waits.";
+// Harness 2026-12-10, G1: the xhard round goes — after the hard round, the operator; the last sentence ends at "to the operator."
+const STEP_6_1_10_0 = "6. The ruling, with the findings, goes back to a coder, **at most 2–3 rounds**, then escalate to the operator: brief a fresh coder (task, diff, findings — a 30–50 k write), and resume the same one only while its report is under five minutes old; past that its cache is gone and a resume rewrites about 310 k. After two rounds failed on the same finding the third may go to a fresh `omelette-coder-hard`; if the tester's or reviewer's finding still stands after it, the operator. A Fable coder gets one fix round — also on a task it built: the same finding still standing goes to the next rung, a new finding to the operator. A report that holds both sends the whole task to the operator.";
 
-test('1.10.0: the tester flow sends the third round to a fresh hard coder, then one more to the extra-hard one, then the operator, under either merge policy', () => {
+test('the tester flow sends the third round to a fresh hard coder, then the operator, under either merge policy, and no rules line names the extra-hard coder', () => {
   for (const merge of ['session', 'pr']) {
-    const flow = section(renderRulesFile('1.2.0', { merge }), '## Tester flow').split('\n');
+    const text = renderRulesFile('1.2.0', { merge });
+    const flow = section(text, '## Tester flow').split('\n');
     assert.ok(flow.includes(STEP_6_1_10_0), `${merge}: step 6, whole`);
-    assert.ok(renderRulesFile('1.2.0', { merge }).includes('fix rounds stop at 2–3 (one more on `omelette-coder-xhard`) and go to the operator'), `${merge}: the superpowers paragraph names the same extra round`);
+    assert.ok(text.includes('fix rounds stop at 2–3 and go to the operator, not to five rounds'), `${merge}: the superpowers paragraph has no extra round`);
+    assert.doesNotMatch(text, /xhard/, `${merge}: the rung is gone from every line`);
   }
 });

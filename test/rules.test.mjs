@@ -195,7 +195,7 @@ test('rulesTarget: project under cwd, global under ~/.claude or CLAUDE_CONFIG_DI
 });
 
 test('agent templates render with a YAML-comment marker on line 2 and valid frontmatter', () => {
-  assert.deepEqual(AGENT_FILES, ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md', 'omelette-coder-xhard.md', 'omelette-tester.md', 'omelette-reviewer.md']);
+  assert.deepEqual(AGENT_FILES, ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md', 'omelette-tester.md', 'omelette-reviewer.md']);
   for (const name of AGENT_FILES) {
     const text = renderAgentFile(name, '1.2.3');
     const lines = text.split('\n');
@@ -322,7 +322,7 @@ test('renderAgentFile: a partial settings object still renders a usable definiti
 });
 
 test('AGENT_ROLES ties each shipped definition to the agents block it renders from', () => {
-  assert.deepEqual(AGENT_ROLES, { 'omelette-coder.md': 'coder', 'omelette-coder-medium.md': 'coderMedium', 'omelette-coder-hard.md': 'coderHard', 'omelette-coder-xhard.md': 'coderXhard', 'omelette-tester.md': 'tester', 'omelette-reviewer.md': 'reviewer' });
+  assert.deepEqual(AGENT_ROLES, { 'omelette-coder.md': 'coder', 'omelette-coder-medium.md': 'coderMedium', 'omelette-coder-hard.md': 'coderHard', 'omelette-tester.md': 'tester', 'omelette-reviewer.md': 'reviewer' });
   assert.deepEqual(Object.keys(AGENT_ROLES), AGENT_FILES, 'AGENT_FILES is the map\'s keys — one source, one order');
 });
 

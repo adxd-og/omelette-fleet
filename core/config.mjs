@@ -7,7 +7,7 @@
  *     "updateCheck": true,
  *     "contract": "auto",
  *     "agents": { "coder": { model, effort }, "coderMedium": { model, effort },
- *                 "coderHard": { model, effort }, "coderXhard": { model, effort },
+ *                 "coderHard": { model, effort },
  *                 "tester": { model, effort, maxTurns }, "reviewer": { model, effort } },
  *     "handoff": { enabled },
  *     "workflow": { merge, push },
@@ -254,12 +254,10 @@ export const AGENT_SETTINGS_SCHEMA = {
     model: { type: 'line', default: 'claude-fable-5-2' },
     effort: { type: 'enum', values: EFFORT_LEVELS, default: 'high' },
   },
-  // The same at xhigh (1.10.0): the rung after a hard round that failed on the
-  // same finding, or the operator's word — never a first dispatch.
-  coderXhard: {
-    model: { type: 'line', default: 'claude-fable-5-2' },
-    effort: { type: 'enum', values: EFFORT_LEVELS, default: 'xhigh' },
-  },
+  // `coderXhard` (the same at xhigh, 1.10.0) was removed in 1.15.0: the ladder
+  // ends at hard, then the operator. A block left in a config file warns once
+  // and is ignored (core/rules.mjs, RETIRED_AGENTS).
+
   // High, not xhigh (1.6.1): on one task's diff a directed second pass at high
   // found more than one xhigh pass at about half the cost, and the template
   // carries that pass (docs/MEASUREMENTS.md, "The tester's effort, a second pass

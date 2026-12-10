@@ -346,15 +346,29 @@ export const AGENT_ROLES = {
   'omelette-coder.md': 'coder',
   'omelette-coder-medium.md': 'coderMedium',
   'omelette-coder-hard.md': 'coderHard',
-  'omelette-coder-xhard.md': 'coderXhard',
   'omelette-tester.md': 'tester',
   'omelette-reviewer.md': 'reviewer',
 };
 
 /**
+ * The definitions a release stopped shipping, each with the `agents.<role>`
+ * block it rendered from and the release that removed it. `rules --agents`
+ * removes a file of that name that carries our marker and names one that does
+ * not; the config block warns once and is ignored; `set` refuses it. The guard
+ * keeps every name here in GUARDED_AGENTS: a definition left on an install is
+ * still contained.
+ */
+export const RETIRED_AGENTS = Object.freeze({
+  'omelette-coder-xhard.md': Object.freeze({ role: 'coderXhard', removed: '1.15.0', why: 'the coder ladder ends at omelette-coder-hard, then the operator' }),
+});
+
+/** The retired entry whose config block is `role`, matched as the file spells it, or null. */
+const retiredAgentByRole = (role) => Object.values(RETIRED_AGENTS).find((r) => r.role === role) || null;
+
+/**
  * A definition rendered from ANOTHER one's template. `omelette-coder-medium` is
- * the coder at another effort (1.3.0); `omelette-coder-hard` and
- * `omelette-coder-xhard` are the coder on Fable 5.2 at high and xhigh (1.10.0).
+ * the coder at another effort (1.3.0); `omelette-coder-hard` is the coder on
+ * Fable 5.2 at high (1.10.0).
  * Their instructions are the coder's, word for word, so they live in one file
  * and cannot drift apart. What each has of its own is its `name:` (the
  * template's `{{name}}`, filled from the file name), its `description:`
@@ -364,12 +378,11 @@ export const AGENT_ROLES = {
 export const AGENT_TEMPLATES = {
   'omelette-coder-medium.md': 'omelette-coder.md',
   'omelette-coder-hard.md': 'omelette-coder.md',
-  'omelette-coder-xhard.md': 'omelette-coder.md',
 };
 
 /**
  * The `description:` line of each coder rendered from `agents/omelette-coder.md`
- * (its `{{description}}`): one body, four routes. It is what a session reads when
+ * (its `{{description}}`): one body, three routes. It is what a session reads when
  * it picks an agent, so each names its own — the route, never the model or the
  * effort, which are config and may differ. An unquoted YAML scalar: no `: ` and
  * no backtick inside.
@@ -379,7 +392,6 @@ export const AGENT_DESCRIPTIONS = Object.freeze({
   'omelette-coder.md': CODER_DESCRIPTION,
   'omelette-coder-medium.md': `${CODER_DESCRIPTION} The medium coder, for a brief that prints the exact text, diff and tests.`,
   'omelette-coder-hard.md': `${CODER_DESCRIPTION} The hard coder, a named route only — the plan's hard bucket or the third fix round, never a default.`,
-  'omelette-coder-xhard.md': `${CODER_DESCRIPTION} The extra-hard coder — only after a hard fix round failed on the same finding or on the operator's word, never a first dispatch.`,
 });
 
 /** The sub-agent definitions `rules --agents` ships, in the order they are written. */
@@ -395,7 +407,10 @@ const isObj = (o) => o && typeof o === 'object' && !Array.isArray(o);
  * fleet-wide keys — because the alternative is `rules --agents` failing to
  * write a definition the session needs.
  *
- * @returns {{coder:object, coderMedium:object, coderHard:object, coderXhard:object, tester:object, reviewer:object, sources:object, warnings:string[], configPath:string}}
+ * A block for a retired definition (RETIRED_AGENTS) is one warning that names
+ * the removal, whatever it holds, and nothing else.
+ *
+ * @returns {{coder:object, coderMedium:object, coderHard:object, tester:object, reviewer:object, sources:object, warnings:string[], configPath:string}}
  */
 export function agentSettings(env = process.env) {
   const { config, error, path } = loadFleetConfig(env);
@@ -406,7 +421,9 @@ export function agentSettings(env = process.env) {
   if (raw !== undefined && !isObj(raw)) warnings.push('fleet config: agents is not an object — ignored');
   const block = isObj(raw) ? raw : {};
   for (const role of Object.keys(block)) {
-    if (!(role in AGENT_SETTINGS_SCHEMA)) warnings.push(`fleet config: agents.${role} is not a known agent — ignored`);
+    const retired = retiredAgentByRole(role);
+    if (retired) warnings.push(`fleet config: agents.${role} is ignored — its definition was removed in ${retired.removed}: ${retired.why}`);
+    else if (!(role in AGENT_SETTINGS_SCHEMA)) warnings.push(`fleet config: agents.${role} is not a known agent — ignored`);
   }
 
   const values = {};

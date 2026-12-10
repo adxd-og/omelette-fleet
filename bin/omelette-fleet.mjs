@@ -58,7 +58,7 @@ import { changedSince, checkPointers, parseCommit, parsePointers, readBoundedFil
 import { OMELETTE_WARN_BYTES, PLAN_NAME, hygieneWarning, omeletteStats, openLedger, registerStats, sizeLabel, sweepLedgers } from '../core/ledger.mjs';
 import { createResultStore, formatEntry, isValidResultId, renderResultHeader } from '../core/results.mjs';
 import { cachedCheck, cliVersionMarks, compareSemver, currentVersion, detectInstall, packageRoot, updateCheckEnabled } from '../core/update.mjs';
-import { HOOK_EVENTS, HOOK_FILES, KINDS, MERGE_SENTENCES, PUSH_SENTENCES, RETIRED_HOOK_EVENTS, agentSettings, contractFor, hookSettingsSnippet, parseHookHandoff, parseHookPackage, parseRulesMarker, readRulesFile, rulesTarget, settingsTarget, settingsTargets, shellWord } from '../core/rules.mjs';
+import { HOOK_EVENTS, HOOK_FILES, KINDS, MERGE_SENTENCES, PUSH_SENTENCES, RETIRED_AGENTS, RETIRED_HOOK_EVENTS, agentSettings, contractFor, hookSettingsSnippet, parseHookHandoff, parseHookPackage, parseRulesMarker, readRulesFile, rulesTarget, settingsTarget, settingsTargets, shellWord } from '../core/rules.mjs';
 import { createUnitRuntime, resolveBin } from '../core/unit.mjs';
 import codexUnit, { buildArgs as buildCodexArgs, extractResult as extractCodexResult } from '../units/codex/adapter.mjs';
 import geminiUnit from '../units/gemini/adapter.mjs';
@@ -110,7 +110,7 @@ const COMMANDS = {
       'shipped example if it does not exist yet (never overwritten).',
       'A unit whose vendor CLI is not in PATH is skipped unless --force.',
       '--rules then does `rules --agents --hooks` in the current directory:',
-      'the operating rules, the six sub-agent definitions, the /omelette-test',
+      'the operating rules, the five sub-agent definitions, the /omelette-test',
       'skill and the guard script, followed by the settings.json snippet',
       'and the `merge policy` and `push policy` the rules file was written with.',
       '--dry-run prints every command and every write, and runs nothing.',
@@ -149,10 +149,10 @@ const COMMANDS = {
       'the text to stdout; --remove deletes only a file with the marker, plus',
       "the skill's own directory once its SKILL.md is gone and it is empty —",
       'a skill IS a directory, and an empty one still reads as installed.',
-      '--agents also writes six sub-agent definitions (omelette-coder:',
+      '--agents also writes five sub-agent definitions (omelette-coder:',
       'Opus xhigh; omelette-coder-medium: Opus medium; omelette-coder-hard:',
-      'Fable high; omelette-coder-xhard: Fable xhigh; omelette-tester:',
-      'Sonnet high; omelette-reviewer: Opus xhigh; all six disallow',
+      'Fable high; omelette-tester:',
+      'Sonnet high; omelette-reviewer: Opus xhigh; all five disallow',
       'Agent, the reviewer also Edit and NotebookEdit) into .claude/agents,',
       'where their effort is set, and the /omelette-test skill into',
       '.claude/skills. --hooks writes the guard script into .claude/hooks',
@@ -2006,6 +2006,35 @@ function pruneEmptySkillDir(path) {
 }
 
 /**
+ * A DEFINITION THIS PACKAGE NO LONGER SHIPS (core/rules.mjs RETIRED_AGENTS),
+ * left in the scope's agents directory by an earlier `rules --agents`. Ours —
+ * the agents kind's marker — is removed, and `--dry-run` says it would be. One
+ * that is not ours is left alone and named, and so is one this command may not
+ * read through (the same lstat walk as syncManagedFile, before anything is
+ * read): it is the operator's file now, and the run does not fail over it. An
+ * absent file says nothing.
+ *
+ * @returns {{code:number, line:string|null, error:string|null}} `line` → stdout, `error` → stderr.
+ */
+function retireAgentFile({ path, top, removed, dryRun = false }) {
+  const gone = `no longer shipped since ${removed}`;
+  const unsafe = unsafeManagedPath(path, top);
+  if (unsafe) return { code: 0, line: `left alone ${path} — ${gone}, and ${unsafe}`, error: null };
+  let text;
+  try { text = readFileSync(path, 'utf8'); }
+  catch (e) {
+    if (e && e.code === 'ENOENT') return { code: 0, line: null, error: null };
+    return { code: 0, line: `left alone ${path} — ${gone}, and it cannot be read: ${(e && e.message) || e}`, error: null };
+  }
+  const version = KINDS.agents.parse(text);
+  if (version === null) return { code: 0, line: `left alone ${path} — ${gone}, and not managed by omelette-fleet (${KINDS.agents.hint}): yours to keep or delete`, error: null };
+  if (dryRun) return { code: 0, line: `would remove ${path} (v${version}) — ${gone}`, error: null };
+  try { unlinkSync(path); }
+  catch (e) { return { code: 1, line: null, error: `omelette-fleet rules: cannot remove ${path}: ${(e && e.message) || e}` }; }
+  return { code: 0, line: `removed ${path} (v${version}) — ${gone}`, error: null };
+}
+
+/**
  * Every file this command manages, in the order it handles them: the rules file
  * first, then whatever the flags asked for — the registry (core/rules.mjs KINDS)
  * says which flag writes a kind, where its files live and how they render. The
@@ -2144,6 +2173,17 @@ async function cmdRules(argv) {
     if (r.line && r.line.startsWith('removed ') && f.kind === 'skills' && f.name.includes('/')) {
       const pruned = pruneEmptySkillDir(f.path);
       if (pruned) out(`removed ${pruned} (empty skill directory)`);
+    }
+  }
+  // A definition an earlier release wrote and this one no longer ships: ours
+  // goes on every --agents run, --remove included; anything else is named and left.
+  if (flags.agents) {
+    const { dir } = KINDS.agents.dir({ global: !!flags.global });
+    for (const [name, { removed }] of Object.entries(RETIRED_AGENTS)) {
+      const r = retireAgentFile({ path: join(dir, name), top: dirname(dir), removed, dryRun: !!flags.dryRun });
+      if (r.line) out(r.line);
+      if (r.error) err(r.error);
+      if (r.code) code = 1;
     }
   }
   // Only about the kinds a SESSION picks up. A hook script is called by
@@ -3518,11 +3558,14 @@ function cmdSet(argv) {
     if (parts[0].toLowerCase() === 'agents') {
       if (parts.length !== 3 || parts.some((p) => !p)) { errors.push(`"${a}" is not agents.<agent>.<key>=<value>`); continue; }
       // The role is matched without regard to case, as it always was, but
-      // against the schema's OWN spelling: `coderMedium`, `coderHard` and
-      // `coderXhard` are camelCase, and a lowercased input alone would never
-      // find them. Own keys only, so an
-      // inherited name (`constructor`) is still an unknown agent.
+      // against the schema's OWN spelling: `coderMedium` and `coderHard` are
+      // camelCase, and a lowercased input alone would never find them. Own
+      // keys only, so an inherited name (`constructor`) is still an unknown agent.
       const given = parts[1].toLowerCase();
+      // A retired role is refused by name, so the operator reads why rather
+      // than an "unknown agent" for a key that worked last release.
+      const retired = Object.values(RETIRED_AGENTS).find((r) => r.role.toLowerCase() === given);
+      if (retired) { errors.push(`agents.${retired.role} was removed in ${retired.removed} — ${retired.why}; nothing to set`); continue; }
       const role = Object.keys(AGENT_SETTINGS_SCHEMA).find((r) => r.toLowerCase() === given);
       const key = parts[2];
       const schema = role ? AGENT_SETTINGS_SCHEMA[role] : null;

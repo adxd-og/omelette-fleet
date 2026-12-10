@@ -147,7 +147,8 @@ test('the rendered tester names its turn limit in the body: 80 by default, the c
 
 // Harness 2026-12-10, rules line 51: the second pass rides the tester's one run.
 const SECOND_PASS_STEP = '4. **The mutation check and the reviewer\'s read ride the tester\'s one run** — say so in its brief ("Second pass in the same run") — before arbitration. Skipped, with a ledger line, for a docs-only diff or a data-only task.';
-const DEFINITIONS_1_6_1 = "- `omelette-fleet rules --agents` installs six definitions — **`omelette-coder`** (Opus 5.5, `effort: xhigh`), **`omelette-coder-medium`** (Opus 5.5, `effort: medium`), **`omelette-coder-hard`** (Fable 5.2, `effort: high`), **`omelette-coder-xhard`** (Fable 5.2, `effort: xhigh`), **`omelette-tester`** (Sonnet 5.5, `effort: high`, `maxTurns: 80` by default (config)) and **`omelette-reviewer`** (Opus 5.5, `effort: xhigh`), each model pinned by exact id (`claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5`) — plus the `/omelette-test` skill. Select a definition with `subagent_type: omelette-coder` / `omelette-coder-medium` / `omelette-coder-hard` / `omelette-coder-xhard` / `omelette-tester` / `omelette-reviewer`.";
+// Harness 2026-12-10, G1: five definitions, the xhard entry and its subagent_type out.
+const DEFINITIONS_1_6_1 = "- `omelette-fleet rules --agents` installs five definitions — **`omelette-coder`** (Opus 5.5, `effort: xhigh`), **`omelette-coder-medium`** (Opus 5.5, `effort: medium`), **`omelette-coder-hard`** (Fable 5.2, `effort: high`), **`omelette-tester`** (Sonnet 5.5, `effort: high`, `maxTurns: 80` by default (config)) and **`omelette-reviewer`** (Opus 5.5, `effort: xhigh`), each model pinned by exact id (`claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5`) — plus the `/omelette-test` skill. Select a definition with `subagent_type: omelette-coder` / `omelette-coder-medium` / `omelette-coder-hard` / `omelette-tester` / `omelette-reviewer`.";
 
 for (const merge of ['session', 'pr']) {
   test(`the rules' tester flow gains the second pass between the real runner and arbitration, six steps in order (${merge})`, () => {
@@ -175,7 +176,7 @@ test('the rules file and `rules --help` no longer give the shipped tester Sonnet
   const rules = read('rules/omelette-fleet.md');
   assert.ok(!rules.includes('(Sonnet, `effort: xhigh`') && !rules.includes('Sonnet-class, xhigh'), 'rules');
   const help = spawnSync(process.execPath, [BIN, 'rules', '--help'], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home(), OMELETTE_HOME: home(), OMELETTE_UPDATE_CHECK: '0' } });
-  assert.match(help.stdout, /^\s*Sonnet high; omelette-reviewer: Opus xhigh; all six disallow\s*$/m, '`rules --help`');
+  assert.match(help.stdout, /^\s*Sonnet high; omelette-reviewer: Opus xhigh; all five disallow\s*$/m, '`rules --help`');
 });
 
 // ── the shipped example stops freezing the package's defaults (ruling B) ──────

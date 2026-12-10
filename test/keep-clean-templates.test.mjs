@@ -44,8 +44,8 @@ for (const merge of ['session', 'pr']) {
   });
 }
 
-test('the four coders, the tester and the reviewer clear their own scratch and end each report with a `left behind:` line', () => {
-  for (const name of ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md', 'omelette-coder-xhard.md']) {
+test('the three coders, the tester and the reviewer clear their own scratch and end each report with a `left behind:` line', () => {
+  for (const name of ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md']) {
     const text = renderAgentFile(name, '1.2.0');
     assert.ok(text.split('\n').includes(C1), `${name}: the scratch rule`);
     assert.ok(text.includes(CODER_LAST), `${name}: the report's last line`);
