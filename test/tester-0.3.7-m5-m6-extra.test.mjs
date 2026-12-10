@@ -2,7 +2,7 @@
  * omelette-fleet :: test/tester-0.3.7-m5-m6-extra.test.mjs
  *
  * Extra coverage for the uncommitted M5 (merge policy is config) and M6 (the
- * small-change lane) work in docs/superpowers/specs/2026-09-10-0.3.7-design.md,
+ * small-change lane) work in git show 376fc0a:docs/superpowers/specs/2026-09-10-0.3.7-design.md,
  * on top of what test/cli.test.mjs, test/config.test.mjs and test/rules.test.mjs
  * already added for the same change. The gap this file closes: the spec
  * promises the `gh` branch-protection probe is "bounded at 5 s" and "silent on

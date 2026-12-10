@@ -1,6 +1,6 @@
 // Clean-context test of 1.2.0 P2 Task 1 (plan
-// docs/superpowers/plans/2026-09-23-1.2.0-P2-briefing.md, "### Task 1"; spec
-// docs/superpowers/specs/2026-09-20-1.2.0-context-design.md "P2 — briefing
+// git show 376fc0a:docs/superpowers/plans/2026-09-23-1.2.0-P2-briefing.md, "### Task 1"; spec
+// git show 376fc0a:docs/superpowers/specs/2026-09-20-1.2.0-context-design.md "P2 — briefing
 // from the map"). Task 1's own promise, from the plan's Step 1.4 and its
 // Global Constraints: three whole lines are added to the rules template right
 // after the scout-map bullet, under BOTH merge policies (the implementer's

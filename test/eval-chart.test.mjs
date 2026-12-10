@@ -1,4 +1,4 @@
-// scripts/eval-chart.mjs — the four public charts (plan docs/superpowers/plans/2026-10-16-evals-mvp.md, Task 3).
+// scripts/eval-chart.mjs — the four public charts (plan git show 376fc0a:docs/superpowers/plans/2026-10-16-evals-mvp.md, Task 3).
 // The SVG is parsed for its numbers: marks carry `data-*` attributes and the plot group its scale, and the
 // geometry is checked against both. No whole-file snapshot. The aggregate below is invented.
 import { test } from 'node:test';

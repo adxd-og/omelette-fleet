@@ -4,7 +4,7 @@
  * The net under test/tmp-preload.mjs: `pretest` runs it on the OS temp
  * directory before every `npm test`, for what a bare `node --test`, a killed
  * process or a child left there (spec
- * docs/superpowers/specs/2026-11-27-test-tmpdir-design.md). Dev-only:
+ * git show 376fc0a:docs/superpowers/specs/2026-11-27-test-tmpdir-design.md). Dev-only:
  * `scripts/` is not in the npm package.
  *
  *   node scripts/tmp-sweep.mjs

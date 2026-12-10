@@ -1,5 +1,5 @@
 // scripts/mutants.mjs — the clean-up gate's mutant runner (spec
-// docs/superpowers/specs/2026-10-21-cleanup-gate-design.md, "T0 — the mutant catalogue").
+// git show 376fc0a:docs/superpowers/specs/2026-10-21-cleanup-gate-design.md, "T0 — the mutant catalogue").
 // It runs here against a two-mutant fixture catalogue and a tiny fixture repository
 // (test/fixtures/mutants/), never against this checkout; the real catalogue is only read.
 import { test } from 'node:test';

@@ -1,6 +1,6 @@
 // Tester coverage for 1.2.0 P1 Task 2 (spec
-// docs/superpowers/specs/2026-09-20-1.2.0-context-design.md, "P1 — the rules
-// file as a map"; plan docs/superpowers/plans/2026-09-22-1.2.0-P1-rules-map.md,
+// git show 376fc0a:docs/superpowers/specs/2026-09-20-1.2.0-context-design.md, "P1 — the rules
+// file as a map"; plan git show 376fc0a:docs/superpowers/plans/2026-09-22-1.2.0-P1-rules-map.md,
 // "Task 2"). Judges the change against the spec and the plan's binding
 // rulings, not against the coder's own test/rules-size.test.mjs assertions:
 //   - the five obligation sentences and the wiring line hold under BOTH merge

@@ -1,4 +1,4 @@
-// 1.1.0 (spec docs/superpowers/specs/2026-09-17-1.1.0-design.md §2, §3, §5): the
+// 1.1.0 (spec git show 376fc0a:docs/superpowers/specs/2026-09-17-1.1.0-design.md §2, §3, §5): the
 // shipped agent definitions ask for the five-section report with pointer lines,
 // and the rules say how a report is trusted.
 import { test } from 'node:test';

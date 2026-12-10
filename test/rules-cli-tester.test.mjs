@@ -2,7 +2,7 @@
  * omelette-fleet :: test/rules-cli-tester.test.mjs
  * Independent tester pass over spec sections 3 ("omelette-fleet rules"), 3b
  * ("Shipped agent definitions: --agents") and 4 ("doctor and update hooks") of
- * docs/superpowers/specs/2026-09-05-rules-delivery-design.md.
+ * git show 376fc0a:docs/superpowers/specs/2026-09-05-rules-delivery-design.md.
  *
  * Input is the spec and the diff at
  * .superpowers/sdd/2026-09-05-rules-delivery/review-task-3-4.diff — never the

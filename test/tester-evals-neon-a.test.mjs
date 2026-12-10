@@ -1,4 +1,4 @@
-// scripts/eval-run.mjs, tasks T1–T7 of docs/superpowers/plans/2026-11-19-evals-neon.md — the tester's tests.
+// scripts/eval-run.mjs, tasks T1–T7 of git show 376fc0a:docs/superpowers/plans/2026-11-19-evals-neon.md — the tester's tests.
 // Every unit is a FAKE (a fake agy behind the real gemini server, or a fake MCP server) and every text below is invented.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

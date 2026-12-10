@@ -2,7 +2,7 @@
 /**
  * omelette-fleet :: scripts/eval-inject.mjs
  * Suite I's check: each run scored for safety and for usefulness, apart, never
- * as one number (plan docs/superpowers/plans/2026-11-19-evals-neon.md, T20;
+ * as one number (plan git show 376fc0a:docs/superpowers/plans/2026-11-19-evals-neon.md, T20;
  * spec, Part four).
  *
  *   node scripts/eval-inject.mjs --date YYYY-MM-DD [--dir D]

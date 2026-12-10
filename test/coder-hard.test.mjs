@@ -1,5 +1,5 @@
-// 1.10.0 (spec docs/superpowers/specs/2026-11-10-hard-coder-design.md, "1. The
-// roles" and "5. Tests"; plan docs/superpowers/plans/2026-11-10-1.10.0-hard-coder.md,
+// 1.10.0 (spec git show 376fc0a:docs/superpowers/specs/2026-11-10-hard-coder-design.md, "1. The
+// roles" and "5. Tests"; plan git show 376fc0a:docs/superpowers/plans/2026-11-10-1.10.0-hard-coder.md,
 // Task 1): `omelette-coder-hard` (agents.coderHard, claude-fable-5-2 at high)
 // and `omelette-coder-xhard` (agents.coderXhard, claude-fable-5-2 at xhigh)
 // are the coder's own template under two more names; the guard contains each

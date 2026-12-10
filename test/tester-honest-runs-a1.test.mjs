@@ -1,5 +1,5 @@
 // honest-runs A (the first two bullets) and B (the clone's messages), tested through gemini_test's real runtime with no
-// seam (ctx.minRoundMs is a test world's, never set by a call). Spec: docs/superpowers/specs/2026-12-09-honest-runs-design.md.
+// seam (ctx.minRoundMs is a test world's, never set by a call). Spec: git show 376fc0a:docs/superpowers/specs/2026-12-09-honest-runs-design.md.
 // The clock is frozen for the rows that name the boundary, so `left` is exactly the budget less what a stub round "took".
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';

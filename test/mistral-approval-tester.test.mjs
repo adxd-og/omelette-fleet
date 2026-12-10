@@ -1,4 +1,4 @@
-// Tester pass on vibe-approval (spec docs/superpowers/specs/2026-12-04-vibe-approval-design.md, Designs A–E and the two
+// Tester pass on vibe-approval (spec git show 376fc0a:docs/superpowers/specs/2026-12-04-vibe-approval-design.md, Designs A–E and the two
 // session rulings). Only what the implementer's files leave open: the boundary of «config is not an object», an empty
 // warnings array, the home a review run actually sees (key, aliases, `--model` resolving to the home's own entry for every
 // catalog id), the prompt the model is given, a denied-only export through the tool, and the homes ensureHome writes.

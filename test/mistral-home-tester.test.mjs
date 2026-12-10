@@ -1,5 +1,5 @@
 // 1.9.0 Task 1, tester's file: lines of the spec / plan the implementer's
-// tests leave unpinned (docs/superpowers/plans/2026-11-06-1.9.0-mistral-unit.md
+// tests leave unpinned (git show 376fc0a:docs/superpowers/plans/2026-11-06-1.9.0-mistral-unit.md
 // Task 1 and Task 4 pane line; spec §1 Environment, §2).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

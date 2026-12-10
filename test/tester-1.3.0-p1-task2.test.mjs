@@ -1,7 +1,7 @@
 /**
  * omelette-fleet :: test/tester-1.3.0-p1-task2.test.mjs
  * From the 1.3.0 P1 Task 2 tester (omelette-reviewer joins the guarded roles,
- * docs/superpowers/specs/2026-09-24-1.3.0-roles-design.md). The clean-up gate
+ * git show 376fc0a:docs/superpowers/specs/2026-09-24-1.3.0-roles-design.md). The clean-up gate
  * kept one test: the reviewer's reads pass, `git show HEAD` among them — the
  * one read no other test sends through the guard. Driven as test/hooks.test.mjs
  * drives the hook: a child process, the event as JSON on stdin, exit code and

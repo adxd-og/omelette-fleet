@@ -1,4 +1,4 @@
-// cannot-start, fix round tester (spec docs/superpowers/specs/2026-11-28-cannot-start-design.md, C, «Written back»):
+// cannot-start, fix round tester (spec git show 376fc0a:docs/superpowers/specs/2026-11-28-cannot-start-design.md, C, «Written back»):
 // the interpreter arguments of a script are kept as read in the form they came in, and the words of a PLAIN `#!`
 // line written back in the /bin/sh form are each written as the path is. The judges are the script's two readers: /bin/sh
 // (the words the interpreter receives) and python3 -W error (compile), and, on macOS, the kernel reading the ORIGINAL.

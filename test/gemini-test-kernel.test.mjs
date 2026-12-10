@@ -1,5 +1,5 @@
-// 1.13.0 T7 (plan docs/superpowers/plans/2026-11-24-1.13.0-neon-tester.md, T7; spec
-// docs/superpowers/specs/2026-11-23-neon-tester-design.md, «The boundary», Profile B):
+// 1.13.0 T7 (plan git show 376fc0a:docs/superpowers/plans/2026-11-24-1.13.0-neon-tester.md, T7; spec
+// git show 376fc0a:docs/superpowers/specs/2026-11-23-neon-tester-design.md, «The boundary», Profile B):
 // gemini_test's test command run once under Mistral's repro profile (profile B) — no network, no
 // home, the run's tmp as HOME, its own PATH, both streams to out/round-<n>.log, a 16 KB safe tail,
 // a time limit, the group killed at the end. The kernel rows run a runtime over a minimal unit whose

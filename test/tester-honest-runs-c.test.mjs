@@ -1,4 +1,4 @@
-// honest-runs C (a toolchain under a denied place), tested from the spec (docs/superpowers/specs/2026-12-09-honest-runs-design.md,
+// honest-runs C (a toolchain under a denied place), tested from the spec (git show 376fc0a:docs/superpowers/specs/2026-12-09-honest-runs-design.md,
 // section C) and not from the implementer's rows: every denied place, each way a path reaches one (given, through a link from an
 // allowed place, through a link out of the copy), the two exemptions and their edges, the PATH filter, assertNodeReach's
 // boundary — with the kernel (sandbox-exec, profile B) as the witness where a row says it denies or allows a read.

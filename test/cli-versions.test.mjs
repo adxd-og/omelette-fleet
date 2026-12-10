@@ -1,6 +1,6 @@
 /**
  * omelette-fleet :: test/cli-versions.test.mjs
- * orphans E (spec docs/superpowers/specs/2026-12-09-orphans-design.md, E): each unit states the vendor CLI version
+ * orphans E (spec git show 376fc0a:docs/superpowers/specs/2026-12-09-orphans-design.md, E): each unit states the vendor CLI version
  * the release was measured on — the last row of MEASUREMENTS' vendor CLI matrix — and doctor's version line reads it
  * and the unit's floor.
  */

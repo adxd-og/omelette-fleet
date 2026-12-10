@@ -1,6 +1,6 @@
 /**
  * omelette-fleet :: test/orphans-settle.test.mjs
- * orphans C (spec docs/superpowers/specs/2026-12-09-orphans-design.md, C): a CLI that answers and exits but leaves a
+ * orphans C (spec git show 376fc0a:docs/superpowers/specs/2026-12-09-orphans-design.md, C): a CLI that answers and exits but leaves a
  * detached child holding its pipes — runProcess with settle 'exit' answers within 1 s of the exit, the default still
  * waits for the pipes, and doctor's version and login probes answer at once.
  */

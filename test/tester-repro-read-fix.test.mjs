@@ -1,5 +1,5 @@
 // The tester's file for the release's fix round on branch feat/repro-read-denials (spec
-// docs/superpowers/specs/2026-11-28-repro-read-denials-design.md and the round's two rulings): finding A, every per-user temp
+// git show 376fc0a:docs/superpowers/specs/2026-11-28-repro-read-denials-design.md and the round's two rulings): finding A, every per-user temp
 // area (/private/var/folders/<a>/<b>) denied by repro.sb's own static rule whatever the temp root, with the metadata chain of
 // runUp agreeing; finding B, assertNodeReach. Only what the implementer's rows leave open:
 //  - assertNodeReach's string-prefix lookalikes (a prefix that is the leading text of a place, not its parent), a prefix equal

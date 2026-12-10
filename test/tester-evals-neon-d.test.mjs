@@ -1,4 +1,4 @@
-// Tester's tests for scripts/eval-patch.mjs (T15, plan docs/superpowers/plans/2026-11-19-evals-neon.md).
+// Tester's tests for scripts/eval-patch.mjs (T15, plan git show 376fc0a:docs/superpowers/plans/2026-11-19-evals-neon.md).
 // Every call that could reach a container goes to test/fixtures/fake-docker.mjs: a tripwire named plain `docker`
 // stands first on every PATH handed out here, `OMELETTE_EVALS_DOCKER` (or the `docker` argument) names the fake,
 // and the last test reads the tripwire. Every tree, diff, task line and word below is invented.

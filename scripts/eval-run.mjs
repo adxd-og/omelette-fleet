@@ -2,7 +2,7 @@
 /**
  * omelette-fleet :: scripts/eval-run.mjs
  * The evals runner: one suite, one or more arms, every call through the real
- * unit path (plan docs/superpowers/plans/2026-10-16-evals-mvp.md, Task 1).
+ * unit path (plan git show 376fc0a:docs/superpowers/plans/2026-10-16-evals-mvp.md, Task 1).
  *
  *   node scripts/eval-run.mjs --suite R|V|P|I --arm <unit>:<model>[:<effort>] [--arm …]
  *        [--runs N] [--task ID …] [--batch] [--date YYYY-MM-DD] [--dir D] [--snapshot PATH] [--dry-run]

@@ -1,6 +1,6 @@
 /**
  * omelette-fleet :: test/tester-0.3.2-review.test.mjs
- * Clean-context tester coverage for spec docs/superpowers/specs/2026-09-06-0.3.2-design.md,
+ * Clean-context tester coverage for spec git show 376fc0a:docs/superpowers/specs/2026-09-06-0.3.2-design.md,
  * written against `git diff HEAD` in this checkout (feat/0.3.2, uncommitted work
  * on top of 05351fa). Section 3 (Grok output cap) already has thorough coverage
  * from an earlier round (test/config.test.mjs, test/grok.test.mjs,

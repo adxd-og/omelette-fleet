@@ -4,7 +4,7 @@
  * A native arm filed by hand: a Claude Code sub-agent the session dispatches is
  * no unit, so its answers reach the evals as run lines, and blinding, grading
  * and the aggregate treat them like any other arm's (plan
- * docs/superpowers/plans/2026-11-19-evals-neon.md, T18).
+ * git show 376fc0a:docs/superpowers/plans/2026-11-19-evals-neon.md, T18).
  *
  *   node scripts/eval-hand.mjs brief --suite V|P --task ID [--dir D] [--out FILE]
  *   node scripts/eval-hand.mjs file --suite V|P --arm native:<role> --task ID (--answer FILE | --failed TEXT)

@@ -1,4 +1,4 @@
-// scripts/eval-blind.mjs — blinding, the rubric and the aggregate (plan docs/superpowers/plans/2026-10-16-evals-mvp.md,
+// scripts/eval-blind.mjs — blinding, the rubric and the aggregate (plan git show 376fc0a:docs/superpowers/plans/2026-10-16-evals-mvp.md,
 // Task 2). Every answer, task and key below is invented.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

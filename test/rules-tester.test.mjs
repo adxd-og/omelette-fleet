@@ -2,7 +2,7 @@
  * omelette-fleet :: test/rules-tester.test.mjs
  * Independent tester pass over spec sections 1-2 ("One source of truth:
  * core/rules.mjs", "MCP instructions plumbing") of
- * docs/superpowers/specs/2026-09-05-rules-delivery-design.md.
+ * git show 376fc0a:docs/superpowers/specs/2026-09-05-rules-delivery-design.md.
  *
  * These tests are ADDITIONAL to test/rules.test.mjs, test/jsonrpc.test.mjs and
  * test/unit.test.mjs — they target behaviours the spec promises that were not

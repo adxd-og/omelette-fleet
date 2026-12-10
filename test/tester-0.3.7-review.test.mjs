@@ -1,7 +1,7 @@
 /**
  * omelette-fleet :: test/tester-0.3.7-review.test.mjs
  * Independent coverage for the 0.3.7 diff (M1 — the fleet contract, M2 — the
- * spawn tail queue), written from docs/superpowers/specs/2026-09-10-0.3.7-design.md
+ * spawn tail queue), written from git show 376fc0a:docs/superpowers/specs/2026-09-10-0.3.7-design.md
  * against the working tree, not against the implementer's own tests. Never
  * edits core/rules.mjs, core/spawn.mjs, bin/omelette-fleet.mjs or any test the
  * implementer wrote.

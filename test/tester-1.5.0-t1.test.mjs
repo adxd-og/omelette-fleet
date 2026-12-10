@@ -1,7 +1,7 @@
 /**
  * omelette-fleet :: test/tester-1.5.0-t1.test.mjs
  * Independent tester coverage for T1 ("the guard serves three events"),
- * written from docs/superpowers/specs/2026-09-25-1.5.0-process-layer-design.md
+ * written from git show 376fc0a:docs/superpowers/specs/2026-09-25-1.5.0-process-layer-design.md
  * §"P1 — three hooks, not six" and the plan's Task T1. The one claim left
  * untested elsewhere: `rules --hooks` actually PRINTS the three retired-key
  * warnings on stderr (only `handoffSettings().warnings` is unit-tested), and

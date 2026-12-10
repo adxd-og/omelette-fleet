@@ -1,5 +1,5 @@
-// The tester's file for Task 1 of the repro read denials (spec docs/superpowers/specs/2026-11-28-repro-read-denials-design.md,
-// plan docs/superpowers/plans/2026-11-28-repro-read-denials.md). Only what the implementer's rows leave open:
+// The tester's file for Task 1 of the repro read denials (spec git show 376fc0a:docs/superpowers/specs/2026-11-28-repro-read-denials-design.md,
+// plan git show 376fc0a:docs/superpowers/plans/2026-11-28-repro-read-denials.md). Only what the implementer's rows leave open:
 //  - the pure helpers' boundaries (a lookalike place, a run under /Volumes, a missing path),
 //  - spec «A failure even if it works»: a node installed under a denied place that ran before and no longer does —
 //    a real node binary, run under the real wrapper, running a script that lives under its own prefix (what npm is).

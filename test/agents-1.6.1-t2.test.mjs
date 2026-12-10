@@ -1,4 +1,4 @@
-// 1.6.1 Task 2 (plan docs/superpowers/plans/2026-09-30-1.6.1-catalogs-effort-docs.md,
+// 1.6.1 Task 2 (plan git show 376fc0a:docs/superpowers/plans/2026-09-30-1.6.1-catalogs-effort-docs.md,
 // "Task 2: the tester's effort, the second pass, exact model ids"): the tester
 // runs at `high` and is continued with a directed second pass, the templates
 // carry a stop-and-report paragraph, every shipped role pins an exact model id,

@@ -1,6 +1,6 @@
 /**
  * omelette-fleet :: test/tester-1.3.0-fix6.test.mjs
- * Independent coverage for Task 6 of docs/superpowers/plans/2026-09-24-1.3.0-P0-fixes.md
+ * Independent coverage for Task 6 of git show 376fc0a:docs/superpowers/plans/2026-09-24-1.3.0-P0-fixes.md
  * (S18 — Google Cloud credentials / Vertex switch scrubbed from the gemini
  * child env; S19 — an accept-edits gemini_research run is never re-issued).
  * Written from the plan and the diff, without importing anything from

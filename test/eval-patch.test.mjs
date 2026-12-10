@@ -1,4 +1,4 @@
-// scripts/eval-patch.mjs — suite P's gold proof (plan docs/superpowers/plans/2026-11-19-evals-neon.md, T15).
+// scripts/eval-patch.mjs — suite P's gold proof (plan git show 376fc0a:docs/superpowers/plans/2026-11-19-evals-neon.md, T15).
 // Docker is a FAKE (test/fixtures/fake-docker.mjs), reached through OMELETTE_EVALS_DOCKER or handed in as
 // `docker`: no test needs a daemon or the network, and every tree, diff and task line below is invented.
 // A tripwire named plain `docker` stands first on every PATH handed out here; the last test reads it.

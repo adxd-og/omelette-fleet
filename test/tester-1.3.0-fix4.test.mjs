@@ -2,7 +2,7 @@
  * omelette-fleet :: test/tester-1.3.0-fix4.test.mjs
  *
  * Acceptance tests for Task 4 of
- * docs/superpowers/plans/2026-09-24-1.3.0-P0-fixes.md (guard: G3, G4, G5, G7),
+ * git show 376fc0a:docs/superpowers/plans/2026-09-24-1.3.0-P0-fixes.md (guard: G3, G4, G5, G7),
  * written BEFORE the fix lands, from the plan's "Behaviours to hold" (items
  * 1-6) and the plan's own verbatim command lists — not from any
  * implementation. This file never edits hooks/omelette-guard.mjs and drives

@@ -1,5 +1,5 @@
 // The tester's rows for T19 (scripts/eval-patch.mjs: `extractDiff` and `check`), beside test/eval-patch.test.mjs.
-// Specs: docs/superpowers/specs/2026-11-19-evals-neon-design.md (Part three, the safety rules) and the plan's T19.
+// Specs: git show 376fc0a:docs/superpowers/specs/2026-11-19-evals-neon-design.md (Part three, the safety rules) and the plan's T19.
 // A test titled «ruled after the build» pins an orchestrator's ruling the build did not have: it fails until the fix round.
 // Docker is the fake (test/fixtures/fake-docker.mjs), or a wrapper around it that only changes an exit code or hangs; the
 // tripwire named `docker` stands first on PATH. Every tree, diff, answer and log below is invented.

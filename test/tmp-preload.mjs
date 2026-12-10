@@ -3,7 +3,7 @@
  * Loaded into every test process by `node --import` (the `test` and
  * `test:file` scripts, and scripts/mutants.mjs for the suites it runs), so the
  * suite stops leaving its scratch in the OS temp directory (spec
- * docs/superpowers/specs/2026-11-27-test-tmpdir-design.md). Dev-only: `test/`
+ * git show 376fc0a:docs/superpowers/specs/2026-11-27-test-tmpdir-design.md). Dev-only: `test/`
  * is not in the npm package.
  *
  * It wraps the three `mkdtemp` forms of `node:fs` (sync, callback, promise) and

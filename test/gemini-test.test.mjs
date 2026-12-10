@@ -1,5 +1,5 @@
-// 1.13.0 T10 (plan docs/superpowers/plans/2026-11-24-1.13.0-neon-tester.md, «T10 — the answer»; spec
-// docs/superpowers/specs/2026-11-23-neon-tester-design.md, «The tool», the answer): gemini_test's answer — the unit's
+// 1.13.0 T10 (plan git show 376fc0a:docs/superpowers/plans/2026-11-24-1.13.0-neon-tester.md, «T10 — the answer»; spec
+// git show 376fc0a:docs/superpowers/specs/2026-11-23-neon-tester-design.md, «The tool», the answer): gemini_test's answer — the unit's
 // header and round lines, each round's last 40 lines fenced, Neon's last message neutralised, the files changed
 // outside the test directories, the diff under the unit's heading. Pure rows, and git rows on every platform; TMPDIR
 // is this file's own `neon-test-` base, so the runs root lives there.
@@ -1229,7 +1229,7 @@ test('a chmod before the diff that did not finish makes the diff unavailable; on
   assert.ok(e.text.includes('+++ b/test/r1.test.mjs'), e.text);
 });
 
-// cannot-start, Task 2 (spec docs/superpowers/specs/2026-11-28-cannot-start-design.md, B): /usr/bin/true under
+// cannot-start, Task 2 (spec git show 376fc0a:docs/superpowers/specs/2026-11-28-cannot-start-design.md, B): /usr/bin/true under
 // profile B before round 1. checkStub answers the check (its last argument is /usr/bin/true) and hands every other
 // spawnSync to the real one, so the diff's chmod still runs.
 const LOAD_LINE = 'sandbox-exec: invalid data type of path filter; expected pattern, got boolean';
@@ -1291,7 +1291,7 @@ test('a round whose test command still ends exit 65 with sandbox-exec\'s line en
   assert.match(roundLines(r.text)[0], /test command: not started — sandbox-exec: invalid data type of path filter; expected pattern, got boolean \(\d+\.\d s\)$/);
 });
 
-// ─── honest-runs A (spec docs/superpowers/specs/2026-12-09-honest-runs-design.md) ───────────────────────────
+// ─── honest-runs A (spec git show 376fc0a:docs/superpowers/specs/2026-12-09-honest-runs-design.md) ───────────────────────────
 // A round needs agy's kill grace and thirty seconds (MIN_ROUND_MS, 90 s); a budget below it is refused before the copy.
 
 /** Runs `fn(skew)` with Date.now moved forward by `skew.ms`, which `fn` may raise as it goes; Date.now put back after. */

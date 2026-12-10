@@ -1,7 +1,7 @@
 /**
  * omelette-fleet :: test/tester-0.3.6-grok-image-edit-cap-review.test.mjs
  *
- * 0.3.6 review (spec: docs/superpowers/specs/2026-09-10-0.3.6-design.md, S5):
+ * 0.3.6 review (spec: git show 376fc0a:docs/superpowers/specs/2026-09-10-0.3.6-design.md, S5):
  * "Tests per unit with the fake binaries: capped + file → bare path,
  * `partial: true` in the status feed; capped + no file → error naming
  * `<unit>.outputCap`; killed + file → bare path" — for gemini_image,

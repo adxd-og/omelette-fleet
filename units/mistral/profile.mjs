@@ -9,7 +9,7 @@
  * disk after the start — the package updated under a running session — reaches
  * neither tool until the server restarts, so the parameters a server passes and
  * the profile that reads them are of one age (spec
- * docs/superpowers/specs/2026-11-28-cannot-start-design.md, A). A repro.sb that
+ * git show 376fc0a:docs/superpowers/specs/2026-11-28-cannot-start-design.md, A). A repro.sb that
  * cannot be read stops the module, and the server, from loading.
  *
  * Zero deps.

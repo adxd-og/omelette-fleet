@@ -1,4 +1,4 @@
-// 1.6.1 Task 2, clean-context tester (plan docs/superpowers/plans/2026-09-30-1.6.1-catalogs-effort-docs.md,
+// 1.6.1 Task 2, clean-context tester (plan git show 376fc0a:docs/superpowers/plans/2026-09-30-1.6.1-catalogs-effort-docs.md,
 // "Task 2", ruling B: the shipped example config). One behaviour no other test holds: a second `install`
 // never overwrites the fleet.config.json the first one copied from the example and the operator then edited.
 // Every home is a temp directory; nothing on PATH, so no vendor CLI is reached.

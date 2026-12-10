@@ -1,4 +1,4 @@
-// The evals leak check (plan docs/superpowers/plans/2026-10-16-evals-mvp.md, Task 3): only charts are
+// The evals leak check (plan git show 376fc0a:docs/superpowers/plans/2026-10-16-evals-mvp.md, Task 3): only charts are
 // published, so no line of a private prompt, answer or key defect may appear in anything under evals/ or in
 // scripts/eval-*. The suites live in `.omelette/evals` (ignored by git) — or wherever OMELETTE_EVALS_DIR
 // points — and where there are none, as in CI, the check skips and says why.

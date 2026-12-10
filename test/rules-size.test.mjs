@@ -1,4 +1,4 @@
-// 1.2.0 P1 (spec docs/superpowers/specs/2026-09-20-1.2.0-context-design.md,
+// 1.2.0 P1 (spec git show 376fc0a:docs/superpowers/specs/2026-09-20-1.2.0-context-design.md,
 // "P1 — the rules file as a map"): the rules file keeps every rule byte for byte
 // and loses only the prose that explained how the handoff hooks work, which now
 // lives in CONFIG "The handoff hooks". These tests pin what left the rules; the

@@ -1,4 +1,4 @@
-// honest-runs D (spec docs/superpowers/specs/2026-12-09-honest-runs-design.md, "D. Mistral's wrapper"), the tester's rows:
+// honest-runs D (spec git show 376fc0a:docs/superpowers/specs/2026-12-09-honest-runs-design.md, "D. Mistral's wrapper"), the tester's rows:
 // what each of the three helpers' spawns really receives when the server's environment is poisoned, the rendered wrapper of
 // BOTH profiles run for real with the three variables (a command, Vibe's login-env probe, the review refusal), and the other
 // children of the unit. Darwin only, like the unit's repro tool.

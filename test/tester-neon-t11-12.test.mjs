@@ -1,6 +1,6 @@
-// 1.13.0 T11-T12 second tester (plan docs/superpowers/plans/2026-11-24-1.13.0-neon-tester.md, <<T11 -- the tool, one
+// 1.13.0 T11-T12 second tester (plan git show 376fc0a:docs/superpowers/plans/2026-11-24-1.13.0-neon-tester.md, <<T11 -- the tool, one
 // round end to end>>, <<T12 -- the loop>>, and the Self-Review paragraphs that begin <<After ...>>; spec
-// docs/superpowers/specs/2026-11-23-neon-tester-design.md, <<The tool>>, <<The boundary>>, <<The test loop>>).
+// git show 376fc0a:docs/superpowers/specs/2026-11-23-neon-tester-design.md, <<The tool>>, <<The boundary>>, <<The test loop>>).
 // Rows the author's file (gemini-test.test.mjs) leaves open: the order of the refusals, the bad shapes that need a work
 // tree, `rounds` 1 and 5, an explicit `model`, the spellings of DONE, readRound's edges, a cancel in the last round's
 // test run, a clone swapped for a link, the budget's mid-range arithmetic, the per-round diffs, and the kernel rows on

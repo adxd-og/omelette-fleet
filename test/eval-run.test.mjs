@@ -1,4 +1,4 @@
-// scripts/eval-run.mjs — the evals runner (plan docs/superpowers/plans/2026-10-16-evals-mvp.md, Task 1).
+// scripts/eval-run.mjs — the evals runner (plan git show 376fc0a:docs/superpowers/plans/2026-10-16-evals-mvp.md, Task 1).
 // Every unit here is a FAKE: a fake vendor binary behind the real servers/<unit>.mjs, or a fake MCP
 // server. No real agy, grok or codex is ever spawned, and every task text below is invented.
 import { test } from 'node:test';

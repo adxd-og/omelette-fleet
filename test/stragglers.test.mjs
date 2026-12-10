@@ -1,6 +1,6 @@
 /**
  * omelette-fleet :: test/stragglers.test.mjs
- * orphans D (spec docs/superpowers/specs/2026-12-09-orphans-design.md, D), the scan: ps lines of the three elapsed
+ * orphans D (spec git show 376fc0a:docs/superpowers/specs/2026-12-09-orphans-design.md, D), the scan: ps lines of the three elapsed
  * forms, the two classes and what is not one, the scanning process and its ancestors left out, the guard's line, a ps
  * that is missing, slow or failing, and a live orphan made here (its own bound: 5 s).
  */

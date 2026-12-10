@@ -1,5 +1,5 @@
 /**
- * orphans B, tester's rows (spec docs/superpowers/specs/2026-12-09-orphans-design.md, B): what test/orphans-workdirs.test.mjs
+ * orphans B, tester's rows (spec git show 376fc0a:docs/superpowers/specs/2026-12-09-orphans-design.md, B): what test/orphans-workdirs.test.mjs
  * leaves open — SIGHUP, two calls in flight, an image run and a deep-research run cut by a signal, a caller's cwd for every
  * unit that takes one, a call that ends by itself (research: gone and unlisted; image: kept and unlisted), a directory that
  * cannot be removed. Fake vendor CLIs only; every server runs in its own scratch world.

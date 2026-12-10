@@ -1,6 +1,6 @@
 /**
  * omelette-fleet :: test/tester-1.3.0-p1-task1.test.mjs
- * Independent tester pass over docs/superpowers/specs/2026-09-24-1.3.0-roles-design.md,
+ * Independent tester pass over git show 376fc0a:docs/superpowers/specs/2026-09-24-1.3.0-roles-design.md,
  * "P1 — `omelette-reviewer`": the reviewer's settings are `model` and `effort`
  * only. This file pins that narrower key schema surfacing through `set`'s error
  * message — no other test drives an invalid agents.reviewer.* key — and the

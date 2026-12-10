@@ -1,8 +1,8 @@
 /**
  * omelette-fleet :: test/tester-1.4.0-t1.test.mjs
  * Independent tester coverage for 1.4.0 P1 (Grok: two profiles, never both),
- * against docs/superpowers/specs/2026-09-25-1.4.0-perimeter-design.md and
- * Task 1 of docs/superpowers/plans/2026-09-25-1.4.0-perimeter.md, with the
+ * against git show 376fc0a:docs/superpowers/specs/2026-09-25-1.4.0-perimeter-design.md and
+ * Task 1 of git show 376fc0a:docs/superpowers/plans/2026-09-25-1.4.0-perimeter.md, with the
  * orchestrator's amendment: the CLI has no empty allowlist, so NO_TOOLS is
  * null and grok_research under `webSearch: false` refuses BEFORE any spawn.
  *

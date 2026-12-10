@@ -1,4 +1,4 @@
-// Tester rows for the repro read denials, Task 2 (spec docs/superpowers/specs/2026-11-28-repro-read-denials-design.md):
+// Tester rows for the repro read denials, Task 2 (spec git show 376fc0a:docs/superpowers/specs/2026-11-28-repro-read-denials-design.md):
 // gemini_test's test command runs under units/mistral/repro.sb with nothing appended and still denies what the per-run
 // appendix denied. The in-suite gemini_test kernel rows put TMPDIR at their own base, so none of them runs profile B over
 // macOS's per-user temp layout (TMPREAD = the temp root's PARENT, which also holds the cache dirs). This row does: the real

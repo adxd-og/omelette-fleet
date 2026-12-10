@@ -1,6 +1,6 @@
-// 1.3.0 P2 (spec docs/superpowers/specs/2026-09-24-1.3.0-roles-design.md,
+// 1.3.0 P2 (spec git show 376fc0a:docs/superpowers/specs/2026-09-24-1.3.0-roles-design.md,
 // "P2 — a medium coder beside the deep one"; plan
-// docs/superpowers/plans/2026-09-24-1.3.0-P2-coder-medium.md): the fourth
+// git show 376fc0a:docs/superpowers/plans/2026-09-24-1.3.0-P2-coder-medium.md): the fourth
 // shipped definition, `omelette-coder-medium`, is the coder's own template
 // rendered under a second name from its own `agents.coderMedium` block, and
 // `omelette-coder` keeps `effort: xhigh`. Nothing here compares the tree with

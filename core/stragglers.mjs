@@ -1,6 +1,6 @@
 /**
  * omelette-fleet :: core/stragglers.mjs
- * What the fleet or its tests left running (1.14.7, spec docs/superpowers/specs/2026-12-09-orphans-design.md, D):
+ * What the fleet or its tests left running (1.14.7, spec git show 376fc0a:docs/superpowers/specs/2026-12-09-orphans-design.md, D):
  * one `ps -axo pid=,ppid=,etime=,command=`, no shell, bounded (5 s for doctor, 2 s for the guard), read for two
  * classes — and nothing is killed: a pid's command line is not proof of ownership.
  *   1. a unit server with no parent: the command names `<root>/servers/<unit>.mjs` of this package as a word of its

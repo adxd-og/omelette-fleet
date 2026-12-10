@@ -1,5 +1,5 @@
-// 1.9.0 Task 1 (plan docs/superpowers/plans/2026-11-06-1.9.0-mistral-unit.md;
-// spec docs/superpowers/specs/2026-11-06-mistral-unit-design.md §1 Environment,
+// 1.9.0 Task 1 (plan git show 376fc0a:docs/superpowers/plans/2026-11-06-1.9.0-mistral-unit.md;
+// spec git show 376fc0a:docs/superpowers/specs/2026-11-06-mistral-unit-design.md §1 Environment,
 // §2): the Mistral catalog and the two Vibe homes the unit renders under the
 // fleet home. HOME and OMELETTE_HOME point at temp dirs: the operator's ~/.vibe
 // is never read or written.
@@ -282,7 +282,7 @@ test('the repro wrapper puts the developer dir ahead of the /usr/bin shims befor
   assert.ok(!renderWrapper({ profile: 'review', home: '/x' }).includes('xcode-select'));
 });
 
-// The repro read denials (plan docs/superpowers/plans/2026-11-28-repro-read-denials.md, Task 1 step 3): the profile
+// The repro read denials (plan git show 376fc0a:docs/superpowers/plans/2026-11-28-repro-read-denials.md, Task 1 step 3): the profile
 // reads two more parameters, and the wrapper is the one that hands them over.
 const READ_PARAMS = ' -D TMPREAD="${OMELETTE_REPRO_TMPREAD:?}" -D RUNUP="${OMELETTE_REPRO_RUNUP:?}"';
 

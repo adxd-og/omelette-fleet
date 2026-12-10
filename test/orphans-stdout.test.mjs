@@ -1,6 +1,6 @@
 /**
  * omelette-fleet :: test/orphans-stdout.test.mjs
- * orphans A (spec docs/superpowers/specs/2026-12-09-orphans-design.md, A): a unit server whose client stopped reading
+ * orphans A (spec git show 376fc0a:docs/superpowers/specs/2026-12-09-orphans-design.md, A): a unit server whose client stopped reading
  * its stdout and stderr exits 0 — after initialize and tools/list, and after a call in flight has finished and been
  * spooled — and a log writes nothing more to a stderr that reported an error. The first two are the spike's repro
  * (the client destroys its read ends; the server's next write meets EPIPE) as tests.

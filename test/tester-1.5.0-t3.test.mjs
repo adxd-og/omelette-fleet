@@ -1,7 +1,7 @@
 /**
  * omelette-fleet :: test/tester-1.5.0-t3.test.mjs
  * Independent tester coverage for 1.5.0 Task T3 (explicit environment
- * allowlists), against docs/superpowers/specs/2026-09-25-1.5.0-process-layer-
+ * allowlists), against git show 376fc0a:docs/superpowers/specs/2026-09-25-1.5.0-process-layer-
  * design.md "P3 — explicit environment allowlists" and the plan's Task T3.
  *
  * The coder's own test/env-allowlist-1.5.0.test.mjs covers buildChildEnv and

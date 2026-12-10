@@ -1,5 +1,5 @@
 // scripts/eval-hand.mjs — a native arm's answers filed as run lines (plan
-// docs/superpowers/plans/2026-11-19-evals-neon.md, T18). Every task, answer and diff is invented; no unit runs.
+// git show 376fc0a:docs/superpowers/plans/2026-11-19-evals-neon.md, T18). Every task, answer and diff is invented; no unit runs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
