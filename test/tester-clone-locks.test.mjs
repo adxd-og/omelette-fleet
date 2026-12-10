@@ -20,6 +20,10 @@ function committed() {
   const dir = join(BASE, `repo-${n++}`);
   mkdirSync(dir);
   gitIn(dir, 'init', '-q');
+  // The setup commit must not start git's detached maintenance: its
+  // objects/maintenance.lock comes and goes on its own and is not prepareClone's.
+  gitIn(dir, 'config', 'maintenance.auto', 'false');
+  gitIn(dir, 'config', 'gc.auto', '0');
   writeFileSync(join(dir, 'README.md'), 'one\n');
   writeFileSync(join(dir, 'b.txt'), 'b\n');
   gitIn(dir, 'add', '-A');
