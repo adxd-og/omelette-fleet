@@ -14,6 +14,7 @@ What has actually been measured on this project, how each number was taken, and 
 | Which effort should a Fable coder run at, and what does a step above the Opus coder cost? | [The hard coders: Fable 5.2 by effort on a public index](#the-hard-coders-fable-52-by-effort-on-a-public-index) |
 | Which effort should the tester run at, and does a second pass or an advisor buy more depth? | [The tester's effort, a second pass and an advisor](#the-testers-effort-a-second-pass-and-an-advisor) |
 | What did one release cost agent by agent, and what did each tester and each review find? | [One release, agent by agent: 1.14.7](#one-release-agent-by-agent-1147) |
+| What did the session itself spend on a release, beside its sub-agents? | [The session's row: 1.15.0](#the-sessions-row-1150) |
 | Where do sub-agent tokens go, by role? | [Sub-agents by role](#sub-agents-by-role) |
 | What fills a sub-agent's context — reading, its own output, the harness? | [Where a sub-agent's context goes](#where-a-sub-agents-context-goes) |
 | Who runs past 200 k tokens, and doing what? | [Past 200 k](#past-200-k) |
@@ -100,7 +101,7 @@ Planning is the second largest sub-agent cost of the project ([by role](#sub-age
 
 ## Review yield per release
 
-Every release closes its ledger with one line: findings found, accepted, rejected. It is the cheap measure of what the reviews were worth, kept since 0.3.6 and reconstructed for the two releases before it. Rows 1.10.0 to 1.14.7 are copied from each release's ledger line (found / accepted / rejected as the line states them, the "what mattered" shortened from it); the 1.13.0 line counts the release stage only. The chart below was drawn when the table ended at 1.8.0 and has not been regenerated.
+Every release closes its ledger with one line: findings found, accepted, rejected. It is the cheap measure of what the reviews were worth, kept since 0.3.6 and reconstructed for the two releases before it. Rows 1.10.0 to 1.15.0 are copied from each release's ledger line (found / accepted / rejected as the line states them, the "what mattered" shortened from it); the 1.13.0 line counts the release stage only. The chart below was drawn when the table ended at 1.8.0 and has not been regenerated.
 
 | Release | Found | Accepted | Rejected / partial | What mattered |
 |---|---:|---:|---:|---|
@@ -137,8 +138,9 @@ Every release closes its ledger with one line: findings found, accepted, rejecte
 | 1.14.5 | 58 | 13 | 45 | Mistral's time with seconds read as a date fresh all day (the one code fix); the Opus review's limit of C under a whole-window auto-compact setting; «three requests at most» being per hold. Codex not run (unpaid); Neon in its place by the operator's word |
 | 1.14.6 | 27 | 12 | 15 | the session's own `b0c9b80` keeping a home PATH entry that resolves into a denied place; the newer-handoff line naming an older handoff for a lane cut and for headings with seconds; pre-existing and filed: git config from the server's environment running a filter in the unsandboxed diff |
 | 1.14.7 | 30 | 11 | 19 (wrong 2 / intentional 9 / didn't matter 4; 5 more to the backlog or needs-check) | the suite's own doctor rows leaving live orphans; a draining server listed with nothing saying «do not kill»; the wait-end kill on a group id that may be reused; the re-review catching the fix round's «up to timeoutS» |
+| 1.15.0 | 19 | 7 | 12 (wrong 2 / intentional 2 / didn't matter 1; 7 more to the backlog) | the units-off line and the policy notes sending a global install to write a project rules file; the `/omelette-test` skill never asking for the second pass; the re-review's missing test tying the skill's line to the tester's trigger. Release stage only: the Opus review and re-review, Grok and two narrow Mistral runs — Gemini's quota was empty, so no Neon read; the docs-drift agent's 18 findings are not in the count |
 
-Across the 33 releases of the table, 1 109 findings and 813 accepted (296 rejected, not changed or duplicate): the rows 0.3.4 to 1.9.0 give 669 and 560, the rows 1.10.0 to 1.14.7 give 440 and 253. Over the first 19 rows the reviewers are rarely wrong, and the rejected ones are mostly stricter readings of a brief than of the spec; from 1.10.0 the ledger lines split the rejected into wrong, intentional and didn't matter, as the 1.14.7 row shows. A docs-only release (1.0.0) still produced eight real defects.
+Across the 34 releases of the table, 1 128 findings and 820 accepted (308 rejected, not changed or duplicate): the rows 0.3.4 to 1.9.0 give 669 and 560, the rows 1.10.0 to 1.15.0 give 459 and 260. Over the first 19 rows the reviewers are rarely wrong, and the rejected ones are mostly stricter readings of a brief than of the spec; from 1.10.0 the ledger lines split the rejected into wrong, intentional and didn't matter, as the 1.14.7 row shows. A docs-only release (1.0.0) still produced eight real defects.
 
 The chart shows the first eighteen rows, 0.3.4 to 1.8.0 (453 of 535 accepted); 1.9.0 and the rows after it are not drawn.
 
@@ -448,6 +450,24 @@ Different tasks, one run each, and the earlier minutes include whatever the test
 - **A plan that prints the code moves the cost into the planner.** 605 k for the plan against 838 k for ten coders who typed it in; the plan's own rows killed 23 of the 56 mutants counted on its tasks, so printed tests are not a tester.
 
 Not measured here: what the orchestrating session itself spent (its windows overlap the article review and the prompt audit), and whether the same tasks under a lighter flow — one runner pass per task, the mutation check once at the release — would have let the three defects through to the reviews.
+
+## The session's row: 1.15.0
+
+From 1.15.0 a release records `node scripts/context-by-source.mjs <session.jsonl> <subagents dir> --agents --since <ISO time of the branch's first commit>` ([how](#how-the-numbers-are-taken)) instead of the units-per-release line. One release, one run; the window opens at the branch's first commit (`2026-12-10T07:20:00Z`), so the two coders that started before it (Tasks 1 and 6) are outside it, and it closes at the tag.
+
+| Role | Agents | Mean peak context (tokens) | Mean requests | Crossed 200k |
+|---|---:|---:|---:|---:|
+| coder (Opus 5.5) | 6 | 220 301 | 68 | 4 |
+| tester (Sonnet 5.5) | 6 | 126 466 | 43 | 0 |
+| docs (Sonnet 5.5) | 3 | 166 101 | 41 | 0 |
+| reviewer (Opus 5.5), the review and its re-review in one agent | 1 | 304 202 | 116 | 1 |
+
+| The session (Fable 5.2) | Requests | Mean context | Peak context | Cache-write tokens Σ | Cache-read tokens Σ | Output tokens Σ |
+|---|---:|---:|---:|---:|---:|---:|
+| since 2026-12-10T07:20:00Z | 139 | 222 782 | 367 956 | 344 516 | 30 621 860 | 119 371 |
+
+The sixteen sub-agents together read 132.3 M tokens from the cache; the session alone read 30.6 M over 139 requests at a mean context of 223 k — the orchestrator's rent is of the order of its two largest coders. The vendor CLI matrix has no 1.15.0 row yet: `agy` updated itself to 1.5.28 during the release and Gemini's quota was empty, so no Gemini call ran on it; the row and the unit's `measured` follow the first live call.
+
 
 ## Sub-agents by role
 
