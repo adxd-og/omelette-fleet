@@ -234,37 +234,54 @@ export function unitInstructions(unit, o = {}) {
 }
 
 /**
- * THE ONE SENTENCE THE OPERATOR CHOOSES: how a finished feature branch reaches
- * main. `session` is this package's own flow — the session merges once every
- * review is clean — and `pr` is the flow of a repository whose main is gated by
- * pull requests. `workflow.merge` in the fleet config picks one and
- * `KINDS.rules` passes it in; nothing else in the file varies, which is why
- * this is a substitution rather than two templates.
+ * THE TWO SENTENCES THE OPERATOR CHOOSES, the first: how a finished feature
+ * branch reaches main. `session` is this package's own flow — the session
+ * merges once every review is clean — and `pr` is the flow of a repository
+ * whose main is gated by pull requests. `workflow.merge` in the fleet config
+ * picks one and `KINDS.rules` passes it in; nothing else in the file varies but
+ * the push sentence after it, which is why this is a substitution rather than
+ * several templates.
  */
 export const MERGE_SENTENCES = {
-  session: 'The session merges the branch into main itself once every review is clean and it is confident the work is ready; pushing and tagging wait for the operator\'s explicit approval.',
+  session: 'The session merges the branch into main itself once every review is clean and it is confident the work is ready.',
   pr: 'The session opens a pull request from the feature branch and never merges into main itself; merging is the operator\'s or the repository\'s gate.',
 };
 
 /**
+ * The second: who pushes and tags. `workflow.push` picks one and the template
+ * carries it as `{{push}}`, straight after `{{merge}}`. `operator` is the
+ * default and the ruling every install had before the key existed; `session`
+ * is an install that delegates pushing, tagging and the release to the session.
+ */
+export const PUSH_SENTENCES = {
+  operator: 'Pushing and tagging wait for the operator\'s explicit approval.',
+  session: 'The session pushes, tags and publishes the release itself, and says what it pushed.',
+};
+
+/**
+ * The sentence `value` names in `sentences`, or the `fallback` policy's.
+ * `typeof value === 'string'` before the lookup, because a property key is
+ * stringified: `['pr']` is not a policy, and without this it would render one.
+ */
+const sentenceFor = (sentences, value, fallback) => (
+  typeof value === 'string' && Object.hasOwn(sentences, value) ? sentences[value] : sentences[fallback]
+);
+
+/**
  * The managed file's full text for this package version and the operator's
- * merge policy. Anything that is not one of the two policies renders the
- * schema's default sentence — `Object.hasOwn`, so an inherited key like
- * `constructor` is not a policy either — because this file is rendered from
- * config that was already validated, and a render that refused would leave a
- * project with no rules at all.
+ * merge and push policies. Anything that is not one of a key's two policies
+ * renders the schema's default sentence — `Object.hasOwn`, so an inherited key
+ * like `constructor` is not a policy either — because this file is rendered
+ * from config that was already validated, and a render that refused would
+ * leave a project with no rules at all.
  */
 export function renderRulesFile(version, workflow = {}) {
-  const merge = isObj(workflow) ? workflow.merge : undefined;
-  // `typeof merge === 'string'` before the lookup, because a property key is
-  // stringified: `['pr']` is not a policy, and without this it would render one.
-  const sentence = typeof merge === 'string' && Object.hasOwn(MERGE_SENTENCES, merge)
-    ? MERGE_SENTENCES[merge]
-    : MERGE_SENTENCES[WORKFLOW_SCHEMA.merge.default];
+  const { merge, push } = isObj(workflow) ? workflow : {};
   const body = readFileSync(RULES_TEMPLATE_PATH, 'utf8')
     .replaceAll('{{marker}}', RULES_MARKER(String(version)))
     .replaceAll('{{version}}', String(version))
-    .replaceAll('{{merge}}', sentence);
+    .replaceAll('{{merge}}', sentenceFor(MERGE_SENTENCES, merge, WORKFLOW_SCHEMA.merge.default))
+    .replaceAll('{{push}}', sentenceFor(PUSH_SENTENCES, push, WORKFLOW_SCHEMA.push.default));
   return body.endsWith('\n') ? body : body + '\n';
 }
 
@@ -713,10 +730,13 @@ export const KINDS = {
     hint: 'no marker on line 1',
     dir: scopeDir('rules'),
     files: [RULES_FILE_NAME],
-    // The one configurable sentence comes from the CURRENT config, like every
+    // The two configurable sentences come from the CURRENT config, like every
     // other rendered value: `set workflow.merge=pr` reaches a session on the
     // next `omelette-fleet rules` and not before.
-    render: (name, version) => renderRulesFile(version, { merge: workflowSettings().merge }),
+    render: (name, version) => {
+      const { merge, push } = workflowSettings();
+      return renderRulesFile(version, { merge, push });
+    },
   },
   agents: {
     flag: 'agents',

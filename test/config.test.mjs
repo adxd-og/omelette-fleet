@@ -390,11 +390,13 @@ test('handoffSettings: file values with their sources, invalid ones warned and d
   assert.ok(broken.warnings.some((w) => /fleet config:/.test(w)));
 });
 
-test('WORKFLOW_SCHEMA: one key, two values, and `session` is the default', () => {
-  assert.deepEqual(Object.keys(WORKFLOW_SCHEMA), ['merge']);
+// harness T3 (2026-12-10): `push` joined `merge`.
+test('WORKFLOW_SCHEMA: two keys, two values each — merge defaults to `session`, push to `operator`', () => {
+  assert.deepEqual(Object.keys(WORKFLOW_SCHEMA), ['merge', 'push']);
   assert.deepEqual(WORKFLOW_SCHEMA.merge.values, ['session', 'pr']);
   assert.equal(WORKFLOW_SCHEMA.merge.default, 'session');
   assert.equal(WORKFLOW_SCHEMA.merge.type, 'enum');
+  assert.deepEqual(WORKFLOW_SCHEMA.push, { type: 'enum', values: ['operator', 'session'], default: 'operator' });
   // An ordinary `coerce` spec, and the enum is exact — no case folding, no third value.
   assert.deepEqual(coerce(WORKFLOW_SCHEMA.merge, 'pr'), { ok: true, value: 'pr' });
   assert.deepEqual(coerce(WORKFLOW_SCHEMA.merge, 'session'), { ok: true, value: 'session' });
@@ -408,12 +410,12 @@ test('workflowSettings: the file value with its source, an invalid one warned an
   const bare = workflowSettings({ OMELETTE_HOME: home() });
   assert.equal(bare.merge, 'session');
   assert.deepEqual(bare.warnings, []);
-  assert.deepEqual(bare.sources, { merge: 'default' });
+  assert.deepEqual(bare.sources, { merge: 'default', push: 'default' });
   assert.match(bare.configPath, /fleet\.config\.json$/);
 
   const set = workflowSettings({ OMELETTE_HOME: home({ version: 1, workflow: { merge: 'pr' } }) });
   assert.equal(set.merge, 'pr');
-  assert.deepEqual(set.sources, { merge: 'file' });
+  assert.deepEqual(set.sources, { merge: 'file', push: 'default' });
   assert.deepEqual(set.warnings, []);
 
   // An invalid value and an unknown key are warnings and the default — the

@@ -58,7 +58,7 @@ import { changedSince, checkPointers, parseCommit, parsePointers, readBoundedFil
 import { OMELETTE_WARN_BYTES, PLAN_NAME, hygieneWarning, omeletteStats, openLedger, registerStats, sizeLabel, sweepLedgers } from '../core/ledger.mjs';
 import { createResultStore, formatEntry, isValidResultId, renderResultHeader } from '../core/results.mjs';
 import { cachedCheck, cliVersionMarks, compareSemver, currentVersion, detectInstall, packageRoot, updateCheckEnabled } from '../core/update.mjs';
-import { HOOK_EVENTS, HOOK_FILES, KINDS, MERGE_SENTENCES, RETIRED_HOOK_EVENTS, agentSettings, contractFor, hookSettingsSnippet, parseHookHandoff, parseHookPackage, parseRulesMarker, readRulesFile, rulesTarget, settingsTarget, settingsTargets, shellWord } from '../core/rules.mjs';
+import { HOOK_EVENTS, HOOK_FILES, KINDS, MERGE_SENTENCES, PUSH_SENTENCES, RETIRED_HOOK_EVENTS, agentSettings, contractFor, hookSettingsSnippet, parseHookHandoff, parseHookPackage, parseRulesMarker, readRulesFile, rulesTarget, settingsTarget, settingsTargets, shellWord } from '../core/rules.mjs';
 import { createUnitRuntime, resolveBin } from '../core/unit.mjs';
 import codexUnit, { buildArgs as buildCodexArgs, extractResult as extractCodexResult } from '../units/codex/adapter.mjs';
 import geminiUnit from '../units/gemini/adapter.mjs';
@@ -112,7 +112,7 @@ const COMMANDS = {
       '--rules then does `rules --agents --hooks` in the current directory:',
       'the operating rules, the six sub-agent definitions, the /omelette-test',
       'skill and the guard script, followed by the settings.json snippet',
-      'and the `merge policy` the rules file was written with.',
+      'and the `merge policy` and `push policy` the rules file was written with.',
       '--dry-run prints every command and every write, and runs nothing.',
     ],
   },
@@ -192,7 +192,9 @@ const COMMANDS = {
       '`config; rules not re-rendered — run rules`, `config; no rules file`);',
       'while it is `session` and this repository looks PR-gated (a pull-request',
       'template, a CODEOWNERS file, or a protected main when `gh` is on PATH),',
-      'it ends with one hint. A hint, never a fault.',
+      'it ends with one hint. A hint, never a fault. A `push policy` line',
+      'under it says the same of `workflow.push` — operator or session — in',
+      'the same words, with no hint.',
       'A `stragglers` line names what the fleet or its tests left running:',
       'a unit server of this package whose parent is gone (pid 1), and a',
       "node process older than 10 minutes under the temp directory's",
@@ -233,8 +235,9 @@ const COMMANDS = {
       '`fleet` is the top-level block (`contract`, `updateCheck`), `agents`',
       'the sub-agent block `rules --agents` renders from, `handoff` the',
       '`handoff` block (`enabled`) `rules --hooks` renders into the guard,',
-      '`workflow` the merge policy `rules` renders into the rules file, and',
-      '`hygiene` what the ledger sweep keeps, read at every sweep.',
+      '`workflow` the merge and push policies `rules` renders into the',
+      'rules file, and `hygiene` what the ledger sweep keeps, read at every',
+      'sweep.',
     ],
   },
   set: {
@@ -246,8 +249,9 @@ const COMMANDS = {
       '`updateCheck` — which a unit server reads when it STARTS. An agent',
       'setting reaches a session on the next `omelette-fleet rules',
       '--agents`, a handoff setting on the next `omelette-fleet rules',
-      '--hooks`, and the merge policy on the next `omelette-fleet rules`,',
-      'which re-render those files; a hygiene setting reaches the next sweep.',
+      '--hooks`, and the merge and push policies on the next',
+      '`omelette-fleet rules`, which re-render those files; a hygiene',
+      'setting reaches the next sweep.',
     ],
   },
   call: {
@@ -912,7 +916,7 @@ const UNREADABLE = 'unreadable';
 
 /**
  * THE SAME CEILING ON A RULES FILE. `rulesState` wants line 1 and
- * `renderedMerge` one sentence out of a file this package renders at a few KiB,
+ * `renderedPolicy` one sentence out of a file this package renders at a few KiB,
  * so a megabyte is generous; what the cap is really for is the file at that
  * path that is NOT ours, which may be any size at all. The read itself goes
  * through core/rules.mjs's `readRulesFile`, the same bounded reader the unit
@@ -1414,29 +1418,40 @@ async function ghBranchProtected({ cwd = process.cwd(), env = process.env } = {}
 }
 
 /**
- * WHICH SENTENCE THE RENDERED RULES FILE ACTUALLY CARRIES — the project's file
- * first, then the global one, exactly as `contractFor` looks for them, and only
- * a file of OURS counts: an unmarked file at that path is somebody else's and
- * says nothing about our policy.
+ * WHICH OF `sentences` THE RENDERED RULES FILE ACTUALLY CARRIES — the
+ * project's file first, then the global one, exactly as `contractFor` looks for
+ * them, and only a file of OURS counts: an unmarked file at that path is
+ * somebody else's and says nothing about our policy.
  *
  * It is read because the CONFIG alone cannot answer the question an operator is
- * asking. `workflow.merge` reaches a session only through `omelette-fleet
- * rules`, so a config that says `pr` beside a file still carrying the `session`
- * sentence means the session is being told to merge — and that gap is precisely
- * what the line has to show.
+ * asking. `workflow.merge` and `workflow.push` reach a session only through
+ * `omelette-fleet rules`, so a config that says `pr` beside a file still
+ * carrying the `session` sentence means the session is being told to merge —
+ * and that gap is precisely what the line has to show.
  *
- * @returns {string|null} the policy the file spells, or null when no rendered
- *   file of ours spells one.
+ * @param {Record<string,string>} sentences `MERGE_SENTENCES` or `PUSH_SENTENCES`
+ * @returns {string|null|undefined} the policy the file spells; undefined when a
+ *   rendered file of ours is there and spells none of them — another version of
+ *   the package wrote it, with other sentences; null when there is no such file.
  */
-function renderedMerge({ cwd = process.cwd(), env = process.env } = {}) {
+function renderedPolicy(sentences, { cwd = process.cwd(), env = process.env } = {}) {
   for (const scope of [{}, { global: true }]) {
     const { path } = rulesTarget({ ...scope, cwd, env });
     const text = readRulesFile(path, RULES_READ_MAX);
     if (text === null || !parseRulesMarker(text)) continue;
-    const found = Object.entries(MERGE_SENTENCES).find(([, sentence]) => text.includes(sentence));
-    if (found) return found[0];
+    // The first file of ours is the one a session reads: it answers, also when it spells none.
+    const found = Object.entries(sentences).find(([, sentence]) => text.includes(sentence));
+    return found ? found[0] : undefined;
   }
   return null;
+}
+
+/** Where the rendered file stands beside the configured policy: the parenthesis of both policy lines. */
+function renderedWhere(configured, rendered) {
+  return rendered === configured ? 'rules rendered'
+    : rendered === null ? 'config; no rules file'
+    : rendered === undefined ? 'config; rules from another version — run rules'
+      : 'config; rules not re-rendered — run rules';
 }
 
 /**
@@ -1448,13 +1463,22 @@ function renderedMerge({ cwd = process.cwd(), env = process.env } = {}) {
  */
 async function mergePolicy({ cwd = process.cwd(), env = process.env } = {}) {
   const { merge } = workflowSettings(env);
-  const rendered = renderedMerge({ cwd, env });
-  const where = rendered === merge ? 'rules rendered'
-    : rendered === null ? 'config; no rules file'
-      : 'config; rules not re-rendered — run rules';
+  const where = renderedWhere(merge, renderedPolicy(MERGE_SENTENCES, { cwd, env }));
   if (merge !== 'session') return `${merge} (${where})`;
   const gated = !!prGateFile(cwd) || await ghBranchProtected({ cwd, env });
   return `session (${where})${gated ? PR_GATE_HINT : ''}`;
+}
+
+/**
+ * The push policy as one value, printed under the merge policy: the configured
+ * policy and where the rendered file stands relative to it, in the same words.
+ * No hint — nothing in a repository says who may push.
+ * @returns {string} e.g. `operator (rules rendered)`, `session (config; rules
+ *   not re-rendered — run rules)`.
+ */
+function pushPolicy({ cwd = process.cwd(), env = process.env } = {}) {
+  const { push } = workflowSettings(env);
+  return `${push} (${renderedWhere(push, renderedPolicy(PUSH_SENTENCES, { cwd, env }))})`;
 }
 
 // ─── install / uninstall ─────────────────────────────────────────────────────
@@ -1535,12 +1559,13 @@ async function cmdInstall(argv) {
     out();
     out(`── project files in ${process.cwd()} (rules --agents --hooks) ${'─'.repeat(8)}`);
     const rulesCode = await cmdRules([...(dry ? ['--dry-run'] : []), '--agents', '--hooks']);
-    // The rules file that was just written carries ONE sentence the operator
+    // The rules file that was just written carries TWO sentences the operator
     // chose, and this is where they find out which — and whether the repository
-    // they are standing in looks like it wants the other one. Printed under
-    // --dry-run too: it describes config, not a write.
+    // they are standing in looks like it wants the other merge policy. Printed
+    // under --dry-run too: it describes config, not a write.
     out();
     out(`merge policy: ${await mergePolicy()}`);
+    out(`push policy: ${pushPolicy()}`);
     return code || rulesCode;
   };
   const claudePath = whichBin('claude');
@@ -3164,10 +3189,12 @@ async function cmdDoctor(argv) {
   // it, and this line is how an operator sees which one they are paying for.
   const contract = contractFor({ cwd: process.cwd(), env: process.env });
   out(`contract      ${contract.short ? 'short' : 'full'} (${contract.reason})`);
-  // Which sentence the rules file carries about a finished branch, and one hint
-  // when a `session` policy sits in a repository that looks PR-gated. Read-only
-  // and never a fault, like every other line in this block.
+  // Which sentences the rules file carries about a finished branch and about
+  // pushing, and one hint when a `session` merge policy sits in a repository
+  // that looks PR-gated. Read-only and never a fault, like every other line in
+  // this block.
   out(`merge policy  ${await mergePolicy({ cwd: process.cwd(), env: process.env })}`);
+  out(`push policy   ${pushPolicy({ cwd: process.cwd(), env: process.env })}`);
   // The client's own two walls, against what the enabled units can take.
   // Informational, exactly like the lines above it: an operator whose client
   // gives up at 900 s on a 1800 s unit has a working machine and a wall.

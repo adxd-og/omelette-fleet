@@ -3448,6 +3448,44 @@ test('install --rules prints the merge policy after the project files, hint and 
   assert.match(cli(['install', '--help'], { dir }).out, /merge policy/);
 });
 
+// harness T3 (spec 2026-12-10, C1): `workflow.push` gets the merge line's shape and source wording.
+test('doctor prints the push policy right after the merge policy — rendered, stale and absent, never a hint', () => {
+  const dir = home();
+  const proj = join(dir, 'proj'); mkdirSync(proj);
+  const empty = join(dir, 'empty-path'); mkdirSync(empty);
+  // A PR template: the merge line takes its hint, the push line never does.
+  mkdirSync(join(proj, '.github'), { recursive: true });
+  writeFileSync(join(proj, '.github', 'PULL_REQUEST_TEMPLATE.md'), '## What\n');
+  const out = doctorIn2(proj, dir, { PATH: empty });
+  const lines = out.split('\n');
+  const merge = lines.findIndex((l) => l.startsWith('merge policy'));
+  assert.equal(lines[merge + 1], 'push policy   operator (config; no rules file)', out);
+
+  assert.equal(rulesIn(proj, dir).status, 0);
+  assert.match(doctorIn2(proj, dir, { PATH: empty }), /^push policy {3}operator \(rules rendered\)$/m);
+  assert.equal(cli(['set', 'workflow.push=session'], { dir }).code, 0);
+  assert.match(doctorIn2(proj, dir, { PATH: empty }), /^push policy {3}session \(config; rules not re-rendered — run rules\)$/m);
+  assert.equal(rulesIn(proj, dir).status, 0);
+  assert.match(doctorIn2(proj, dir, { PATH: empty }), /^push policy {3}session \(rules rendered\)$/m);
+  assert.match(cli(['doctor', '--help'], { dir }).out, /push policy/);
+});
+
+test('install --rules prints the push policy right after the merge policy', () => {
+  const dir = home();
+  const proj = join(dir, 'proj'); mkdirSync(proj);
+  const env = { PATH: join(dir, 'empty'), CODEX_BIN: fakeBin(dir) };
+  const r = cliIn(proj, dir, ['install', '--rules', '--dry-run', '--units', 'codex'], env);
+  assert.equal(r.code, 0, r.err);
+  const lines = r.out.split('\n');
+  const merge = lines.findIndex((l) => l.startsWith('merge policy:'));
+  assert.equal(lines[merge + 1], 'push policy: operator (config; no rules file)', r.out);
+
+  assert.equal(cli(['set', 'workflow.push=session'], { dir }).code, 0);
+  assert.match(cliIn(proj, dir, ['install', '--rules', '--dry-run', '--units', 'codex'], env).out, /^push policy: session \(config; no rules file\)$/m);
+  assert.doesNotMatch(cliIn(proj, dir, ['install', '--dry-run', '--units', 'codex'], env).out, /push policy/);
+  assert.match(cli(['install', '--help'], { dir }).out, /push policy/);
+});
+
 test('set and doctor refuse a link planted at their temporary name — the target is never written, the link never removed (C3)',
   { skip: process.platform === 'win32' && 'POSIX symlinks' }, () => {
     for (const [args, plant, said] of [

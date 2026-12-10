@@ -10,7 +10,7 @@
  *                 "coderHard": { model, effort }, "coderXhard": { model, effort },
  *                 "tester": { model, effort, maxTurns }, "reviewer": { model, effort } },
  *     "handoff": { enabled },
- *     "workflow": { merge },
+ *     "workflow": { merge, push },
  *     "hygiene": { touchedKeepDays, reportsKeepDays, laneMaxKB },
  *     "defaults": { ...keys applied to every unit... },
  *     "units": { "<unit>": { enabled, mode, model, effort, timeoutS, maxTurns,
@@ -357,12 +357,16 @@ export function handoffSettings(env = process.env) {
  * whose main is gated by pull requests ships rules that say so instead of rules
  * telling the session to merge.
  *
- * One key, two values, and no third: `session` is this package's own flow and
- * `pr` is the other one. This block decides what the rules SAY; it opens no
- * pull request and merges nothing, and nothing in the fleet acts on it.
+ * Two keys, two values each, and no third: for `merge`, `session` is this
+ * package's own flow and `pr` is the other one; `push` picks the sentence after
+ * the merge one (`PUSH_SENTENCES`), who pushes and tags — `operator`, the
+ * default, keeps them on the operator's word, `session` delegates them. This
+ * block decides what the rules SAY; it opens no pull request, merges and pushes
+ * nothing, and nothing in the fleet acts on it.
  */
 export const WORKFLOW_SCHEMA = {
   merge: { type: 'enum', values: ['session', 'pr'], default: 'session' },
+  push: { type: 'enum', values: ['operator', 'session'], default: 'operator' },
 };
 
 /**
@@ -371,7 +375,7 @@ export const WORKFLOW_SCHEMA = {
  * value is a WARNING and the built-in default, because the alternative is
  * `omelette-fleet rules` refusing to write the rules file a session needs.
  *
- * @returns {{merge:string, sources:object, warnings:string[], configPath:string}}
+ * @returns {{merge:string, push:string, sources:object, warnings:string[], configPath:string}}
  */
 export function workflowSettings(env = process.env) {
   const { config, error, path } = loadFleetConfig(env);

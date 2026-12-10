@@ -22,6 +22,7 @@ One file, read fresh on every call, and it can only ever *narrow* what a unit ma
 | How do I install the fleet pane mod, and which three options does it have? | [The fleet pane mod](#the-fleet-pane-mod) |
 | How do I make the mod refuse a compaction that has no fresh handoff, and what counts as fresh? | [Handoff settings](#handoff-settings) (a pointer), then [MODS](MODS.md#the-handoff-entry-and-the-compaction-skip) |
 | How do I set whether the session merges or opens a PR? | [Workflow settings](#workflow-settings) |
+| How do I let the session push, tag and publish a release itself? | [Workflow settings](#workflow-settings) |
 | How long are reports kept, when is a standing ledger cut, and how do I switch either off? | [Hygiene settings](#hygiene-settings) |
 | How does `doctor` decide a repository looks PR-gated? | [Workflow settings](#workflow-settings) |
 | What config keys exist and what do they default to? | [Keys](#keys) |
@@ -113,7 +114,7 @@ The full map of the top-level blocks and the common unit keys (each unit's extra
     "reviewer": { "model": "claude-opus-5-5", "effort": "xhigh" }
   },
   "handoff": { "enabled": true },
-  "workflow": { "merge": "session" },
+  "workflow": { "merge": "session", "push": "operator" },
   "hygiene": { "touchedKeepDays": 14, "reportsKeepDays": 60, "laneMaxKB": 64 },
   "units": {
     "gemini": { "enabled": true, "mode": "read-only", "model": "Gemini 4 Hydrogen (High)", "timeoutS": 300 },
@@ -225,24 +226,26 @@ omelette-fleet doctor | grep '^handoff'     # what the INSTALLED guard will do
 
 ### Workflow settings
 
-The `workflow` block configures the third managed file that is rendered rather than read at call time: the rules file itself, `.claude/rules/omelette-fleet.md`. One key, and it decides one sentence of it — how a finished feature branch reaches main.
+The `workflow` block configures the third managed file that is rendered rather than read at call time: the rules file itself, `.claude/rules/omelette-fleet.md`. Two keys, each deciding one sentence of its branch-per-feature bullet: how a finished feature branch reaches main, and who pushes.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `workflow.merge` | `session` \| `pr` | `"session"` | `session` renders *"The session merges the branch into main itself once every review is clean and it is confident the work is ready; pushing and tagging wait for the operator's explicit approval."* `pr` renders *"The session opens a pull request from the feature branch and never merges into main itself; merging is the operator's or the repository's gate."* |
+| `workflow.merge` | `session` \| `pr` | `"session"` | `session` renders *"The session merges the branch into main itself once every review is clean and it is confident the work is ready."* `pr` renders *"The session opens a pull request from the feature branch and never merges into main itself; merging is the operator's or the repository's gate."* |
+| `workflow.push` | `operator` \| `session` | `"operator"` | Rendered straight after the merge sentence, under either merge policy. `operator` renders *"Pushing and tagging wait for the operator's explicit approval."* `session` renders *"The session pushes, tags and publishes the release itself, and says what it pushed."* The default changes no rule: it is the ruling every install had before the key existed (until 2026-12-10 the merge sentence ended `…ready; pushing and tagging wait for the operator's explicit approval.` — the same words, one join apart). |
 
-The template carries `{{merge}}` where the sentence goes, so — exactly like the agent definitions and the guard — a change reaches a session on the next render and not before:
+The template carries `{{merge}}` and `{{push}}` where the sentences go, so — exactly like the agent definitions and the guard — a change reaches a session on the next render and not before:
 
 ```bash
-omelette-fleet show workflow                  # the value and where it came from
+omelette-fleet show workflow                  # the values and where they came from
 omelette-fleet set workflow.merge=pr
+omelette-fleet set workflow.push=session
 omelette-fleet rules                          # re-render the rules file
-omelette-fleet doctor | grep '^merge policy'  # what the file it wrote actually says
+omelette-fleet doctor | grep -E '^(merge|push) policy'  # what the file it wrote actually says
 ```
 
 The file is rewritten at the same package version — the marker is the proof of ownership and a changed value simply makes the content differ — so the run reports `written … (v0.3.7, was 0.3.7)` rather than pretending nothing happened.
 
-**The policy is printed where you would look for it.** `doctor` puts `merge policy  session (rules rendered)` in its per-project block, and `install --rules` prints `merge policy: session (rules rendered)` after the files it wrote. The value is the one in the config; the parenthesis is where the rendered rules file stands beside it:
+**The policies are printed where you would look for them.** `doctor` puts `merge policy  session (rules rendered)` in its per-project block with `push policy   operator (rules rendered)` under it, and `install --rules` prints `merge policy: session (rules rendered)` and `push policy: operator (rules rendered)` after the files it wrote. The value is the one in the config; the parenthesis is where the rendered rules file stands beside it, in the same words for both lines: A rules file of ours that spells none of a key's sentences — one another version of the package rendered — reads `(config; rules from another version — run rules)`.
 
 | Parenthesis | Means |
 |---|---|

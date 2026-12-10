@@ -718,7 +718,8 @@ test('the tester definition says the guard contains it too — the role is enfor
 test('renderRulesFile fills {{merge}}: the session sentence by default, the pull-request one on `pr`', () => {
   const session = renderRulesFile('1.2.3');
   assert.ok(!session.includes('{{'), 'no placeholder survives rendering');
-  assert.match(session, /The session merges the branch into main itself once every review is clean and it is confident the work is ready; pushing and tagging wait for the operator's explicit approval\./);
+  // harness T3 (2026-12-10): the push clause is its own sentence, `{{push}}`'s default.
+  assert.match(session, /The session merges the branch into main itself once every review is clean and it is confident the work is ready\. Pushing and tagging wait for the operator's explicit approval\./);
   assert.doesNotMatch(session, /pull request/);
   assert.equal(renderRulesFile('1.2.3', { merge: 'session' }), session, 'the default IS the session policy');
 

@@ -5,7 +5,7 @@
 // half on where it went (CONFIG's prose) was removed with the documentation tests.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MERGE_SENTENCES, renderRulesFile } from '../core/rules.mjs';
+import { MERGE_SENTENCES, PUSH_SENTENCES, renderRulesFile } from '../core/rules.mjs';
 
 /** The rules file as a session loads it: rendered, under the default merge policy. */
 const rules = () => renderRulesFile('1.2.0', { merge: 'session' });
@@ -78,10 +78,13 @@ const DUTIES = [
 // keep-clean: 20 900 -> 21 900 — the ledger line's 400 characters, the sweep's housekeeping (reports past their keep, the lane cut, the one rewrite of a curated file) and what the session removes at a plan's close and at a release (+943: 21 772 / 21 740), plus headroom.
 // lane, 2026-12-05: 21 900 -> 22 300 — the effort order's wording (+81) and the long-runs line (operator, 2026-12-05; +338): 22 191 / 22 159, plus headroom.
 // harness, 2026-12-10: 22 300 -> 21 150 — table A and G2–G3 of the harness spec cut the file (`rules --print | wc -c` 21 114 bytes, rounded up to the next 50). The ceiling no longer grows: an addition needs a deletion.
-test('the rendered rules file is at most 21 150 characters under either merge policy', () => {
+// harness T3, 2026-12-10: the push sentence is its own key — the ceiling holds under every merge and push policy (longest: pr + push session, 21 046).
+test('the rendered rules file is at most 21 150 characters under either merge policy and either push policy', () => {
   for (const merge of ['session', 'pr']) {
-    const text = renderRulesFile('1.2.0', { merge });
-    assert.ok(text.length <= 21150,`${merge}: ${text.length} characters`);
+    for (const push of ['operator', 'session']) {
+      const text = renderRulesFile('1.2.0', { merge, push });
+      assert.ok(text.length <= 21150,`${merge} / ${push}: ${text.length} characters`);
+    }
   }
 });
 
@@ -175,7 +178,8 @@ for (const merge of ['session', 'pr']) {
  * The three lines that counted two shipped roles (spec amendment, ledger
  * 2026-09-24): each loses its count and names every role where it named two,
  * its explanatory words untouched. The branch-per-feature line ends with the
- * merge sentence, so it is pinned with each policy's own.
+ * merge sentence, so it is pinned with each policy's own — and, since harness
+ * T3, the default push sentence after it.
  */
 const P1_BRANCH_LINE_HEAD = "- **Branch per feature; main is gated.** Work on a `feat/<name>` branch. The session commits each task on that branch once its review passes; no shipped sub-agent role commits — the coder reports its diff, the tester reports what it ran, the reviewer reports its findings, and the guard hook refuses any of their `git commit`. ";
 /** 1.10.1: the line's last sentence, after either policy's merge sentence (spec 2026-11-10 guard debt, "5. Rules text"; 1.9.0's first CI run on main was red). */
@@ -187,7 +191,7 @@ const P1_GUARD_LINE = "Full text with the model catalogs and escalation rules: `
 for (const merge of ['session', 'pr']) {
   test(`the three lines that counted two roles name every shipped role, each whole (${merge})`, () => {
     const text = renderRulesFile('1.2.0', { merge });
-    assert.ok(section(text, '## Operating model for the session').split('\n').includes(P1_BRANCH_LINE_HEAD + MERGE_SENTENCES[merge] + BRANCH_LINE_CI_1_10_1), 'the branch-per-feature line');
+    assert.ok(section(text, '## Operating model for the session').split('\n').includes(P1_BRANCH_LINE_HEAD + MERGE_SENTENCES[merge] + ' ' + PUSH_SENTENCES.operator + BRANCH_LINE_CI_1_10_1), 'the branch-per-feature line');
     assert.ok(section(text, '## Spawning sub-agents: model and effort').split('\n').includes(P1_NESTING_LINE), 'the nesting line');
     assert.ok(section(text, '## Briefing a unit').split('\n').includes(P1_GUARD_LINE), 'the guard line');
     for (const stale of ['neither shipped sub-agent role', 'either one\'s', 'both shipped definitions', '**both** shipped roles']) {
