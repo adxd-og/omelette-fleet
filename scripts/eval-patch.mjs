@@ -3,7 +3,7 @@
  * omelette-fleet :: scripts/eval-patch.mjs
  * Suite P's container: a task's gold patch proven before any model runs, and
  * a model's diff checked the same way (plan
- * docs/superpowers/plans/2026-11-19-evals-neon.md, T15 and T19).
+ * git show 376fc0a:docs/superpowers/plans/2026-11-19-evals-neon.md, T15 and T19).
  *
  *   node scripts/eval-patch.mjs prove --task ID [--task ID …] [--dir D]
  *   node scripts/eval-patch.mjs check --date YYYY-MM-DD [--task ID …] [--arm ARM …] [--dir D]

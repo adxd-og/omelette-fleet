@@ -2,7 +2,7 @@
  * omelette-fleet :: test/tester-1.6.0-t5b.test.mjs
  * Clean-context tester for 1.6.0 Task 5b ("Grok 4.7 in the catalog, and
  * `doctor` compares the CLI's default with the catalog"), written against the
- * plan section (docs/superpowers/plans/2026-09-25-1.6.0-result-truth.md,
+ * plan section (git show 376fc0a:docs/superpowers/plans/2026-09-25-1.6.0-result-truth.md,
  * "Task 5b", Step 3). It covers what test/tester-1.6.0-r5b.test.mjs does not:
  * doctor's escaping of the reported default and the two negative cases (a
  * probe that is not 'in', and the units that never report a default), and

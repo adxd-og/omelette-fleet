@@ -8,8 +8,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderAgentFile, renderRulesFile } from '../core/rules.mjs';
 
-const L1 = "- **A ledger line is at most about 400 characters:** what does not fit goes to a file in `.omelette/reports/`, and the line carries that file's name.";
-const L3 = "- **The sweep also keeps `.omelette/` small:** a report in `.omelette/reports/` is removed once older than `hygiene.touchedKeepDays` (14 days) for `touched-*.md` or `hygiene.reportsKeepDays` (60) for any other, unless a ledger still in `.omelette/` or the backlog names it; a standing ledger (`branch: main`, `master` or `trunk`) past `hygiene.laneMaxKB` with two handoffs or more is cut at its last handoff, the lines above it moved to `.omelette/archive/` — the one rewrite of a curated file, and the sweep's alone.";
+// Harness 2026-12-10, rules lines 30 and 40: the 400-character number goes (L1),
+// the sweep's line is shortened and its keys move to docs/CONFIG.md (L3, prompt audit M5).
+const L1 = "- **What is long goes to a file in `.omelette/reports/`,** and the ledger line carries that file's name.";
+const L3 = "- **The sweep also prunes `.omelette/`:** a report that no ledger in `.omelette/` and no backlog line names is deleted after 14 days (`touched-*.md`) or 60 (any other), and a standing ledger (`branch: main`, `master` or `trunk`) grown past its size limit is cut at its last handoff into `.omelette/archive/` — the one rewrite of a curated file, and the sweep's alone. Keys and limits: `docs/CONFIG.md`.";
 const L2 = "- **What the session removes itself.** When a plan closes, the plan's large diffs and patches in `.omelette/reports/` go with its branch (git holds them), and the worktrees of merged branches are removed. At a release, the backlog's done items are struck, or moved to `.omelette/archive/backlog-<date>.md`.";
 const C1 = '- Before reporting, remove every scratch file and directory this run made outside your report and the files of your task, and never anything this run did not create.';
 const CODER_LAST = "then the report's last line: `left behind: none`, or `left behind:` with each scratch file or directory that stays and why.";
@@ -42,8 +44,8 @@ for (const merge of ['session', 'pr']) {
   });
 }
 
-test('the four coders, the tester and the reviewer clear their own scratch and end each report with a `left behind:` line', () => {
-  for (const name of ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md', 'omelette-coder-xhard.md']) {
+test('the three coders, the tester and the reviewer clear their own scratch and end each report with a `left behind:` line', () => {
+  for (const name of ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md']) {
     const text = renderAgentFile(name, '1.2.0');
     assert.ok(text.split('\n').includes(C1), `${name}: the scratch rule`);
     assert.ok(text.includes(CODER_LAST), `${name}: the report's last line`);

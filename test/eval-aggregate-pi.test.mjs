@@ -1,5 +1,5 @@
 // scripts/eval-blind.mjs — the aggregate carries suites P and I (plan
-// docs/superpowers/plans/2026-11-19-evals-neon.md, T21). Every run line, check line and task is invented.
+// git show 376fc0a:docs/superpowers/plans/2026-11-19-evals-neon.md, T21). Every run line, check line and task is invented.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

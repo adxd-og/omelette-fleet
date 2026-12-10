@@ -1,7 +1,7 @@
 /**
  * omelette-fleet :: test/tester-honest-runs-a3.test.mjs
  * Tester rows for honest-runs A, third bullet, "One deadline after the budget"
- * (docs/superpowers/specs/2026-12-09-honest-runs-design.md): what the implementer's rows leave open.
+ * (git show 376fc0a:docs/superpowers/specs/2026-12-09-honest-runs-design.md): what the implementer's rows leave open.
  *   - core: a git call KILLED at the share's remainder (not merely one never started); a few ms left; no deadline
  *     (Mistral's repro) leaves a slow git alone;
  *   - the tool: a deadline that passes BETWEEN two git groups cuts all four in one line naming the right step; the

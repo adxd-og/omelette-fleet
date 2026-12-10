@@ -58,7 +58,7 @@ import { changedSince, checkPointers, parseCommit, parsePointers, readBoundedFil
 import { OMELETTE_WARN_BYTES, PLAN_NAME, hygieneWarning, omeletteStats, openLedger, registerStats, sizeLabel, sweepLedgers } from '../core/ledger.mjs';
 import { createResultStore, formatEntry, isValidResultId, renderResultHeader } from '../core/results.mjs';
 import { cachedCheck, cliVersionMarks, compareSemver, currentVersion, detectInstall, packageRoot, updateCheckEnabled } from '../core/update.mjs';
-import { HOOK_EVENTS, HOOK_FILES, KINDS, MERGE_SENTENCES, RETIRED_HOOK_EVENTS, agentSettings, contractFor, hookSettingsSnippet, parseHookHandoff, parseHookPackage, parseRulesMarker, readRulesFile, rulesTarget, settingsTarget, settingsTargets, shellWord } from '../core/rules.mjs';
+import { HOOK_EVENTS, HOOK_FILES, KINDS, MERGE_SENTENCES, PUSH_SENTENCES, RETIRED_AGENTS, RETIRED_HOOK_EVENTS, agentSettings, contractFor, hookSettingsSnippet, parseHookHandoff, parseHookPackage, parseRulesMarker, readRulesFile, rulesTarget, settingsTarget, settingsTargets, shellWord, unitsOffDrift } from '../core/rules.mjs';
 import { createUnitRuntime, resolveBin } from '../core/unit.mjs';
 import codexUnit, { buildArgs as buildCodexArgs, extractResult as extractCodexResult } from '../units/codex/adapter.mjs';
 import geminiUnit from '../units/gemini/adapter.mjs';
@@ -110,9 +110,9 @@ const COMMANDS = {
       'shipped example if it does not exist yet (never overwritten).',
       'A unit whose vendor CLI is not in PATH is skipped unless --force.',
       '--rules then does `rules --agents --hooks` in the current directory:',
-      'the operating rules, the six sub-agent definitions, the /omelette-test',
+      'the operating rules, the five sub-agent definitions, the /omelette-test',
       'skill and the guard script, followed by the settings.json snippet',
-      'and the `merge policy` the rules file was written with.',
+      'and the `merge policy` and `push policy` the rules file was written with.',
       '--dry-run prints every command and every write, and runs nothing.',
     ],
   },
@@ -149,10 +149,10 @@ const COMMANDS = {
       'the text to stdout; --remove deletes only a file with the marker, plus',
       "the skill's own directory once its SKILL.md is gone and it is empty —",
       'a skill IS a directory, and an empty one still reads as installed.',
-      '--agents also writes six sub-agent definitions (omelette-coder:',
+      '--agents also writes five sub-agent definitions (omelette-coder:',
       'Opus xhigh; omelette-coder-medium: Opus medium; omelette-coder-hard:',
-      'Fable high; omelette-coder-xhard: Fable xhigh; omelette-tester:',
-      'Sonnet high; omelette-reviewer: Opus xhigh; all six disallow',
+      'Fable high; omelette-tester:',
+      'Sonnet high; omelette-reviewer: Opus xhigh; all five disallow',
       'Agent, the reviewer also Edit and NotebookEdit) into .claude/agents,',
       'where their effort is set, and the /omelette-test skill into',
       '.claude/skills. --hooks writes the guard script into .claude/hooks',
@@ -192,7 +192,11 @@ const COMMANDS = {
       '`config; rules not re-rendered — run rules`, `config; no rules file`);',
       'while it is `session` and this repository looks PR-gated (a pull-request',
       'template, a CODEOWNERS file, or a protected main when `gh` is on PATH),',
-      'it ends with one hint. A hint, never a fault.',
+      'it ends with one hint. A hint, never a fault. A `push policy` line',
+      'under it says the same of `workflow.push` — operator or session — in',
+      'the same words, with no hint. A `rules` line under them appears only',
+      'while the rules file was rendered with other units switched off than',
+      'the config switches off.',
       'A `stragglers` line names what the fleet or its tests left running:',
       'a unit server of this package whose parent is gone (pid 1), and a',
       "node process older than 10 minutes under the temp directory's",
@@ -233,8 +237,9 @@ const COMMANDS = {
       '`fleet` is the top-level block (`contract`, `updateCheck`), `agents`',
       'the sub-agent block `rules --agents` renders from, `handoff` the',
       '`handoff` block (`enabled`) `rules --hooks` renders into the guard,',
-      '`workflow` the merge policy `rules` renders into the rules file, and',
-      '`hygiene` what the ledger sweep keeps, read at every sweep.',
+      '`workflow` the merge and push policies `rules` renders into the',
+      'rules file, and `hygiene` what the ledger sweep keeps, read at every',
+      'sweep.',
     ],
   },
   set: {
@@ -246,8 +251,9 @@ const COMMANDS = {
       '`updateCheck` — which a unit server reads when it STARTS. An agent',
       'setting reaches a session on the next `omelette-fleet rules',
       '--agents`, a handoff setting on the next `omelette-fleet rules',
-      '--hooks`, and the merge policy on the next `omelette-fleet rules`,',
-      'which re-render those files; a hygiene setting reaches the next sweep.',
+      '--hooks`, and the merge and push policies and a unit\'s `enabled`',
+      'on the next `omelette-fleet rules`, which re-render those files; a',
+      'hygiene setting reaches the next sweep.',
     ],
   },
   call: {
@@ -912,7 +918,7 @@ const UNREADABLE = 'unreadable';
 
 /**
  * THE SAME CEILING ON A RULES FILE. `rulesState` wants line 1 and
- * `renderedMerge` one sentence out of a file this package renders at a few KiB,
+ * `renderedPolicy` one sentence out of a file this package renders at a few KiB,
  * so a megabyte is generous; what the cap is really for is the file at that
  * path that is NOT ours, which may be any size at all. The read itself goes
  * through core/rules.mjs's `readRulesFile`, the same bounded reader the unit
@@ -1414,29 +1420,46 @@ async function ghBranchProtected({ cwd = process.cwd(), env = process.env } = {}
 }
 
 /**
- * WHICH SENTENCE THE RENDERED RULES FILE ACTUALLY CARRIES — the project's file
- * first, then the global one, exactly as `contractFor` looks for them, and only
- * a file of OURS counts: an unmarked file at that path is somebody else's and
- * says nothing about our policy.
+ * WHICH OF `sentences` THE RENDERED RULES FILE ACTUALLY CARRIES — the
+ * project's file first, then the global one, exactly as `contractFor` looks for
+ * them, and only a file of OURS counts: an unmarked file at that path is
+ * somebody else's and says nothing about our policy.
  *
  * It is read because the CONFIG alone cannot answer the question an operator is
- * asking. `workflow.merge` reaches a session only through `omelette-fleet
- * rules`, so a config that says `pr` beside a file still carrying the `session`
- * sentence means the session is being told to merge — and that gap is precisely
- * what the line has to show.
+ * asking. `workflow.merge` and `workflow.push` reach a session only through
+ * `omelette-fleet rules`, so a config that says `pr` beside a file still
+ * carrying the `session` sentence means the session is being told to merge —
+ * and that gap is precisely what the line has to show.
  *
- * @returns {string|null} the policy the file spells, or null when no rendered
- *   file of ours spells one.
+ * @param {Record<string,string>} sentences `MERGE_SENTENCES` or `PUSH_SENTENCES`
+ * @returns {{policy: string|null|undefined, scope: 'project'|'global'|null}}
+ *   `policy`: the one the file spells; undefined when a rendered file of ours is
+ *   there and spells none of them — another version of the package wrote it,
+ *   with other sentences; null when there is no such file. `scope`: that of the
+ *   file that answered, null when none did.
  */
-function renderedMerge({ cwd = process.cwd(), env = process.env } = {}) {
-  for (const scope of [{}, { global: true }]) {
-    const { path } = rulesTarget({ ...scope, cwd, env });
+function renderedPolicy(sentences, { cwd = process.cwd(), env = process.env } = {}) {
+  for (const at of [{}, { global: true }]) {
+    const { path, scope } = rulesTarget({ ...at, cwd, env });
     const text = readRulesFile(path, RULES_READ_MAX);
     if (text === null || !parseRulesMarker(text)) continue;
-    const found = Object.entries(MERGE_SENTENCES).find(([, sentence]) => text.includes(sentence));
-    if (found) return found[0];
+    // The first file of ours is the one a session reads: it answers, also when it spells none.
+    const found = Object.entries(sentences).find(([, sentence]) => text.includes(sentence));
+    return { policy: found ? found[0] : undefined, scope };
   }
-  return null;
+  return { policy: null, scope: null };
+}
+
+/**
+ * Where the rendered file stands beside the configured policy: the parenthesis
+ * of both policy lines. A file from another version is re-rendered at its own
+ * scope, so a global one gets `--global`.
+ */
+function renderedWhere(configured, { policy, scope }) {
+  return policy === configured ? 'rules rendered'
+    : policy === null ? 'config; no rules file'
+    : policy === undefined ? `config; rules from another version — run rules${scope === 'global' ? ' --global' : ''}`
+      : `config; rules not re-rendered — run rules${scope === 'global' ? ' --global' : ''}`;
 }
 
 /**
@@ -1448,13 +1471,22 @@ function renderedMerge({ cwd = process.cwd(), env = process.env } = {}) {
  */
 async function mergePolicy({ cwd = process.cwd(), env = process.env } = {}) {
   const { merge } = workflowSettings(env);
-  const rendered = renderedMerge({ cwd, env });
-  const where = rendered === merge ? 'rules rendered'
-    : rendered === null ? 'config; no rules file'
-      : 'config; rules not re-rendered — run rules';
+  const where = renderedWhere(merge, renderedPolicy(MERGE_SENTENCES, { cwd, env }));
   if (merge !== 'session') return `${merge} (${where})`;
   const gated = !!prGateFile(cwd) || await ghBranchProtected({ cwd, env });
   return `session (${where})${gated ? PR_GATE_HINT : ''}`;
+}
+
+/**
+ * The push policy as one value, printed under the merge policy: the configured
+ * policy and where the rendered file stands relative to it, in the same words.
+ * No hint — nothing in a repository says who may push.
+ * @returns {string} e.g. `operator (rules rendered)`, `session (config; rules
+ *   not re-rendered — run rules)`.
+ */
+function pushPolicy({ cwd = process.cwd(), env = process.env } = {}) {
+  const { push } = workflowSettings(env);
+  return `${push} (${renderedWhere(push, renderedPolicy(PUSH_SENTENCES, { cwd, env }))})`;
 }
 
 // ─── install / uninstall ─────────────────────────────────────────────────────
@@ -1535,12 +1567,13 @@ async function cmdInstall(argv) {
     out();
     out(`── project files in ${process.cwd()} (rules --agents --hooks) ${'─'.repeat(8)}`);
     const rulesCode = await cmdRules([...(dry ? ['--dry-run'] : []), '--agents', '--hooks']);
-    // The rules file that was just written carries ONE sentence the operator
+    // The rules file that was just written carries TWO sentences the operator
     // chose, and this is where they find out which — and whether the repository
-    // they are standing in looks like it wants the other one. Printed under
-    // --dry-run too: it describes config, not a write.
+    // they are standing in looks like it wants the other merge policy. Printed
+    // under --dry-run too: it describes config, not a write.
     out();
     out(`merge policy: ${await mergePolicy()}`);
+    out(`push policy: ${pushPolicy()}`);
     return code || rulesCode;
   };
   const claudePath = whichBin('claude');
@@ -1981,6 +2014,35 @@ function pruneEmptySkillDir(path) {
 }
 
 /**
+ * A DEFINITION THIS PACKAGE NO LONGER SHIPS (core/rules.mjs RETIRED_AGENTS),
+ * left in the scope's agents directory by an earlier `rules --agents`. Ours —
+ * the agents kind's marker — is removed, and `--dry-run` says it would be. One
+ * that is not ours is left alone and named, and so is one this command may not
+ * read through (the same lstat walk as syncManagedFile, before anything is
+ * read): it is the operator's file now, and the run does not fail over it. An
+ * absent file says nothing.
+ *
+ * @returns {{code:number, line:string|null, error:string|null}} `line` → stdout, `error` → stderr.
+ */
+function retireAgentFile({ path, top, removed, dryRun = false }) {
+  const gone = `no longer shipped since ${removed}`;
+  const unsafe = unsafeManagedPath(path, top);
+  if (unsafe) return { code: 0, line: `left alone ${path} — ${gone}, and ${unsafe}`, error: null };
+  let text;
+  try { text = readFileSync(path, 'utf8'); }
+  catch (e) {
+    if (e && e.code === 'ENOENT') return { code: 0, line: null, error: null };
+    return { code: 0, line: `left alone ${path} — ${gone}, and it cannot be read: ${(e && e.message) || e}`, error: null };
+  }
+  const version = KINDS.agents.parse(text);
+  if (version === null) return { code: 0, line: `left alone ${path} — ${gone}, and not managed by omelette-fleet (${KINDS.agents.hint}): yours to keep or delete`, error: null };
+  if (dryRun) return { code: 0, line: `would remove ${path} (v${version}) — ${gone}`, error: null };
+  try { unlinkSync(path); }
+  catch (e) { return { code: 1, line: null, error: `omelette-fleet rules: cannot remove ${path}: ${(e && e.message) || e}` }; }
+  return { code: 0, line: `removed ${path} (v${version}) — ${gone}`, error: null };
+}
+
+/**
  * Every file this command manages, in the order it handles them: the rules file
  * first, then whatever the flags asked for — the registry (core/rules.mjs KINDS)
  * says which flag writes a kind, where its files live and how they render. The
@@ -2119,6 +2181,17 @@ async function cmdRules(argv) {
     if (r.line && r.line.startsWith('removed ') && f.kind === 'skills' && f.name.includes('/')) {
       const pruned = pruneEmptySkillDir(f.path);
       if (pruned) out(`removed ${pruned} (empty skill directory)`);
+    }
+  }
+  // A definition an earlier release wrote and this one no longer ships: ours
+  // goes on every --agents run, --remove included; anything else is named and left.
+  if (flags.agents) {
+    const { dir } = KINDS.agents.dir({ global: !!flags.global });
+    for (const [name, { removed }] of Object.entries(RETIRED_AGENTS)) {
+      const r = retireAgentFile({ path: join(dir, name), top: dirname(dir), removed, dryRun: !!flags.dryRun });
+      if (r.line) out(r.line);
+      if (r.error) err(r.error);
+      if (r.code) code = 1;
     }
   }
   // Only about the kinds a SESSION picks up. A hook script is called by
@@ -3164,10 +3237,21 @@ async function cmdDoctor(argv) {
   // it, and this line is how an operator sees which one they are paying for.
   const contract = contractFor({ cwd: process.cwd(), env: process.env });
   out(`contract      ${contract.short ? 'short' : 'full'} (${contract.reason})`);
-  // Which sentence the rules file carries about a finished branch, and one hint
-  // when a `session` policy sits in a repository that looks PR-gated. Read-only
-  // and never a fault, like every other line in this block.
+  // Which sentences the rules file carries about a finished branch and about
+  // pushing, and one hint when a `session` merge policy sits in a repository
+  // that looks PR-gated. Read-only and never a fault, like every other line in
+  // this block.
   out(`merge policy  ${await mergePolicy({ cwd: process.cwd(), env: process.env })}`);
+  out(`push policy   ${pushPolicy({ cwd: process.cwd(), env: process.env })}`);
+  // Which units the rules file was rendered without, against the config's —
+  // one line while they differ, none otherwise. Never a fault, like the two above.
+  // The command is the one for the file that answered: a global file is not
+  // brought into step by writing a project one beside it.
+  const unitsOff = unitsOffDrift({ cwd: process.cwd(), env: process.env });
+  if (unitsOff) {
+    const set = (units) => (units.length ? units.join(', ') : 'none');
+    out(`rules         rendered with ${set(unitsOff.rendered)} switched off, the config says ${set(unitsOff.config)} — run ${refreshCommand('rules', unitsOff.scope)}`);
+  }
   // The client's own two walls, against what the enabled units can take.
   // Informational, exactly like the lines above it: an operator whose client
   // gives up at 900 s on a 1800 s unit has a working machine and a wall.
@@ -3491,11 +3575,14 @@ function cmdSet(argv) {
     if (parts[0].toLowerCase() === 'agents') {
       if (parts.length !== 3 || parts.some((p) => !p)) { errors.push(`"${a}" is not agents.<agent>.<key>=<value>`); continue; }
       // The role is matched without regard to case, as it always was, but
-      // against the schema's OWN spelling: `coderMedium`, `coderHard` and
-      // `coderXhard` are camelCase, and a lowercased input alone would never
-      // find them. Own keys only, so an
-      // inherited name (`constructor`) is still an unknown agent.
+      // against the schema's OWN spelling: `coderMedium` and `coderHard` are
+      // camelCase, and a lowercased input alone would never find them. Own
+      // keys only, so an inherited name (`constructor`) is still an unknown agent.
       const given = parts[1].toLowerCase();
+      // A retired role is refused by name, so the operator reads why rather
+      // than an "unknown agent" for a key that worked last release.
+      const retired = Object.values(RETIRED_AGENTS).find((r) => r.role.toLowerCase() === given);
+      if (retired) { errors.push(`agents.${retired.role} was removed in ${retired.removed} — ${retired.why}; nothing to set`); continue; }
       const role = Object.keys(AGENT_SETTINGS_SCHEMA).find((r) => r.toLowerCase() === given);
       const key = parts[2];
       const schema = role ? AGENT_SETTINGS_SCHEMA[role] : null;
@@ -3692,8 +3779,12 @@ function cmdSet(argv) {
     out(`workflow.${a.key}  ${fmtValue(beforeWorkflow[a.key])} [${beforeWorkflow.sources[a.key]}] → ${fmtValue(a.value)} [file]`);
   }
   // The rules file on disk was rendered from the OLD value: until it is written
-  // again, the sentence the session reads is the other one.
-  if (workflowAssignments.length) out('  note: `omelette-fleet rules` re-renders the rules file with the new value.');
+  // again, the sentence the session reads is the other one — and so is the
+  // routing table, which drops a unit switched off by its `enabled`. One note
+  // for both.
+  if (workflowAssignments.length || assignments.some((a) => a.key === 'enabled')) {
+    out('  note: `omelette-fleet rules` re-renders the rules file with the new value.');
+  }
   for (const a of hygieneAssignments) {
     out(`hygiene.${a.key}  ${fmtValue(beforeHygiene[a.key])} [${beforeHygiene.sources[a.key]}] → ${fmtValue(a.value)} [file]`);
   }

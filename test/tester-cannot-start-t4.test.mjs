@@ -1,4 +1,4 @@
-// cannot-start Task 4 second tester (spec docs/superpowers/specs/2026-11-28-cannot-start-design.md, design B, last
+// cannot-start Task 4 second tester (spec git show 376fc0a:docs/superpowers/specs/2026-11-28-cannot-start-design.md, design B, last
 // paragraph, and the session's call 2): the rows gemini-test.test.mjs and tester-neon-t11-12.test.mjs leave open. A later
 // round that ends exit 65 with sandbox-exec's line stops the call there; the line must open the output; a stop is not a
 // DONE; the line in `ended` is made safe and bounded.

@@ -1,6 +1,6 @@
 /**
  * omelette-fleet :: test/orphans-workdirs.test.mjs
- * orphans B (spec docs/superpowers/specs/2026-12-09-orphans-design.md, B): a unit server stopped by SIGTERM during a
+ * orphans B (spec git show 376fc0a:docs/superpowers/specs/2026-12-09-orphans-design.md, B): a unit server stopped by SIGTERM during a
  * call removes the call's work directory before it exits — each unit's research tool, Mistral's review spool — and
  * never a directory the caller passed.
  */

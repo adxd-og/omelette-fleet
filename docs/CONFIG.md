@@ -22,6 +22,7 @@ One file, read fresh on every call, and it can only ever *narrow* what a unit ma
 | How do I install the fleet pane mod, and which three options does it have? | [The fleet pane mod](#the-fleet-pane-mod) |
 | How do I make the mod refuse a compaction that has no fresh handoff, and what counts as fresh? | [Handoff settings](#handoff-settings) (a pointer), then [MODS](MODS.md#the-handoff-entry-and-the-compaction-skip) |
 | How do I set whether the session merges or opens a PR? | [Workflow settings](#workflow-settings) |
+| How do I let the session push, tag and publish a release itself? | [Workflow settings](#workflow-settings) |
 | How long are reports kept, when is a standing ledger cut, and how do I switch either off? | [Hygiene settings](#hygiene-settings) |
 | How does `doctor` decide a repository looks PR-gated? | [Workflow settings](#workflow-settings) |
 | What config keys exist and what do they default to? | [Keys](#keys) |
@@ -108,12 +109,11 @@ The full map of the top-level blocks and the common unit keys (each unit's extra
     "coder":  { "model": "claude-opus-5-5", "effort": "xhigh" },
     "coderMedium": { "model": "claude-opus-5-5", "effort": "medium" },
     "coderHard": { "model": "claude-fable-5-2", "effort": "high" },
-    "coderXhard": { "model": "claude-fable-5-2", "effort": "xhigh" },
     "tester": { "model": "claude-sonnet-5-5", "effort": "high", "maxTurns": 80 },
     "reviewer": { "model": "claude-opus-5-5", "effort": "xhigh" }
   },
   "handoff": { "enabled": true },
-  "workflow": { "merge": "session" },
+  "workflow": { "merge": "session", "push": "operator" },
   "hygiene": { "touchedKeepDays": 14, "reportsKeepDays": 60, "laneMaxKB": 64 },
   "units": {
     "gemini": { "enabled": true, "mode": "read-only", "model": "Gemini 4 Hydrogen (High)", "timeoutS": 300 },
@@ -158,7 +158,7 @@ Set `contract=full` if you would rather every session carry the whole text — a
 
 ### Agent settings
 
-The `agents` block is the other top-level one, and it configures something different from everything else in this file: the six Claude Code sub-agent definitions `omelette-fleet rules --agents` writes into `.claude/agents/`. No unit reads it, and no vendor CLI ever sees it.
+The `agents` block is the other top-level one, and it configures something different from everything else in this file: the five Claude Code sub-agent definitions `omelette-fleet rules --agents` writes into `.claude/agents/`. No unit reads it, and no vendor CLI ever sees it.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -168,17 +168,15 @@ The `agents` block is the other top-level one, and it configures something diffe
 | `agents.coderMedium.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"medium"` | Its `effort:` line; why medium: [ORCHESTRATION, Effort by role and model](ORCHESTRATION.md#effort-by-role-and-model) |
 | `agents.coderHard.model` | one printable line | `"claude-fable-5-2"` | The `model:` line of `omelette-coder-hard.md` — the coder's own template under a third name |
 | `agents.coderHard.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"high"` | Its `effort:` line; why high: [ORCHESTRATION, Effort by role and model](ORCHESTRATION.md#effort-by-role-and-model) |
-| `agents.coderXhard.model` | one printable line | `"claude-fable-5-2"` | The `model:` line of `omelette-coder-xhard.md` — the same template under a fourth name |
-| `agents.coderXhard.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"xhigh"` | Its `effort:` line — the rung after `hard`, for a finding a `hard` round left standing |
 | `agents.tester.model` | one printable line | `"claude-sonnet-5-5"` | The `model:` line of `omelette-tester.md` |
 | `agents.tester.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"high"` | Its `effort:` line (`high` plus the second pass the template carries) |
-| `agents.tester.maxTurns` | positive int | `80` | Its `maxTurns:` line — how many turns the tester gets before the harness stops it. It is honoured: the agent stops at the limit and the orchestrator is told it can continue it (measured 2026-09-06) |
+| `agents.tester.maxTurns` | positive int | `80` | Its `maxTurns:` line — how many turns the tester gets before the harness stops it. It is honoured: the agent stops at the limit and the orchestrator is told it can continue it (measured 2026-09-06). Raise it and continue: `omelette-fleet set agents.tester.maxTurns=<n> && omelette-fleet rules --agents` — the new definition is picked up by Claude Code's watcher, usually within seconds, sometimes minutes — then **continue the same tester** rather than re-dispatching, so its context is kept (in Claude Code, `SendMessage` to the tester's agent id). Do it yourself: it is a config change, not a code change. |
 | `agents.reviewer.model` | one printable line | `"claude-opus-5-5"` | The `model:` line of `omelette-reviewer.md` |
 | `agents.reviewer.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"xhigh"` | Its `effort:` line — review is judgement, the thing a release pays for |
 
-**Four coders, one text.** `omelette-coder-medium`, `omelette-coder-hard` and `omelette-coder-xhard` are `omelette-coder`'s template rendered under other names: the body is the coder's word for word, the `description:` line names each one's route, and each one's `name:` and its block are its own. They ship *beside* the coder, not instead of it: one plan-driven trial suggests a medium bucket and does not license a new default, so `agents.coder.effort` stays `"xhigh"`, and the two hard coders run on Fable 5.2 as named routes from the session's own quota, never as a default. Which one a brief goes to is the rule in [ORCHESTRATION](ORCHESTRATION.md#what-each-agent-is-handed). The package does not check model access: an install without Fable points `agents.coderHard.model` and `agents.coderXhard.model` at a model it has, and `doctor` does not probe it. `set` reads the role name without regard to case, so `agents.codermedium.effort` is the same key as `agents.coderMedium.effort`, and `agents.coderhard.effort` as `agents.coderHard.effort`.
+**Three coders, one text.** `omelette-coder-medium` and `omelette-coder-hard` are `omelette-coder`'s template rendered under other names: the body is the coder's word for word, the `description:` line names each one's route, and each one's `name:` and its block are its own. They ship *beside* the coder, not instead of it: one plan-driven trial suggests a medium bucket and does not license a new default, so `agents.coder.effort` stays `"xhigh"`, and the hard coder runs on Fable 5.2 as a named route from the session's own quota, never as a default. Which one a brief goes to is the rule in [ORCHESTRATION](ORCHESTRATION.md#what-each-agent-is-handed). The package does not check model access: an install without Fable points `agents.coderHard.model` at a model it has, and `doctor` does not probe it. `set` reads the role name without regard to case, so `agents.codermedium.effort` is the same key as `agents.coderMedium.effort`, and `agents.coderhard.effort` as `agents.coderHard.effort`. `agents.coderXhard` went with the `omelette-coder-xhard` definition in 1.15.0: a block left in the file is ignored with one warning at render, and `set agents.coderXhard.<key>=…` is refused by name.
 
-**Exact ids, not aliases.** The model defaults are exact ids (`claude-opus-5-5`, `claude-sonnet-5-5`, and `claude-fable-5-2` for the two hard coders), not aliases: an alias follows the client's own mapping, which can lag a release. `omelette-fleet set agents.tester.model=sonnet` still renders the alias for an install that prefers it. These are first-party ids: on a provider that names models differently (Bedrock, Vertex, Foundry), set `agents.<role>.model` to that provider's id or back to the alias — not tested here. The measurement behind it and the effort each role runs at: [ORCHESTRATION, Effort by role and model](ORCHESTRATION.md#effort-by-role-and-model) and [Spawning sub-agents](ORCHESTRATION.md#spawning-sub-agents-model-and-effort).
+**Exact ids, not aliases.** The model defaults are exact ids (`claude-opus-5-5`, `claude-sonnet-5-5`, and `claude-fable-5-2` for the hard coder), not aliases: an alias follows the client's own mapping, which can lag a release. `omelette-fleet set agents.tester.model=sonnet` still renders the alias for an install that prefers it. These are first-party ids: on a provider that names models differently (Bedrock, Vertex, Foundry), set `agents.<role>.model` to that provider's id or back to the alias — not tested here. The measurement behind it and the effort each role runs at: [ORCHESTRATION, Effort by role and model](ORCHESTRATION.md#effort-by-role-and-model) and [Spawning sub-agents](ORCHESTRATION.md#spawning-sub-agents-model-and-effort).
 
 The templates carry `{{model}}`, `{{effort}}` and `{{maxTurns}}` where those values go, and **`rules --agents` renders from the config as it is at that moment**. So a change here does not reach a session until you re-render:
 
@@ -206,11 +204,11 @@ The `handoff` block configures the other managed file that is rendered rather th
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `handoff.enabled` | boolean | `true` | `false` renders a guard that neither sweeps nor stamps the ledgers on `PreCompact` and `SessionStart` nor prints the handoff on `SessionStart` (the stragglers line still prints); the git guard is unaffected, and `ledger sweep` and `doctor` still sweep |
+| `handoff.enabled` | boolean | `true` | `false` renders a guard that neither sweeps nor stamps the ledgers on `PreCompact` and `SessionStart` nor prints the handoff on `SessionStart` (the stragglers line and the units-off line still print); the git guard is unaffected, and `ledger sweep` and `doctor` still sweep |
 
 **The compaction gate is not in this block.** `handoffGate` belongs to the fleet pane mod, not to `fleet.config.json`: a plugin option, default `false` ([the mod's options](#the-fleet-pane-mod)). What counts as a fresh handoff, which ledgers are read and what is never held: [MODS, "The handoff entry and the compaction skip"](MODS.md#the-handoff-entry-and-the-compaction-skip).
 
-The guard is one file copied into a project, and it loads two modules from this package, from the package root rendered into it: the ledger sweep (`core/ledger.mjs`) and the stragglers scan (`core/stragglers.mjs`) — so the value is **substituted into the script** at `rules --hooks` time, exactly the way the agent definitions get theirs, and it reaches a session on the next `rules --hooks`, not before:
+The guard is one file copied into a project, and it loads three modules from this package, from the package root rendered into it: the ledger sweep (`core/ledger.mjs`), the stragglers scan (`core/stragglers.mjs`) and the rules module (`core/rules.mjs`, for the units-off line) — so the value is **substituted into the script** at `rules --hooks` time, exactly the way the agent definitions get theirs, and it reaches a session on the next `rules --hooks`, not before:
 
 ```bash
 omelette-fleet show handoff                 # the value and where it came from
@@ -225,30 +223,35 @@ omelette-fleet doctor | grep '^handoff'     # what the INSTALLED guard will do
 
 ### Workflow settings
 
-The `workflow` block configures the third managed file that is rendered rather than read at call time: the rules file itself, `.claude/rules/omelette-fleet.md`. One key, and it decides one sentence of it — how a finished feature branch reaches main.
+The `workflow` block configures the third managed file that is rendered rather than read at call time: the rules file itself, `.claude/rules/omelette-fleet.md`. Two keys, each deciding one sentence of its branch-per-feature bullet: how a finished feature branch reaches main, and who pushes.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `workflow.merge` | `session` \| `pr` | `"session"` | `session` renders *"The session merges the branch into main itself once every review is clean and it is confident the work is ready; pushing and tagging wait for the operator's explicit approval."* `pr` renders *"The session opens a pull request from the feature branch and never merges into main itself; merging is the operator's or the repository's gate."* |
+| `workflow.merge` | `session` \| `pr` | `"session"` | `session` renders *"The session merges the branch into main itself once every review is clean and it is confident the work is ready."* `pr` renders *"The session opens a pull request from the feature branch and never merges into main itself; merging is the operator's or the repository's gate."* |
+| `workflow.push` | `operator` \| `session` | `"operator"` | Rendered straight after the merge sentence, under either merge policy. `operator` renders *"Pushing and tagging wait for the operator's explicit approval."* `session` renders *"The session pushes, tags and publishes the release itself, and says what it pushed."* The default changes no rule: it is the ruling every install had before the key existed (until 2026-12-10 the merge sentence ended `…ready; pushing and tagging wait for the operator's explicit approval.` — the same words, one join apart). |
 
-The template carries `{{merge}}` where the sentence goes, so — exactly like the agent definitions and the guard — a change reaches a session on the next render and not before:
+The template carries `{{merge}}` and `{{push}}` where the sentences go, so — exactly like the agent definitions and the guard — a change reaches a session on the next render and not before:
 
 ```bash
-omelette-fleet show workflow                  # the value and where it came from
+omelette-fleet show workflow                  # the values and where they came from
 omelette-fleet set workflow.merge=pr
+omelette-fleet set workflow.push=session
 omelette-fleet rules                          # re-render the rules file
-omelette-fleet doctor | grep '^merge policy'  # what the file it wrote actually says
+omelette-fleet doctor | grep -E '^(merge|push) policy'  # what the file it wrote actually says
 ```
 
 The file is rewritten at the same package version — the marker is the proof of ownership and a changed value simply makes the content differ — so the run reports `written … (v0.3.7, was 0.3.7)` rather than pretending nothing happened.
 
-**The policy is printed where you would look for it.** `doctor` puts `merge policy  session (rules rendered)` in its per-project block, and `install --rules` prints `merge policy: session (rules rendered)` after the files it wrote. The value is the one in the config; the parenthesis is where the rendered rules file stands beside it:
+**The policies are printed where you would look for them.** `doctor` puts `merge policy  session (rules rendered)` in its per-project block with `push policy   operator (rules rendered)` under it, and `install --rules` prints `merge policy: session (rules rendered)` and `push policy: operator (rules rendered)` after the files it wrote. The value is the one in the config; the parenthesis is where the rendered rules file stands beside it, in the same words for both lines: A rules file of ours that spells none of a key's sentences — one another version of the package rendered — reads `(config; rules from another version — run rules)`.
 
 | Parenthesis | Means |
 |---|---|
 | `rules rendered` | The file carries that same sentence |
 | `config; rules not re-rendered — run rules` | The file still carries the other one (the config alone changes no session) |
+| `config; rules from another version — run rules` | The file is ours but carries none of this key's sentences: another version of the package rendered it |
 | `config; no rules file` | This project has no rendered file of ours at all, in either scope |
+
+Where the file that answered is the global one, `run rules` in the two rows that say it reads `run rules --global`.
 
 **The PR-gated hint.** While the policy is `session` **and** the repository looks like one whose changes go through pull requests, the line ends with one hint: `— this repository looks PR-gated: consider set workflow.merge=pr`. Three signals, and any one of them is enough:
 
@@ -288,13 +291,13 @@ A value that is not a whole number from 0, an unknown key under `hygiene` (judge
 
 ## The handoff hooks
 
-What `omelette-fleet rules --hooks` does for the ledger, event by event. The rules file keeps only the obligations; the mechanism is here. Both handlers read `<session cwd>/.omelette/ledger-*.md` — the directory the session runs in, not the repository the plan is about — so **a ledger kept in another repository gets neither the stamp nor the print**. Nothing happens unless `.omelette/` exists: a ledger, the register or the backlog in it is the opt-in. One line is the exception: the [stragglers line](#the-stragglers-line), on every `SessionStart` and `PreCompact`.
+What `omelette-fleet rules --hooks` does for the ledger, event by event. The rules file keeps only the obligations; the mechanism is here. Both handlers read `<session cwd>/.omelette/ledger-*.md` — the directory the session runs in, not the repository the plan is about — so **a ledger kept in another repository gets neither the stamp nor the print**. Nothing happens unless `.omelette/` exists: a ledger, the register or the backlog in it is the opt-in. Two lines are the exception: the [stragglers line](#the-stragglers-line), on every `SessionStart` and `PreCompact`, and the units-off line, on every `SessionStart` (it says the rules file was rendered with other units switched off than the config switches off).
 
 | Event | What the guard does for the ledger | Switched by `handoff.enabled` |
 |---|---|---|
 | `PreToolUse` (`Bash\|Write\|Edit\|NotebookEdit`) | Nothing for the ledger: it refuses a guarded role's `git` write, a truncation of a [curated file](ORCHESTRATION.md#guard-v2-the-rules) and the reviewer's writes outside its report | No: it runs whatever the switch says |
 | `PreCompact` | Writes the [stragglers line](#the-stragglers-line) first, runs the [sweep](#ledgers-and-the-decisions-register), then appends `## Compaction <ISO> (trigger: …) — branch <b> · HEAD <h> · <n> dirty files — re-read this ledger before continuing` to every ledger left open or untracked; nothing is stamped when no ledger exists | Sweep and stamp: yes. The stragglers line: no |
-| `SessionStart`, every source | Writes the stragglers line first, runs the sweep when `.omelette/` holds a ledger (it prints only the sweep's errors here: a removal, a cut and every refusal are silent, see `ledger sweep` and `doctor`), and on `compact` and `clear` prints the handoff: the last handoff of each open ledger, then of each untracked one, the decisions register's tail and the backlog's first table, under a marker line `--- omelette-fleet · read before continuing ---` | Sweep and print: yes. The stragglers line: no |
+| `SessionStart`, every source | Writes the stragglers line and the units-off line first, runs the sweep when `.omelette/` holds a ledger (it prints only the sweep's errors here: a removal, a cut and every refusal are silent, see `ledger sweep` and `doctor`), and on `compact` and `clear` prints the handoff: the last handoff of each open ledger, then of each untracked one, the decisions register's tail and the backlog's first table, under a marker line `--- omelette-fleet · read before continuing ---` | Sweep and print: yes. The stragglers and units-off lines: no |
 | `SubagentStop` (no matcher) | For a guarded role only, writes `.omelette/reports/touched-<role>-<first 8 of the agent id>.md` — [the touched reports](#the-touched-reports) | No |
 
 What each event does and its bounds (the print's byte and line budgets, the `newer handoff:` line, the clocks and caps on the git calls and the transcript read): [SECURITY, "The guard hook"](SECURITY.md#the-guard-hook).
@@ -317,7 +320,7 @@ A changed value reaches a session only through a re-render — `omelette-fleet s
 
 ### The touched reports
 
-`.omelette/reports/touched-<role>-<id8>.md` is what a guarded role's loop wrote, recorded when it stops: `# touched — <role> <agent id>`, a `transcript:` line, a `skipped:` line when part of the transcript was not read, one `- <path> (<tool or bash write>)` line per file in first-seen order, then `tool calls: <n> (<tool>: <count>, …)`. The record lists what the loop asked to write: a call the guard or the harness refused is listed too (the `tool_result` is not read). The guard reads the agent's own transcript, `agent_transcript_path` of the event, and only from under `~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects`: it opens it read-only without following a symlink, reads at most 16 MiB in 64 KB chunks, drops a line over 1 MiB and stops at 2 s, saying what it skipped. The report is written through a temporary file renamed over the name; a symlinked `.omelette/reports` is refused, and any failure is one stderr line, never a refusal. The session opens it beside the role's report ([ORCHESTRATION, "What each agent is handed"](ORCHESTRATION.md#what-each-agent-is-handed)). The sweep removes a touched report once it is older than `hygiene.touchedKeepDays` (14) days, unless a ledger still in `.omelette/` or the backlog names it ([Hygiene settings](#hygiene-settings)).
+`.omelette/reports/touched-<role>-<id8>.md` is what a guarded role's loop wrote, recorded when it stops: `# touched — <role> <agent id>`, a `transcript:` line, a `skipped:` line when part of the transcript was not read, one `- <path> (<tool or bash write>)` line per file in first-seen order, then `tool calls: <n> (<tool>: <count>, …)`. The record lists what the loop asked to write: a call the guard or the harness refused is listed too (the `tool_result` is not read). The guard reads the agent's own transcript, `agent_transcript_path` of the event, and only from under `~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects`: it opens it read-only without following a symlink, reads at most 16 MiB in 64 KB chunks, drops a line over 1 MiB and stops at 2 s, saying what it skipped. The report is written through a temporary file renamed over the name; a symlinked `.omelette/reports` is refused, and any failure is one stderr line, never a refusal. Nothing reads it by rule: the session compares four git commands instead ([ORCHESTRATION, "What each agent is handed"](ORCHESTRATION.md#what-each-agent-is-handed)). The sweep removes a touched report once it is older than `hygiene.touchedKeepDays` (14) days, unless a ledger still in `.omelette/` or the backlog names it ([Hygiene settings](#hygiene-settings)).
 
 ## Ledgers and the decisions register
 
@@ -699,7 +702,7 @@ A malformed file is a **warning, never an exception**: the last good parse of th
 
 What is rendered into files — the rules, the agent definitions, the skill, the guard — reaches a session on a different clock:
 
-<img src="assets/diagrams/managed-files.svg" alt="The config blocks and the package templates feed the three render commands, which stamp the version marker on the rules file, the agent definitions, the skill and the guard script; each arrow to the session says when that file lands, and doctor reads the markers, the handoff value and the merge sentence back." width="880">
+<img src="assets/diagrams/managed-files.svg" alt="The config blocks and the package templates feed the three render commands, which stamp the version marker on the rules file, the agent definitions, the skill and the guard script; each arrow to the session says when that file lands, and doctor reads the markers, the handoff value and the merge and push sentences back." width="880">
 
 ## `enabled: false`
 
@@ -708,6 +711,7 @@ Disabling a unit is a runtime decision, not a registration one:
 - Every spawning tool returns an error result naming the config path: `Error: unit "grok" is disabled in the fleet config (/…/fleet.config.json).`
 - The unit's `<unit>_models` tool still answers — it is a local catalog read — and so does `<unit>_result`: what the spool serves was produced and paid for before anyone switched the unit off.
 - **The tool list does not change for the running session.** `tools/list` is built when the server starts, so the client still shows the tools; they just refuse. Re-enable and the next call works, again with no restart.
+- **The rules file follows on its next render.** `omelette-fleet rules` names the unit as switched off under the opening paragraph and drops it from the routing table — a row it was the only route for goes, a row with a fallback keeps the fallback. Until then `doctor` prints a `rules` line, and the guard's `SessionStart` print one sentence, saying the rendered file is behind the config. A guard installed by an earlier version prints no units-off line until `omelette-fleet rules --hooks` is re-run. `omelette-fleet set <unit>.enabled=false` prints the note ``omelette-fleet rules` re-renders the rules file with the new value.``
 
 To remove the tools from the client entirely, use `omelette-fleet uninstall` (or `claude mcp remove`) and restart Claude Code.
 

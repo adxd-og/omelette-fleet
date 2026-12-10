@@ -1,5 +1,5 @@
-// cannot-start, Task 1 (plan docs/superpowers/plans/2026-12-05-cannot-start.md; spec
-// docs/superpowers/specs/2026-11-28-cannot-start-design.md, A): units/mistral/repro.sb is read once, when the unit's
+// cannot-start, Task 1 (plan git show 376fc0a:docs/superpowers/plans/2026-12-05-cannot-start.md; spec
+// git show 376fc0a:docs/superpowers/specs/2026-11-28-cannot-start-design.md, A): units/mistral/repro.sb is read once, when the unit's
 // modules load. A copy of the package is imported, then its repro.sb is replaced on disk BEFORE the first call of
 // either tool — an update landing under a running server — and what ensureHome renders and what profileBArgs returns
 // are still the text that was there at load. A lazy read, a read at call time and `-f` all fail here.

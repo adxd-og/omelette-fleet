@@ -1,4 +1,4 @@
-// 1.13.0 T4 (plan docs/superpowers/plans/2026-11-24-1.13.0-neon-tester.md, section T4):
+// 1.13.0 T4 (plan git show 376fc0a:docs/superpowers/plans/2026-11-24-1.13.0-neon-tester.md, section T4):
 // the generic clone, diff, removal and neutraliser helpers live in core/clone.mjs and take the
 // parameters a second unit passes. test/mistral-repro*.test.mjs pin Mistral's behaviour through
 // units/mistral/repro.mjs; these rows pin what only a second caller of the core module sees.

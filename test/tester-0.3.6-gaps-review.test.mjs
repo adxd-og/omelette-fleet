@@ -2,7 +2,7 @@
  * omelette-fleet :: test/tester-0.3.6-gaps-review.test.mjs
  *
  * Independent coverage for the uncommitted 0.3.6 diff on top of `main`
- * (spec: docs/superpowers/specs/2026-09-10-0.3.6-design.md).
+ * (spec: git show 376fc0a:docs/superpowers/specs/2026-09-10-0.3.6-design.md).
  *
  * The diff's own tests already exercise, at length: `cwd` on the three
  * research tools end-to-end (validation wording, spooled `cwd:` header,

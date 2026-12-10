@@ -1,5 +1,5 @@
 // honest-runs B (second table, the two deps rows, the copy's path in a test tail), tested from the spec
-// docs/superpowers/specs/2026-12-09-honest-runs-design.md, section B, through findRunLink, checkDeps and gemini_test's real
+// git show 376fc0a:docs/superpowers/specs/2026-12-09-honest-runs-design.md, section B, through findRunLink, checkDeps and gemini_test's real
 // runtime (no seam but the stub spawn). Only rows the implementer's files do not already hold.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';

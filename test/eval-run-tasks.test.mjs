@@ -1,5 +1,5 @@
 // scripts/eval-run.mjs — suite V's task kinds, third-party trees and a diff shown (plan
-// docs/superpowers/plans/2026-11-19-evals-neon.md, T8), and suite P (T16). Every unit is a FAKE and every task, file and diff is invented.
+// git show 376fc0a:docs/superpowers/plans/2026-11-19-evals-neon.md, T8), and suite P (T16). Every unit is a FAKE and every task, file and diff is invented.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

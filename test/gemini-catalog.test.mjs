@@ -1,10 +1,10 @@
-// 1.11.0 (spec docs/superpowers/specs/2026-11-13-gemini-hydrogen-design.md,
+// 1.11.0 (spec git show 376fc0a:docs/superpowers/specs/2026-11-13-gemini-hydrogen-design.md,
 // "Catalog" and "Tests"): Gemini 4 Hydrogen replaces Gemini 3.8 Flash in the agy
 // catalog, after Gemini 4 Argon replaced Gemini 3.1 Pro in 1.7.1.
-// 1.12.0 (spec docs/superpowers/specs/2026-11-19-gemini-neon-design.md, "Catalog"
+// 1.12.0 (spec git show 376fc0a:docs/superpowers/specs/2026-11-19-gemini-neon-design.md, "Catalog"
 // and "Tests"): Gemini 4 Neon enters at four levels; Argon and Hydrogen (XHigh)
 // leave.
-// 1.14.0 (spec docs/superpowers/specs/2026-11-26-gemini-carbon-design.md, "Part
+// 1.14.0 (spec git show 376fc0a:docs/superpowers/specs/2026-11-26-gemini-carbon-design.md, "Part
 // one — the catalog" and "Tests"): Gemini 4 Carbon enters at Medium and High, heavy,
 // between Neon and Claude; Carbon (Low) stays out. These tests pin what the catalog
 // does, not how it reads.

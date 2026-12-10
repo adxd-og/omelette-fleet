@@ -1,6 +1,6 @@
 // Clean-context test of 1.2.0 P2 Task 1 (plan
-// docs/superpowers/plans/2026-09-23-1.2.0-P2-briefing.md, "### Task 1"; spec
-// docs/superpowers/specs/2026-09-20-1.2.0-context-design.md "P2 — briefing
+// git show 376fc0a:docs/superpowers/plans/2026-09-23-1.2.0-P2-briefing.md, "### Task 1"; spec
+// git show 376fc0a:docs/superpowers/specs/2026-09-20-1.2.0-context-design.md "P2 — briefing
 // from the map"). Task 1's own promise, from the plan's Step 1.4 and its
 // Global Constraints: three whole lines are added to the rules template right
 // after the scout-map bullet, under BOTH merge policies (the implementer's
@@ -23,7 +23,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** The three lines Task 1 adds, in order, byte for byte (plan Step 1.4). */
 const HANDED = [
   "- A planner gets its spec section and the pointers the session hands it, and the plan header lists what it read.",
-  "- A coder gets its task's plan section and pointers, not the spec, whose path covers what the plan left open. Brief `omelette-coder-medium` when the section prints the exact text, diff, tests and expected numbers (the coder executes), `omelette-coder` otherwise (a new thing with no written shape, debugging with no known cause, a decision the brief explicitly delegates), `omelette-coder-hard` (Fable-class, the session's own quota) by name only, one task at a time: the plan's `hard` bucket (logic the coder must still work out in refusal or parser code, a sandbox profile or concurrency, or a cause two attempts missed — the topic alone is not the bucket: a plan that prints the rules and the tests the session probed goes to `omelette-coder`) or the third fix round, fresh, after two failed on the same finding; `omelette-coder-xhard` only for the one round after a `hard` fix round failed on the same finding, or on the operator's word; a Fable coder gets one fix round; a brief leaving a required decision open gets `NEEDS_CONTEXT` at any effort; the bucket and its reason go into the brief and the ledger line.",
+  "- A coder gets its task's plan section and pointers, not the spec, whose path covers what the plan left open. Brief `omelette-coder-medium` when the section prints the exact text, diff, tests and expected numbers (the coder executes), `omelette-coder` otherwise (a new thing with no written shape, debugging with no known cause, a decision the brief explicitly delegates), `omelette-coder-hard` (Fable-class, the session's own quota) by name only, one task at a time: the plan's `hard` bucket (logic the coder must still work out in refusal or parser code, a sandbox profile or concurrency, or a cause two attempts missed — the topic alone is not the bucket: a plan that prints the rules and the tests the session probed goes to `omelette-coder`) or the third fix round, fresh, after two failed on the same finding; a Fable coder gets one fix round; a brief leaving a required decision open gets `NEEDS_CONTEXT` at any effort; the bucket and its reason go into the brief and the ledger line.",
   "- Pay for judgement, not for repetition: planners do not dry-run plans.",
 ];
 

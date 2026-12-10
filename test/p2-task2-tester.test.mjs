@@ -1,6 +1,6 @@
 // Independent coverage for 1.2.0 P2 Task 2 ("Reviews" says how the session
 // reviews a plan), written from the spec (P2, the third rule) and the plan
-// (docs/superpowers/plans/2026-09-23-1.2.0-P2-briefing.md, Task 2, Rulings 3-4,
+// (git show 376fc0a:docs/superpowers/plans/2026-09-23-1.2.0-P2-briefing.md, Task 2, Rulings 3-4,
 // Global Constraints). This file never compares the working tree or the
 // rendered template against `git show HEAD:…` or any commit — that breaks the
 // moment the change is committed — and never pins an exact rendered size, only

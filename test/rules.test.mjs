@@ -150,7 +150,7 @@ test('the template ships, renders its version everywhere, and round-trips throug
 
 test('the rendered rules cover delegate justification, the Reviews section, and the ledger review-yield line', () => {
   const text = renderRulesFile('1.2.3');
-  assert.match(text, /When a delegate is justified/);
+  assert.match(text, /When any other delegate is justified/);
   assert.match(text, /^## Reviews$/m);
   assert.match(text, /review yield:/);
 });
@@ -195,7 +195,7 @@ test('rulesTarget: project under cwd, global under ~/.claude or CLAUDE_CONFIG_DI
 });
 
 test('agent templates render with a YAML-comment marker on line 2 and valid frontmatter', () => {
-  assert.deepEqual(AGENT_FILES, ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md', 'omelette-coder-xhard.md', 'omelette-tester.md', 'omelette-reviewer.md']);
+  assert.deepEqual(AGENT_FILES, ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md', 'omelette-tester.md', 'omelette-reviewer.md']);
   for (const name of AGENT_FILES) {
     const text = renderAgentFile(name, '1.2.3');
     const lines = text.split('\n');
@@ -322,7 +322,7 @@ test('renderAgentFile: a partial settings object still renders a usable definiti
 });
 
 test('AGENT_ROLES ties each shipped definition to the agents block it renders from', () => {
-  assert.deepEqual(AGENT_ROLES, { 'omelette-coder.md': 'coder', 'omelette-coder-medium.md': 'coderMedium', 'omelette-coder-hard.md': 'coderHard', 'omelette-coder-xhard.md': 'coderXhard', 'omelette-tester.md': 'tester', 'omelette-reviewer.md': 'reviewer' });
+  assert.deepEqual(AGENT_ROLES, { 'omelette-coder.md': 'coder', 'omelette-coder-medium.md': 'coderMedium', 'omelette-coder-hard.md': 'coderHard', 'omelette-tester.md': 'tester', 'omelette-reviewer.md': 'reviewer' });
   assert.deepEqual(Object.keys(AGENT_ROLES), AGENT_FILES, 'AGENT_FILES is the map\'s keys — one source, one order');
 });
 
@@ -718,7 +718,8 @@ test('the tester definition says the guard contains it too — the role is enfor
 test('renderRulesFile fills {{merge}}: the session sentence by default, the pull-request one on `pr`', () => {
   const session = renderRulesFile('1.2.3');
   assert.ok(!session.includes('{{'), 'no placeholder survives rendering');
-  assert.match(session, /The session merges the branch into main itself once every review is clean and it is confident the work is ready; pushing and tagging wait for the operator's explicit approval\./);
+  // harness T3 (2026-12-10): the push clause is its own sentence, `{{push}}`'s default.
+  assert.match(session, /The session merges the branch into main itself once every review is clean and it is confident the work is ready\. Pushing and tagging wait for the operator's explicit approval\./);
   assert.doesNotMatch(session, /pull request/);
   assert.equal(renderRulesFile('1.2.3', { merge: 'session' }), session, 'the default IS the session policy');
 

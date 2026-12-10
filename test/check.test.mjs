@@ -1,7 +1,7 @@
 /**
  * omelette-fleet :: test/check.test.mjs
  * `omelette-fleet check` and core/check.mjs, against
- * docs/superpowers/specs/2026-09-17-1.1.0-design.md — §1 (the pointer-line
+ * git show 376fc0a:docs/superpowers/specs/2026-09-17-1.1.0-design.md — §1 (the pointer-line
  * grammar, with `malformed` and the fragment floor), §4 (statuses, staleness
  * and the boxed git child, exit codes, output, bounds) and the list §6 keeps
  * for this file, review round included.

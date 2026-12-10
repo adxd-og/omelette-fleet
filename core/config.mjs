@@ -7,10 +7,10 @@
  *     "updateCheck": true,
  *     "contract": "auto",
  *     "agents": { "coder": { model, effort }, "coderMedium": { model, effort },
- *                 "coderHard": { model, effort }, "coderXhard": { model, effort },
+ *                 "coderHard": { model, effort },
  *                 "tester": { model, effort, maxTurns }, "reviewer": { model, effort } },
  *     "handoff": { enabled },
- *     "workflow": { merge },
+ *     "workflow": { merge, push },
  *     "hygiene": { touchedKeepDays, reportsKeepDays, laneMaxKB },
  *     "defaults": { ...keys applied to every unit... },
  *     "units": { "<unit>": { enabled, mode, model, effort, timeoutS, maxTurns,
@@ -254,12 +254,10 @@ export const AGENT_SETTINGS_SCHEMA = {
     model: { type: 'line', default: 'claude-fable-5-2' },
     effort: { type: 'enum', values: EFFORT_LEVELS, default: 'high' },
   },
-  // The same at xhigh (1.10.0): the rung after a hard round that failed on the
-  // same finding, or the operator's word — never a first dispatch.
-  coderXhard: {
-    model: { type: 'line', default: 'claude-fable-5-2' },
-    effort: { type: 'enum', values: EFFORT_LEVELS, default: 'xhigh' },
-  },
+  // `coderXhard` (the same at xhigh, 1.10.0) was removed in 1.15.0: the ladder
+  // ends at hard, then the operator. A block left in a config file warns once
+  // and is ignored (core/rules.mjs, RETIRED_AGENTS).
+
   // High, not xhigh (1.6.1): on one task's diff a directed second pass at high
   // found more than one xhigh pass at about half the cost, and the template
   // carries that pass (docs/MEASUREMENTS.md, "The tester's effort, a second pass
@@ -357,12 +355,16 @@ export function handoffSettings(env = process.env) {
  * whose main is gated by pull requests ships rules that say so instead of rules
  * telling the session to merge.
  *
- * One key, two values, and no third: `session` is this package's own flow and
- * `pr` is the other one. This block decides what the rules SAY; it opens no
- * pull request and merges nothing, and nothing in the fleet acts on it.
+ * Two keys, two values each, and no third: for `merge`, `session` is this
+ * package's own flow and `pr` is the other one; `push` picks the sentence after
+ * the merge one (`PUSH_SENTENCES`), who pushes and tags — `operator`, the
+ * default, keeps them on the operator's word, `session` delegates them. This
+ * block decides what the rules SAY; it opens no pull request, merges and pushes
+ * nothing, and nothing in the fleet acts on it.
  */
 export const WORKFLOW_SCHEMA = {
   merge: { type: 'enum', values: ['session', 'pr'], default: 'session' },
+  push: { type: 'enum', values: ['operator', 'session'], default: 'operator' },
 };
 
 /**
@@ -371,7 +373,7 @@ export const WORKFLOW_SCHEMA = {
  * value is a WARNING and the built-in default, because the alternative is
  * `omelette-fleet rules` refusing to write the rules file a session needs.
  *
- * @returns {{merge:string, sources:object, warnings:string[], configPath:string}}
+ * @returns {{merge:string, push:string, sources:object, warnings:string[], configPath:string}}
  */
 export function workflowSettings(env = process.env) {
   const { config, error, path } = loadFleetConfig(env);

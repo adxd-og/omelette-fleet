@@ -1,7 +1,7 @@
 /**
  * omelette-fleet :: test/tester-carbon.test.mjs
  * Clean-context tester file for 1.14.0 part one (Gemini 4 Carbon in the catalog),
- * spec docs/superpowers/specs/2026-11-26-gemini-carbon-design.md. Pins what
+ * spec git show 376fc0a:docs/superpowers/specs/2026-11-26-gemini-carbon-design.md. Pins what
  * test/gemini-catalog.test.mjs does not: what the tools DO with the two Carbon ids
  * (a one-call route is passed to agy as named; deep research on a named Carbon id runs
  * every stage on it, unrefused) and what the

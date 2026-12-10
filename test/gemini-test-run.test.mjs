@@ -1,5 +1,5 @@
-// 1.13.0 T5 (plan docs/superpowers/plans/2026-11-24-1.13.0-neon-tester.md, T5; spec
-// docs/superpowers/specs/2026-11-23-neon-tester-design.md, «The tool» and «The boundary»):
+// 1.13.0 T5 (plan git show 376fc0a:docs/superpowers/plans/2026-11-24-1.13.0-neon-tester.md, T5; spec
+// git show 376fc0a:docs/superpowers/specs/2026-11-23-neon-tester-design.md, «The tool» and «The boundary»):
 // gemini_test's run directory — a HEAD clone of the work tree's top with the session's patch
 // applied and committed under an isolated git, and a scratch home that links the Keychains only.
 // Git only, every platform. HOME, XDG_CONFIG_HOME and TMPDIR point into one temp base for the
@@ -353,7 +353,7 @@ test('a venv\'s console script is relocated and its interpreter link kept', COPI
   } finally { removeRun(run.runDir); }
 });
 
-// cannot-start, Task 5 (spec docs/superpowers/specs/2026-11-28-cannot-start-design.md, C): pip's /bin/sh form of a
+// cannot-start, Task 5 (spec git show 376fc0a:docs/superpowers/specs/2026-11-28-cannot-start-design.md, C): pip's /bin/sh form of a
 // console script, which it writes when the interpreter's path holds a space (or passes 512 bytes on macOS), is
 // relocated too, and each script is written in the form the copy's path needs. relocateVenv over a hand-made bin:
 // no git, no run, every platform.

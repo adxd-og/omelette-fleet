@@ -1,6 +1,6 @@
 /**
  * omelette-fleet :: test/tester-1.3.0-fix5.test.mjs
- * Independent coverage for P0 Task 5 (docs/superpowers/plans/2026-09-24-1.3.0-P0-fixes.md):
+ * Independent coverage for P0 Task 5 (git show 376fc0a:docs/superpowers/plans/2026-09-24-1.3.0-P0-fixes.md):
  * a `## Handoff` heading quoted inside a fenced block is an example, and the
  * SessionStart print (`lastHandoffBlock`) skips it. The Stop freshness gate this
  * file also drove until 1.5.0 is gone with the rest of the auto-handoff; the

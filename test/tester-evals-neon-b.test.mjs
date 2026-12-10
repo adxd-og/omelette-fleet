@@ -1,4 +1,4 @@
-// Tester's tests for the evals-neon batch B/C (plan docs/superpowers/plans/2026-11-19-evals-neon.md, T8–T13, and the
+// Tester's tests for the evals-neon batch B/C (plan git show 376fc0a:docs/superpowers/plans/2026-11-19-evals-neon.md, T8–T13, and the
 // session's three rulings of 2026-11-19: a run is a task's n-th answer, an absent `empty` is unknown, the level collapse).
 // Only what the implementer's own tests leave unpinned. Every task, key, answer and file below is invented.
 import { test } from 'node:test';

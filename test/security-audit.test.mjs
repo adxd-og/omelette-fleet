@@ -1,4 +1,4 @@
-// 1.3.0 P0 (spec docs/superpowers/specs/2026-09-24-1.3.0-roles-design.md,
+// 1.3.0 P0 (spec git show 376fc0a:docs/superpowers/specs/2026-09-24-1.3.0-roles-design.md,
 // "P0 — the security brief over this package"): the fixture of Cloudflare's
 // security-audit-skill section (MIT) is held to the upstream bytes with
 // Cloudflare's copyright line and permission notice, and the repository is held

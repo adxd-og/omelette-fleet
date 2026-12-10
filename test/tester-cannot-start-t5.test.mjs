@@ -1,4 +1,4 @@
-// cannot-start, Task 5 tester (spec docs/superpowers/specs/2026-11-28-cannot-start-design.md, C): relocateVenv over
+// cannot-start, Task 5 tester (spec git show 376fc0a:docs/superpowers/specs/2026-11-28-cannot-start-design.md, C): relocateVenv over
 // input classes the implementer's rows leave out. The judges are the two real readers of a rewritten script: the
 // kernel and /bin/sh (a fake interpreter that says how it was run), and python3 -W error when one is on the machine.
 import { after, test } from 'node:test';

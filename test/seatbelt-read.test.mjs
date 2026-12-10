@@ -1,5 +1,5 @@
-// The repro read denials, Task 1 (plan docs/superpowers/plans/2026-11-28-repro-read-denials.md; spec
-// docs/superpowers/specs/2026-11-28-repro-read-denials-design.md, «Two new parameters»): the two values of
+// The repro read denials, Task 1 (plan git show 376fc0a:docs/superpowers/plans/2026-11-28-repro-read-denials.md; spec
+// git show 376fc0a:docs/superpowers/specs/2026-11-28-repro-read-denials-design.md, «Two new parameters»): the two values of
 // units/mistral/repro.sb that depend on where the OS temp root lies — TMPREAD, the part of it the profile denies
 // reading, and RUNUP, the directories that stay stat-able on the way down to the run.
 import { test } from 'node:test';

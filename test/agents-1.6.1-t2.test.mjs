@@ -1,4 +1,4 @@
-// 1.6.1 Task 2 (plan docs/superpowers/plans/2026-09-30-1.6.1-catalogs-effort-docs.md,
+// 1.6.1 Task 2 (plan git show 376fc0a:docs/superpowers/plans/2026-09-30-1.6.1-catalogs-effort-docs.md,
 // "Task 2: the tester's effort, the second pass, exact model ids"): the tester
 // runs at `high` and is continued with a directed second pass, the templates
 // carry a stop-and-report paragraph, every shipped role pins an exact model id,
@@ -65,15 +65,15 @@ test('the agent defaults: exact model ids for every role, the tester at high wit
 
 // ── the tester template: the second pass and the stop rule ───────────────────
 
-const SECOND_PASS_HEAD = 'Second pass — only when the orchestrator continues you with the words "Second pass" after your first report, or when a brief OPENS with those words and hands you another tester\'s test file (then skip your own first pass and take that file as your own):';
+const SECOND_PASS_HEAD = 'Second pass — when the brief says "Second pass in the same run", straight after your first pass and in the same report; when the orchestrator continues you with the words "Second pass"; or when a brief OPENS with those words and hands you another tester\'s test file (then skip your own first pass and take that file as your own):';
 const SECOND_PASS = [
-  "1. **Mutation check.** In a plain copy of the repository outside the tree under test (not a `git worktree`), make about a dozen small breaking changes to the code the diff touches, one at a time, and run your tests and the implementer's against each — as several shorter commands, not one long sweep: a command running past about five minutes lets your cache go cold. Report every mutation no test catches, and add a test to your own file for each miss the spec requires — a behaviour test, as in step 2 of the first pass.",
+  "1. **Mutation check.** In a plain copy of the repository outside the tree under test (not a `git worktree`), make about a dozen small breaking changes to the code the diff touches, one at a time, and run your tests and the implementer's against each — as several shorter commands, each under step 3's 8 minutes, not one long sweep. Report every mutation no test catches, and add a test to your own file for each miss the spec requires — a behaviour test, as in step 2 of the first pass.",
   "2. **Reviewer pass over what the diff writes** — strings, docs, changelog, examples, config. Is each claim consistent with the rest of the diff and with the spec's stated facts? Is any stale, undated, unverified, inferred rather than checked, or contradicted elsewhere? What does an operator upgrading meet that nothing tells them? Which behaviour did neither test file exercise? Each finding in four parts — `location · scenario · consequence · how to confirm` — the location a pointer line as in your first report. These are findings only: no test pins a string or a doc.",
   '3. **Report only what is new**: `## NEW FINDINGS`, `## MUTATIONS` (each mutation, and which test file caught it or that none did), `## DIFF`, `## TEST RESULTS`.',
 ];
 const STOP_CORE = 'When the work asked for is done and its checks pass, stop and report: no extra rounds of review, no features, files, docs or refactors that were not asked for';
 const STOP_TAIL = 'Say at the end of your report what you think is worth doing instead.';
-const TESTER_STOP = `${STOP_CORE}, and no second pass until the orchestrator sends one. ${STOP_TAIL}`;
+const TESTER_STOP = `${STOP_CORE}, and no second pass unless the brief or the orchestrator asks for one. ${STOP_TAIL}`;
 const CODER_STOP = `${STOP_CORE} — the task's scope is the brief, and a fix you noticed along the way is outside it. ${STOP_TAIL}`;
 
 test('the rendered tester: claude-sonnet-5-5 at high, 80 turns, and the second pass in three parts after the Procedure list', () => {
@@ -91,7 +91,7 @@ test('the rendered tester: claude-sonnet-5-5 at high, 80 turns, and the second p
   assert.ok(head < agentLine, 'and comes before the rest of the definition');
 });
 
-test('the rendered tester carries the stop paragraph, and the second pass is the orchestrator\'s to send', () => {
+test('the rendered tester carries the stop paragraph, and the second pass is the brief\'s or the orchestrator\'s to ask for', () => {
   const lines = rendered('omelette-tester.md').split('\n');
   const stop = lines.indexOf(TESTER_STOP);
   assert.notEqual(stop, -1, 'the stop paragraph, whole');
@@ -130,10 +130,25 @@ test('rules --agents in a throwaway project writes the pinned ids and the tester
   for (const name of ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-reviewer.md']) assert.match(agent(name), /^model: claude-opus-5-5$/m, name);
 });
 
+// Harness 2026-12-10, G5: the tester's body names its turn limit, the configured one.
+test('the rendered tester names its turn limit in the body: 80 by default, the configured number when agents.tester.maxTurns is set', () => {
+  const limitLine = (text) => text.split('\n').find((l) => l.startsWith('If you hit the turn limit'));
+  assert.match(limitLine(rendered('omelette-tester.md')), /^If you hit the turn limit \(80 turns\) the orchestrator is told/);
+  const dir = home({ version: 1, agents: { tester: { maxTurns: 120 } } });
+  const r = spawnSync(process.execPath, [BIN, 'rules', '--agents'], { cwd: dir, encoding: 'utf8', timeout: 5000, env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } });
+  assert.equal(r.status, 0, r.stderr);
+  const text = readFileSync(join(dir, '.claude', 'agents', 'omelette-tester.md'), 'utf8');
+  assert.match(text, /^maxTurns: 120$/m, 'the frontmatter');
+  assert.match(limitLine(text), /^If you hit the turn limit \(120 turns\) the orchestrator is told/, 'and the body, the same number');
+  assert.ok(!text.includes('{{maxTurns}}'), 'no placeholder left');
+});
+
 // ── the rules file ───────────────────────────────────────────────────────────
 
-const SECOND_PASS_STEP = '4. **The second pass, at once, in the same tester.** After the first report the orchestrator continues the SAME tester with "Second pass" (`SendMessage` to its agent id) — a mutation check, then a reviewer\'s read of what the diff writes — before arbitration. Send it at once: the one long pause measured (31.5 minutes) restarted on a cold cache, as did tool calls past about five minutes. Only hand-dispatched testers were continued so far; where the first cannot be (a skill-forked one is untried), dispatch a fresh `omelette-tester` with the same words, the spec, the diff and the first tester\'s test file — it pays for a first read again. Skipped, with a ledger line, for a docs-only diff or one the small-change exception covers.';
-const DEFINITIONS_1_6_1 = "- `omelette-fleet rules --agents` installs six definitions — **`omelette-coder`** (Opus 5.5, `effort: xhigh`), **`omelette-coder-medium`** (Opus 5.5, `effort: medium`), **`omelette-coder-hard`** (Fable 5.2, `effort: high`), **`omelette-coder-xhard`** (Fable 5.2, `effort: xhigh`), **`omelette-tester`** (Sonnet 5.5, `effort: high`, `maxTurns: 80` by default (config)) and **`omelette-reviewer`** (Opus 5.5, `effort: xhigh`), each model pinned by exact id (`claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5`) — plus the `/omelette-test` skill. Select a definition with `subagent_type: omelette-coder` / `omelette-coder-medium` / `omelette-coder-hard` / `omelette-coder-xhard` / `omelette-tester` / `omelette-reviewer`.";
+// Harness 2026-12-10, rules line 51: the second pass rides the tester's one run.
+const SECOND_PASS_STEP = '4. **The mutation check and the reviewer\'s read ride the tester\'s one run** — say so in its brief ("Second pass in the same run") — before arbitration. Skipped, with a ledger line, for a docs-only diff or a data-only task.';
+// Harness 2026-12-10, G1: five definitions, the xhard entry and its subagent_type out.
+const DEFINITIONS_1_6_1 = "- `omelette-fleet rules --agents` installs five definitions — **`omelette-coder`** (Opus 5.5, `effort: xhigh`), **`omelette-coder-medium`** (Opus 5.5, `effort: medium`), **`omelette-coder-hard`** (Fable 5.2, `effort: high`), **`omelette-tester`** (Sonnet 5.5, `effort: high`, `maxTurns: 80` by default (config)) and **`omelette-reviewer`** (Opus 5.5, `effort: xhigh`), each model pinned by exact id (`claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5`) — plus the `/omelette-test` skill. Select a definition with `subagent_type: omelette-coder` / `omelette-coder-medium` / `omelette-coder-hard` / `omelette-tester` / `omelette-reviewer`.";
 
 for (const merge of ['session', 'pr']) {
   test(`the rules' tester flow gains the second pass between the real runner and arbitration, six steps in order (${merge})`, () => {
@@ -145,7 +160,8 @@ for (const merge of ['session', 'pr']) {
     assert.ok(flow[at + 1].startsWith('5. **Arbitration comes first, and it belongs to the orchestrator.**'), 'before arbitration');
     const numbers = flow.filter((l) => /^\d+\. /.test(l)).map((l) => Number(l.split('.')[0]));
     assert.deepEqual(numbers, [1, 2, 3, 4, 5, 6]);
-    assert.ok(flow.some((l) => l.startsWith('1. ') && l.includes('(Sonnet-class, high — the shipped `omelette-tester`)')), 'step 1 names the new effort');
+    // Harness 2026-12-10 (prompt audit M4): step 1 names the shipped tester without its effort; the definitions line is the one place.
+    assert.ok(flow.some((l) => l.startsWith('1. ') && l.includes('(the shipped `omelette-tester`)')), 'step 1 names the shipped tester');
   });
 
   test(`the definitions line names Sonnet 5.5 at high and the exact ids (${merge})`, () => {
@@ -160,7 +176,7 @@ test('the rules file and `rules --help` no longer give the shipped tester Sonnet
   const rules = read('rules/omelette-fleet.md');
   assert.ok(!rules.includes('(Sonnet, `effort: xhigh`') && !rules.includes('Sonnet-class, xhigh'), 'rules');
   const help = spawnSync(process.execPath, [BIN, 'rules', '--help'], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home(), OMELETTE_HOME: home(), OMELETTE_UPDATE_CHECK: '0' } });
-  assert.match(help.stdout, /^\s*Sonnet high; omelette-reviewer: Opus xhigh; all six disallow\s*$/m, '`rules --help`');
+  assert.match(help.stdout, /^\s*Sonnet high; omelette-reviewer: Opus xhigh; all five disallow\s*$/m, '`rules --help`');
 });
 
 // ── the shipped example stops freezing the package's defaults (ruling B) ──────

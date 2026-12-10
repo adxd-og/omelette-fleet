@@ -9,7 +9,7 @@
  * called directly).
  *
  * Written against the spec at
- * docs/superpowers/specs/2026-09-10-0.3.7-design.md (M3). Never edits the
+ * git show 376fc0a:docs/superpowers/specs/2026-09-10-0.3.7-design.md (M3). Never edits the
  * implementation or the implementer's tests.
  */
 import { test } from 'node:test';

@@ -1,6 +1,6 @@
 /**
  * omelette-fleet :: test/tester-1.3.0-p1-task1.test.mjs
- * Independent tester pass over docs/superpowers/specs/2026-09-24-1.3.0-roles-design.md,
+ * Independent tester pass over git show 376fc0a:docs/superpowers/specs/2026-09-24-1.3.0-roles-design.md,
  * "P1 — `omelette-reviewer`": the reviewer's settings are `model` and `effort`
  * only. This file pins that narrower key schema surfacing through `set`'s error
  * message — no other test drives an invalid agents.reviewer.* key — and the
@@ -59,7 +59,7 @@ test('`set agents.reviewer.maxTurns=…` is refused: the reviewer has no maxTurn
 // (bin/omelette-fleet.mjs) walks `dirReport`, which reports project AND
 // global — the global half of that loop is untested anywhere in the diff.
 
-test('`update --check` also hints the partial agents scope at --global, with the same "N of 6 missing" count', () => {
+test('`update --check` also hints the partial agents scope at --global, with the same "N of 5 missing" count', () => {
   const dir = home();
   const cfg = join(dir, 'cfgdir');
   const proj = join(dir, 'proj');
@@ -75,7 +75,7 @@ test('`update --check` also hints the partial agents scope at --global, with the
   assert.equal(r.code, 0, r.err);
   assert.match(
     r.out,
-    /^agent files under .*(\/|\\)agents are v0\.2\.0 \(this install is v0\.2\.0\) — refresh: omelette-fleet rules --agents --global \(4 of 6 missing\)$/m,
+    /^agent files under .*(\/|\\)agents are v0\.2\.0 \(this install is v0\.2\.0\) — refresh: omelette-fleet rules --agents --global \(3 of 5 missing\)$/m,
     r.out,
   );
   assert.equal(existsSync(join(agents, 'omelette-reviewer.md')), false, 'a hint is never a write');

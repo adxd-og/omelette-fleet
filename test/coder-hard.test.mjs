@@ -1,10 +1,13 @@
-// 1.10.0 (spec docs/superpowers/specs/2026-11-10-hard-coder-design.md, "1. The
-// roles" and "5. Tests"; plan docs/superpowers/plans/2026-11-10-1.10.0-hard-coder.md,
+// 1.10.0 (spec git show 376fc0a:docs/superpowers/specs/2026-11-10-hard-coder-design.md, "1. The
+// roles" and "5. Tests"; plan git show 376fc0a:docs/superpowers/plans/2026-11-10-1.10.0-hard-coder.md,
 // Task 1): `omelette-coder-hard` (agents.coderHard, claude-fable-5-2 at high)
 // and `omelette-coder-xhard` (agents.coderXhard, claude-fable-5-2 at xhigh)
 // are the coder's own template under two more names; the guard contains each
 // by its whole name, the mod reads their definitions, and the pane labels them
 // whole. Nothing here reads source text.
+// Harness 2026-12-10, G1: `omelette-coder-xhard` is no longer rendered and
+// `agents.coderXhard` is no longer a setting; the guard, the mod and the pane
+// still know it by name, for a definition left on an install.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -31,6 +34,8 @@ const HARD = [
   { agent: 'omelette-coder-hard', role: 'coderHard', effort: 'high' },
   { agent: 'omelette-coder-xhard', role: 'coderXhard', effort: 'xhigh' },
 ];
+/** The one of them `rules --agents` still renders and the config still sets (harness spec G1). */
+const SHIPPED_HARD = HARD.filter(({ agent }) => agent !== 'omelette-coder-xhard');
 
 /** A throwaway fleet home, optionally with a config file in it. */
 function home(config) {
@@ -59,9 +64,12 @@ function body(text) {
 /** One frontmatter line's value, or undefined when the line is absent. */
 const field = (text, key) => (text.match(new RegExp(`^${key}: (.*)$`, 'm')) || [])[1];
 
-test('each hard coder is the coder\'s text with its own name, claude-fable-5-2 and its effort — high, then xhigh', () => {
+test('the hard coder is the coder\'s text with its own name, claude-fable-5-2 and effort high — and the extra-hard one is not rendered at all', () => {
   const coder = renderAgentFile('omelette-coder.md', '1.10.0');
-  for (const { agent, effort } of HARD) {
+  assert.deepEqual(SHIPPED_HARD.map(({ agent }) => agent), ['omelette-coder-hard']);
+  assert.ok(!AGENT_FILES.includes('omelette-coder-xhard.md'), AGENT_FILES.join(', '));
+  assert.throws(() => renderAgentFile('omelette-coder-xhard.md', '1.10.0'), /unknown agent template/);
+  for (const { agent, effort } of SHIPPED_HARD) {
     const text = renderAgentFile(`${agent}.md`, '1.10.0');
     assert.match(text, new RegExp(`^name: ${agent}$`, 'm'));
     assert.match(text, /^model: claude-fable-5-2$/m, agent);
@@ -72,49 +80,50 @@ test('each hard coder is the coder\'s text with its own name, claude-fable-5-2 a
   }
 });
 
-/** The coder's `description:` as 1.10.0 shipped it, byte for byte. */
-const CODER_DESCRIPTION = 'Implements ONE task from a written brief — code and tests only, no commits unless the brief says so. Spawned by the orchestrating session; reviewed by it afterwards.';
+/** The coder's `description:` since the 2026-12-10 harness spec (H1), byte for byte. */
+const CODER_DESCRIPTION = 'Implements ONE task from a written brief — code and tests only; it never commits, the session does. Spawned by the orchestrating session; reviewed by it afterwards.';
 
-test('each coder\'s description is its own: four distinct, the coder\'s unchanged, the hard one a named route only, the extra-hard one never a first dispatch — and no definition renders a placeholder', () => {
+test('each coder\'s description is its own: three distinct, the coder\'s unchanged, the hard one a named route only — and no definition renders a placeholder', () => {
   const description = (name) => field(renderAgentFile(name, '1.10.0'), 'description');
-  const coders = ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md', 'omelette-coder-xhard.md'];
+  const coders = ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md'];
   const all = coders.map(description);
   assert.equal(new Set(all).size, coders.length, `pairwise distinct:\n${all.join('\n')}`);
   assert.equal(description('omelette-coder.md'), CODER_DESCRIPTION);
   assert.ok(description('omelette-coder-hard.md').includes('named route only'), description('omelette-coder-hard.md'));
-  assert.ok(description('omelette-coder-xhard.md').includes('never a first dispatch'), description('omelette-coder-xhard.md'));
   // Model and effort are config: a description that named them would lie after `set agents.coderHard.model=…`.
-  for (const f of ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md', 'omelette-coder-xhard.md']) assert.doesNotMatch(description(f), /Fable|Opus|Sonnet|\beffort\b/i, f);
+  for (const f of coders) assert.doesNotMatch(description(f), /Fable|Opus|Sonnet|\beffort\b/i, f);
   for (const name of AGENT_FILES) assert.ok(!renderAgentFile(name, '1.10.0').includes('{{'), `${name}: no placeholder survives`);
 });
 
-test('agents.coderHard and agents.coderXhard: claude-fable-5-2 at high and at xhigh by default, model and effort only, on the coder\'s ladder', () => {
-  for (const { role, effort } of HARD) {
+test('agents.coderHard: claude-fable-5-2 at high by default, model and effort only, on the coder\'s ladder — and agents.coderXhard is no setting any more', () => {
+  for (const { role, effort } of SHIPPED_HARD) {
     assert.deepEqual(Object.keys(AGENT_SETTINGS_SCHEMA[role]), ['model', 'effort'], role);
     assert.equal(AGENT_SETTINGS_SCHEMA[role].model.default, FABLE, role);
     assert.equal(AGENT_SETTINGS_SCHEMA[role].effort.default, effort, role);
     assert.deepEqual(AGENT_SETTINGS_SCHEMA[role].effort.values, AGENT_SETTINGS_SCHEMA.coder.effort.values, `${role}: the coder's ladder`);
   }
+  assert.equal(Object.hasOwn(AGENT_SETTINGS_SCHEMA, 'coderXhard'), false);
   const s = agentSettings({ OMELETTE_HOME: home() });
   assert.deepEqual(s.coderHard, { model: FABLE, effort: 'high' });
-  assert.deepEqual(s.coderXhard, { model: FABLE, effort: 'xhigh' });
-  assert.deepEqual(s.sources.coderXhard, { model: 'default', effort: 'default' });
+  assert.equal(s.coderXhard, undefined);
+  assert.equal(s.sources.coderXhard, undefined);
   assert.deepEqual(s.coder, { model: 'claude-opus-5-5', effort: 'xhigh' }, 'the coder does not move');
   assert.deepEqual(s.warnings, []);
 });
 
-test('agents.coderHard in the config file reaches the hard coder only; an invalid agents.coderXhard level is a warning and its default stays', () => {
-  const s = agentSettings({ OMELETTE_HOME: home({ version: 1, agents: { coderHard: { effort: 'max' }, coderXhard: { effort: 'turbo' } } }) });
+test('agents.coderHard in the config file reaches the hard coder only; an agents.coderXhard block is one warning naming its removal, whatever it holds', () => {
+  const s = agentSettings({ OMELETTE_HOME: home({ version: 1, agents: { coderHard: { effort: 'max' }, coderXhard: { effort: 'turbo', colour: 'red' } } }) });
   assert.deepEqual(s.coderHard, { model: FABLE, effort: 'max' });
   assert.equal(s.sources.coderHard.effort, 'file');
-  assert.deepEqual(s.coderXhard, { model: FABLE, effort: 'xhigh' });
-  assert.ok(s.warnings.some((w) => /agents\.coderXhard\.effort = "turbo" is invalid — ignored/.test(w)), s.warnings.join('\n'));
+  assert.equal(s.coderXhard, undefined);
+  const xhard = s.warnings.filter((w) => w.includes('coderXhard'));
+  assert.equal(xhard.length, 1, s.warnings.join('\n'));
+  assert.match(xhard[0], /^fleet config: agents\.coderXhard is ignored — its definition was removed in 1\.15\.0/);
   assert.match(renderAgentFile('omelette-coder-hard.md', '1.10.0', s), /^effort: max$/m);
-  assert.match(renderAgentFile('omelette-coder-xhard.md', '1.10.0', s), /^effort: xhigh$/m);
   assert.match(renderAgentFile('omelette-coder.md', '1.10.0', s), /^effort: xhigh$/m, 'the coder is a block of its own');
 });
 
-test('set agents.coderHard.effort reaches the hard coder\'s file on the next rules --agents and leaves the extra-hard one alone', () => {
+test('set agents.coderHard.effort reaches the hard coder\'s file on the next rules --agents, and no extra-hard one is shown or written', () => {
   const dir = home();
   const set = cli(['set', 'agents.coderHard.effort=medium'], { dir });
   assert.equal(set.code, 0, set.err);
@@ -122,28 +131,27 @@ test('set agents.coderHard.effort reaches the hard coder\'s file on the next rul
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'fleet.config.json'), 'utf8')).agents, { coderHard: { effort: 'medium' } });
   const shown = cli(['show', 'agents'], { dir });
   assert.match(shown.out, /^\s+coderHard\.effort\s+medium\s+file$/m);
-  assert.match(shown.out, /^\s+coderXhard\.effort\s+xhigh\s+default$/m);
+  assert.doesNotMatch(shown.out, /coderXhard/);
   const proj = join(dir, 'proj'); mkdirSync(proj);
   const r = cli(['rules', '--agents'], { dir, cwd: proj });
   assert.equal(r.code, 0, r.err);
   const agent = (name) => readFileSync(join(proj, '.claude', 'agents', name), 'utf8');
   assert.match(agent('omelette-coder-hard.md'), /^effort: medium$/m);
   assert.match(agent('omelette-coder-hard.md'), /^model: claude-fable-5-2$/m);
-  assert.match(agent('omelette-coder-xhard.md'), /^name: omelette-coder-xhard$/m);
-  assert.match(agent('omelette-coder-xhard.md'), /^effort: xhigh$/m, 'the extra-hard coder keeps its own default');
+  assert.equal(existsSync(join(proj, '.claude', 'agents', 'omelette-coder-xhard.md')), false, 'no extra-hard coder is written');
   assert.match(agent('omelette-coder.md'), /^effort: xhigh$/m, 'and the coder its own');
 });
 
-test('set refuses an invalid level for either hard coder, and the file name as a key — exit 1, nothing written', () => {
+test('set refuses an invalid level for the hard coder, and the file name as a key — exit 1, nothing written', () => {
   const dir = home();
-  for (const { role } of HARD) {
+  for (const { role } of SHIPPED_HARD) {
     const r = cli(['set', `agents.${role}.effort=turbo`], { dir });
     assert.equal(r.code, 1, `${role}: ${r.out}${r.err}`);
     assert.match(r.err, new RegExp(`invalid value for agents\\.${role}\\.effort: "turbo" — expected low \\| medium \\| high \\| xhigh \\| max`));
   }
   const name = cli(['set', 'agents.coder-hard.effort=high'], { dir });
   assert.equal(name.code, 1, 'the key is agents.coderHard, not the file name');
-  assert.match(name.err, /unknown agent "coder-hard" — known agents: coder, coderMedium, coderHard, coderXhard, tester, reviewer/);
+  assert.match(name.err, /unknown agent "coder-hard" — known agents: coder, coderMedium, coderHard, tester, reviewer/);
   assert.equal(existsSync(join(dir, 'fleet.config.json')), false);
 });
 

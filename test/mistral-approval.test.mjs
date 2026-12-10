@@ -1,5 +1,5 @@
-// vibe-approval Task 2 (plan docs/superpowers/plans/2026-12-04-vibe-approval.md; spec
-// docs/superpowers/specs/2026-12-04-vibe-approval-design.md §C): what extractResult refuses after a run on Vibe 3.2 —
+// vibe-approval Task 2 (plan git show 376fc0a:docs/superpowers/plans/2026-12-04-vibe-approval.md; spec
+// git show 376fc0a:docs/superpowers/specs/2026-12-04-vibe-approval-design.md §C): what extractResult refuses after a run on Vibe 3.2 —
 // a review export without the home's `enable_auto_approve = false`, and any export warning that is neither a denied tool
 // call nor about a file outside the unit's home — and the footer's counts of those two. Pure: extractResult with an export cut to
 // the keys it reads; the amendment 2 rows at the end also run buildArgs and, where answerFrom or the retry decides, the

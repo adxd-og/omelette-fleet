@@ -1,6 +1,6 @@
 /**
  * omelette-fleet :: test/tester-hydrogen.test.mjs
- * Independent tests for 1.11.0 (spec docs/superpowers/specs/2026-11-13-gemini-hydrogen-design.md,
+ * Independent tests for 1.11.0 (spec git show 376fc0a:docs/superpowers/specs/2026-11-13-gemini-hydrogen-design.md,
  * "Catalog", "Decisions", "Tests"): what a caller meets through the unit's tools once
  * Gemini 4 Hydrogen replaced 3.8 Flash. Behaviour only; no prose is pinned.
  */

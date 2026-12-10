@@ -1,7 +1,7 @@
 /**
  * omelette-fleet :: test/tester-1.1.0-check-review.test.mjs
  * Clean-context review of `omelette-fleet check` / core/check.mjs against
- * docs/superpowers/specs/2026-09-17-1.1.0-design.md §1 and §4 — edges the
+ * git show 376fc0a:docs/superpowers/specs/2026-09-17-1.1.0-design.md §1 and §4 — edges the
  * implementer's own test/check.test.mjs leaves uncovered or only weakly covered:
  *   - §1 a Windows-style backslash separator in a pointer path (both inside
  *     root and as an escape attempt).

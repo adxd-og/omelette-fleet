@@ -1,4 +1,4 @@
-// cannot-start, Task 2 (spec docs/superpowers/specs/2026-11-28-cannot-start-design.md, B): what the implementer's rows
+// cannot-start, Task 2 (spec git show 376fc0a:docs/superpowers/specs/2026-11-28-cannot-start-design.md, B): what the implementer's rows
 // leave open — the check's reading of the result, the real kernel's exit 65 through the piped stderr, a kept run, a
 // throwing check, a hostile line.
 import { after, test } from 'node:test';

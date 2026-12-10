@@ -2,7 +2,7 @@
  * omelette-fleet :: test/tester-1.6.0-t23.test.mjs
  * Clean-context tester file for 1.6.0's R2 (deep research names its failed
  * gathers) and R3 (a snapshot per process). Written against the spec
- * (docs/superpowers/specs/2026-09-25-1.6.0-result-truth-design.md), not the
+ * (git show 376fc0a:docs/superpowers/specs/2026-09-25-1.6.0-result-truth-design.md), not the
  * coders' own tests — this file avoids duplicating test/tester-1.6.0-r2.test.mjs,
  * the new tests in test/status.test.mjs and test/tester-1.6.0-r3.test.mjs.
  */

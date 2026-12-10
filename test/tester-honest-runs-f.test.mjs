@@ -1,4 +1,4 @@
-// honest-runs, fix round F (spec docs/superpowers/specs/2026-12-09-honest-runs-design.md, sections C and E, and the two
+// honest-runs, fix round F (spec git show 376fc0a:docs/superpowers/specs/2026-12-09-honest-runs-design.md, sections C and E, and the two
 // rulings after it): the tester's rows. What the implementer's rows leave to a mutant: the home's account for a PATH entry
 // (spelling outside every denied place, a home named by a link, a sibling that only shares a prefix), the twenty archive
 // reads that fragments must not use up, a real lane cut met by the print, the stamp forms the compaction gate reads, the

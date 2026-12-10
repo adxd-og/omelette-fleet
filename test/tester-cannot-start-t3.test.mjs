@@ -1,4 +1,4 @@
-// cannot-start, Task 3 (spec docs/superpowers/specs/2026-11-28-cannot-start-design.md, B): what the implementer's rows
+// cannot-start, Task 3 (spec git show 376fc0a:docs/superpowers/specs/2026-11-28-cannot-start-design.md, B): what the implementer's rows
 // for mistral_security_repro leave open — the real kernel's exit 65 through the piped stderr, a kept run, a throwing
 // check, a hostile line, and the order (the run's directories exist when the check runs).
 import { after, test } from 'node:test';

@@ -1,5 +1,5 @@
 // Clean-context tester run: 1.3.0 P2 Task 5 (spec
-// docs/superpowers/specs/2026-09-24-1.3.0-roles-design.md). What is left after
+// git show 376fc0a:docs/superpowers/specs/2026-09-24-1.3.0-roles-design.md). What is left after
 // the clean-up gate: the version passed to renderRulesFile moves only the
 // marker line, under both merge policies.
 import { test } from 'node:test';

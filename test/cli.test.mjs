@@ -312,7 +312,6 @@ const MANAGED = [
   'agents/omelette-coder.md',
   'agents/omelette-coder-medium.md',
   'agents/omelette-coder-hard.md',
-  'agents/omelette-coder-xhard.md',
   'agents/omelette-tester.md',
   'agents/omelette-reviewer.md',
   'skills/omelette-test/SKILL.md',
@@ -1380,7 +1379,7 @@ test('set refuses an unknown agent, an unknown agent key and an out-of-range val
   const dir = home();
   const role = cli(['set', 'agents.nope.model=x'], { dir });
   assert.equal(role.code, 1);
-  assert.match(role.err, /unknown agent "nope" — known agents: coder, coderMedium, coderHard, coderXhard, tester, reviewer/);
+  assert.match(role.err, /unknown agent "nope" — known agents: coder, coderMedium, coderHard, tester, reviewer/);
   const key = cli(['set', 'agents.tester.turns=1'], { dir });
   assert.equal(key.code, 1);
   assert.match(key.err, /unknown key "turns" for agent "tester" — known keys: model, effort, maxTurns/);
@@ -1825,7 +1824,7 @@ test('rules --agents writes every managed agent definition, refreshes them, and 
   const r1 = run(['--agents']);
   assert.equal(r1.status, 0, r1.stderr);
   assert.ok(existsSync(join(proj, '.claude', 'rules', 'omelette-fleet.md')), 'the rules file is written too');
-  for (const f of ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md', 'omelette-coder-xhard.md', 'omelette-tester.md', 'omelette-reviewer.md']) assert.ok(existsSync(join(proj, '.claude', 'agents', f)), f);
+  for (const f of ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md', 'omelette-tester.md', 'omelette-reviewer.md']) assert.ok(existsSync(join(proj, '.claude', 'agents', f)), f);
   assert.match(r1.stdout, /written .*agents\/omelette-coder\.md/);
   const r2 = run(['--agents']);
   assert.match(r2.stdout, /up to date .*omelette-tester\.md/);
@@ -2541,10 +2540,10 @@ test('a PRERELEASE marker next to the same release reads as behind, in doctor an
   // compareSemver ignores the prerelease tail, so 0.3.0-rc.1 and 0.3.0 compare
   // EQUAL: only "the marker is not this install's string" catches it.
   writeFileSync(rulesPath, rules(`${installed}-rc.1`));
-  for (const f of ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md', 'omelette-coder-xhard.md', 'omelette-tester.md', 'omelette-reviewer.md']) writeFileSync(join(proj, '.claude', 'agents', f), agent(`${installed}-rc.1`));
+  for (const f of ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md', 'omelette-tester.md', 'omelette-reviewer.md']) writeFileSync(join(proj, '.claude', 'agents', f), agent(`${installed}-rc.1`));
   const d = spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } });
   assert.ok(d.stdout.includes(`project: v${installed}-rc.1 [run: omelette-fleet rules]`), d.stdout);
-  assert.match(d.stdout, /^agents {8}project: v.*-rc\.1 \(6\) \[run: omelette-fleet rules --agents\]/m);
+  assert.match(d.stdout, /^agents {8}project: v.*-rc\.1 \(5\) \[run: omelette-fleet rules --agents\]/m);
 
   // …and the same file under an npm-kind install of exactly that release is hinted, not rewritten.
   const pkgRoot = mkdtempSync(join(tmpdir(), 'omelette-npm-pre-'));
@@ -3446,6 +3445,44 @@ test('install --rules prints the merge policy after the project files, hint and 
   // A plain `install` writes no rules file and says nothing about the policy.
   assert.doesNotMatch(cliIn(proj, dir, ['install', '--dry-run', '--units', 'codex'], env).out, /merge policy/);
   assert.match(cli(['install', '--help'], { dir }).out, /merge policy/);
+});
+
+// harness T3 (spec 2026-12-10, C1): `workflow.push` gets the merge line's shape and source wording.
+test('doctor prints the push policy right after the merge policy — rendered, stale and absent, never a hint', () => {
+  const dir = home();
+  const proj = join(dir, 'proj'); mkdirSync(proj);
+  const empty = join(dir, 'empty-path'); mkdirSync(empty);
+  // A PR template: the merge line takes its hint, the push line never does.
+  mkdirSync(join(proj, '.github'), { recursive: true });
+  writeFileSync(join(proj, '.github', 'PULL_REQUEST_TEMPLATE.md'), '## What\n');
+  const out = doctorIn2(proj, dir, { PATH: empty });
+  const lines = out.split('\n');
+  const merge = lines.findIndex((l) => l.startsWith('merge policy'));
+  assert.equal(lines[merge + 1], 'push policy   operator (config; no rules file)', out);
+
+  assert.equal(rulesIn(proj, dir).status, 0);
+  assert.match(doctorIn2(proj, dir, { PATH: empty }), /^push policy {3}operator \(rules rendered\)$/m);
+  assert.equal(cli(['set', 'workflow.push=session'], { dir }).code, 0);
+  assert.match(doctorIn2(proj, dir, { PATH: empty }), /^push policy {3}session \(config; rules not re-rendered — run rules\)$/m);
+  assert.equal(rulesIn(proj, dir).status, 0);
+  assert.match(doctorIn2(proj, dir, { PATH: empty }), /^push policy {3}session \(rules rendered\)$/m);
+  assert.match(cli(['doctor', '--help'], { dir }).out, /push policy/);
+});
+
+test('install --rules prints the push policy right after the merge policy', () => {
+  const dir = home();
+  const proj = join(dir, 'proj'); mkdirSync(proj);
+  const env = { PATH: join(dir, 'empty'), CODEX_BIN: fakeBin(dir) };
+  const r = cliIn(proj, dir, ['install', '--rules', '--dry-run', '--units', 'codex'], env);
+  assert.equal(r.code, 0, r.err);
+  const lines = r.out.split('\n');
+  const merge = lines.findIndex((l) => l.startsWith('merge policy:'));
+  assert.equal(lines[merge + 1], 'push policy: operator (config; no rules file)', r.out);
+
+  assert.equal(cli(['set', 'workflow.push=session'], { dir }).code, 0);
+  assert.match(cliIn(proj, dir, ['install', '--rules', '--dry-run', '--units', 'codex'], env).out, /^push policy: session \(config; no rules file\)$/m);
+  assert.doesNotMatch(cliIn(proj, dir, ['install', '--dry-run', '--units', 'codex'], env).out, /push policy/);
+  assert.match(cli(['install', '--help'], { dir }).out, /push policy/);
 });
 
 test('set and doctor refuse a link planted at their temporary name — the target is never written, the link never removed (C3)',

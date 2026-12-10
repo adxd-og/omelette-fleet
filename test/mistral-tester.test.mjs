@@ -1,5 +1,5 @@
-// 1.9.0 Task 2, tester pass (spec docs/superpowers/specs/2026-11-06-mistral-unit-design.md §1,
-// plan docs/superpowers/plans/2026-11-06-1.9.0-mistral-unit.md Task 2). Only what test/mistral.test.mjs
+// 1.9.0 Task 2, tester pass (spec git show 376fc0a:docs/superpowers/specs/2026-11-06-mistral-unit-design.md §1,
+// plan git show 376fc0a:docs/superpowers/plans/2026-11-06-1.9.0-mistral-unit.md Task 2). Only what test/mistral.test.mjs
 // leaves unpinned: the keep-path refusals (a link at results/, results/mistral/ or exports/), pruning at
 // keep=1, the cleanup after a refused run, the caller's text kept out of argv, an unusable export.json,
 // a partial export (usage without a key, none at all), finished-with-exit-1, the cancelled path, the

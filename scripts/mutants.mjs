@@ -2,7 +2,7 @@
 /**
  * omelette-fleet :: scripts/mutants.mjs
  * The mutant runner: the clean-up gate's objective judge (spec
- * docs/superpowers/specs/2026-10-21-cleanup-gate-design.md, "T0 — the mutant
+ * git show 376fc0a:docs/superpowers/specs/2026-10-21-cleanup-gate-design.md, "T0 — the mutant
  * catalogue"). Dev-only: `scripts/` is not in the npm package.
  *
  *   node scripts/mutants.mjs [--only <id,id,…>] [--files <glob,…>] [--timeout <s>]

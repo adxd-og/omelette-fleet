@@ -1,4 +1,4 @@
-// 1.13.0 T5/T6 tester rows (plan docs/superpowers/plans/2026-11-24-1.13.0-neon-tester.md, T5 and T6 Produces):
+// 1.13.0 T5/T6 tester rows (plan git show 376fc0a:docs/superpowers/plans/2026-11-24-1.13.0-neon-tester.md, T5 and T6 Produces):
 // what test/gemini-test-run.test.mjs leaves unpinned in prepareTestRun, checkDeps, copyDeps and relocateVenv.
 // HOME, XDG_CONFIG_HOME and TMPDIR point into one temp base for the whole file (no row reads the real home);
 // every directory a row makes is under that base, removed in `after`.

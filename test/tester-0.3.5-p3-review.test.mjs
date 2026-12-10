@@ -2,7 +2,7 @@
  * omelette-fleet :: test/tester-0.3.5-p3-review.test.mjs
  *
  * Independent coverage for the uncommitted 0.3.5 re-review diff on top of
- * `feat/0.3.5` (spec: docs/superpowers/specs/2026-09-09-0.3.5-design.md, §2
+ * `feat/0.3.5` (spec: git show 376fc0a:docs/superpowers/specs/2026-09-09-0.3.5-design.md, §2
  * `doctor --probe-sandbox`). The diff's own tests (test/cli.test.mjs) already
  * cover the probe's own deadline race, failed/empty replies, the directory
  * itself as evidence (removed / replaced by a symlink), a relative

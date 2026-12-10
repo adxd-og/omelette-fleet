@@ -1,5 +1,5 @@
-// 1.9.0 Task 3 (plan docs/superpowers/plans/2026-11-06-1.9.0-mistral-unit.md
-// Task 3; spec docs/superpowers/specs/2026-11-06-mistral-unit-design.md §3):
+// 1.9.0 Task 3 (plan git show 376fc0a:docs/superpowers/plans/2026-11-06-1.9.0-mistral-unit.md
+// Task 3; spec git show 376fc0a:docs/superpowers/specs/2026-11-06-mistral-unit-design.md §3):
 // mistral_security_repro — its own gate, the disposable clone, the Seatbelt
 // under every command, the diff the adapter appends. A fake `vibe` (Task 2's
 // pattern: VIBE_BIN=node, its path prepended to argv) runs one scripted command
@@ -1366,7 +1366,7 @@ test('the PROBE: the temp root cannot be renamed, replaced or written; the run\'
   }
 });
 
-/* ── cannot-start, Task 3 (spec docs/superpowers/specs/2026-11-28-cannot-start-design.md, B): the profile before Vibe ── */
+/* ── cannot-start, Task 3 (spec git show 376fc0a:docs/superpowers/specs/2026-11-28-cannot-start-design.md, B): the profile before Vibe ── */
 
 const LOAD_LINE = 'sandbox-exec: invalid data type of path filter; expected pattern, got boolean';
 /** The repro wrapper's variables: the profile's thirteen parameters (HOME among them) come from these. */

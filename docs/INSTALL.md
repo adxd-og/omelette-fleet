@@ -72,14 +72,14 @@ cd /path/to/your/project
 omelette-fleet rules --agents --hooks
 ```
 
-You get the operating rules, the six sub-agent definitions, the `/omelette-test` skill, the guard script and the settings snippet to paste. `install --rules` does both halves in one run: it registers the servers, then runs exactly `rules --agents --hooks` in the current directory. Run that from the project, not from the clone. `install --rules --dry-run` prints both halves and changes nothing.
+You get the operating rules, the five sub-agent definitions, the `/omelette-test` skill, the guard script and the settings snippet to paste. `install --rules` does both halves in one run: it registers the servers, then runs exactly `rules --agents --hooks` in the current directory. Run that from the project, not from the clone. `install --rules --dry-run` prints both halves and changes nothing.
 
 The same files, one kind at a time:
 
 ```bash
 omelette-fleet rules            # <project>/.claude/rules/omelette-fleet.md
 omelette-fleet rules --global   # under $CLAUDE_CONFIG_DIR or ~/.claude instead
-omelette-fleet rules --agents   # + the six sub-agent definitions and the /omelette-test skill
+omelette-fleet rules --agents   # + the five sub-agent definitions and the /omelette-test skill
 omelette-fleet rules --hooks    # + the guard script, and the settings snippet that calls it
 ```
 
@@ -89,7 +89,7 @@ The rules also make the units cheaper to have around. With the rules file instal
 
 ## Wire the guard
 
-The guard is optional. It is one script, `.claude/hooks/omelette-guard.mjs`, written by `rules --hooks`. It refuses a git write by one of the six guarded roles (`omelette-coder`, `omelette-coder-medium`, `omelette-coder-hard`, `omelette-coder-xhard`, `omelette-tester`, `omelette-reviewer`), a rewrite of a curated file (a plan ledger, the backlog, the decisions register) by any caller, and a reviewer's write outside its report. It stamps every open plan ledger at a compaction, prints the last handoff block into the session that follows a compaction or a `/clear`, and records the files a guarded role wrote when it stops ([SECURITY, "The guard hook"](SECURITY.md#the-guard-hook)). The guard is containment for the sub-agent roles, not a security boundary.
+The guard is optional. It is one script, `.claude/hooks/omelette-guard.mjs`, written by `rules --hooks`. It refuses a git write by one of the guarded roles (`omelette-coder`, `omelette-coder-medium`, `omelette-coder-hard`, `omelette-tester`, `omelette-reviewer`, and a leftover `omelette-coder-xhard` definition an earlier release wrote), a rewrite of a curated file (a plan ledger, the backlog, the decisions register) by any caller, and a reviewer's write outside its report. It stamps every open plan ledger at a compaction, prints the last handoff block into the session that follows a compaction or a `/clear`, and records the files a guarded role wrote when it stops ([SECURITY, "The guard hook"](SECURITY.md#the-guard-hook)). The guard is containment for the sub-agent roles, not a security boundary.
 
 **Merge the snippet.** `rules --hooks` prints a settings snippet that wires four events: `PreToolUse`, `PreCompact`, `SessionStart` and `SubagentStop`. You merge it yourself, into `.claude/settings.json` or `.claude/settings.local.json`. A hook script does nothing until your settings call it, and omelette-fleet reads those files but never writes them. The snippet is a whole `hooks` object, so, as the printed line says: *"Merge this into your settings file (it is a whole hooks object — add the events it lists to an existing `hooks` block rather than replacing the file)"*. How the script path in it is quoted per platform: [ORCHESTRATION, "Layer 3: the guard"](ORCHESTRATION.md#layer-3-the-guard).
 
@@ -152,7 +152,8 @@ A registration counts as ours by **where it points**, not by what it is called: 
 | `handoff` | What the installed guard will do, read back out of the script itself: `stamp and print on · ledgers: 1`; `off (handoff.enabled=false)` when the switch is off; `ledgers: none (nothing to stamp — omelette-fleet ledger open <plan> starts one)` when the project keeps no ledger. Then the print after a `/clear` or a compaction carries the register and the backlog alone | No |
 | `ledgers`, `decisions` | `ledgers` and `decisions` are printed when the project has an `.omelette/`; without a register the `decisions` row reads `.omelette/decisions.md — none yet`. `doctor` runs the ledger sweep first and prints its lines. `ledgers` counts the open, untracked and archived ledgers; `decisions` counts the register's lines, the struck ones and the pointers `check` does not find ok. A `warning` line follows past 30 unstruck lines, or with more than one open ledger. Every form: [CONFIG, "Ledgers and the decisions register"](CONFIG.md#ledgers-and-the-decisions-register) | No |
 | `contract` | Which contract the unit servers send this project: `short (rules installed here)`, or the full one ([CONFIG](CONFIG.md#the-contract-and-why-auto-is-the-default)) | No |
-| `merge policy` | The configured policy, and whether the rendered rules file carries its sentence yet ([CONFIG](CONFIG.md#workflow-settings)) | No: its PR-gated hint is a hint |
+| `merge policy`, `push policy` | The configured policy of each, and whether the rendered rules file carries its sentence yet: `(rules rendered)`, `(config; no rules file)`, `(config; rules not re-rendered — run rules)`, or `(config; rules from another version — run rules)` when the file is ours but spells none of the key's sentences; where the global rules file is the one that answered, each `run rules` reads `run rules --global` ([CONFIG](CONFIG.md#workflow-settings)) | No: the PR-gated hint on `merge policy` is a hint |
+| `rules` (a second line) | Printed under the policy lines only while the rules file was rendered with other units switched off than the config switches off: `rules         rendered with <units or none> switched off, the config says <units or none> — run omelette-fleet rules` (`… rules --global` when the global file answered). Nothing when they agree | No |
 | `mcp timeout` | The client's own two timeout walls: the wall-clock `MCP_TOOL_TIMEOUT` against the longest call the enabled units can make, and the 30-minute stdio idle abort. It prints the snippet to merge when the first one is short ([CONFIG](CONFIG.md#client-timeouts)) | No: informational |
 | `.omelette` | What the project's `.omelette/` weighs after `doctor`'s own sweep: files and size, reports and how many are past their keep, the lane ledger. A `warning` follows when the lane ledger is over `hygiene.laneMaxKB`, the directory is over 50 MB, or the hygiene settings could not be read whole. Printed only when the project has an `.omelette/` ([CONFIG](CONFIG.md#ledgers-and-the-decisions-register)) | No |
 | `stragglers` | `none`, or one row per process the fleet left running: pid, age, class (`unit server with no parent`, `node under a fleet scratch`) and path; `unknown (…)` when `ps` cannot answer. Kills nothing ([CONFIG](CONFIG.md#the-stragglers-line)) | No |

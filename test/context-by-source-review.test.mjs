@@ -1,5 +1,5 @@
 // Independent review of scripts/context-by-source.mjs against the P0 section
-// of docs/superpowers/specs/2026-09-20-1.2.0-context-design.md. Synthetic
+// of git show 376fc0a:docs/superpowers/specs/2026-09-20-1.2.0-context-design.md. Synthetic
 // transcripts only, built here; none of this reuses the coder's assertions.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,6 +1,6 @@
-// 1.3.0 P2 (spec docs/superpowers/specs/2026-09-24-1.3.0-roles-design.md,
+// 1.3.0 P2 (spec git show 376fc0a:docs/superpowers/specs/2026-09-24-1.3.0-roles-design.md,
 // "P2 — a medium coder beside the deep one"; plan
-// docs/superpowers/plans/2026-09-24-1.3.0-P2-coder-medium.md): the fourth
+// git show 376fc0a:docs/superpowers/plans/2026-09-24-1.3.0-P2-coder-medium.md): the fourth
 // shipped definition, `omelette-coder-medium`, is the coder's own template
 // rendered under a second name from its own `agents.coderMedium` block, and
 // `omelette-coder` keeps `effort: xhigh`. Nothing here compares the tree with
@@ -52,8 +52,8 @@ function body(text) {
 
 // ── Task 2: the fourth definition renders ────────────────────────────────────
 
-test('rules --agents ships six definitions, the medium coder right after the coder and the two hard coders after it, each with the marker on line 2 and its own name', () => {
-  assert.deepEqual(AGENT_FILES, ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md', 'omelette-coder-xhard.md', 'omelette-tester.md', 'omelette-reviewer.md']);
+test('rules --agents ships five definitions, the medium coder right after the coder and the hard coder after it, each with the marker on line 2 and its own name', () => {
+  assert.deepEqual(AGENT_FILES, ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md', 'omelette-tester.md', 'omelette-reviewer.md']);
   assert.equal(AGENT_ROLES['omelette-coder-medium.md'], 'coderMedium');
   for (const name of AGENT_FILES) {
     const text = renderAgentFile(name, '1.3.0');
@@ -78,7 +78,7 @@ test('omelette-coder-medium is the coder text with its own name and effort: medi
 });
 
 test('the medium coder has no template of its own: it renders from agents/omelette-coder.md', () => {
-  assert.deepEqual(rules.AGENT_TEMPLATES, { 'omelette-coder-medium.md': 'omelette-coder.md', 'omelette-coder-hard.md': 'omelette-coder.md', 'omelette-coder-xhard.md': 'omelette-coder.md' });
+  assert.deepEqual(rules.AGENT_TEMPLATES, { 'omelette-coder-medium.md': 'omelette-coder.md', 'omelette-coder-hard.md': 'omelette-coder.md' });
   assert.equal(existsSync(join(ROOT, 'agents', 'omelette-coder-medium.md')), false, 'no second copy of the coder text');
   assert.ok(readFileSync(join(ROOT, 'agents', 'omelette-coder.md'), 'utf8').includes('\nname: {{name}}\n'), 'the coder template takes its name from the file it renders');
 });
@@ -165,14 +165,15 @@ test('every definition rules --agents ships is a role the guard refuses by name'
   }
 });
 
-test('rules --help and install --help count six definitions, the medium coder and the two hard coders among them', () => {
+test('rules --help and install --help count five definitions, the medium coder and the hard coder among them', () => {
   const dir = home();
   const rulesHelp = cli(['rules', '--help'], { dir });
   assert.equal(rulesHelp.code, 0, rulesHelp.err);
-  assert.match(rulesHelp.out, /--agents also writes six sub-agent definitions/);
+  assert.match(rulesHelp.out, /--agents also writes five sub-agent definitions/);
   assert.match(rulesHelp.out, /omelette-coder-medium: Opus medium;/);
-  assert.match(rulesHelp.out, /omelette-coder-hard:\s+Fable high; omelette-coder-xhard: Fable xhigh;/);
-  assert.match(cli(['install', '--help'], { dir }).out, /the six sub-agent definitions/);
+  assert.match(rulesHelp.out, /omelette-coder-hard:\s+Fable high; omelette-tester:/);
+  assert.doesNotMatch(rulesHelp.out, /xhard/);
+  assert.match(cli(['install', '--help'], { dir }).out, /the five sub-agent definitions/);
 });
 
 // ── Task 3: `set` reaches agents.coderMedium ─────────────────────────────────
@@ -208,19 +209,19 @@ test('set refuses an invalid agents.coderMedium value and a key the role does no
   assert.match(key.err, /unknown key "maxTurns" for agent "coderMedium" — known keys: model, effort/);
   const role = cli(['set', 'agents.coder-medium.effort=high'], { dir });
   assert.equal(role.code, 1, 'the key is agents.coderMedium, not the file name');
-  assert.match(role.err, /unknown agent "coder-medium" — known agents: coder, coderMedium, coderHard, coderXhard, tester, reviewer/);
+  assert.match(role.err, /unknown agent "coder-medium" — known agents: coder, coderMedium, coderHard, tester, reviewer/);
   assert.equal(existsSync(join(dir, 'fleet.config.json')), false);
 });
 
-// ── 1.8.0 Task 10: every red test is a finding, FINDINGS about ten lines ─────
+// ── 1.8.0 Task 10: every red test is a finding; FINDINGS lead with what matters (harness M9) ─
 
 /** p29, a rule of its own in the coder's list. */
-const RED_TESTS = '- Report every red test you saw in the full run, yours or not, as a pointer line in `## FINDINGS`.';
+const RED_TESTS = '- Report every red test you saw in any run, yours or not, as a pointer line in `## FINDINGS`.';
 
-test('1.8.0: both coders report every red test of the full run as a pointer line and keep FINDINGS to about ten lines', () => {
+test('1.8.0: both coders report every red test of the full run as a pointer line and put the FINDINGS that matter most first', () => {
   for (const name of ['omelette-coder.md', 'omelette-coder-medium.md']) {
     const text = renderAgentFile(name, '1.8.0');
     assert.ok(text.split('\n').includes(RED_TESTS), `${name}: the red-test rule, a line of its own`);
-    assert.match(text, /`## FINDINGS` \(about ten lines — the pointers that matter, the rest listed under `## DIFF`;/, `${name}: FINDINGS bounded`);
+    assert.match(text, /`## FINDINGS` \(the pointers that matter most, first; the rest listed under `## DIFF`;/, `${name}: FINDINGS ordered`);
   }
 });

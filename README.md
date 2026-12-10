@@ -131,6 +131,7 @@ New here? Read [INSTALL](docs/INSTALL.md), then [ORCHESTRATION](docs/ORCHESTRATI
 | How to report a security issue | [SECURITY.md](SECURITY.md) |
 | What has been measured — planning cost, review yield, `check` before and after — and what has not | [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md) |
 | What changed release to release | [CHANGELOG.md](CHANGELOG.md) |
+| The specs and plans of past releases | In git history up to 1.14.7 (`git show b9d9b6b:docs/superpowers/<path>`); an install keeps its own outside the repository |
 
 ## FAQ
 

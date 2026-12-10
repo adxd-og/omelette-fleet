@@ -1,5 +1,5 @@
-// 1.9.0 Task 2 (plan docs/superpowers/plans/2026-11-06-1.9.0-mistral-unit.md;
-// spec docs/superpowers/specs/2026-11-06-mistral-unit-design.md §1): the Mistral
+// 1.9.0 Task 2 (plan git show 376fc0a:docs/superpowers/plans/2026-11-06-1.9.0-mistral-unit.md;
+// spec git show 376fc0a:docs/superpowers/specs/2026-11-06-mistral-unit-design.md §1): the Mistral
 // adapter's review profile — argv, export.json, the fallback and policy refusals,
 // the deadline marker. A fake `vibe` (a Node script run by VIBE_BIN=node, its path
 // prepended to argv as the codex tests do) records argv and env, writes a scripted

@@ -1,5 +1,5 @@
 // 1.13.0 release-review fix round (2026-11-25), the clean-context tester's rows. Spec
-// docs/superpowers/specs/2026-11-23-neon-tester-design.md plus the round's twelve rulings: profile B's read rules (reads
+// git show 376fc0a:docs/superpowers/specs/2026-11-23-neon-tester-design.md plus the round's twelve rulings: profile B's read rules (reads
 // of the temp places and the shared ones denied, the run's own re-allowed, no write re-allowed — since 1.14.1 stated by
 // repro.sb itself, which is profile B with nothing appended), profile A's two more denied places, the ignored-names line
 // and the untracked-guard rule, the link walk before every agy spawn (never a chmod by the server's own process), deps
