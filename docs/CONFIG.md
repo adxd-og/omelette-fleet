@@ -174,7 +174,7 @@ The `agents` block is the other top-level one, and it configures something diffe
 | `agents.reviewer.model` | one printable line | `"claude-opus-5-5"` | The `model:` line of `omelette-reviewer.md` |
 | `agents.reviewer.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"xhigh"` | Its `effort:` line — review is judgement, the thing a release pays for |
 
-**Three coders, one text.** `omelette-coder-medium` and `omelette-coder-hard` are `omelette-coder`'s template rendered under other names: the body is the coder's word for word, the `description:` line names each one's route, and each one's `name:` and its block are its own. They ship *beside* the coder, not instead of it: one plan-driven trial suggests a medium bucket and does not license a new default, so `agents.coder.effort` stays `"xhigh"`, and the hard coder runs on Fable 5.2 as a named route from the session's own quota, never as a default. Which one a brief goes to is the rule in [ORCHESTRATION](ORCHESTRATION.md#what-each-agent-is-handed). The package does not check model access: an install without Fable points `agents.coderHard.model` at a model it has, and `doctor` does not probe it. `set` reads the role name without regard to case, so `agents.codermedium.effort` is the same key as `agents.coderMedium.effort`, and `agents.coderhard.effort` as `agents.coderHard.effort`. `agents.coderXhard` went with the `omelette-coder-xhard` definition in 1.15.0: a block left in the file is ignored with one warning, and `set` refuses it.
+**Three coders, one text.** `omelette-coder-medium` and `omelette-coder-hard` are `omelette-coder`'s template rendered under other names: the body is the coder's word for word, the `description:` line names each one's route, and each one's `name:` and its block are its own. They ship *beside* the coder, not instead of it: one plan-driven trial suggests a medium bucket and does not license a new default, so `agents.coder.effort` stays `"xhigh"`, and the hard coder runs on Fable 5.2 as a named route from the session's own quota, never as a default. Which one a brief goes to is the rule in [ORCHESTRATION](ORCHESTRATION.md#what-each-agent-is-handed). The package does not check model access: an install without Fable points `agents.coderHard.model` at a model it has, and `doctor` does not probe it. `set` reads the role name without regard to case, so `agents.codermedium.effort` is the same key as `agents.coderMedium.effort`, and `agents.coderhard.effort` as `agents.coderHard.effort`. `agents.coderXhard` went with the `omelette-coder-xhard` definition in 1.15.0: a block left in the file is ignored with one warning at render, and `set agents.coderXhard.<key>=…` is refused by name.
 
 **Exact ids, not aliases.** The model defaults are exact ids (`claude-opus-5-5`, `claude-sonnet-5-5`, and `claude-fable-5-2` for the hard coder), not aliases: an alias follows the client's own mapping, which can lag a release. `omelette-fleet set agents.tester.model=sonnet` still renders the alias for an install that prefers it. These are first-party ids: on a provider that names models differently (Bedrock, Vertex, Foundry), set `agents.<role>.model` to that provider's id or back to the alias — not tested here. The measurement behind it and the effort each role runs at: [ORCHESTRATION, Effort by role and model](ORCHESTRATION.md#effort-by-role-and-model) and [Spawning sub-agents](ORCHESTRATION.md#spawning-sub-agents-model-and-effort).
 
@@ -248,7 +248,10 @@ The file is rewritten at the same package version — the marker is the proof of
 |---|---|
 | `rules rendered` | The file carries that same sentence |
 | `config; rules not re-rendered — run rules` | The file still carries the other one (the config alone changes no session) |
+| `config; rules from another version — run rules` | The file is ours but carries none of this key's sentences: another version of the package rendered it |
 | `config; no rules file` | This project has no rendered file of ours at all, in either scope |
+
+Where the file that answered is the global one, `run rules` in the two rows that say it reads `run rules --global`.
 
 **The PR-gated hint.** While the policy is `session` **and** the repository looks like one whose changes go through pull requests, the line ends with one hint: `— this repository looks PR-gated: consider set workflow.merge=pr`. Three signals, and any one of them is enough:
 
@@ -699,7 +702,7 @@ A malformed file is a **warning, never an exception**: the last good parse of th
 
 What is rendered into files — the rules, the agent definitions, the skill, the guard — reaches a session on a different clock:
 
-<img src="assets/diagrams/managed-files.svg" alt="The config blocks and the package templates feed the three render commands, which stamp the version marker on the rules file, the agent definitions, the skill and the guard script; each arrow to the session says when that file lands, and doctor reads the markers, the handoff value and the merge sentence back." width="880">
+<img src="assets/diagrams/managed-files.svg" alt="The config blocks and the package templates feed the three render commands, which stamp the version marker on the rules file, the agent definitions, the skill and the guard script; each arrow to the session says when that file lands, and doctor reads the markers, the handoff value and the merge and push sentences back." width="880">
 
 ## `enabled: false`
 
@@ -708,7 +711,7 @@ Disabling a unit is a runtime decision, not a registration one:
 - Every spawning tool returns an error result naming the config path: `Error: unit "grok" is disabled in the fleet config (/…/fleet.config.json).`
 - The unit's `<unit>_models` tool still answers — it is a local catalog read — and so does `<unit>_result`: what the spool serves was produced and paid for before anyone switched the unit off.
 - **The tool list does not change for the running session.** `tools/list` is built when the server starts, so the client still shows the tools; they just refuse. Re-enable and the next call works, again with no restart.
-- **The rules file follows on its next render.** `omelette-fleet rules` names the unit as switched off under the opening paragraph and drops it from the routing table — a row it was the only route for goes, a row with a fallback keeps the fallback. Until then `doctor` prints a `rules` line, and the guard's `SessionStart` print one sentence, saying the rendered file is behind the config. A guard installed by an earlier version prints no units-off line until `omelette-fleet rules --hooks` is re-run.
+- **The rules file follows on its next render.** `omelette-fleet rules` names the unit as switched off under the opening paragraph and drops it from the routing table — a row it was the only route for goes, a row with a fallback keeps the fallback. Until then `doctor` prints a `rules` line, and the guard's `SessionStart` print one sentence, saying the rendered file is behind the config. A guard installed by an earlier version prints no units-off line until `omelette-fleet rules --hooks` is re-run. `omelette-fleet set <unit>.enabled=false` prints the note ``omelette-fleet rules` re-renders the rules file with the new value.``
 
 To remove the tools from the client entirely, use `omelette-fleet uninstall` (or `claude mcp remove`) and restart Claude Code.
 
