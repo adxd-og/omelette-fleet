@@ -58,7 +58,7 @@ import { changedSince, checkPointers, parseCommit, parsePointers, readBoundedFil
 import { OMELETTE_WARN_BYTES, PLAN_NAME, hygieneWarning, omeletteStats, openLedger, registerStats, sizeLabel, sweepLedgers } from '../core/ledger.mjs';
 import { createResultStore, formatEntry, isValidResultId, renderResultHeader } from '../core/results.mjs';
 import { cachedCheck, cliVersionMarks, compareSemver, currentVersion, detectInstall, packageRoot, updateCheckEnabled } from '../core/update.mjs';
-import { HOOK_EVENTS, HOOK_FILES, KINDS, MERGE_SENTENCES, PUSH_SENTENCES, RETIRED_AGENTS, RETIRED_HOOK_EVENTS, agentSettings, contractFor, hookSettingsSnippet, parseHookHandoff, parseHookPackage, parseRulesMarker, readRulesFile, rulesTarget, settingsTarget, settingsTargets, shellWord } from '../core/rules.mjs';
+import { HOOK_EVENTS, HOOK_FILES, KINDS, MERGE_SENTENCES, PUSH_SENTENCES, RETIRED_AGENTS, RETIRED_HOOK_EVENTS, agentSettings, contractFor, hookSettingsSnippet, parseHookHandoff, parseHookPackage, parseRulesMarker, readRulesFile, rulesTarget, settingsTarget, settingsTargets, shellWord, unitsOffDrift } from '../core/rules.mjs';
 import { createUnitRuntime, resolveBin } from '../core/unit.mjs';
 import codexUnit, { buildArgs as buildCodexArgs, extractResult as extractCodexResult } from '../units/codex/adapter.mjs';
 import geminiUnit from '../units/gemini/adapter.mjs';
@@ -194,7 +194,9 @@ const COMMANDS = {
       'template, a CODEOWNERS file, or a protected main when `gh` is on PATH),',
       'it ends with one hint. A hint, never a fault. A `push policy` line',
       'under it says the same of `workflow.push` — operator or session — in',
-      'the same words, with no hint.',
+      'the same words, with no hint. A `rules` line under them appears only',
+      'while the rules file was rendered with other units switched off than',
+      'the config switches off.',
       'A `stragglers` line names what the fleet or its tests left running:',
       'a unit server of this package whose parent is gone (pid 1), and a',
       "node process older than 10 minutes under the temp directory's",
@@ -3235,6 +3237,13 @@ async function cmdDoctor(argv) {
   // this block.
   out(`merge policy  ${await mergePolicy({ cwd: process.cwd(), env: process.env })}`);
   out(`push policy   ${pushPolicy({ cwd: process.cwd(), env: process.env })}`);
+  // Which units the rules file was rendered without, against the config's —
+  // one line while they differ, none otherwise. Never a fault, like the two above.
+  const unitsOff = unitsOffDrift({ cwd: process.cwd(), env: process.env });
+  if (unitsOff) {
+    const set = (units) => (units.length ? units.join(', ') : 'none');
+    out(`rules         rendered with ${set(unitsOff.rendered)} switched off, the config says ${set(unitsOff.config)} — run omelette-fleet rules`);
+  }
   // The client's own two walls, against what the enabled units can take.
   // Informational, exactly like the lines above it: an operator whose client
   // gives up at 900 s on a 1800 s unit has a working machine and a wall.

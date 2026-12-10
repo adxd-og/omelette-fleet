@@ -80,11 +80,14 @@ const DUTIES = [
 // harness, 2026-12-10: 22 300 -> 21 150 — table A and G2–G3 of the harness spec cut the file (`rules --print | wc -c` 21 114 bytes, rounded up to the next 50). The ceiling no longer grows: an addition needs a deletion.
 // harness T3, 2026-12-10: the push sentence is its own key — the ceiling holds under every merge and push policy (longest: pr + push session, 21 046).
 // harness T4, 2026-12-10: 21 150 -> 20 700 — G1, the xhard rung goes: the coder line's clause, the superpowers paragraph's extra round, step 6's round and its last clause, the sixth definition and the sixth guarded name (longest: pr + push session, 20 678, rounded up to the next 50).
-test('the rendered rules file is at most 20 700 characters under either merge policy and either push policy', () => {
-  for (const merge of ['session', 'pr']) {
-    for (const push of ['operator', 'session']) {
-      const text = renderRulesFile('1.2.0', { merge, push });
-      assert.ok(text.length <= 20700,`${merge} / ${push}: ${text.length} characters`);
+// harness T5, 2026-12-10: a unit switched off adds a sentence and a marker and drops or shortens its rows — one unit off is the worst case, and each is shorter than all on (longest: mistral off, pr + push session, 20 614).
+test('the rendered rules file is at most 20 700 characters under either merge policy and either push policy, all units on or any one off', () => {
+  for (const off of [[], ['gemini'], ['grok'], ['codex'], ['mistral']]) {
+    for (const merge of ['session', 'pr']) {
+      for (const push of ['operator', 'session']) {
+        const text = renderRulesFile('1.2.0', { merge, push }, off);
+        assert.ok(text.length <= 20700,`${merge} / ${push} / off ${off.join() || 'none'}: ${text.length} characters`);
+      }
     }
   }
 });

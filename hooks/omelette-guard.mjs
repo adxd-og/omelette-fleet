@@ -48,7 +48,10 @@
  * `additionalContext` to the context, and a module (the mod) can see a JSON
  * entry where it cannot see plain stdout — the mod adds the same text as its
  * own SessionStart entry only when this one is not there, one copy.
- * PreCompact's stdout stays plain: PreCompact reads no JSON.
+ * PreCompact's stdout stays plain: PreCompact reads no JSON. On every source,
+ * SessionStart also leads with one line when the rules file was rendered with
+ * other units switched off than the fleet config switches off (1.15.0,
+ * unitsOffLine).
  *
  * SubagentStop (1.8.0) — the touched record: when a guarded role stops, the
  * paths it wrote, read out of its own transcript, go to
@@ -61,6 +64,8 @@
  * the print go on without the sweep; what this guard refuses and what it prints
  * stay in this file. PreToolUse loads it for one value only, the register's
  * path (readRegisterPath), and without it curates `.omelette/decisions.md`.
+ * Two lines that are notes, never refusals, load their module from the same
+ * root in silence: core/stragglers.mjs and core/rules.mjs (importQuietly).
  *
  * The two ledger hooks answer to one switch, `handoff.enabled`, rendered into
  * this script as a literal (HANDOFF_CONFIG below): false turns the sweep, the
@@ -3258,6 +3263,8 @@ const IMPORT_CLOCK_MS = 2000;
 /** The stragglers scan (1.14.7): core/stragglers.mjs from the same root, its `ps` bounded at 2 s here (5 s in doctor). */
 const STRAGGLERS_MODULE = join(String(PACKAGE_ROOT), 'core', 'stragglers.mjs');
 const STRAGGLERS_PS_MS = 2000;
+/** The units-off line (1.15.0): core/rules.mjs from the same root, which renders the marker it reads back. */
+const RULES_MODULE = join(String(PACKAGE_ROOT), 'core', 'rules.mjs');
 
 /** A file name in a heading of the print: C0 and C1 controls, DEL and the line separators shown as `\xNN` / `\uNNNN`, never raw. */
 const clean = (name) => String(name).replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, (c) => c.charCodeAt(0) < 0x100 ? `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}` : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
@@ -3433,6 +3440,22 @@ async function loadLedgerModule(skipped = 'ledger sweep skipped') {
   return ledgerModule;
 }
 
+/**
+ * A module of the package for a SessionStart or PreCompact line, imported under IMPORT_CLOCK_MS — or null when it
+ * throws or does not settle in time. Silent: a note is not worth a stderr line.
+ */
+async function importQuietly(path) {
+  let timer;
+  const clock = new Promise((resolve) => { timer = setTimeout(() => resolve(null), IMPORT_CLOCK_MS); });
+  try {
+    return await Promise.race([import(pathToFileURL(path).href), clock]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 let stragglersModule; // undefined until the first load; the module, or null, after it
 
 /**
@@ -3442,22 +3465,36 @@ let stragglersModule; // undefined until the first load; the module, or null, af
  * Silent on every failure — a note is not worth a stderr line — and it kills nothing.
  */
 async function stragglersLine() {
-  if (stragglersModule === undefined) {
-    let timer;
-    const clock = new Promise((resolve) => { timer = setTimeout(() => resolve(null), IMPORT_CLOCK_MS); });
-    try {
-      stragglersModule = await Promise.race([import(pathToFileURL(STRAGGLERS_MODULE).href), clock]);
-    } catch {
-      stragglersModule = null;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
+  if (stragglersModule === undefined) stragglersModule = await importQuietly(STRAGGLERS_MODULE);
   const mod = stragglersModule;
   if (!mod || typeof mod.scanStragglers !== 'function' || typeof mod.stragglerLine !== 'function') return '';
   try {
     const line = mod.stragglerLine(mod.scanStragglers({ root: String(PACKAGE_ROOT), timeoutMs: STRAGGLERS_PS_MS }));
     return typeof line === 'string' ? clean(line) : '';
+  } catch {
+    return '';
+  }
+}
+
+let rulesModule; // undefined until the first load; the module, or null, after it
+
+/**
+ * THE UNITS-OFF LINE (1.15.0): one sentence when the rules file a session reads — the project's, then the global one,
+ * the first of ours — was rendered with other units switched off than the fleet config switches off; '' when they
+ * agree, when there is no rules file of ours, when the config cannot be read or is larger than LEDGER_READ_MAX, and
+ * when the module is missing or older (no such function). core/rules.mjs answers: it writes the marker this compares,
+ * and it resolves `enabled` as the unit servers do. It reads the rules file's first 8 KiB and the config, and spawns
+ * nothing.
+ */
+async function unitsOffLine(event) {
+  if (rulesModule === undefined) rulesModule = await importQuietly(RULES_MODULE);
+  const mod = rulesModule;
+  if (!mod || typeof mod.unitsOffDrift !== 'function') return '';
+  try {
+    const drift = mod.unitsOffDrift({ cwd: str(event.cwd, process.cwd()), configMaxBytes: LEDGER_READ_MAX });
+    if (!isObject(drift) || !Array.isArray(drift.rendered) || !Array.isArray(drift.config)) return '';
+    const set = (units) => (units.length ? units.join(', ') : 'none');
+    return clean(`omelette-fleet: the rules file was rendered with ${set(drift.rendered)} switched off, the fleet config says ${set(drift.config)} — run omelette-fleet rules`);
   } catch {
     return '';
   }
@@ -4051,13 +4088,13 @@ async function handoffPrint(event, lead = '') {
 }
 
 /**
- * SessionStart: the stragglers line first (1.14.7) — on every source, whatever `handoff.enabled` says and whether
- * `.omelette/` exists — then the handoff print, which carries the line as its first one after the marker. When the
- * print prints nothing the line goes alone, as a SessionStart context of its own; with no line nothing changes.
+ * SessionStart: the stragglers line first (1.14.7), then the units-off line (1.15.0) — on every source, whatever
+ * `handoff.enabled` says and whether `.omelette/` exists — then the handoff print, which carries the lines as its
+ * first ones after the marker. When the print prints nothing the lines go alone, as a SessionStart context of their
+ * own; with no line nothing changes.
  */
 async function sessionStart(event) {
-  const strays = await stragglersLine();
-  const lead = strays ? `${strays}\n` : '';
+  const lead = [await stragglersLine(), await unitsOffLine(event)].filter(Boolean).map((line) => `${line}\n`).join('');
   if (await handoffPrint(event, lead)) return;
   if (lead) say(process.stdout, JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: lead } }));
 }

@@ -708,6 +708,7 @@ Disabling a unit is a runtime decision, not a registration one:
 - Every spawning tool returns an error result naming the config path: `Error: unit "grok" is disabled in the fleet config (/…/fleet.config.json).`
 - The unit's `<unit>_models` tool still answers — it is a local catalog read — and so does `<unit>_result`: what the spool serves was produced and paid for before anyone switched the unit off.
 - **The tool list does not change for the running session.** `tools/list` is built when the server starts, so the client still shows the tools; they just refuse. Re-enable and the next call works, again with no restart.
+- **The rules file follows on its next render.** `omelette-fleet rules` names the unit as switched off under the opening paragraph and drops it from the routing table — a row it was the only route for goes, a row with a fallback keeps the fallback. Until then `doctor` prints a `rules` line, and the guard's `SessionStart` print one sentence, saying the rendered file is behind the config.
 
 To remove the tools from the client entirely, use `omelette-fleet uninstall` (or `claude mcp remove`) and restart Claude Code.
 

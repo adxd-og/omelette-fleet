@@ -54,7 +54,7 @@ Your Claude Code session is the **orchestrator and the reviewer**. It plans, dec
 
 That split is what makes the fleet cheap to supervise. A unit's worst case is a wrong answer, not a wrong commit — so you review claims, not diffs. And because every unit reads untrusted material by design (web pages, repositories), keeping the mutating surface in one place is also the injection containment.
 
-Use whatever subset you have installed. The routing below degrades gracefully: with only Codex you lose grounded multi-source research; with only Gemini you lose the strongest code review; the model still works.
+Use whatever subset you have installed. The routing below degrades gracefully: with only Codex you lose grounded multi-source research; with only Gemini you lose the strongest code review; the model still works. A unit switched off in the fleet config leaves the rules file's routing table at the next `omelette-fleet rules`: [CONFIG, "`enabled: false`"](CONFIG.md#enabled-false).
 
 ## How the rules reach a session
 

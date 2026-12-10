@@ -50,11 +50,12 @@
  * change. The marker stays the proof of ownership; a changed value simply makes
  * the content differ, and the file is rewritten at the same version.
  */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AGENT_SETTINGS_SCHEMA, HANDOFF_SCHEMA, WORKFLOW_SCHEMA, coerce, fleetSettings, handoffSettings, loadFleetConfig, workflowSettings } from './config.mjs';
+import { AGENT_SETTINGS_SCHEMA, HANDOFF_SCHEMA, WORKFLOW_SCHEMA, coerce, configPath, fleetSettings, handoffSettings, loadFleetConfig, unitConfig, workflowSettings } from './config.mjs';
+import { SERVER_UNITS } from './stragglers.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -268,21 +269,156 @@ const sentenceFor = (sentences, value, fallback) => (
 );
 
 /**
- * The managed file's full text for this package version and the operator's
- * merge and push policies. Anything that is not one of a key's two policies
- * renders the schema's default sentence — `Object.hasOwn`, so an inherited key
- * like `constructor` is not a policy either — because this file is rendered
- * from config that was already validated, and a render that refused would
- * leave a project with no rules at all.
+ * THE UNITS SWITCHED OFF IN THE FLEET CONFIG (harness, 1.15.0). A unit with
+ * `enabled: false` refuses every spawning tool (core/unit.mjs), so the rules
+ * file a session reads must stop routing work to it. The render takes the
+ * switched-off units in the fleet's order — SERVER_UNITS, the one list core
+ * keeps — and writes three things, none of them when every unit is on:
+ *   - line 2, under the version marker: `<!-- units-off: codex -->`, the set
+ *     it was rendered without, for `doctor` and the guard to compare with the
+ *     config (parseUnitsOff);
+ *   - `{{switchedoff}}`, at the end of the opening paragraph: one sentence of
+ *     its own naming them;
+ *   - the routing rows, by the tag at the end of each (routeRows).
  */
-export function renderRulesFile(version, workflow = {}) {
+export const UNITS_OFF_MARKER = (units) => `<!-- units-off: ${units.join(', ')} -->`;
+
+/** A unit's name as the rules file spells it: `codex` is `Codex` — each adapter's `label`. */
+const displayName = (unit) => unit[0].toUpperCase() + unit.slice(1);
+
+/** `Codex` · `Grok and Codex` · `Gemini, Grok and Codex`. */
+const prose = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+
+const UNITS_OFF_SENTENCE = (units) => `**Switched off in the fleet config: ${prose(units.map(displayName))}** — do not call them; a row below that named one gives its fallback or is gone.`;
+
+/** The known units of `off`, in the fleet's order; anything that is not a list of them is none. */
+const unitsIn = (off) => (Array.isArray(off) ? SERVER_UNITS.filter((unit) => off.includes(unit)) : []);
+
+/**
+ * A ROUTING ROW'S TAG, at the very end of its template line and stripped at
+ * render, so a row renders as written while its units are on:
+ *   `{{if gemini}}`             kept while gemini is on, dropped otherwise;
+ *   `{{if grok gemini !codex}}` kept while grok and gemini are on and codex is
+ *                               off — a row's fallback is a line of its own,
+ *                               tagged with the case it serves;
+ *   `{{images gemini grok codex}}` the image row, which names its tools rather
+ *                               than drops them (imageRoute).
+ * An untagged row never changes.
+ */
+const ROW_TAG = /\{\{(if|images)((?: !?[a-z]+)+)\}\}$/;
+
+/**
+ * THE IMAGE ROW, while one of its units is off: the `<unit>_image` tool of
+ * each image unit still on, in place of "any `_image` tool", and Grok's editing
+ * tool only while Grok is on; no image unit on, no row.
+ */
+const IMAGE_ANY = 'any `_image` tool';
+const IMAGE_EDIT = ' / Grok `grok_image_edit`';
+function imageRoute(row, units, isOn) {
+  const on = units.filter(isOn);
+  if (on.length === units.length) return row;
+  if (!on.length) return null;
+  const route = row.replace(IMAGE_ANY, on.map((unit) => `\`${unit}_image\``).join(' or '));
+  return isOn('grok') ? route : route.replace(IMAGE_EDIT, '');
+}
+
+/** The template's lines with every row tag applied: a row kept, given its fallback, or dropped. */
+function routeRows(text, off) {
+  const isOn = (unit) => !off.includes(unit);
+  const kept = [];
+  for (const line of text.split('\n')) {
+    const tag = ROW_TAG.exec(line);
+    if (!tag) { kept.push(line); continue; }
+    const row = line.slice(0, tag.index);
+    const units = tag[2].trim().split(' ');
+    if (tag[1] === 'if') {
+      if (units.every((u) => (u.startsWith('!') ? !isOn(u.slice(1)) : isOn(u)))) kept.push(row);
+    } else {
+      const image = imageRoute(row, units, isOn);
+      if (image !== null) kept.push(image);
+    }
+  }
+  return kept.join('\n');
+}
+
+/**
+ * The managed file's full text for this package version, the operator's
+ * merge and push policies and the units switched off in the fleet config.
+ * Anything that is not one of a key's two policies renders the schema's
+ * default sentence — `Object.hasOwn`, so an inherited key like `constructor`
+ * is not a policy either — because this file is rendered from config that was
+ * already validated, and a render that refused would leave a project with no
+ * rules at all. For the same reason `off` keeps only the names of known units:
+ * none, or anything else, renders every unit on — byte for byte the file
+ * before units could be switched off.
+ */
+export function renderRulesFile(version, workflow = {}, off = []) {
   const { merge, push } = isObj(workflow) ? workflow : {};
-  const body = readFileSync(RULES_TEMPLATE_PATH, 'utf8')
-    .replaceAll('{{marker}}', RULES_MARKER(String(version)))
+  const units = unitsIn(off);
+  const body = routeRows(readFileSync(RULES_TEMPLATE_PATH, 'utf8'), units)
+    .replaceAll('{{marker}}', `${RULES_MARKER(String(version))}${units.length ? `\n${UNITS_OFF_MARKER(units)}` : ''}`)
+    .replaceAll('{{switchedoff}}', units.length ? `\n\n${UNITS_OFF_SENTENCE(units)}` : '')
     .replaceAll('{{version}}', String(version))
     .replaceAll('{{merge}}', sentenceFor(MERGE_SENTENCES, merge, WORKFLOW_SCHEMA.merge.default))
     .replaceAll('{{push}}', sentenceFor(PUSH_SENTENCES, push, WORKFLOW_SCHEMA.push.default));
   return body.endsWith('\n') ? body : body + '\n';
+}
+
+/**
+ * The units a rendered file was rendered without: its line 2, when that is
+ * the marker exactly as UNITS_OFF_MARKER writes it — known units, the fleet's
+ * order. No marker, or a line that is not one, is none. The caller has already
+ * found line 1 to be our version marker.
+ */
+export function parseUnitsOff(text) {
+  const line = String(text || '').split(/\r?\n/, 2)[1] || '';
+  const m = /^<!-- units-off: (.+) -->$/.exec(line);
+  if (!m) return [];
+  const units = unitsIn(m[1].split(', '));
+  return units.length && UNITS_OFF_MARKER(units) === line ? units : [];
+}
+
+/**
+ * The units the fleet config switches off, in the fleet's order — resolved by
+ * `unitConfig` exactly as a unit server resolves `enabled`: the built-in
+ * `true`, then the file's `defaults`, then `units.<unit>`; no unit gives the
+ * key an env name or a built-in of its own, so the file layers are all of it.
+ * Null when the config file is there and cannot be read or parsed: what a
+ * fresh server would run with is not this file's answer then.
+ */
+export function unitsOffInConfig(env = process.env) {
+  const { config, error } = loadFleetConfig(env);
+  if (error && !config) return null;
+  return SERVER_UNITS.filter((unit) => !unitConfig({ unit, env }).values.enabled);
+}
+
+/**
+ * WHEN THE RENDERED RULES FILE AND THE CONFIG DISAGREE about which units are
+ * off — for `doctor`'s line and the guard's SessionStart line. The file is the
+ * one a session reads: the project's, then the global one, the first that is
+ * OURS (as `doctor`'s policy lines find it); a file without our marker answers
+ * nothing. Read through readRulesFile's 8 KiB prefix: the marker is line 2.
+ *
+ * `configMaxBytes` bounds the config read for a caller that must not wait on
+ * a large file (the guard passes its own cap); past it, no answer.
+ *
+ * @returns {{rendered:string[], config:string[], path:string}|null} null when
+ *   there is no rules file of ours, the config cannot be read, or they agree.
+ */
+export function unitsOffDrift({ cwd = process.cwd(), env = process.env, configMaxBytes = Infinity } = {}) {
+  for (const scope of [{}, { global: true }]) {
+    const { path } = rulesTarget({ ...scope, cwd, env });
+    const text = readRulesFile(path);
+    if (text === null || !parseRulesMarker(text)) continue;
+    if (Number.isFinite(configMaxBytes)) {
+      try { if (statSync(configPath(env)).size > configMaxBytes) return null; } catch { /* absent: every unit on */ }
+    }
+    const config = unitsOffInConfig(env);
+    if (config === null) return null;
+    const rendered = parseUnitsOff(text);
+    return rendered.join() === config.join() ? null : { rendered, config, path };
+  }
+  return null;
 }
 
 /** The version in a managed file's marker, or null when the text is not ours. */
@@ -747,12 +883,14 @@ export const KINDS = {
     hint: 'no marker on line 1',
     dir: scopeDir('rules'),
     files: [RULES_FILE_NAME],
-    // The two configurable sentences come from the CURRENT config, like every
-    // other rendered value: `set workflow.merge=pr` reaches a session on the
-    // next `omelette-fleet rules` and not before.
+    // The two configurable sentences and the switched-off units come from the
+    // CURRENT config, like every other rendered value: `set workflow.merge=pr`
+    // or `set codex.enabled=false` reaches a session on the next
+    // `omelette-fleet rules` and not before. A config that cannot be read
+    // renders every unit on, as a fresh unit server would run.
     render: (name, version) => {
       const { merge, push } = workflowSettings();
-      return renderRulesFile(version, { merge, push });
+      return renderRulesFile(version, { merge, push }, unitsOffInConfig() || []);
     },
   },
   agents: {

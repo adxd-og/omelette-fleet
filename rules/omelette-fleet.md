@@ -1,7 +1,7 @@
 {{marker}}
 # Working with the omelette fleet
 
-Gemini, Grok, Codex and Mistral are wired into this session as **read-only units**. They research, review and propose; **this session applies**. Nothing a unit returns reaches the code, a document or a decision until the session has checked it against the code and the plan.
+Gemini, Grok, Codex and Mistral are wired into this session as **read-only units**. They research, review and propose; **this session applies**. Nothing a unit returns reaches the code, a document or a decision until the session has checked it against the code and the plan.{{switchedoff}}
 
 ## Operating model for the session
 
@@ -74,16 +74,19 @@ Gemini, Grok, Codex and Mistral are wired into this session as **read-only units
 
 | Task | Route to |
 |---|---|
-| Grounded web research, fact synthesis | Gemini `gemini_research` |
-| Multi-source deep research (~5 CLI runs, minutes) | Gemini `gemini_deep_research`, deliberately |
-| Reading local images / PDFs / screenshots | Gemini `gemini_research`, absolute path, "view the file directly, no terminal commands", needs the opt-in agy rule set (SECURITY, Recommended agy allow-rules) |
-| Cheap second opinion, mechanical review, volume sweeps | Grok `grok_research` / `grok_code_review`, then verify |
-| Strongest code review, sandboxed terminal analysis | Codex `codex_code_review`, absolute `cwd` |
-| Research that depends on running things | Codex `codex_research` |
-| Final pre-release security audit, when the release lets new input reach a shell, a file or the network | Codex on `gpt-6-astra` (heavy reviews only; the default is `gpt-6.1-sol`) — 2–3 runs per release, not per PR; otherwise skipped, with a ledger line |
-| Security review by a model that reproduces | Mistral `mistral_security_review`, then `mistral_security_repro` under `OMELETTE_ALLOW_REPRO=1` — a disposable clone under a kernel sandbox, a diff the session applies |
-| Tie-breaker when Grok and Hydrogen disagree | Gemini `Gemini 4 Neon (High)`; if refused, Codex `gpt-6.1-sol` |
-| Image generation / editing | any `_image` tool / Grok `grok_image_edit` |
+| Grounded web research, fact synthesis | Gemini `gemini_research` |{{if gemini}}
+| Multi-source deep research (~5 CLI runs, minutes) | Gemini `gemini_deep_research`, deliberately |{{if gemini}}
+| Reading local images / PDFs / screenshots | Gemini `gemini_research`, absolute path, "view the file directly, no terminal commands", needs the opt-in agy rule set (SECURITY, Recommended agy allow-rules) |{{if gemini}}
+| Cheap second opinion, mechanical review, volume sweeps | Grok `grok_research` / `grok_code_review`, then verify |{{if grok}}
+| Strongest code review, sandboxed terminal analysis | Codex `codex_code_review`, absolute `cwd` |{{if codex}}
+| Research that depends on running things | Codex `codex_research` |{{if codex}}
+| Final pre-release security audit, when the release lets new input reach a shell, a file or the network | Codex on `gpt-6-astra` (heavy reviews only; the default is `gpt-6.1-sol`) — 2–3 runs per release, not per PR; otherwise skipped, with a ledger line |{{if codex}}
+| Final pre-release security audit, when the release lets new input reach a shell, a file or the network | not available while Codex is switched off — say so at the release that needs it |{{if !codex}}
+| Security review by a model that reproduces | Mistral `mistral_security_review`, then `mistral_security_repro` under `OMELETTE_ALLOW_REPRO=1` — a disposable clone under a kernel sandbox, a diff the session applies |{{if mistral}}
+| Tie-breaker when Grok and Hydrogen disagree | Gemini `Gemini 4 Neon (High)`; if refused, Codex `gpt-6.1-sol` |{{if grok gemini codex}}
+| Tie-breaker when Grok and Hydrogen disagree | Gemini `Gemini 4 Neon (High)` |{{if grok gemini !codex}}
+| Tie-breaker when Grok and Hydrogen disagree | Codex `gpt-6.1-sol` |{{if grok codex !gemini}}
+| Image generation / editing | any `_image` tool / Grok `grok_image_edit` |{{images gemini grok codex}}
 | Architecture, planning, UI taste, any file edit, git, deploy, publish | **this session** |
 | A client timeout dropped an answer | `<unit>_result` on that unit (no id = the newest) — it was spooled before the response was sent; nothing is re-run |
 
