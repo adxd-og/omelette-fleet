@@ -121,3 +121,13 @@ test('set: the note comes once however many `enabled` and `workflow` keys the ca
   assert.deepEqual(notes(bad), []);
   assert.ok(!bad.out.includes('re-renders the rules file'), bad.out);
 });
+
+// Release review R7: the skill's brief is fixed text, so the second pass runs on
+// that route only while its words are the trigger the tester definition names.
+test('the /omelette-test skill asks for the second pass in the words the tester definition waits for', async () => {
+  const { renderAgentFile, renderSkillFile } = await import('../core/rules.mjs');
+  const trigger = /when the brief says "([^"]+)"/.exec(renderAgentFile('omelette-tester.md', '1.15.0'));
+  assert.ok(trigger, 'the tester definition names the phrase that starts its second pass');
+  const brief = renderSkillFile('omelette-test/SKILL.md', '1.15.0').trimEnd().split('\n').at(-1);
+  assert.ok(brief.includes(trigger[1]), `the skill's last line carries "${trigger[1]}"`);
+});
