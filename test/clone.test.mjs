@@ -3,7 +3,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { prepareClone } from '../units/mistral/repro.mjs';
@@ -291,4 +291,17 @@ test("a clean filter the server's environment defines through GIT_CONFIG_COUNT r
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
   assert.equal(existsSync(marker), false, 'the filter ran');
+});
+
+// docs/SECURITY.md: the unit never writes into a project on its own. A plain `git status` refreshes the index and rewrites it.
+test("prepareClone leaves the work tree's index byte for byte, also when a tracked file's stat data is stale", () => {
+  const dir = committed();
+  const later = new Date(Date.now() + 60_000);
+  utimesSync(join(dir, 'b.txt'), later, later);
+  const index = join(dir, '.git', 'index');
+  const before = readFileSync(index);
+  const run = open(dir);
+  assert.equal(run.dirty, false, 'a stale stat is not a change');
+  assert.ok(readFileSync(index).equals(before), "the work tree's .git/index was rewritten");
+  assert.deepEqual(readdirSync(join(dir, '.git')).filter((e) => e.endsWith('.lock')), []);
 });

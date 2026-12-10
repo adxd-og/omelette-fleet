@@ -189,7 +189,8 @@ export function prepareClone({ cwd, log = () => {}, unit, tool, root, drop = [],
     throw new Error(`${unit}: ${cwd} is not a git work tree (git rev-parse --is-inside-work-tree: ${inside}) — ${tool} clones its HEAD, so it needs one`);
   }
   const top = git([...CLONE_CONFIG, '-C', cwd, 'rev-parse', '--show-toplevel'], { env }).trim();
-  const dirty = git([...CLONE_CONFIG, '-C', cwd, 'status', '--porcelain'], { env }).trim() !== '';
+  // --no-optional-locks: a plain status refreshes the work tree's index and rewrites it; the unit never writes into a project.
+  const dirty = git(['--no-optional-locks', ...CLONE_CONFIG, '-C', cwd, 'status', '--porcelain'], { env }).trim() !== '';
   // `root` as a function is called only now: a refused cwd has made nothing, and its refusal comes before the runs root's own.
   const runDir = realpathSync(mkdtempSync(join(typeof root === 'function' ? root() : root, 'run-')));
   try {
