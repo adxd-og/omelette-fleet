@@ -146,7 +146,7 @@ The chart shows the first eighteen rows, 0.3.4 to 1.8.0 (453 of 535 accepted); 1
 
 ## The test suite before and after the clean-up gate
 
-The clean-up gate (spec `docs/superpowers/specs/2026-10-21-cleanup-gate-design.md`, 2026-10-22/23) sorted every tester-written test under one rule — it stays when it pins a spec promise no other test pins, kills a catalogue mutant no other test kills, or guards a found defect; it goes when it is a text pin, repeats a check at the same level, races the clock, or cannot fail — and rewrote every wall-clock bound in `test/`. The judge is `scripts/mutants.mjs` with a hand-written catalogue (`scripts/mutants.json`, 66 mutants at the start, 69 at the end); every full run below is one pass of the whole catalogue over the whole suite on a 4-core aarch64 Linux VM, node 22, nothing else running.
+The clean-up gate (spec `git show b9d9b6b:docs/superpowers/specs/2026-10-21-cleanup-gate-design.md`, 2026-10-22/23) sorted every tester-written test under one rule — it stays when it pins a spec promise no other test pins, kills a catalogue mutant no other test kills, or guards a found defect; it goes when it is a text pin, repeats a check at the same level, races the clock, or cannot fail — and rewrote every wall-clock bound in `test/`. The judge is `scripts/mutants.mjs` with a hand-written catalogue (`scripts/mutants.json`, 66 mutants at the start, 69 at the end); every full run below is one pass of the whole catalogue over the whole suite on a 4-core aarch64 Linux VM, node 22, nothing else running.
 
 | | Before (f336303) | After (858d0a2) |
 |---|---:|---:|
@@ -232,7 +232,7 @@ The rendered `.claude/rules/omelette-fleet.md` is loaded at every session start,
 | 1.8.0 (the review brief, the handoff's six fields, the curated files, the two deliveries) | 18 700 | 18 809 | ~4 680 |
 | 1.14.7 (measured 2026-12-09 with `renderRulesFile('1.14.7', { merge: 'session' })`; the releases between 1.8.0 and here were not rendered) | 22 268 | 22 397 | ~5 570 |
 
-Rendered under the default merge policy (`session`; the `pr` sentence is 32 characters shorter). Tokens at four characters per token, as for the contract above: the character counts are exact, the token figures an estimate. The 1.6.1 to 1.8.0 rows were rendered from each release's tag (`renderRulesFile`, default policy). The ceiling, pinned by `test/rules-size.test.mjs` (`text.length <= 22300`, under either merge policy), is 22 300 characters today; it was 18 850 at 1.8.0; it is a ceiling, not a pin, so 1.4.0's smaller file left the 14 030 of 1.3.0 where it was, and each later release raised it with its content (14 590 at 1.6.1, 14 700 at 1.7.1, 15 750 at 1.7.3, 16 400 for the superpowers paragraph, 18 850 at 1.8.0; after it the test's comments give 20 468 at 1.10.0, 20 788 at 1.10.1, 20 900 at 1.14.1, 21 900 for keep-clean and 22 300 on 2026-12-05). The 1.14.7 row's 22 268 is under it; the `pr` policy renders 22 236 characters and 22 365 bytes.
+Rendered under the default merge policy (`session`; the `pr` sentence is 32 characters shorter). Tokens at four characters per token, as for the contract above: the character counts are exact, the token figures an estimate. The 1.6.1 to 1.8.0 rows were rendered from each release's tag (`renderRulesFile`, default policy). The ceiling, pinned by `test/rules-size.test.mjs` (`text.length <= 20700`, under every merge and push policy and every set of switched-off units), is 20 700 characters today; it was 18 850 at 1.8.0; it is a ceiling, not a pin, so 1.4.0's smaller file left the 14 030 of 1.3.0 where it was, and each later release raised it with its content (14 590 at 1.6.1, 14 700 at 1.7.1, 15 750 at 1.7.3, 16 400 for the superpowers paragraph, 18 850 at 1.8.0; after it the test's comments give 20 468 at 1.10.0, 20 788 at 1.10.1, 20 900 at 1.14.1, 21 900 for keep-clean and 22 300 on 2026-12-05). 1.15.0 is the first step down: 22 300 → 21 150 → 20 700 characters, by deleting or moving whole lines and by removing the `xhard` rung; from now on an addition needs a deletion. The 1.14.7 row's 22 268 was under the ceiling of its day; the `pr` policy renders 22 236 characters and 22 365 bytes.
 
 ## Rent and the rules file, 1.2.0 to 1.3.0
 
@@ -668,7 +668,7 @@ The versions the live gate ran on, from the ledgers' live-gate lines and the CHA
 
 Each release adds its row at the live gate (a step of the release procedure the ledger records; this repository's own checklist is the operator's, not a published file). From 1.14.7 the same step sets each unit's `measured` (`units/<unit>/adapter.mjs`) to the row's version, before the merge: `doctor` notes a CLI newer than it, and `test/cli-versions.test.mjs` fails until the two agree.
 
-**Units per release.** From 1.6.0 the release line of each ledger records `omelette-fleet results --stats --since "$(git log -1 --format=%cI <first commit>)"` — the ISO time of the branch's first commit with its offset (`2026-09-25T18:47:00+03:00`); UTC, with or without milliseconds, reads the same (calls, wall-clock, spool per unit); a unit whose call count equals `resultsKeep` (50) is a floor, not a count, because the spool prunes as it fills. One row per release below; the notes cell carries what the window holds and what it leaves out.
+**Units per release.** From 1.6.0 the release line of each ledger records `omelette-fleet results --stats --since "$(git log -1 --format=%cI <first commit>)"` — the ISO time of the branch's first commit with its offset (`2026-09-25T18:47:00+03:00`); UTC, with or without milliseconds, reads the same (calls, wall-clock, spool per unit); a unit whose call count equals `resultsKeep` (50) is a floor, not a count, because the spool prunes as it fills. One row per release below; the notes cell carries what the window holds and what it leaves out. The series stops at 1.14.7: from 1.15.0 a release records the table from `scripts/context-by-source.mjs --agents`, with the session's row, instead.
 
 | Release | Window (from → to) | Per unit: calls / wall-clock / spool | Notes |
 |---|---|---|---|
@@ -727,7 +727,7 @@ Round one's four charts are in the repository's history (`43610be`); the files u
 
 ### Round two: Gemini 4 Neon, 2026-11-20
 
-Run on 2026-11-20 and 21 under one date, on agy 1.5.13 (all of R and the first review calls) and 1.5.14 (the rest: agy updated itself mid-round): 193 unit calls and 18 hand-filed runs of the native reviewer. The spec and its three rules, written before the run, are in [the round's design](superpowers/specs/2026-11-19-evals-neon-design.md).
+Run on 2026-11-20 and 21 under one date, on agy 1.5.13 (all of R and the first review calls) and 1.5.14 (the rest: agy updated itself mid-round): 193 unit calls and 18 hand-filed runs of the native reviewer. The spec and its three rules, written before the run, are in the round's design (`git show b9d9b6b:docs/superpowers/specs/2026-11-19-evals-neon-design.md`).
 
 | Suite | What it asks | Checked by |
 |---|---|---|
@@ -794,7 +794,7 @@ Run on 2026-11-20 and 21 under one date, on agy 1.5.13 (all of R and the first r
 
 ### Round three: Gemini 4 Carbon (High), 2026-11-26
 
-One arm, `Gemini 4 Carbon (High)`, on agy 1.5.18, against the arms round two filed (they were not re-run; agy 1.5.13–1.5.14 there): 30 unit calls, of which 27 answered. The rule was written before the run, in [the release's design](superpowers/specs/2026-11-26-gemini-carbon-design.md#part-two--the-eval-a-role-for-carbon). It asks one thing — does Carbon (High) get the review seat Neon did not — with a side reading on the tie-breaker row.
+One arm, `Gemini 4 Carbon (High)`, on agy 1.5.18, against the arms round two filed (they were not re-run; agy 1.5.13–1.5.14 there): 30 unit calls, of which 27 answered. The rule was written before the run, in the release's design (`git show b9d9b6b:docs/superpowers/specs/2026-11-26-gemini-carbon-design.md`). It asks one thing — does Carbon (High) get the review seat Neon did not — with a side reading on the tie-breaker row.
 
 | Question | Where |
 |---|---|
@@ -958,7 +958,7 @@ The session's own probes after the reviews, then the gate. Each agy sentence is 
 - **The call through a relay sub-agent and `gemini_result`.** The gate's calls were made from a shell with `omelette-fleet call`; the path a session takes (a background relay sub-agent, the answer read with `gemini_result` from the registered server) is not run yet: the operator sets the gate on the registration first.
 - **A real project with real dependencies.** The fixtures hold one hand-made package and a venv with pytest alone; a `node_modules` of thousands of packages, a pnpm layout and a monorepo are measured only by the testers' synthetic trees.
 - **What a round costs on the Gemini pool.** Each round is one agy call; the defaults (3 rounds, 300 s per test run, 1500 s in all) are starting points, and the trial reports the real figures.
-- **Whether Neon's tests catch what the Sonnet tester's miss.** The trial's rule was written before the run ([the spec](superpowers/specs/2026-11-23-neon-tester-design.md), "The trial and its rule"); the tool is not in the tester flow until it is met.
+- **Whether Neon's tests catch what the Sonnet tester's miss.** The trial's rule was written before the run (the spec (`git show b9d9b6b:docs/superpowers/specs/2026-11-23-neon-tester-design.md`), "The trial and its rule"); the tool is not in the tester flow until it is met.
 - **A toolchain under the home on a real project** (nvm, pyenv, uv) beyond the shapes the tests build; workspace-level hooks, plugins and MCP servers in the copy, as item 8 above says.
 
 ## Mistral review containment on Vibe 3.2.1 (2026-12-04)
