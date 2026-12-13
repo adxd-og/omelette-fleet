@@ -95,7 +95,8 @@ export const ALLOWED_ENV = [
  * the whole group, and the group id outlives the leader for as long as the
  * group has members — a grandchild of the same group is still reached by
  * `-pid` after the leader has exited. An entry goes when its call settles or
- * errors, and at the leader's `exit` when its group is already empty.
+ * errors, when its group is signalled, and at the leader's `exit` when its
+ * group is already empty.
  *
  * WHAT THE PROBE KNOWS. `kill(-pid, 0)` tells "group exists" from "group
  * gone", not ours from a stranger's. The exit-time deletion closes the
@@ -397,14 +398,19 @@ export function runProcess({
     let settled = false;
     // A process GROUP, not a process: `detached: true` above made this child a
     // group leader precisely so one signal reaches the tree it spawned.
+    let groupKilled = false;
     const killGroup = () => {
+      groupKilled = true;
+      LIVE.delete(child);
       try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* gone */ } }
     };
-    // After the leader's exit the group is signalled only when it had a member at
-    // the exit and still has one: an empty one's id was free from then on. The
-    // rule settle 'exit' kept first; since 1.15.1 the hard kill and the abort too.
-    const mayKillGroup = () => !leaderExit || (leaderExit.groupStayed && groupExists(child.pid));
+    // A group is signalled once: SIGKILL reaches every member, so a second signal could only reach a reused id; the
+    // entry leaves LIVE with the signal. After the leader's exit the group is signalled only when it had a member at
+    // the exit and still has one: an empty one's id was free from then on. The rule settle 'exit' kept first; since
+    // 1.15.1 the hard kill and the abort too.
+    const mayKillGroup = () => !groupKilled && (!leaderExit || (leaderExit.groupStayed && groupExists(child.pid)));
     const destroyPipes = () => {
+      if (child.stdin) child.stdin.destroy();
       if (child.stdout) child.stdout.destroy();
       if (child.stderr) child.stderr.destroy();
     };
