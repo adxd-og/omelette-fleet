@@ -156,7 +156,7 @@ import { join } from 'node:path';
 import { defineUnit } from '../../core/unit.mjs';
 import { releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
 import { makeCatalog } from '../../core/catalog.mjs';
-import { artifactMiss, extractImagePath, unfinishedRun } from '../../core/artifact.mjs';
+import { artifactMiss, extractImagePath, holdsSomething, unfinishedRun } from '../../core/artifact.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { CODEX_MODELS, EFFORTS, GUIDE } from './models.js';
@@ -595,9 +595,10 @@ export default defineUnit({
           ctx.log(`codex_image · artifact=${saved} (the run itself failed: ${(e && e.message) || e})`);
           return { text: saved, partial: true };
         } finally {
-          // The directory holds the artifact this tool returns: from here on it is the caller's — released, never
-          // removed (core/spawn.mjs). A server stopped while the run ran removed it with the run.
-          releaseWorkDir(cwd, { keep: true });
+          // A directory that holds anything — the artifact, or a file the model saved under another name — is the
+          // caller's from here on: released, never removed (core/spawn.mjs); so is one that cannot be listed. An
+          // empty one holds nothing to return and is removed. A server stopped while the run ran removed it with the run.
+          releaseWorkDir(cwd, { keep: holdsSomething(cwd) });
         }
         // Then the model's own answer, still stat-ed.
         const artifact = onDisk() || extractImagePath(out.text, '', since);

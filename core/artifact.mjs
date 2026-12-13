@@ -56,6 +56,14 @@ const MAX_SCAN_DEPTH = 3;
  */
 export const MTIME_SKEW_MS = 5000;
 
+/**
+ * False only when `dir` is seen to be empty. A directory that cannot be listed counts as holding something: what
+ * cannot be seen is not removed (and a recursive removal of a locked, non-empty directory throws).
+ */
+export function holdsSomething(dir) {
+  try { return readdirSync(dir).length > 0; } catch { return true; }
+}
+
 export function newestImage(dir, since = 0) {
   let newest = '';
   let newestMs = -1;

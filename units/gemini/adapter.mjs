@@ -162,7 +162,7 @@ import { OUTPUT_CAP, releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
 import { defineUnit } from '../../core/unit.mjs';
 import { makeCatalog } from '../../core/catalog.mjs';
-import { artifactMiss, extractImagePath, newestImage, unfinishedRun } from '../../core/artifact.mjs';
+import { artifactMiss, extractImagePath, holdsSomething, newestImage, unfinishedRun } from '../../core/artifact.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { GEMINI_MODELS, GUIDE } from './models.js';
 import { EXHAUSTED_PATTERNS, HARD_KILL_GRACE_MS, parseAgyResult } from './agy.mjs';
@@ -740,9 +740,10 @@ export default defineUnit({
           ctx.log(`gemini_image · artifact=${file} (the run itself failed: ${(e && e.message) || e})`);
           return { text: file, partial: true };
         } finally {
-          // The directory holds the artifact this tool returns: from here on it is the caller's — released, never
-          // removed (core/spawn.mjs). A server stopped while the run ran removed it with the run.
-          releaseWorkDir(cwd, { keep: true });
+          // A directory that holds anything — the artifact, or a file the model saved under another name — is the
+          // caller's from here on: released, never removed (core/spawn.mjs); so is one that cannot be listed. An
+          // empty one holds nothing to return and is removed. A server stopped while the run ran removed it with the run.
+          releaseWorkDir(cwd, { keep: holdsSomething(cwd) });
         }
         // THE BARE PATH IS THE CONTRACT: the caller stats what comes back, so
         // agy's prose — and any marker interpretAgy appended to it — stops
