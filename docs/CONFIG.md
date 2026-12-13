@@ -757,7 +757,7 @@ Two related guarantees, neither of them configurable:
   (each bounded by that unit's `timeoutS`, plus at most 5 s after a kill: see below) and only then exits. The drain runs
   only if no stop signal arrives first. On `SIGTERM` or `SIGHUP`
   — the code notes that Claude Code sends `SIGTERM` when a server outlives its
-  closed stdin — the server kills the vendor process groups, removes the throwaway directories of the calls it was running (a research run's without a `cwd`, deep research's, an image run's, Mistral's review spool — never a `cwd` you passed, never a `run-*`) and exits within 1 s,
+  closed stdin — the server stops its run sweep, kills the vendor process groups, removes the throwaway directories of the calls it was running (a research run's without a `cwd`, deep research's, an image run's, Mistral's review spool — never a `cwd` you passed, never a `run-*`) and exits within 1 s,
   without draining. `finish` therefore survives a client that closes stdin and
   waits; it does not survive a signal, or a `kill` of the server process.
 - **A client that stops reading counts as gone.** The first write the server cannot deliver to stdout stops it reading stdin; the calls in flight finish and are spooled (`<unit>_result` serves them), and it exits 0 with one log line, `stdout closed by the client — finishing N call(s), then exit`. A stderr nobody reads is written no more.

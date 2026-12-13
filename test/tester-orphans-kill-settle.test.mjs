@@ -155,7 +155,7 @@ test('after the bound the pipes are destroyed: a process that ran the call exits
     const ms = Date.now() - t0;
     assert.equal(out.code, 0);
     assert.deepEqual(JSON.parse(out.buf), { killed: true, code: 3, exitLines: 1, held: true });
-    // About 1.0 s here (0.3 + 0.3 + 0.2 + start-up); the holder alone would keep it for 4 s. Budget: three times.
+    // About 1.0 s here (0.3 + 0.3 + 0.2 + start-up); the holder alone would keep it for 4 s. Budget: five times.
     assert.ok(ms < 5000, `the caller exited after ${ms} ms: a pipe stayed open`);
   } finally { fake.cleanup(); }
 });
