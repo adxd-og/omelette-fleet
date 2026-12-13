@@ -307,6 +307,52 @@ test('two servers on one root: B never takes A\'s run while A lives, whatever th
   assert.deepEqual(await b.sweepRuns(seams), { removed: [stuck], failed: [] }, 'B never failed it');
 });
 
+test('a sweeper told to stop while its first run\'s chmod is in flight starts no rm, no second run and no review removal, leaves every directory and skips nothing; a pass after the stop starts nothing', async () => {
+  const root = freshRoot();
+  const t = Date.now();
+  const first = makeRun(root, { name: 'run-a', record: { ended: true, made: new Date(t - 2 * HOUR).toISOString() } });
+  const second = makeRun(root, { name: 'run-b', record: { ended: true, made: new Date(t - HOUR).toISOString() } });
+  const spool = join(root, 'review-old');
+  mkdirSync(spool);
+  writeFileSync(join(spool, 'prompt.md'), 'the brief\n');
+  age(spool, t - 48 * HOUR);
+  const logs = [];
+  const sweeper = createSweeper();
+  const inner = fakeSpawn();
+  const spawn = async (o) => {
+    if (o.args.includes('/bin/chmod')) sweeper.stop();
+    return inner(o);
+  };
+  const done = await sweeper.sweepRuns({ root, tool: 't', log: (l) => logs.push(l), spawn, reviews: true });
+  assert.deepEqual(inner.calls.map((c) => c.args.filter((a) => a === '/bin/chmod' || a === '/bin/rm')), [['/bin/chmod']]);
+  assert.deepEqual(done, { removed: [], failed: [first] });
+  assert.deepEqual(logs, [`t sweep: not removed: ${first} — the server is stopping`]);
+  assert.deepEqual([...sweeper.skipped], []);
+  for (const dir of [first, second]) for (const d of ['clone', 'tmp', 'home', 'out']) assert.ok(existsSync(join(dir, d, 'f')), `${dir}/${d}`);
+  assert.ok(existsSync(join(spool, 'prompt.md')));
+
+  const later = fakeSpawn();
+  let clockReads = 0;
+  assert.deepEqual(await sweeper.sweepRuns({ root, tool: 't', now: () => { clockReads++; return t; }, spawn: later, reviews: true }), { removed: [], failed: [] });
+  assert.equal(clockReads, 0, 'a pass was started');
+  assert.equal(later.calls.length, 0);
+});
+
+test('sweepRun removes out after the three directories: an rm that left the clone full fails the removal with out still there, and the line names how rm ended — its code, its signal, or nothing when the seam said nothing', async () => {
+  const root = freshRoot();
+  for (const [rm, suffix] of [[{ code: 65 }, ' (/bin/rm: code 65)'], [{ code: null, signal: 'SIGKILL' }, ' (/bin/rm: signal SIGKILL)'], [undefined, '']]) {
+    const dir = makeRun(root, { record: { ended: true } });
+    const logs = [];
+    // chmod ends non-zero every time: that alone fails nothing, and it is never the code the line names.
+    const spawn = async (o) => (o.args.includes('/bin/rm') ? rm : { code: 1, signal: null });
+    assert.equal(await sweepRun(dir, { tool: 't', row: 'ended: true, not kept', log: (l) => logs.push(l), spawn }), false);
+    assert.equal(logs.length, 1);
+    assert.ok(logs[0].startsWith(`t sweep: not removed: ${dir} — ENOTEMPTY`), logs[0]);
+    assert.ok(logs[0].endsWith(`'${dir}/clone'${suffix}`), logs[0]);
+    assert.ok(existsSync(join(dir, 'out', 'f')), 'out went before the removal failed');
+  }
+});
+
 test('the call\'s own removal takes out last: a clear that leaves a file keeps out for the second attempt, which then takes the run whole', () => {
   const run = core.prepareClone({ cwd: committed(), unit: 'gemini', tool: 'gemini_test', root: freshRoot(), dirs: ['tmp', 'home', 'out'] });
   let clears = 0;

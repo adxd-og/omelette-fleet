@@ -105,6 +105,7 @@ import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, isAbsolute, resolve as resolvePath } from 'node:path';
 import { serve } from './jsonrpc.mjs';
 import { contractFor, unitInstructions } from './rules.mjs';
+import { stopSweeps } from './runs.mjs';
 import { killLiveGroups, removeWorkDirs, runProcess } from './spawn.mjs';
 import { createStatus, previewText } from './status.mjs';
 import { KEY_SCHEMA, unitConfig } from './config.mjs';
@@ -659,6 +660,7 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
   /**
    * The server is going away: the calls still running end in the feed first,
    * as `cancelled` (no spool record: there is no answer to keep), then the
+   * runs sweeper stops (core/runs.mjs's stopSweeps: no further chmod or rm), then the
    * vendor process groups it still runs go (their hard-kill timers die with
    * this process), then the work directories those calls took (their
    * `finally` never runs after the exit: core/spawn.mjs's removeWorkDirs),
@@ -669,6 +671,7 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
       status.end(token, 'cancelled', 'server shut down before the call finished', { resultId: token.resultId });
     }
     openTokens.clear();
+    try { stopSweeps(); } catch { /* fail-soft */ }
     try {
       const n = killLiveGroups();
       if (n) log(`shutdown: killed ${n} process group(s)`);

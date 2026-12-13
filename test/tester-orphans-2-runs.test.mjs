@@ -266,7 +266,7 @@ test('a removal that fails keeps the record: a sweep whose rm left the clone ful
   assert.equal(await sweepRun(dir, { tool: 't', row: 'ended: true, not kept', log: (l) => logs.push(l), spawn: inertSpawn }), false);
   assert.equal(logs.length, 1);
   assert.ok(logs[0].startsWith(`t sweep: not removed: ${dir} — `), logs[0]);
-  assert.equal(existsSync(join(dir, 'out')), false, 'out is gone: it is the unit\'s own');
+  assert.equal(existsSync(join(dir, 'out', 'f')), true, 'out goes last: a removal that failed before it leaves it (the 1.15.1 panel)');
   assert.ok(existsSync(join(dir, 'clone', 'f')));
   assert.equal(JSON.parse(readFileSync(join(dir, 'owner.json'), 'utf8')).ended, true, 'the record is the last thing a removal takes');
   assert.equal(runState(dir).state, 'sweep', 'a later pass of another server still takes it');
