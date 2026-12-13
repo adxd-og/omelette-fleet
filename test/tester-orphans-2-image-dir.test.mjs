@@ -49,12 +49,15 @@ for (const [name, unit, tool, binVar, prefix, fakeSrc] of UNITS) {
       mkdirSync(tmp);
       const fake = join(base, `fake-${name}.mjs`);
       writeFileSync(fake, fakeSrc.join('\n'));
-      const rt = wrap(unit, { ...process.env, TMPDIR: tmp, OMELETTE_HOME: base, [binVar]: process.execPath, FAKE_MODE: mode }, fake);
+      const rt = wrap(unit, { ...process.env, TMPDIR: tmp, OMELETTE_HOME: base, [binVar]: process.execPath, FAKE_MODE: mode, OMELETTE_ENV_PASSTHROUGH: 'FAKE_MODE' }, fake);
       const saved = process.env.TMPDIR;
       process.env.TMPDIR = tmp;
       try {
         const r = await rt.callTool(tool, { prompt: 'a cat' });
         assert.equal(r.isError, true, r.text);
+        // FAKE_MODE reaches the fake only through the passthrough; without it the 'fail' rows ran the success path.
+        if (mode === 'fail') assert.match(r.text, /exited 1: boom/, r.text);
+        else assert.match(r.text, /finished without a saved image/, r.text);
         const dirs = readdirSync(tmp).filter((f) => f.startsWith(prefix));
         assert.equal(dirs.length, 1, `directories: ${dirs}`);
         assert.deepEqual(readdirSync(join(tmp, dirs[0])), ['note.txt']);
@@ -68,9 +71,9 @@ for (const [name, unit, tool, binVar, prefix, fakeSrc] of UNITS) {
   }
 }
 
-// A directory that cannot be listed is KEPT (session ruling): what cannot be seen is not removed, and removing a locked,
-// non-empty one would throw out of the `finally` and replace the call's own answer. The run chmods its cwd to 000 —
-// empty (FAKE_FILE unset) or after saving `note.txt` (set) — and fails.
+// A directory that cannot be listed goes by the same one rmdir (the 1.15.1 panel's ruling): an empty one is removed
+// whatever its mode, a non-empty one is left, and neither removal throws out of the `finally` to replace the call's own
+// answer. The run chmods its cwd to 000 — empty (FAKE_FILE unset) or after saving `note.txt` (set) — and fails.
 const SKIP_UNLISTABLE = process.platform === 'win32' || (process.getuid && process.getuid() === 0);
 const UNLISTABLE = {
   gemini: [
@@ -93,20 +96,26 @@ const UNLISTABLE = {
 };
 for (const [name, unit, tool, binVar, prefix] of UNITS) {
   for (const withFile of [false, true]) {
-    test(`${tool}: ${withFile ? "a non-empty" : "an empty"} directory the run left unlistable is kept, and the call's own error stands`, { skip: SKIP_UNLISTABLE }, async () => {
+    test(`${tool}: ${withFile ? 'a non-empty directory the run left unlistable is kept' : 'an empty directory the run left unlistable is removed'}, and the call's own error stands`, { skip: SKIP_UNLISTABLE }, async () => {
       const base = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-tester-orphans2-img-')));
       const tmp = join(base, 'tmp');
       mkdirSync(tmp);
       const fake = join(base, `fake-${name}.mjs`);
       writeFileSync(fake, UNLISTABLE[name].join('\n'));
-      const rt = wrap(unit, { ...process.env, TMPDIR: tmp, OMELETTE_HOME: base, [binVar]: process.execPath, ...(withFile ? { FAKE_FILE: '1' } : {}) }, fake);
+      // FAKE_FILE reaches the fake only through the passthrough: the child env is built from the allowlist.
+      const rt = wrap(unit, { ...process.env, TMPDIR: tmp, OMELETTE_HOME: base, [binVar]: process.execPath, ...(withFile ? { FAKE_FILE: '1', OMELETTE_ENV_PASSTHROUGH: 'FAKE_FILE' } : {}) }, fake);
       const saved = process.env.TMPDIR;
       process.env.TMPDIR = tmp;
       try {
         const r = await rt.callTool(tool, { prompt: 'a cat' });
         assert.equal(r.isError, true, r.text);
         assert.doesNotMatch(r.text, /EACCES|ENOTEMPTY|EPERM|rmdir|unlink/, `the removal's error replaced the call's own: ${r.text}`);
-        assert.equal(readdirSync(tmp).filter((f) => f.startsWith(prefix)).length, 1, 'the directory stays');
+        const left = readdirSync(tmp).filter((f) => f.startsWith(prefix));
+        assert.equal(left.length, withFile ? 1 : 0, withFile ? 'the directory stays' : 'the empty directory stays');
+        if (withFile) {
+          chmodSync(join(tmp, left[0]), 0o700);
+          assert.deepEqual(readdirSync(join(tmp, left[0])), ['note.txt'], 'the run saved its file');
+        }
       } finally {
         for (const f of readdirSync(tmp)) { try { chmodSync(join(tmp, f), 0o700); } catch { /* gone */ } }
         if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved;

@@ -69,7 +69,7 @@
  * one in `codex exec`.
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmdirSync, rmSync } from 'node:fs';
 import { delimiter, isAbsolute } from 'node:path';
 
 export const OUTPUT_CAP = 400000;
@@ -149,13 +149,17 @@ export function takeWorkDir(prefix) {
 }
 
 /**
- * The call is done with `dir`: no longer listed, and removed (recursive, force) — or, with `keep`, left to the caller
- * (an image run's directory holds the artifact the tool returns). Only a directory takeWorkDir listed is removed: one it
- * never listed (a caller's `cwd` passed by mistake) and a second release of the same one are left alone. A removal
- * that throws throws, as the bare rmSync did.
+ * The call is done with `dir`: no longer listed, and removed (recursive, force) — or, with `keep`, left to the caller.
+ * With `ifEmpty`, one rmdir: a directory holding anything (an image run's artifact) is left to the caller, never thrown
+ * over. Only a directory takeWorkDir listed is removed: one it never listed (a caller's `cwd` passed by mistake) and a
+ * second release of the same one are left alone. A recursive removal that throws throws, as the bare rmSync did.
  */
-export function releaseWorkDir(dir, { keep = false } = {}) {
+export function releaseWorkDir(dir, { keep = false, ifEmpty = false } = {}) {
   if (!WORK_DIRS.delete(dir)) return;
+  if (ifEmpty) {
+    try { rmdirSync(dir); } catch { /* holds something, or cannot be removed: left to the caller */ }
+    return;
+  }
   if (!keep) rmSync(dir, { recursive: true, force: true });
 }
 

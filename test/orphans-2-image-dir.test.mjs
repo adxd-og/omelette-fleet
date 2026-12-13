@@ -1,6 +1,7 @@
 /**
  * orphans-2 T5, change 1: an image call that left nothing in its directory leaves no directory; one that saved a file
  * keeps it and returns the path. One row per unit, each pinning its own adapter's `finally`. Fake vendor CLIs only.
+ * The 1.15.1 panel: the directory goes by one rmdir (releaseWorkDir's `ifEmpty`), so a file is never removed with it.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,7 +10,20 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import geminiUnit from '../units/gemini/adapter.mjs';
 import codexUnit from '../units/codex/adapter.mjs';
+import { releaseWorkDir, takeWorkDir } from '../core/spawn.mjs';
 import { createUnitRuntime } from '../core/unit.mjs';
+
+test('releaseWorkDir with ifEmpty is one rmdir: an empty directory goes; one holding a file — written after any look a check could have taken — keeps it, and nothing throws', () => {
+  const empty = takeWorkDir(join(tmpdir(), 'omelette-orphans2-release-'));
+  releaseWorkDir(empty, { ifEmpty: true });
+  assert.equal(existsSync(empty), false);
+  const full = takeWorkDir(join(tmpdir(), 'omelette-orphans2-release-'));
+  try {
+    writeFileSync(join(full, 'late.png'), 'PNG');
+    releaseWorkDir(full, { ifEmpty: true });
+    assert.equal(readFileSync(join(full, 'late.png'), 'utf8'), 'PNG');
+  } finally { rmSync(full, { recursive: true, force: true }); }
+});
 
 /** The unit with its vendor binary replaced by `node <fake>`. */
 const wrap = (unit, env, fake) => createUnitRuntime(
