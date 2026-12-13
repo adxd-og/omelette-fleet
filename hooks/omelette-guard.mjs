@@ -3131,10 +3131,13 @@ const HANDOFF = 'HANDOFF: re-read .omelette/ledger-*.md before continuing.';
  * Write to a file never Read were the open paths. These rules close them for
  * EVERY agent, the main thread included, before the git rule's role gate.
  *
- * A path is curated by its NAME: resolved against the event's cwd, `..` folded
- * as text, no symlink followed — the file's own name is what the rule protects,
- * whatever it points to — within the PROJECT the cwd belongs to (projectRoot).
- * The register's path is the one thing read from outside this file:
+ * A path is curated by its NAME and where it lies: resolved against the event's
+ * cwd, `..` folded as text, no symlink followed — the file's own name is what
+ * the rule protects, whatever it points to — directly in ANY `.omelette/` but
+ * the fleet home's, whichever directory the command runs in (1.16.0; before, in
+ * the nearest project's alone). The register's path is read for every project
+ * from the cwd upward (projectRoots), and it is the one thing read from outside
+ * this file:
  * core/ledger.mjs's readRegisterPath, through the one import this guard makes
  * (loadLedgerModule), so the file curated is the file the print reads. Without
  * the module, `.omelette/decisions.md` alone.
@@ -3145,70 +3148,107 @@ const HANDOFF = 'HANDOFF: re-read .omelette/ledger-*.md before continuing.';
  * itself are out of its reach.
  */
 const CURATED_NAMES = ['backlog.md', 'decisions.md'];
-const LEDGER_GLOB = 'ledger-*.md';
 const LEDGER_NAME = /^ledger-.*\.md$/;
 const CURATED_BASH = (file) => `${file} is appended to, never rewritten; to replace it on purpose, move it first`;
 const CURATED_WRITE = (file) => `${file} is appended to, never rewritten: Edit for an in-place change (the harness checks it has not moved since your read), append otherwise; to replace it on purpose, move it first`;
 /** What a guard without core/ledger.mjs curates, said once on stderr. */
 const REGISTER_UNREAD = 'its register: redirect is not read, .omelette/decisions.md is curated alone';
 
-const rootCache = new Map(); //    one walk up per cwd, per event
-const curatedCache = new Map(); // one register read per project, per event
+const rootCache = new Map(); //     one walk up per cwd, per event
+const registerCache = new Map(); // one register read per project, per event
+let fleetHomes = null; //           the fleet home's spellings, read once per event (isFleetHome)
 
 /**
- * THE PROJECT a cwd belongs to: the nearest directory, cwd included, holding a
- * `.omelette/` directory — a session sitting in `<proj>/sub` still guards
- * `<proj>/.omelette` — else cwd itself, with `omelette: false`. The FLEET HOME
- * (`~/.omelette`, or OMELETTE_HOME) is passed over: it holds the units' state,
- * not a project's, and every project under the home directory without a
- * `.omelette` of its own would otherwise be rooted at `~`.
+ * THE FLEET HOME (`~/.omelette`, or OMELETTE_HOME) holds the units' state, not a project's: it is never a project's
+ * `.omelette/`, and nothing in it is curated. A directory is the fleet home when it is one of the two spellings as
+ * text, or when it and one of them realpath to the same directory (1.16.0): a home that is a symlink, or one reached
+ * through a symlinked path, is passed over all the same. A spelling that does not resolve is compared as text alone.
  */
-function projectRoot(cwd) {
+function isFleetHome(dir) {
+  if (fleetHomes === null) {
+    const own = str(process.env.OMELETTE_HOME).trim();
+    const text = new Set([join(homedir(), '.omelette'), ...(own ? [resolve(own)] : [])]);
+    const real = new Set();
+    for (const path of text) {
+      try { real.add(realpathSync.native(path)); } catch { /* absent: compared as text alone */ }
+    }
+    fleetHomes = { text, real };
+  }
+  if (fleetHomes.text.has(dir)) return true;
+  if (!fleetHomes.real.size) return false;
+  try { return fleetHomes.real.has(realpathSync.native(dir)); } catch { return false; }
+}
+
+/** How many projects, from the cwd upward, the curated rule reads a register redirect for (1.16.0). */
+const PROJECT_ROOTS_MAX = 8;
+
+/**
+ * THE PROJECTS a cwd lies in, nearest first: each directory from the cwd upward, cwd included, holding a `.omelette/`
+ * directory that is not the fleet home — at most PROJECT_ROOTS_MAX of them. A session in `<proj>/sub` with a
+ * `sub/.omelette/` of its own lies in both (1.16.0: before, the nearest alone answered).
+ */
+function projectRoots(cwd) {
   const start = resolve(cwd);
   if (rootCache.has(start)) return rootCache.get(start);
-  const own = str(process.env.OMELETTE_HOME).trim();
-  const fleet = new Set([join(homedir(), '.omelette'), ...(own ? [resolve(own)] : [])]);
-  let found = { root: start, omelette: false };
-  for (let dir = start; ; dir = dirname(dir)) {
+  const roots = [];
+  for (let dir = start; roots.length < PROJECT_ROOTS_MAX; dir = dirname(dir)) {
     const candidate = join(dir, '.omelette');
     try {
-      if (!fleet.has(candidate) && statSync(candidate).isDirectory()) { found = { root: dir, omelette: true }; break; }
+      if (statSync(candidate).isDirectory() && !isFleetHome(candidate)) roots.push(dir);
     } catch { /* not here */ }
     if (dirname(dir) === dir) break;
   }
-  rootCache.set(start, found);
-  return found;
+  rootCache.set(start, roots);
+  return roots;
 }
 
 /**
- * Every curated path of the project `cwd` belongs to: absolute paths, the
- * ledgers as the glob `<root>/.omelette/ledger-*.md` (isCurated matches it by
- * name), and the register redirect when the module is loaded and
- * readRegisterPath accepts it — a redirect it refuses curates nothing more.
+ * THE PROJECT a cwd belongs to — what a refusal names its paths against (shown) and what decides whether a `cd` is
+ * followed (bashWrites): the nearest of projectRoots, else the cwd itself with `omelette: false`.
  */
-function curatedTargets(cwd) {
-  const { root } = projectRoot(cwd);
-  if (curatedCache.has(root)) return curatedCache.get(root);
-  const dir = join(root, '.omelette');
-  const targets = new Set([...CURATED_NAMES, LEDGER_GLOB].map((name) => join(dir, name)));
-  try {
-    const register = ledgerModule ? ledgerModule.readRegisterPath(root) : null;
-    if (isObject(register) && typeof register.path === 'string') targets.add(resolve(root, register.path));
-  } catch { /* a register nobody can read redirects nothing */ }
-  curatedCache.set(root, targets);
-  return targets;
+function projectRoot(cwd) {
+  const [root] = projectRoots(cwd);
+  return root === undefined ? { root: resolve(cwd), omelette: false } : { root, omelette: true };
 }
 
-/** Is `path`, resolved against `cwd` and never followed through a link, a curated file? */
+/**
+ * The register redirect of every project the cwd lies in (projectRoots), as absolute paths: each one a file the
+ * module's readRegisterPath accepts — a redirect it refuses curates nothing more. Read once per project, per event.
+ */
+function registerTargets(cwd) {
+  const found = new Set();
+  for (const root of projectRoots(cwd)) {
+    if (!registerCache.has(root)) {
+      let path = null;
+      try {
+        const register = ledgerModule ? ledgerModule.readRegisterPath(root) : null;
+        if (isObject(register) && typeof register.path === 'string') path = resolve(root, register.path);
+      } catch { /* a register nobody can read redirects nothing */ }
+      registerCache.set(root, path);
+    }
+    if (registerCache.get(root) !== null) found.add(registerCache.get(root));
+  }
+  return found;
+}
+
+/** A curated file's own name: `backlog.md`, `decisions.md` or a `ledger-*.md`. */
+const isCuratedFileName = (name) => CURATED_NAMES.includes(name) || LEDGER_NAME.test(name);
+
+/**
+ * CURATED BY LOCATION (1.16.0): a curated name lying directly in a directory named `.omelette` — any one, from any
+ * cwd — save the fleet home. `abs` is absolute, `..` folded as text, no link followed.
+ */
+const curatedByLocation = (abs) => basename(dirname(abs)) === '.omelette' && isCuratedFileName(basename(abs)) && !isFleetHome(dirname(abs));
+
+/** Is `path`, resolved against `cwd` and never followed through a link, a curated file — by where it lies, or as a register redirect of a project the cwd lies in? */
 function isCurated(cwd, path) {
   const abs = resolve(cwd, path);
-  if (curatedTargets(cwd).has(abs)) return true;
-  return dirname(abs) === join(projectRoot(cwd).root, '.omelette') && LEDGER_NAME.test(basename(abs));
+  return curatedByLocation(abs) || registerTargets(cwd).has(abs);
 }
 
-/** …and a bare name whose directory a `cd` made unknown: curated when any curated file carries it. */
+/** …and a bare name whose directory a `cd` made unknown: curated when it is a curated file's name or a register redirect's. */
 function isCuratedName(cwd, name) {
-  return LEDGER_NAME.test(name) || [...curatedTargets(cwd)].some((path) => basename(path) === name);
+  return isCuratedFileName(name) || [...registerTargets(cwd)].some((path) => basename(path) === name);
 }
 
 /**
@@ -3230,8 +3270,8 @@ function isPresent(path) {
 function rewritesCurated(cwd, path) {
   if (isAbsolute(path)) return isCurated(cwd, path) && isPresent(path);
   if (!isCuratedName(cwd, path)) return false;
-  const carrying = [...curatedTargets(cwd)].filter((p) => basename(p) === path);
-  if (LEDGER_NAME.test(path)) carrying.push(join(projectRoot(cwd).root, '.omelette', path));
+  const carrying = [...registerTargets(cwd)].filter((p) => basename(p) === path);
+  if (isCuratedFileName(path)) carrying.push(...projectRoots(cwd).map((root) => join(root, '.omelette', path)));
   return carrying.some(isPresent);
 }
 

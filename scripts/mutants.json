@@ -859,5 +859,33 @@
     "find": "const token = unquote(text, true); // `-\\-hard` is `--hard`",
     "replace": "const token = unquote(text); // `-\\-hard` is `--hard`",
     "breaks": "a reset mode is compared before its escapes come off: git reset -\\-hard passes, and both shells hand git --hard"
+  },
+  {
+    "id": "guard-curated-nearest-only",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "return curatedByLocation(abs) || registerTargets(cwd).has(abs);",
+    "replace": "return (curatedByLocation(abs) && dirname(abs) === join(projectRoot(cwd).root, '.omelette')) || registerTargets(cwd).has(abs);",
+    "breaks": "a sub/.omelette hides <proj>/.omelette from a session in sub, and from a cwd in no project the backlog is not curated"
+  },
+  {
+    "id": "guard-register-nearest-only",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "for (const root of projectRoots(cwd)) {",
+    "replace": "for (const root of projectRoots(cwd).slice(0, 1)) {",
+    "breaks": "only the nearest project's register redirect is curated"
+  },
+  {
+    "id": "guard-project-roots-uncapped",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "for (let dir = start; roots.length < PROJECT_ROOTS_MAX; dir = dirname(dir)) {",
+    "replace": "for (let dir = start; ; dir = dirname(dir)) {",
+    "breaks": "the register redirect is read past the eighth project up"
+  },
+  {
+    "id": "guard-fleet-home-text-only",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "try { return fleetHomes.real.has(realpathSync.native(dir)); } catch { return false; }",
+    "replace": "return false;",
+    "breaks": "a symlinked fleet home is taken for a project and its backlog curated"
   }
 ]
