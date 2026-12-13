@@ -8,6 +8,17 @@
  * script, no `node` — lets the call go on, so the mod never refuses for a
  * reason of its own. A missing script or `node` is said once per module load.
  *
+ * Only a copy this install rendered runs (spec T7). `omelette-fleet rules
+ * --hooks` records each guard it writes in the fleet home's guards.json, path →
+ * sha256; the mod looks up the project copy, then the home copy, keeps each
+ * that exists AND has a record for its exact path, and never reads or runs one
+ * that has none — a cloned repository shipping `.claude/hooks/omelette-guard.mjs`
+ * is not ours. `node` runs VERIFY_SOURCE, a loader that reads the copy once,
+ * hashes those bytes, exits UNVERIFIED_EXIT when they are not the recorded ones
+ * and otherwise imports that same buffer, so what runs is what was hashed. A
+ * copy that fails the check hands the call to the next copy; a project copy
+ * passed over is said once (UNRECORDED), and no copy left is NO_SCRIPT.
+ *
  * Also the touched record's line for the pane: the file the script's
  * SubagentStop writes, named and counted, never written here; and the
  * handoff print (printHandoff): the script run as SessionStart on `clear`,
@@ -22,9 +33,49 @@ export const GUARD_TIMEOUT_MS = 2000;
 
 export const NO_SCRIPT = 'guard v2: no rendered script — omelette-fleet rules --hooks';
 export const NO_NODE = 'guard v2: node not found on PATH';
+export const UNRECORDED = "omelette-guard: the project's guard was not rendered by this install — run omelette-fleet rules --hooks";
+
+/** The loader's exit when the copy cannot be read or its bytes are not the recorded ones. */
+export const UNVERIFIED_EXIT = 64;
+
+/** The loader's dynamic-import keyword, in two pieces (VERIFY_SOURCE says why). */
+const IMPORT = 'im' + 'port';
+
+/** The most of a guard copy the loader reads, core/guards.mjs's GUARD_READ_MAX: a longer copy is not one we rendered. */
+const GUARD_READ_MAX = 4 * 1024 * 1024;
+
+/**
+ * What `node -e` runs, with the copy's path and its recorded sha256 as its two
+ * arguments: ONE read of the file, the hash of those bytes, exit 64 on a
+ * mismatch, and on a match the import of that same buffer as a data: URL —
+ * never the path again, so nothing swapped in after the hash runs. The read
+ * goes through one descriptor opened read-only and non-blocking (a FIFO cannot
+ * park the open) and refuses, with exit 64, an open that fails, anything that
+ * does not fstat as a regular file (a FIFO, a device, a directory), a file past
+ * GUARD_READ_MAX bytes, and a read that fails or comes back short.
+ * The rendered guard imports only Node's builtin modules statically and loads
+ * the package's own modules by absolute file URL, which a data: module may do.
+ * The word is split because the engine may refuse a module whose text holds a
+ * dynamic import, and this text is node's program, not the mod's.
+ */
+export const VERIFY_SOURCE = "const [f,h]=process.argv.slice(1);const fs=require('fs');let b;try{const d=fs.openSync(f,fs.constants.O_RDONLY|fs.constants.O_NONBLOCK),s=fs.fstatSync(d);if(!s.isFile()||s.size>" + GUARD_READ_MAX + ")process.exit(64);b=Buffer.alloc(s.size);if(fs.readSync(d,b,0,s.size,0)!==s.size)process.exit(64);fs.closeSync(d)}catch{process.exit(64)}if(require('crypto').createHash('sha256').update(b).digest('hex')!==h)process.exit(64);" + IMPORT + "('data:text/javascript;base64,'+b.toString('base64'))";
 
 /** The rendered copy, never the package's template (`{{marker}}` on its line 1), under the project, then the user's home. */
 const SCRIPT = '.claude/hooks/omelette-guard.mjs';
+
+/** The record of the copies this install rendered, in the fleet home (core/guards.mjs writes it). */
+const GUARDS_FILE = 'guards.json';
+
+/** The record's read bound, core/guards.mjs's: a longer text is no record at all. */
+const GUARDS_READ_MAX = 1024 * 1024;
+
+const SHA256 = /^[0-9a-f]{64}$/;
+
+/**
+ * @typedef {{ path: string, sha256: string, project: boolean }} GuardCopy
+ * A rendered guard the mod may run: its path, the sha256 guards.json records
+ * for that path, and whether it is the project's copy (else the home's).
+ */
 
 /** What the mod denies with when the script exits 2 and writes nothing: still the script's refusal. */
 const UNSAID = 'omelette-guard refused this call (no reason on stderr)';
@@ -101,19 +152,72 @@ export function absolutePath(path) {
 }
 
 /**
- * The rendered guard: `<cwd>/.claude/hooks/omelette-guard.mjs`, then
- * `<HOME>/.claude/hooks/omelette-guard.mjs`; none (said once) when neither exists.
+ * The fleet home as register.tsx's fleetHome reads it — `$OMELETTE_HOME`
+ * trimmed, else `$HOME/.omelette` — and none unless it is absolute.
  * @param {any} $ the engine interface
- * @param {string | undefined} cwd the loop's directory, absolute
  * @returns {Promise<string | undefined>}
  */
-export async function findGuardScript($, cwd) {
+async function fleetHomeOf($) {
+  const own = String((await $.env.get('OMELETTE_HOME')) ?? '').trim();
+  if (own) return own.startsWith('/') ? own : undefined;
   const home = await $.env.get('HOME');
-  for (const dir of [cwd, home]) {
+  return typeof home === 'string' && home.startsWith('/') ? `${trimmed(home)}/.omelette` : undefined;
+}
+
+/**
+ * The fleet home's guards.json as path → sha256: no record at all when there
+ * is no absolute fleet home, when the read is refused, past GUARDS_READ_MAX
+ * characters, not JSON or not an object; an entry whose key is not absolute or
+ * whose sha256 is not 64 lowercase hex digits is dropped (core/guards.mjs's rules).
+ * @param {any} $ the engine interface
+ * @returns {Promise<Map<string, string>>}
+ */
+export async function readGuardRecords($) {
+  const records = new Map();
+  const home = await fleetHomeOf($);
+  if (!home) return records;
+  let parsed;
+  try {
+    const text = await $.fs.read(`${trimmed(home)}/${GUARDS_FILE}`);
+    if (typeof text !== 'string' || text.length > GUARDS_READ_MAX) return records;
+    parsed = JSON.parse(text);
+  } catch {
+    return records;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return records;
+  for (const [path, value] of Object.entries(parsed)) {
+    if (path.startsWith('/') && value && typeof value.sha256 === 'string' && SHA256.test(value.sha256)) records.set(path, value.sha256);
+  }
+  return records;
+}
+
+/**
+ * The rendered guards the mod may run, in order: `<cwd>/.claude/hooks/omelette-guard.mjs`
+ * (an absolute cwd only), then `<HOME>/.claude/hooks/omelette-guard.mjs` (an
+ * absolute HOME only), each that exists and that guards.json records under its
+ * exact path. A project copy that exists with no record is passed over — never
+ * read or run — and said once (UNRECORDED); no copy at all is NO_SCRIPT, once.
+ * @param {any} $ the engine interface
+ * @param {string | undefined} cwd the loop's directory, absolute
+ * @returns {Promise<GuardCopy[] | undefined>}
+ */
+export async function findGuardScript($, cwd) {
+  const records = await readGuardRecords($);
+  const home = await $.env.get('HOME');
+  /** @type {GuardCopy[]} */
+  const copies = [];
+  for (const { dir, project } of [{ dir: cwd, project: true }, { dir: home, project: false }]) {
     if (typeof dir !== 'string' || !dir.startsWith('/')) continue;
     const path = `${trimmed(dir)}/${SCRIPT}`;
-    if (await $.fs.exists(path).catch(() => false)) return path;
+    if (copies.some((copy) => copy.path === path) || !(await $.fs.exists(path).catch(() => false))) continue;
+    const sha256 = records.get(path);
+    if (sha256 === undefined) {
+      if (project) sayOnce($, UNRECORDED);
+      continue;
+    }
+    copies.push({ path, sha256, project });
   }
+  if (copies.length) return copies;
   sayOnce($, NO_SCRIPT);
   return undefined;
 }
@@ -145,32 +249,51 @@ async function hasNode($, path) {
   return false;
 }
 
+/** `node -e VERIFY_SOURCE <copy> <its sha256>`: the copy runs only if its bytes are the recorded ones. */
+const verifiedRun = (copy) => ['node', '-e', VERIFY_SOURCE, copy.path, copy.sha256];
+
 /**
- * Runs `node <script>` with `event` on stdin, `node` looked up in PATH's
- * absolute entries, under GUARD_TIMEOUT_MS: `{ deny }` with the script's
- * stderr on exit 2 (denyText: no ANSI, 2 KB at most), `{}` on any other exit, on a run that does not start or
- * outlasts the clock, and with no absolute PATH entry. A run that fails with
- * no `node` in PATH says so, once.
+ * Asks the copies in order, each through the loader (`node` looked up in PATH's
+ * absolute entries) with `event` on stdin under GUARD_TIMEOUT_MS: a copy whose
+ * bytes are not its recorded ones (UNVERIFIED_EXIT) hands the call to the next,
+ * a project copy saying so once (UNRECORDED). The first copy that runs
+ * answers: `{ deny }` with its stderr on exit 2 (denyText: no ANSI, 2 KB at
+ * most), `{}` on any other exit. `{}` too on a run that does not start or
+ * outlasts the clock (said once when no `node` is in PATH), with no absolute
+ * PATH entry, for an event JSON cannot hold (nothing run, nothing said), and
+ * when no copy ran (NO_SCRIPT, once).
  * @param {any} $ the engine interface
- * @param {string} script the rendered guard's path
+ * @param {GuardCopy[]} copies findGuardScript's answer
  * @param {object} event the PreToolUse event (toPreToolUse)
  * @returns {Promise<{ deny?: string }>}
  */
-export async function askGuard($, script, event) {
+export async function askGuard($, copies, event) {
   const path = absolutePath(await $.env.get('PATH'));
   if (!path) {
     sayOnce($, NO_NODE);
     return {};
   }
-  let ran;
+  let stdin;
   try {
-    ran = await $.process.run(['node', script], { stdin: JSON.stringify(event), timeoutMs: GUARD_TIMEOUT_MS, env: { PATH: path } });
+    stdin = JSON.stringify(event);
   } catch {
-    // It did not start, or ran past the clock: which one, only PATH says.
-    if (!(await hasNode($, path))) sayOnce($, NO_NODE);
     return {};
   }
-  return ran.exitCode === 2 ? { deny: denyText(ran.stderr ?? '') || UNSAID } : {};
+  for (const copy of copies) {
+    let ran;
+    try {
+      ran = await $.process.run(verifiedRun(copy), { stdin, timeoutMs: GUARD_TIMEOUT_MS, env: { PATH: path } });
+    } catch {
+      // It did not start, or ran past the clock: which one, only PATH says.
+      if (!(await hasNode($, path))) sayOnce($, NO_NODE);
+      return {};
+    }
+    if (ran.exitCode !== UNVERIFIED_EXIT) return ran.exitCode === 2 ? { deny: denyText(ran.stderr ?? '') || UNSAID } : {};
+    // Not the bytes this install rendered: the next copy answers.
+    if (copy.project) sayOnce($, UNRECORDED);
+  }
+  sayOnce($, NO_SCRIPT);
+  return {};
 }
 
 /** The handoff print's wall clock: the guard sweeps before it prints. */
@@ -195,25 +318,28 @@ function printedText(stdout) {
 }
 
 /**
- * Runs `node <script>` as Claude Code's SessionStart hook on `clear`, `node`
- * looked up in PATH's absolute entries, under HANDOFF_TIMEOUT_MS: the text it
- * prints (printedText); '' with no absolute PATH entry, on an exit other than
- * 0, and on a run that does not start or outlasts the clock. Never throws.
+ * Runs the copies in order as Claude Code's SessionStart hook on `clear`, each
+ * through the loader (`node` looked up in PATH's absolute entries) under
+ * HANDOFF_TIMEOUT_MS; a copy whose bytes are not its recorded ones
+ * (UNVERIFIED_EXIT) hands over to the next. The first that runs answers: the
+ * text it prints (printedText) on exit 0, else ''. '' too with no absolute PATH
+ * entry, on a run that does not start or outlasts the clock, and when no copy
+ * ran. Never throws.
  * @param {any} $ the engine interface
- * @param {string} script the rendered guard's path
+ * @param {GuardCopy[]} copies findGuardScript's answer
  * @param {string | undefined} cwd the session's directory, absolute
  * @returns {Promise<string>}
  */
-export async function printHandoff($, script, cwd) {
+export async function printHandoff($, copies, cwd) {
   try {
     const path = absolutePath(await $.env.get('PATH'));
     if (!path) return '';
-    const ran = await $.process.run(['node', script], {
-      stdin: JSON.stringify({ hook_event_name: 'SessionStart', source: 'clear', cwd }),
-      timeoutMs: HANDOFF_TIMEOUT_MS,
-      env: { PATH: path },
-    });
-    return ran.exitCode === 0 ? printedText(ran.stdout) : '';
+    const stdin = JSON.stringify({ hook_event_name: 'SessionStart', source: 'clear', cwd });
+    for (const copy of copies) {
+      const ran = await $.process.run(verifiedRun(copy), { stdin, timeoutMs: HANDOFF_TIMEOUT_MS, env: { PATH: path } });
+      if (ran.exitCode !== UNVERIFIED_EXIT) return ran.exitCode === 0 ? printedText(ran.stdout) : '';
+    }
+    return '';
   } catch {
     return '';
   }

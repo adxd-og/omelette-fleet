@@ -357,6 +357,13 @@
     "breaks": "the cache is read by name: a link to a FIFO blocks cachedCheck (1.7.2 fix round A)"
   },
   {
+    "id": "core-guards-cap-off",
+    "file": "core/guards.mjs",
+    "find": "export const GUARDS_READ_MAX = 1024 * 1024;",
+    "replace": "export const GUARDS_READ_MAX = 4 * 1024 * 1024;",
+    "breaks": "a guards.json past the 1 MiB cap is read and its records kept (spec T7)"
+  },
+  {
     "id": "gemini-accept-edits-read-only",
     "file": "units/gemini/adapter.mjs",
     "find": "const acceptEdits = ctx.mode === 'workspace-write' && !!c.cwd;",
@@ -453,6 +460,55 @@
     "find": "if (id !== undefined && !isValidResultId(id)) {",
     "replace": "if (id !== undefined && !/^\\d{8}T\\d{6}Z-\\d+-\\d+$/.test(id)) {",
     "breaks": "`results <unit> <id>` takes a 200-char id that matches the id format: the CLI has no length bound of its own"
+  },
+  {
+    "id": "bin-guards-not-recorded",
+    "file": "bin/omelette-fleet.mjs",
+    "find": "try { recordGuard(f.path, f.next, PKG.version); }",
+    "replace": "try { /* not recorded */ }",
+    "breaks": "rules --hooks writes the guard and records nothing: the mod runs no copy of it (spec T7)"
+  },
+  {
+    "id": "bin-doctor-unrecorded-silent",
+    "file": "bin/omelette-fleet.mjs",
+    "find": "if (halves.length && projectGuard === 'unrecorded') halves.push(PROJECT_GUARD_UNRECORDED);",
+    "replace": "",
+    "breaks": "doctor's guard line does not say that the mod will not run an unrecorded project guard (spec T7)"
+  },
+  {
+    "id": "mod-guard-loader-unverified",
+    "file": "mods/omelette-fleet/hooks/guard.mjs",
+    "find": "if(require('crypto').createHash('sha256').update(b).digest('hex')!==h)process.exit(64);",
+    "replace": "",
+    "breaks": "the loader runs a copy whose bytes are not the recorded ones: a changed project guard runs instead of the home one (spec T7)"
+  },
+  {
+    "id": "mod-guard-loader-reads-path",
+    "file": "mods/omelette-fleet/hooks/guard.mjs",
+    "find": "IMPORT + \"('data:text/javascript;base64,'+b.toString('base64'))\"",
+    "replace": "IMPORT + \"(require('url').pathToFileURL(f).href)\"",
+    "breaks": "the loader imports the path after hashing its bytes: a file swapped in between runs unchecked (spec T7, the session's ruling)"
+  },
+  {
+    "id": "mod-guard-loader-not-regular-file",
+    "file": "mods/omelette-fleet/hooks/guard.mjs",
+    "find": "if(!s.isFile()||s.size>",
+    "replace": "if(s.size>",
+    "breaks": "the loader takes a FIFO for a copy: one recorded with the sha256 of the empty buffer hashes a match, an empty module runs (exit 0) and askGuard answers {} in place of the home copy's deny (spec T7 fix round)"
+  },
+  {
+    "id": "mod-guard-unrecorded-runs",
+    "file": "mods/omelette-fleet/hooks/guard.mjs",
+    "find": "if (sha256 === undefined) {",
+    "replace": "if (false) {",
+    "breaks": "a project guard guards.json does not record stays a candidate and node runs it (spec T7)"
+  },
+  {
+    "id": "mod-guard-no-fallback",
+    "file": "mods/omelette-fleet/hooks/guard.mjs",
+    "find": "if (copy.project) sayOnce($, UNRECORDED);",
+    "replace": "return {};",
+    "breaks": "a project copy that fails the hash check lets the call go instead of handing it to the home copy (spec T7)"
   },
   {
     "id": "guard-push-allowed",

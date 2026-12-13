@@ -6,11 +6,11 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { NO_NODE, NO_SCRIPT, askGuard, denyText, findGuardScript, touchedLine } from '../mods/omelette-fleet/hooks/guard.mjs';
+import { NO_NODE, NO_SCRIPT, UNRECORDED, VERIFY_SOURCE, askGuard, denyText, findGuardScript, touchedLine } from '../mods/omelette-fleet/hooks/guard.mjs';
 import { initialState, reduce } from '../mods/omelette-fleet/hooks/model.mjs';
 
-/** A `$` with the files that exist, the environment, and what a run answers (a function, so a test can throw). */
-function fake({ exists = [], env = {}, run = () => ({ exitCode: 0, stdout: '', stderr: '' }) } = {}) {
+/** A `$` with the files that exist, the texts `fs.read` answers (else it rejects), the environment, and what a run answers (a function, so a test can throw). */
+function fake({ exists = [], files = {}, env = {}, run = () => ({ exitCode: 0, stdout: '', stderr: '' }) } = {}) {
   const logs = [];
   const runs = [];
   return {
@@ -18,7 +18,13 @@ function fake({ exists = [], env = {}, run = () => ({ exitCode: 0, stdout: '', s
     runs,
     $: {
       env: { get: async (name) => env[name] },
-      fs: { exists: async (path) => exists.includes(path) },
+      fs: {
+        exists: async (path) => exists.includes(path),
+        read: async (path) => {
+          if (files[path] === undefined) throw new Error(`ENOENT: ${path}`);
+          return files[path];
+        },
+      },
       ui: { log: (text) => logs.push(text) },
       process: { run: async (argv, init) => { runs.push({ argv, init }); return run(argv, init); } },
     },
@@ -27,16 +33,23 @@ function fake({ exists = [], env = {}, run = () => ({ exitCode: 0, stdout: '', s
 
 const SCRIPT = '/p/.claude/hooks/omelette-guard.mjs';
 const HOME_SCRIPT = '/h/.claude/hooks/omelette-guard.mjs';
+const SHA = 'a'.repeat(64);
+/** The project copy as findGuardScript hands it on: its path, its recorded hash. */
+const COPIES = [{ path: SCRIPT, sha256: SHA, project: true }];
+/** guards.json under HOME's fleet home, recording `paths` with SHA. */
+const guards = (...paths) => ({ '/h/.omelette/guards.json': JSON.stringify(Object.fromEntries(paths.map((path) => [path, { sha256: SHA, version: '1.16.0' }]))) });
 
-test('the script lookup: the project first, then HOME; a relative or missing cwd is skipped; none says so once', async () => {
-  const both = fake({ exists: [SCRIPT, HOME_SCRIPT], env: { HOME: '/h' } });
-  assert.equal(await findGuardScript(both.$, '/p'), SCRIPT);
-  assert.equal(await findGuardScript(both.$, '/p/'), SCRIPT, 'a trailing slash does not double');
+test('the script lookup: the recorded copies, the project first, then HOME; a relative or missing cwd is skipped; none says so once', async () => {
+  const project = { path: SCRIPT, sha256: SHA, project: true };
+  const home = { path: HOME_SCRIPT, sha256: SHA, project: false };
+  const both = fake({ exists: [SCRIPT, HOME_SCRIPT], files: guards(SCRIPT, HOME_SCRIPT), env: { HOME: '/h' } });
+  assert.deepEqual(await findGuardScript(both.$, '/p'), [project, home]);
+  assert.deepEqual(await findGuardScript(both.$, '/p/'), [project, home], 'a trailing slash does not double');
 
-  const homeOnly = fake({ exists: [HOME_SCRIPT], env: { HOME: '/h' } });
-  assert.equal(await findGuardScript(homeOnly.$, '/p'), HOME_SCRIPT);
-  assert.equal(await findGuardScript(homeOnly.$, undefined), HOME_SCRIPT, 'no cwd: HOME still answers');
-  assert.equal(await findGuardScript(homeOnly.$, 'work'), HOME_SCRIPT, 'a relative cwd is never looked up');
+  const homeOnly = fake({ exists: [HOME_SCRIPT], files: guards(SCRIPT, HOME_SCRIPT), env: { HOME: '/h' } });
+  assert.deepEqual(await findGuardScript(homeOnly.$, '/p'), [home]);
+  assert.deepEqual(await findGuardScript(homeOnly.$, undefined), [home], 'no cwd: HOME still answers');
+  assert.deepEqual(await findGuardScript(homeOnly.$, 'work'), [home], 'a relative cwd is never looked up');
 
   const none = fake({ env: { HOME: 'relative-home' } });
   assert.equal(await findGuardScript(none.$, '/p'), undefined);
@@ -46,7 +59,7 @@ test('the script lookup: the project first, then HOME; a relative or missing cwd
 
 test('askGuard: exit 2 denies with the trimmed stderr, stdout and the other exits never do, a failed run lets the call go', async () => {
   const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'x' } };
-  const ask = (run) => askGuard(fake({ exists: ['/n/node'], env: { PATH: '/n' }, run }).$, SCRIPT, event);
+  const ask = (run) => askGuard(fake({ exists: ['/n/node'], env: { PATH: '/n' }, run }).$, COPIES, event);
 
   assert.deepEqual(await ask(() => ({ exitCode: 2, stdout: 'OUT', stderr: ' no \n' })), { deny: 'no' });
   const unsaid = await ask(() => ({ exitCode: 2, stdout: 'OUT', stderr: '' }));
@@ -61,16 +74,16 @@ test('askGuard: an event JSON cannot hold (a cycle, a BigInt) lets the call go a
   cyclic.tool_input.self = cyclic;
   for (const event of [cyclic, { tool_input: { n: 1n } }]) {
     const { $, runs, logs } = fake({ exists: ['/n/node'], env: { PATH: '/n' } });
-    assert.deepEqual(await askGuard($, SCRIPT, event), {});
+    assert.deepEqual(await askGuard($, COPIES, event), {});
     assert.deepEqual(runs, [], 'nothing to run');
     assert.deepEqual(logs, [], 'node is on PATH: nothing to say');
   }
 });
 
-test('askGuard: the child gets node by name, the script, the event on stdin, a 2 s clock and the absolute PATH entries only', async () => {
+test('askGuard: the child gets node by name, the loader with the script and its recorded hash, the event on stdin, a 2 s clock and the absolute PATH entries only', async () => {
   const { $, runs } = fake({ exists: ['/n/node'], env: { PATH: 'rel/bin:/n:./x::/m/' } });
-  await askGuard($, SCRIPT, { tool_name: 'Edit' });
-  assert.deepEqual(runs[0].argv, ['node', SCRIPT]);
+  await askGuard($, COPIES, { tool_name: 'Edit' });
+  assert.deepEqual(runs[0].argv, ['node', '-e', VERIFY_SOURCE, SCRIPT, SHA]);
   assert.equal(runs[0].init.stdin, '{"tool_name":"Edit"}');
   assert.equal(runs[0].init.timeoutMs, 2000);
   assert.deepEqual(runs[0].init.env, { PATH: '/n:/m/' });
@@ -79,13 +92,22 @@ test('askGuard: the child gets node by name, the script, the event on stdin, a 2
 test('askGuard: a failed run with node on PATH says nothing; with none, the notice once', async () => {
   const failing = () => { throw new Error('boom'); };
   const present = fake({ exists: ['/n/node'], env: { PATH: '/n' }, run: failing });
-  await askGuard(present.$, SCRIPT, {});
+  await askGuard(present.$, COPIES, {});
   assert.deepEqual(present.logs, []);
 
   const absent = fake({ env: { PATH: '/n:/usr/bin' }, run: failing });
-  await askGuard(absent.$, SCRIPT, {});
-  await askGuard(absent.$, SCRIPT, {});
+  await askGuard(absent.$, COPIES, {});
+  await askGuard(absent.$, COPIES, {});
   assert.deepEqual(absent.logs.filter((line) => line === NO_NODE), [NO_NODE]);
+});
+
+test('askGuard: a copy whose bytes are not the recorded ones (exit 64) hands the call to the next copy, and the project copy says so once', async () => {
+  const answers = [64, 2];
+  const { $, runs, logs } = fake({ exists: ['/n/node'], env: { PATH: '/n' }, run: () => ({ exitCode: answers.shift(), stdout: '', stderr: 'no' }) });
+  const copies = [...COPIES, { path: HOME_SCRIPT, sha256: SHA, project: false }];
+  assert.deepEqual(await askGuard($, copies, {}), { deny: 'no' });
+  assert.deepEqual(runs.map((run) => run.argv[3]), [SCRIPT, HOME_SCRIPT]);
+  assert.deepEqual(logs, [UNRECORDED]);
 });
 
 test('touchedLine: no listed path reads 0 files; only lines that start with "- " count', () => {

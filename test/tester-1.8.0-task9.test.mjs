@@ -10,7 +10,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -99,6 +100,12 @@ test('the JSON print round-trips awkward ledger text: quotes, backslashes, a tab
   assert.equal(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, `${HANDOFF_MARKER}\n--- ledger-x.md · last handoff ---\n## Handoff (2026-11-03 — x)\n${AWKWARD}\n`);
 });
 
+/** A freshly rendered guard as the mod hands it on: the path and the hash of its bytes (what guards.json records). */
+const renderedCopy = () => {
+  const path = renderedGuard();
+  return [{ path, sha256: createHash('sha256').update(readFileSync(path)).digest('hex'), project: false }];
+};
+
 /** The engine's `$` for printHandoff: a real child process, as `$.process.run` makes one. */
 const engine = (path = process.env.PATH) => ({
   env: { get: async () => path },
@@ -114,7 +121,7 @@ test('the mod\'s printHandoff reads the real rendered guard: the text led by the
   const p = project({ git: false });
   p.write('.omelette/ledger-x.md', '# x\n## Handoff (2026-11-03 — x)\nnext: run npm test\n');
   p.write('.omelette/backlog.md', '| # | What |\n|---|---|\n| 1 | next |\n');
-  const text = await printHandoff(engine(), renderedGuard(), p.dir);
+  const text = await printHandoff(engine(), renderedCopy(), p.dir);
   assert.equal(text.split('\n')[0], HANDOFF_MARKER);
   assert.ok(text.includes('--- ledger-x.md · last handoff ---\n## Handoff (2026-11-03 — x)\nnext: run npm test\n'));
   assert.ok(text.includes('--- .omelette/backlog.md · first table ---'));
@@ -124,5 +131,5 @@ test('the mod\'s printHandoff reads the real rendered guard: the text led by the
 
 test('the mod\'s printHandoff on a project with no ledger answers the empty string', async () => {
   const p = project({ git: false });
-  assert.equal(await printHandoff(engine(), renderedGuard(), p.dir), '');
+  assert.equal(await printHandoff(engine(), renderedCopy(), p.dir), '');
 });

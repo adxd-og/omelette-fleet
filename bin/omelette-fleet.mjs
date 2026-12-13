@@ -55,6 +55,7 @@ import { visible } from '../core/log.mjs';
 import { callUnitServer } from '../core/client.mjs';
 import { AGENT_SETTINGS_SCHEMA, HANDOFF_SCHEMA, HYGIENE_SCHEMA, KEY_SCHEMA, SETTINGS_SCHEMA, WORKFLOW_SCHEMA, coerce, configPath, fleetHome, fleetSettings, handoffSettings, hygieneSettings, unitConfig, workflowSettings, writeFleetConfig } from '../core/config.mjs';
 import { changedSince, checkPointers, parseCommit, parsePointers, readBoundedFile } from '../core/check.mjs';
+import { guardRecordState, guardsPath, recordGuard } from '../core/guards.mjs';
 import { OMELETTE_WARN_BYTES, PLAN_NAME, hygieneWarning, omeletteStats, openLedger, registerStats, sizeLabel, sweepLedgers } from '../core/ledger.mjs';
 import { createResultStore, formatEntry, isValidResultId, renderResultHeader } from '../core/results.mjs';
 import { cachedCheck, cliVersionMarks, compareSemver, currentVersion, detectInstall, packageRoot, updateCheckEnabled } from '../core/update.mjs';
@@ -2184,6 +2185,16 @@ async function cmdRules(argv) {
     if (r.code) code = 1;
     if (r.line && r.line.startsWith('written ') && LOADED_BY_A_SESSION.has(f.kind)) wrote = true;
     if (!r.code && f.kind === 'hooks' && !flags.remove) toWire.push(f.path);
+    // The guard as written (or found up to date: its text IS f.next), recorded
+    // by its bytes in the fleet home — the mod runs a copy only while they
+    // match. A failure is a stderr line and exit 1; stdout gains nothing.
+    if (!r.code && f.kind === 'hooks' && !flags.remove && !flags.dryRun) {
+      try { recordGuard(f.path, f.next, PKG.version); }
+      catch (e) {
+        err(`omelette-fleet rules: cannot record ${f.path} in ${guardsPath()}: ${(e && e.message) || e}`);
+        code = 1;
+      }
+    }
     // The skill's own directory, once its SKILL.md is gone — and only after a
     // removal that really happened: `--dry-run` changes nothing at all, and a
     // "nothing to remove" run never owned anything in that directory.
@@ -2547,6 +2558,9 @@ function modInstall({ home = homedir(), env = process.env } = {}) {
   return { enabled: enabled === true, installed: entry ? entry.version : null };
 }
 
+/** The guard line's note on a project guard the mod will not run (spec T7). */
+const PROJECT_GUARD_UNRECORDED = 'project guard not recorded by this install — the mod will not run it: run omelette-fleet rules --hooks';
+
 /**
  * THE GUARD LINE: the two deliveries of the guard's answer. The settings hook —
  * every PreToolUse entry, either scope, that calls the guard and sees Bash or
@@ -2556,9 +2570,10 @@ function modInstall({ home = homedir(), env = process.env } = {}) {
  * entries that see only Write are named as NOT wired, with what they miss, and
  * so is a SubagentStop entry with no PreToolUse entry beside it. The half that
  * holds is printed; with neither, no line: the hooks line already says what to
- * paste.
+ * paste. Beside either half, a project guard that guards.json does not record
+ * by its bytes (core/guards.mjs guardRecordState) is named: the mod passes it over.
  */
-function guardLine(wiring, mod, version) {
+function guardLine(wiring, mod, version, projectGuard = 'absent') {
   const entries = new Map();
   for (const g of [...wiring.project.guardMatchers, ...wiring.global.guardMatchers]) entries.set(g.matcher, g.bash);
   const bash = [...entries.values()].some(Boolean);
@@ -2575,6 +2590,7 @@ function guardLine(wiring, mod, version) {
     else if (compareSemver(mod.installed, version) < 0) halves.push(`mod omelette-fleet enabled, installed ${installed} (package ${version}): stale — reinstall, or the second delivery is absent`);
     else halves.push(`mod omelette-fleet enabled, installed ${installed} — the mod answers first`);
   }
+  if (halves.length && projectGuard === 'unrecorded') halves.push(PROJECT_GUARD_UNRECORDED);
   return halves.join(' · ');
 }
 
@@ -3227,7 +3243,8 @@ async function cmdDoctor(argv) {
     if (missing.length) out(`              ${scope} SessionStart misses ${missing.join(', ')} — replace the SessionStart group with the snippet from ${refreshCommand('hooks', scope)}`);
   }
   // Both deliveries of the guard's answer: the settings hook and the mod.
-  const guard = guardLine(wiring, modInstall({ home: homedir(), env: process.env }), PKG.version);
+  const projectGuard = guardRecordState(join(KINDS.hooks.dir({}).dir, HOOK_FILES[0]));
+  const guard = guardLine(wiring, modInstall({ home: homedir(), env: process.env }), PKG.version, projectGuard);
   if (guard) out(`guard         ${guard}`);
   for (const line of hookImportLines()) out(line);
   // What the installed guard will do about the handoff — read out of the script

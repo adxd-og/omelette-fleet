@@ -82,13 +82,13 @@ test('the PreToolUse event leaves the engine\'s keys out of tool_input, and says
 // Round 2: the deny text is capped, and the pane draws the touched line.
 
 const bytesOf = (text) => new TextEncoder().encode(text).length;
-/** askGuard against a `$` whose `node <script>` exits 2 with `stderr`. */
+/** askGuard against a `$` whose run of the project copy exits 2 with `stderr`. */
 const denyOf = async (stderr) => (await askGuard({
   env: { get: async () => '/n' },
   fs: { exists: async () => true },
   ui: { log: () => undefined },
   process: { run: async () => ({ exitCode: 2, stdout: '', stderr }) },
-}, '/p/.claude/hooks/omelette-guard.mjs', {})).deny;
+}, [{ path: '/p/.claude/hooks/omelette-guard.mjs', sha256: 'a'.repeat(64), project: true }], {})).deny;
 
 test('the deny text: ANSI escapes stripped, cut to 2 KB of UTF-8 with " …" when cut, whole when short', async () => {
   const coloured = await denyOf('\x1b[31mrefused\x1b[0m: \x1b]8;;https://x\x07link\x1b]8;;\x07 \x1b[1;4mbold\x1b[m\n');

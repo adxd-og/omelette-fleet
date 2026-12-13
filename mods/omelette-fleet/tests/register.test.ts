@@ -10,11 +10,20 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 import type { AgentInfo, On, RenderInput, SessionStartInput } from 'claude-code'
 
 import type { FleetState } from '../types'
+import { VERIFY_SOURCE } from '../hooks/guard.mjs'
 
 const PLUGIN = 'omelette-fleet'
 const NOW = Date.UTC(2026, 9, 8, 9, 0, 0)
 const SESSION: SessionStartInput = { cwd: '/home/op/work', surface: 'terminal', isInteractive: true }
 const HOME = '/home/op'
+
+/** The fleet home's guards.json (HOME's: these tests set no OMELETTE_HOME), and the hash it records for every rendered script. */
+const GUARDS = `${HOME}/.omelette/guards.json`
+const GUARD_SHA = 'a'.repeat(64)
+/** guards.json as `rules --hooks` writes it, recording `paths`. */
+const guardRecords = (paths: readonly string[]) => JSON.stringify(Object.fromEntries(paths.map(path => [path, { sha256: GUARD_SHA, version: '1.16.0' }])))
+/** The argv the mod runs a recorded script with: the loader, the script, its recorded hash. */
+const verified = (script: string) => ['node', '-e', VERIFY_SOURCE, script, GUARD_SHA]
 
 type World = {
   /** The fleet model as the plugin last wrote it to `$.state`, and how many writes it made. */
@@ -1258,6 +1267,8 @@ describe('guard v2: the mod runs the rendered guard (1.8.0)', () => {
   const SCRIPT = `${CWD}/.claude/hooks/omelette-guard.mjs`
   const NODE_DIR = '/opt/node/bin'
   const REFUSAL = 'omelette-coder never commits: the orchestrator commits reviewed work'
+  /** The fleet home's files for worldOf: guards.json recording the project's and HOME's rendered scripts. */
+  const RECORDED = { files: { [GUARDS]: guardRecords([SCRIPT, `${HOME}/.claude/hooks/omelette-guard.mjs`]) } }
 
   type Run = { argv: readonly string[]; init?: { stdin?: string; timeoutMs?: number; env?: Record<string, string> } }
   type Answer = { exitCode: number; stderr?: string } | { reject: string }
@@ -1265,8 +1276,9 @@ describe('guard v2: the mod runs the rendered guard (1.8.0)', () => {
 
   /**
    * The engine beneath the guard hook: the loop's directory, which files exist
-   * (the rendered scripts, `node` in a PATH entry), what `node <script>` answers,
-   * the transcript lines the plugin logs, and the tools that ran beneath it.
+   * (the rendered scripts — guards.json records them, RECORDED — and `node` in
+   * a PATH entry), what the run of a script answers, the transcript lines the
+   * plugin logs, and the tools that ran beneath it.
    */
   function guardOf(on: On, { scripts = [SCRIPT], nodes = [`${NODE_DIR}/node`], answer = { exitCode: 0 } }: { scripts?: string[]; nodes?: string[]; answer?: Answer } = {}): Guard {
     const guard: Guard = { runs: [], logs: [], tools: [] }
@@ -1301,7 +1313,7 @@ describe('guard v2: the mod runs the rendered guard (1.8.0)', () => {
   }
 
   test('(a) a Bash call in an omelette-coder loop: node runs the project\'s rendered script with the PreToolUse event, and exit 2 refuses the call with its stderr', async ($, on) => {
-    const world = worldOf(on)
+    const world = worldOf(on, RECORDED)
     mock.clock(on, { now: NOW })
     mock.env(on, { HOME, PATH: `${NODE_DIR}:node_modules/.bin:/usr/bin` })
     const guard = guardOf(on, { scripts: [SCRIPT, `${HOME}/.claude/hooks/omelette-guard.mjs`], answer: { exitCode: 2, stderr: `${REFUSAL}\n` } })
@@ -1309,7 +1321,7 @@ describe('guard v2: the mod runs the rendered guard (1.8.0)', () => {
 
     const result = await $.tool.call({ tool: 'Bash', command: 'git commit -m wip', agentId: 'agent-c1', tool_use_id: 'toolu_c1' } as never)
 
-    expect(guard.runs.map(run => run.argv)).toEqual([['node', SCRIPT]])
+    expect(guard.runs.map(run => run.argv)).toEqual([verified(SCRIPT)])
     expect(guard.runs[0]?.init?.timeoutMs).toBe(2000)
     expect(guard.runs[0]?.init?.env, 'node from PATH, its absolute entries only').toEqual({ PATH: `${NODE_DIR}:/usr/bin` })
     expect(eventOf(guard.runs[0])).toEqual({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git commit -m wip' }, agent_type: 'omelette-coder', cwd: CWD })
@@ -1320,7 +1332,7 @@ describe('guard v2: the mod runs the rendered guard (1.8.0)', () => {
   })
 
   test('(b) exit 0: the call goes through, the guard asked once', async ($, on) => {
-    worldOf(on)
+    worldOf(on, RECORDED)
     mock.clock(on, { now: NOW })
     mock.env(on, { HOME, PATH: NODE_DIR })
     const guard = guardOf(on, { answer: { exitCode: 0 } })
@@ -1334,7 +1346,7 @@ describe('guard v2: the mod runs the rendered guard (1.8.0)', () => {
 
   for (const [name, answer] of [['exit 1', { exitCode: 1, stderr: 'SyntaxError: Unexpected token' }], ['a rejection (timeout)', { reject: 'still running after 2000 ms' }]] as const) {
     test(`(c) ${name}: the call goes through, and the mod denies nothing of its own`, async ($, on) => {
-      const world = worldOf(on)
+      const world = worldOf(on, RECORDED)
       mock.clock(on, { now: NOW })
       mock.env(on, { HOME, PATH: NODE_DIR })
       const guard = guardOf(on, { answer })
@@ -1349,7 +1361,7 @@ describe('guard v2: the mod runs the rendered guard (1.8.0)', () => {
   }
 
   test('(d) no rendered script, in the project or under HOME: every call goes through, node never runs, and the mod says so once', async ($, on) => {
-    worldOf(on)
+    worldOf(on, RECORDED)
     mock.clock(on, { now: NOW })
     mock.env(on, { HOME, PATH: NODE_DIR })
     const guard = guardOf(on, { scripts: [] })
@@ -1363,7 +1375,7 @@ describe('guard v2: the mod runs the rendered guard (1.8.0)', () => {
   })
 
   test('(d) the script under HOME when the project has none; no node on PATH: every call goes through and the mod says so once', async ($, on) => {
-    worldOf(on)
+    worldOf(on, RECORDED)
     mock.clock(on, { now: NOW })
     mock.env(on, { HOME, PATH: `${NODE_DIR}:/usr/bin` })
     const home = `${HOME}/.claude/hooks/omelette-guard.mjs`
@@ -1372,13 +1384,13 @@ describe('guard v2: the mod runs the rendered guard (1.8.0)', () => {
 
     expect(await $.tool.call({ tool: 'Bash', command: 'git commit -m wip', agentId: 'agent-c1', tool_use_id: 'toolu_d3' } as never)).toMatchObject(BASH_RESULT)
     expect(await $.tool.call({ tool: 'Bash', command: 'git push', agentId: 'agent-c1', tool_use_id: 'toolu_d4' } as never)).toMatchObject(BASH_RESULT)
-    expect(guard.runs.map(run => run.argv[1]), 'the HOME copy is the one asked').toEqual([home, home])
+    expect(guard.runs.map(run => run.argv[3]), 'the HOME copy is the one asked').toEqual([home, home])
     expect(guard.tools).toEqual(['Bash', 'Bash'])
     expect(guard.logs).toEqual(['guard v2: node not found on PATH'])
   })
 
   test('(e) the main thread\'s Write: the script is asked with no agent_type', async ($, on) => {
-    worldOf(on)
+    worldOf(on, RECORDED)
     mock.clock(on, { now: NOW })
     mock.env(on, { HOME, PATH: NODE_DIR })
     const guard = guardOf(on)
@@ -1603,6 +1615,10 @@ describe('the handoff: a SessionStart entry, one copy, the compaction skip (1.8.
         : ({ deny: `ENOENT: ${e.path}` } as never),
     )
     on('fs.read', ($, e) => {
+      if (e.path === GUARDS) {
+        return { value: guardRecords(scripts) }
+      }
+
       const one = e.path.startsWith(`${OMELETTE}/`) ? ledgers[e.path.slice(OMELETTE.length + 1)] : undefined
 
       return one ? { value: one.text } : ({ deny: `ENOENT: ${e.path}` } as never)
@@ -1660,7 +1676,7 @@ describe('the handoff: a SessionStart entry, one copy, the compaction skip (1.8.
     on('classic.SessionStart', () => ({ additionalContext: [SUPERPOWERS, 'other'], sessionTitle: 'x' }))
 
     expect(await $.classic.SessionStart({ source: 'startup', cwd: CWD } as never)).toEqual({ additionalContext: [SUPERPOWERS, 'other', PRINT], sessionTitle: 'x' })
-    expect(seen.runs.map(run => run.argv)).toEqual([['node', SCRIPT]])
+    expect(seen.runs.map(run => run.argv)).toEqual([verified(SCRIPT)])
     expect(seen.runs[0]?.init?.timeoutMs).toBe(5000)
     expect(seen.runs[0]?.init?.env, 'node from PATH, its absolute entries only').toEqual({ PATH: NODE_DIR })
     expect(JSON.parse(seen.runs[0]?.init?.stdin ?? 'null')).toEqual({ hook_event_name: 'SessionStart', source: 'clear', cwd: CWD })
@@ -1784,11 +1800,13 @@ describe('tester 1.8.0 Task 7: the guard hook at the engine edge', () => {
   const SCRIPT = `${CWD}/.claude/hooks/omelette-guard.mjs`
   const NODE = '/opt/node/bin/node'
   const OUT = '/home/op/work/.omelette/reports'
+  /** The fleet home's files for worldOf: guards.json recording the rendered script. */
+  const RECORDED = { files: { [GUARDS]: guardRecords([SCRIPT]) } }
 
   type Answer = { exitCode: number; stdout?: string; stderr?: string } | { reject: string }
   type Spy = { calls: number; stdin: string[]; envs: (Record<string, string> | undefined)[]; logs: string[]; ran: string[]; reads: string[] }
 
-  /** The engine beneath: the rendered script and a `node` that exist, `node <script>` answering `answer`, and the tools that got through. */
+  /** The engine beneath: the rendered script (guards.json records it, RECORDED) and a `node` that exist, the script's run answering `answer`, and the tools that got through. */
   function engine(on: On, { answer = () => ({ exitCode: 0 }) as Answer, exists = [SCRIPT, NODE] }: { answer?: () => Answer; exists?: string[] } = {}): Spy {
     const spy: Spy = { calls: 0, stdin: [], envs: [], logs: [], ran: [], reads: [] }
 
@@ -1825,7 +1843,7 @@ describe('tester 1.8.0 Task 7: the guard hook at the engine edge', () => {
   }
 
   test('all four tools reach the script with their own fields and the PreToolUse name; Read and Grep never do; the engine\'s keys stay out of tool_input', async ($, on) => {
-    worldOf(on)
+    worldOf(on, RECORDED)
     mock.clock(on, { now: NOW })
     mock.env(on, { HOME, PATH: '/opt/node/bin' })
     const spy = engine(on)
@@ -1853,7 +1871,7 @@ describe('tester 1.8.0 Task 7: the guard hook at the engine edge', () => {
   })
 
   test('a call by an agent the pane never saw sends no agent_type; one by a forgotten agent still sends its role', async ($, on) => {
-    const world = worldOf(on)
+    const world = worldOf(on, RECORDED)
     const clock = mock.clock(on, { now: NOW })
     mock.env(on, { HOME, PATH: '/opt/node/bin' })
     const spy = engine(on)
@@ -1872,7 +1890,7 @@ describe('tester 1.8.0 Task 7: the guard hook at the engine edge', () => {
   })
 
   test('exit 2 with no stderr denies with a fallback text; multi-line stderr is trimmed whole; stdout is not the reason', async ($, on) => {
-    worldOf(on)
+    worldOf(on, RECORDED)
     mock.clock(on, { now: NOW })
     mock.env(on, { HOME, PATH: '/opt/node/bin' })
     let answer: Answer = { exitCode: 2, stdout: 'SAID ON STDOUT' }
@@ -1896,7 +1914,7 @@ describe('tester 1.8.0 Task 7: the guard hook at the engine edge', () => {
 
   for (const path of ['node_modules/.bin:bin', undefined]) {
     test(`PATH ${String(path)}: the call goes through, node is never run, and the notice is said once`, async ($, on) => {
-      worldOf(on)
+      worldOf(on, RECORDED)
       mock.clock(on, { now: NOW })
       mock.env(on, path === undefined ? { HOME } : { HOME, PATH: path })
       const spy = engine(on, { answer: () => ({ exitCode: 2, stderr: 'would refuse' }) })
@@ -1911,7 +1929,7 @@ describe('tester 1.8.0 Task 7: the guard hook at the engine edge', () => {
   }
 
   test('a refusal reaches the pane as `refused` and never as a call; the next call replaces it; two refusals count two; the tick clears it', async ($, on) => {
-    const world = worldOf(on)
+    const world = worldOf(on, RECORDED)
     const clock = mock.clock(on, { now: NOW })
     mock.env(on, { HOME, PATH: '/opt/node/bin' })
     let exitCode = 2
@@ -2318,6 +2336,10 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
         : { value: Object.entries(ledgers).map(([name, one]) => ({ name, kind: one.kind ?? ('file' as const), size: one.size ?? one.text.length, mtimeMs: one.mtimeMs, isLink: one.isLink ?? false })) },
     )
     on('fs.read', ($, e) => {
+      if (e.path === GUARDS) {
+        return { value: guardRecords(scripts) }
+      }
+
       spy.reads.push(e.path)
       const one = e.path.startsWith(`${OMELETTE}/`) ? ledgers[e.path.slice(OMELETTE.length + 1)] : undefined
 
@@ -2380,7 +2402,7 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     on('classic.SessionStart', () => ({}))
 
     expect(await $.classic.SessionStart({ source: 'startup', cwd: CWD } as never)).toEqual({ additionalContext: [PRINT] })
-    expect(spy.nodeArgv).toEqual([['node', HOME_SCRIPT]])
+    expect(spy.nodeArgv).toEqual([verified(HOME_SCRIPT)])
   })
 
   test('a PATH with no absolute entry: the script is not run and no entry is added', async ($, on) => {
@@ -2434,7 +2456,7 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     on('classic.SessionStart', ($, e) => ((e as { source: string }).source === 'clear' ? { sessionTitle: 'only' } : { additionalContext: [PRINT, 'kept'] }))
 
     expect(await $.classic.SessionStart({ source: 'clear', cwd: CWD } as never)).toEqual({ sessionTitle: 'only', additionalContext: [PRINT] })
-    expect(spy.nodeArgv).toEqual([['node', HOME_SCRIPT]])
+    expect(spy.nodeArgv).toEqual([verified(HOME_SCRIPT)])
     expect(await $.classic.SessionStart({ source: 'compact', cwd: CWD } as never)).toEqual({ additionalContext: [PRINT, 'kept'] })
     expect(spy.runs).toBe(1)
   })
@@ -2744,6 +2766,7 @@ describe('tester 1.8.0 release fix: the SessionStart entry at the engine edge', 
 
     on('session.cwd', () => ({ value: CWD }))
     on('fs.exists', ($, e) => ({ value: scripts.includes(e.path) }))
+    on('fs.read', ($, e) => (e.path === GUARDS ? { value: guardRecords(scripts) } : ({ deny: `ENOENT: ${e.path}` } as never)))
     on('process.run', ($, e) => {
       seen.argv.push((e as { argv: readonly string[] }).argv)
       seen.stdin.push(e.init?.stdin ?? '')
@@ -2792,7 +2815,7 @@ describe('tester 1.8.0 release fix: the SessionStart entry at the engine edge', 
     on('classic.SessionStart', () => ({}))
 
     expect(await $.classic.SessionStart({ source: 'startup' } as never)).toEqual({ additionalContext: [PRINT] })
-    expect(seen.argv).toEqual([['node', HOME_SCRIPT]])
+    expect(seen.argv).toEqual([verified(HOME_SCRIPT)])
   })
 
   test('prompt.context carries no block of the mod\'s and the mod\'s hooks never run the script on it, even with a script and a marker-less SessionStart', async ($, on) => {

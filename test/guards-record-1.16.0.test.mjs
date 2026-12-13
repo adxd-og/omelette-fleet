@@ -1,0 +1,111 @@
+/**
+ * omelette-fleet :: test/guards-record-1.16.0.test.mjs
+ * Spec T7 (the guard pass, 2026-12-13): `rules --hooks` records each guard it
+ * writes in the fleet home's guards.json (path → sha256 and version, 0600,
+ * atomic, read with a cap), and doctor's guard line says when the project's
+ * copy is not one the record holds. The CLI always runs in a sandbox: HOME and
+ * OMELETTE_HOME point into the fixture, never at the operator's own home.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { HOOK_FILES, hookSettingsSnippet } from '../core/rules.mjs';
+
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const BIN = join(ROOT, 'bin', 'omelette-fleet.mjs');
+const PKG_VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
+const NOTE = ' · project guard not recorded by this install — the mod will not run it: run omelette-fleet rules --hooks';
+const sha = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
+
+/** A home with a project in it; the CLI run there with HOME and OMELETTE_HOME inside, no vendor CLI, no update check. */
+function fixture() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-guards-')));
+  const proj = join(dir, 'proj');
+  mkdirSync(proj);
+  const gone = join(dir, 'gone');
+  const env = { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: join(dir, 'fleet'), OMELETTE_UPDATE_CHECK: '0', AGY_BIN: gone, GROK_BIN: gone, CODEX_BIN: gone, VIBE_BIN: gone };
+  const cli = (...args) => spawnSync(process.execPath, [BIN, ...args], { cwd: proj, encoding: 'utf8', env, timeout: 20000 });
+  const G = join(dir, 'fleet', 'guards.json');
+  const P = join(proj, '.claude', 'hooks', HOOK_FILES[0]);
+  const H = join(dir, '.claude', 'hooks', HOOK_FILES[0]);
+  const guardLine = () => (cli('doctor').stdout.split('\n').find((line) => line.startsWith('guard ')) ?? null);
+  /** The project's settings wired by the snippet `rules --hooks` prints for P. */
+  const wire = () => writeFileSync(join(proj, '.claude', 'settings.json'), hookSettingsSnippet(P).join('\n'));
+  return { dir, proj, cli, G, P, H, guardLine, wire };
+}
+
+const ok = (r) => assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+const records = (G) => JSON.parse(readFileSync(G, 'utf8'));
+
+test('rules --hooks records the project guard 0600; --global adds the home one beside it; an up-to-date run leaves the record as it was', () => {
+  const f = fixture();
+  ok(f.cli('rules', '--hooks'));
+  assert.equal(statSync(f.G).mode & 0o777, 0o600);
+  assert.deepEqual(records(f.G), { [f.P]: { sha256: sha(f.P), version: PKG_VERSION } });
+
+  ok(f.cli('rules', '--global', '--hooks'));
+  const both = records(f.G);
+  assert.deepEqual(both, { [f.P]: { sha256: sha(f.P), version: PKG_VERSION }, [f.H]: { sha256: sha(f.H), version: PKG_VERSION } });
+
+  const again = f.cli('rules', '--hooks');
+  ok(again);
+  assert.match(again.stdout, /up to date/);
+  assert.deepEqual(records(f.G), both);
+});
+
+test('rules --hooks --dry-run and --print record nothing', () => {
+  const f = fixture();
+  ok(f.cli('rules', '--hooks', '--dry-run'));
+  assert.equal(existsSync(f.G), false);
+  ok(f.cli('rules', '--hooks', '--print'));
+  assert.equal(existsSync(f.G), false);
+});
+
+test('a guards.json that is not JSON, not an object, or past the 1 MiB cap is no record at all: the next run writes a fresh one', () => {
+  const f = fixture();
+  mkdirSync(dirname(f.G), { recursive: true });
+  // Past the cap the file is not read: the record it holds, valid JSON and all, is gone after the run.
+  const elsewhere = '/elsewhere/.claude/hooks/omelette-guard.mjs';
+  const oversized = `{"${elsewhere}": {"sha256": "${'a'.repeat(64)}", "version": "0"}, "x":${' '.repeat(2 * 1024 * 1024)}1}`;
+  for (const text of ['not json', '[1, 2]', oversized]) {
+    writeFileSync(f.G, text);
+    ok(f.cli('rules', '--hooks'));
+    assert.deepEqual(records(f.G), { [f.P]: { sha256: sha(f.P), version: PKG_VERSION } }, text.slice(0, 20));
+  }
+});
+
+test('a symlink at guards.json is replaced by the record, never written through', () => {
+  const f = fixture();
+  mkdirSync(dirname(f.G), { recursive: true });
+  const outside = join(f.dir, 'outside.json');
+  writeFileSync(outside, '{}');
+  symlinkSync(outside, f.G);
+  ok(f.cli('rules', '--hooks'));
+  assert.equal(readFileSync(outside, 'utf8'), '{}');
+  assert.equal(lstatSync(f.G).isFile(), true);
+  assert.deepEqual(records(f.G), { [f.P]: { sha256: sha(f.P), version: PKG_VERSION } });
+});
+
+test('doctor: the guard line names a project guard the record does not hold, and only beside another half', () => {
+  const f = fixture();
+  ok(f.cli('rules', '--hooks'));
+  f.wire();
+  assert.equal(f.guardLine().includes('not recorded'), false, f.guardLine());
+
+  appendFileSync(f.P, '// x\n');
+  assert.ok(f.guardLine().endsWith(NOTE), f.guardLine());
+
+  ok(f.cli('rules', '--hooks'));
+  assert.equal(f.guardLine().includes('not recorded'), false, 'the file re-rendered and recorded');
+
+  unlinkSync(f.G);
+  assert.ok(f.guardLine().endsWith(NOTE), f.guardLine());
+
+  unlinkSync(join(f.proj, '.claude', 'settings.json'));
+  assert.equal(f.guardLine(), null, 'no settings file and no plugin files: no guard line');
+});
