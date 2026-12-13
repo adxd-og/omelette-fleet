@@ -537,5 +537,124 @@
     "find": "for (i += c === '$' ? 2 : 1; i < text.length && text[i] !== '\"'; i++) {",
     "replace": "for (i += c === '$' ? 2 : 1; i < text.length && text[i] !== '\"' && text[i] !== \"'\"; i++) {",
     "breaks": "a quote of the other kind ends a quoted span in unquote: sh -c \"git rebase --exec 'echo --abort' main\" reads as an --abort and passes"
+  },
+  {
+    "id": "guard-string-escape-in-substitution",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (c === '\\\\' && j + 1 < command.length) {",
+    "replace": "if (c === '\\\\' && kind !== '\"' && j + 1 < command.length) {",
+    "breaks": "a `\\\"` closes a string inside `$(…)` or `${…}`: echo $(echo \"\\\")\" <<EOF) hides the heredoc line a shell runs"
+  },
+  {
+    "id": "guard-escaped-paren-closes-substitution",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (c === '\\\\' && j + 1 < command.length) {",
+    "replace": "if (c === '\\\\' && kind !== ')' && j + 1 < command.length) {",
+    "breaks": "a `\\)` closes a `$(…)`: echo $(echo \\) <<X) reads the git write under it as a heredoc body"
+  },
+  {
+    "id": "guard-substitution-in-string-not-own-text",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "else if (quote === '\"' && (c === '`' || (c === '$' && command[i + 1] === '('))) {",
+    "replace": "else if (quote === '\"' && c === '`') {",
+    "breaks": "a `\"` inside a `$(…)` that a string holds closes the string: a body handed to awk -f - inside \"$(…)\" is read as words"
+  },
+  {
+    "id": "guard-backquoted-in-string-raw",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "span(c === '`' ? backquotedInString(inside) : inside, 'sub');",
+    "replace": "span(inside, 'sub');",
+    "breaks": "a backquoted span inside \"…\" is read with its `\\\"` on: \"`sh -c \\\"git commit\\\"`\" passes"
+  },
+  {
+    "id": "guard-backquoted-outside-string-raw",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "span(c === '`' ? backquoted(inside) : inside, 'sub');",
+    "replace": "span(inside, 'sub');",
+    "breaks": "a backquoted span outside quotes is read with the backslash still on its inner backquotes: x=`echo \\`git commit -m x\\`` passes, and both shells run the commit"
+  },
+  {
+    "id": "guard-substitution-string-costs-two-levels",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (ONLY_A_SUBSTITUTION.test(span)) return false;",
+    "replace": "if (false) return false;",
+    "breaks": "the bare word a \"$(…)\" leaves is refused unread past the last level: five strings nested by substitution, no git in them, are refused where five substitutions outside strings pass"
+  },
+  {
+    "id": "guard-heredoc-body-searched-for-close",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (kind !== ')' || !top.heredocs || !top.heredocs.length) continue;",
+    "replace": "continue;",
+    "breaks": "a `)` in a heredoc body closes the `$(…)` around it, where zsh reads on and runs the line after the substitution"
+  },
+  {
+    "id": "guard-counted-body-ends-alike",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (COUNTED.test(command.slice(j + 1, after))) scan.alike = false;",
+    "replace": "if (false) scan.alike = false;",
+    "breaks": "a heredoc body with a `)` inside `$(…)` is taken to end alike in both shells: the line bash 3.2 runs after it passes"
+  },
+  {
+    "id": "guard-unsure-end-needs-a-group",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (!scan.alike) unread(from);",
+    "replace": "if (!scan.alike && groups.length) unread(from);",
+    "breaks": "a substitution the shells may end elsewhere is read on as known unless a group is open (the rule until 1.16.0)"
+  },
+  {
+    "id": "guard-unsure-region-needs-a-group",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (!scan.alike) unread(i);",
+    "replace": "if (!scan.alike && groups.length) unread(i);",
+    "breaks": "a `${…}` or `((…))` the shells may end elsewhere is read on as known: echo ${x:-{}; git commit; echo } passes"
+  },
+  {
+    "id": "guard-arithmetic-quote-ends-alike",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (kind === '((' && c !== '$') scan.alike = false;",
+    "replace": "if (false) scan.alike = false;",
+    "breaks": "a `((…))` holding a quote is taken for arithmetic in both shells, where zsh runs it as a command"
+  },
+  {
+    "id": "guard-unread-text-not-read",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (unreadFrom >= 0) writes.push(...namedWrites(raw.slice(unreadFrom)));",
+    "replace": "if (false) writes.push(...namedWrites(raw.slice(unreadFrom)));",
+    "breaks": "the text after an end the guard does not know is still read with its quotes and bodies: a git write behind them passes"
+  },
+  {
+    "id": "guard-unclosed-substitution-ends-alike",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const unclosed = () => { scan.alike = false; return command.length; };",
+    "replace": "const unclosed = () => command.length;",
+    "breaks": "a substitution that never closes is read as known to its end: what bash 3.2 runs after its own close passes"
+  },
+  {
+    "id": "guard-unclosed-quote-read-as-known",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (quote) unread(quoteAt);",
+    "replace": "if (false) unread(quoteAt);",
+    "breaks": "a quote that never closes is a quoted word and nothing more: the heredoc body behind it is skipped"
+  },
+  {
+    "id": "guard-delimiter-any-backslash-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const DELIMITER_UNREAD = /`|\\$[({[]|\\\\(?:[$`\"\\\\\\n]|$)/;",
+    "replace": "const DELIMITER_UNREAD = /`|\\$[({[]|\\\\/;",
+    "breaks": "a heredoc delimiter \"\\EOF\" is unread, as until 1.16.0: its body is read as commands and a text for cat is refused"
+  },
+  {
+    "id": "guard-delimiter-escaped-dollar-read",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const DELIMITER_UNREAD = /`|\\$[({[]|\\\\(?:[$`\"\\\\\\n]|$)/;",
+    "replace": "const DELIMITER_UNREAD = /`|\\$[({[]|\\\\(?:[`\"\\\\\\n]|$)/;",
+    "breaks": "a heredoc delimiter \"E\\$OF\" is read as the word E\\$OF, which no line is: the body swallows the commands after E$OF"
+  },
+  {
+    "id": "guard-unknown-delimiter-rest-read",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "unread(i + 1);",
+    "replace": "skipBodies = false;",
+    "breaks": "after a heredoc delimiter the guard cannot read, an apostrophe in the body still opens a quote that hides a later sh -c"
   }
 ]

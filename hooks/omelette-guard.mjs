@@ -208,31 +208,187 @@ const APPEND_REDIRECTS = new Set(['>>', '&>>']);
 const FD_DUPLICATE = /^(?:\d+|-)\)*$/;
 
 /**
- * Where the substitution opened at `start` — `$(`, `<(`, `>(` or a backquote —
- * ends: the index of its closing `)` or backquote, or the command's length when
- * it never closes. A parenthesised one nests, so its parentheses are counted,
- * outside quotes; a backquoted one ends at the next backquote that no backslash
- * escapes.
+ * What a count of parentheses and quotes acts on: a quote, a parenthesis, a backslash, a backquote, a `${` or a `$[`.
+ * A text holding none of them ends a nested text at the same place for a shell that skips it (a comment, a heredoc
+ * body) and for one that counts through it — and bash 3.2 ends a `$(…)` by counting: it knows a comment only in an
+ * unquoted one and a heredoc body in none (probes of 2026-12-13: `$(cat <<'EOF'` + `a)b` ends at that `)` in bash 3.2
+ * and at the one after `EOF` in zsh; `"$(echo a # it's` + `)"` is zsh's comment and bash's open quote).
  */
-function substitutionEnd(command, start) {
+const COUNTED = /[()'"`\\]|\$[{[]/;
+
+/**
+ * The index of the `}` or `]` that closes the `${` or `$[` whose bracket stands at `at`, where nothing before it can
+ * hide that close or show another — a quote, a parenthesis, a backslash, a backquote, a bracket that opens the same
+ * kind — and -1 anywhere else: `${x:-a}`, `${a[1]}` and `$[1+2]` end there in both shells, and of `${x:-")"}`,
+ * `${x:-$(pwd)}` or `${x//\//-}` the guard does not say.
+ */
+function plainExpansionEnd(command, at) {
+  const [open, close] = command[at] === '{' ? '{}' : '[]';
+  for (let j = at + 1; j < command.length; j++) {
+    const c = command[j];
+    if (c === close) return j;
+    if (c === open || '"\'()`\\'.includes(c)) return -1;
+  }
+  return -1;
+}
+
+/**
+ * WHERE A NESTED TEXT ENDS (1.16.0), each text by its own rules to its own end. `start` opens a substitution — `$(`,
+ * `<(`, `>(`, a `(` right behind a redirection, or a backquote — or, at a `"`, a double-quoted string; the answer is
+ * the index of its closing `)`, backquote or `"`, or the command's length when it never closes.
+ *   - A backquoted span ends at the next backquote no backslash escapes, whatever else it holds.
+ *   - Inside `"…"` a backslash escapes the next character (`\"` closes nothing), and a `$(…)` or a backquoted span is
+ *     a text of its own: a `"` inside it neither closes the string nor is closed by it.
+ *   - Inside `$(…)` a command is read: a backslash escapes the next character (`\)` closes nothing), `'…'`, `$'…'` and
+ *     `"…"` are skipped, parentheses are counted, a comment runs to the end of its line, and a heredoc's body is not
+ *     searched for the closing `)` (skipHeredocBodies). `$((…))` and `((…))` are arithmetic when the inner group
+ *     closes right before a `)`, as both shells decide it: a `<<` or a `#` inside is then no heredoc and no comment.
+ * Any depth on one stack frame: the open texts are a stack of their own, the one call this makes on itself — for a
+ * backquoted span, which ends in the loop above and calls nothing — goes one deep, and the scan is linear in the text.
+ *
+ * DO BOTH SHELLS END IT THERE? That is zsh's reading. `scan.alike` is set to false wherever bash 3.2, which counts
+ * parentheses and quotes (COUNTED), or zsh itself may end the text elsewhere:
+ *   - it never closes;
+ *   - a comment or a heredoc body holds something a count acts on, a comment holds a `<<`, or a heredoc's delimiter is
+ *     not read (heredocDelimiter's unknown), or its `<<` is split by a line continuation;
+ *   - the word `case`, whose patterns close with a `)` zsh does not count;
+ *   - a `${` or `$[` that is not plain (plainExpansionEnd);
+ *   - an arithmetic text holding a quote or a backslash (zsh runs `((echo RAN ")"))` as a command), or a text that
+ *     looked arithmetic, was read as one — its `<<`, `#` or `case` not followed — and closed as a command
+ *     (`$((echo a # b); c)`).
+ * The caller then reads the rest of the command as unread (tokenize, WHERE A TEXT'S END IS NOT KNOWN).
+ */
+function substitutionEnd(command, start, scan = {}) {
+  const unclosed = () => { scan.alike = false; return command.length; };
   if (command[start] === '`') {
     for (let j = start + 1; j < command.length; j++) {
       if (command[j] === '\\') j++;
       else if (command[j] === '`') return j;
     }
-    return command.length;
+    return unclosed();
   }
-  let depth = 0;
-  let quote = '';
-  for (let j = start + 1; j < command.length; j++) {
+  // The texts open where the scan stands, innermost last: `"` a string, `)` a command, `((` an arithmetic text until
+  // its close says otherwise. `from` is where its inside starts, `depth` how many of its own parentheses are open.
+  const frames = [];
+  let top = null;
+  const open = (kind, from) => { top = { kind, from, depth: 0, heredocs: null, shell: false, quoted: false }; frames.push(top); };
+  const close = () => { frames.pop(); top = frames[frames.length - 1] ?? null; };
+  let j = start + 1;
+  if (command[start] === '"') open('"', j);
+  else {
+    open(')', ++j);
+    if (command[start] === '$' && command[j] === '(') open('((', ++j);
+  }
+  for (; j < command.length; j++) {
     const c = command[j];
-    if (quote) { if (c === quote) quote = ''; continue; }
-    if (c === '"' || c === "'") quote = c;
-    else if (c === '(') depth++;
-    else if (c === ')' && --depth === 0) return j;
+    const next = command[j + 1];
+    const { kind } = top;
+    if (c === '\\' && j + 1 < command.length) {
+      if (kind === '((') top.quoted = true;
+      else if (kind === ')' && next === '\n' && command[j - 1] === '<') scan.alike = false;
+      j++;
+      continue;
+    }
+    if (c === '`') {
+      j = substitutionEnd(command, j);
+      if (kind === '((') top.quoted = true;
+      continue;
+    }
+    if (c === '$' && next === '(') {
+      open(')', j + 2);
+      j++;
+      if (command[j + 1] === '(') { open('((', j + 2); j++; }
+      continue;
+    }
+    if (c === '$' && (next === '{' || next === '[')) {
+      const end = plainExpansionEnd(command, j + 1);
+      if (end < 0) scan.alike = false;
+      else j = end;
+      continue;
+    }
+    if (kind === '"') {
+      if (c !== '"') continue;
+      close();
+      if (!top) return j;
+      continue;
+    }
+    if (c === "'" || (c === '$' && next === "'")) {
+      const end = c === '$' ? ansiC(command, j + 2).end : command.indexOf("'", j + 1);
+      if (end < 0) break;
+      if (kind === '((') top.quoted = true;
+      j = end;
+      continue;
+    }
+    if (c === '"') {
+      if (kind === '((') top.quoted = true;
+      open('"', j + 1);
+      continue;
+    }
+    if (c === '(') {
+      top.depth++;
+      if (kind === ')' && next === '(') { open('((', j + 2); j++; }
+      continue;
+    }
+    if (c === ')') {
+      if (top.depth > 0) { top.depth--; continue; }
+      // An arithmetic text closes right before a `)`; anything else was a command, read as arithmetic until here.
+      if (kind === '((' && (next === ')' ? top.quoted : top.shell)) scan.alike = false;
+      close();
+      if (!top) return j;
+      continue;
+    }
+    if (c === '\n') {
+      if (kind !== ')' || !top.heredocs || !top.heredocs.length) continue;
+      // The bodies start here, as at the top level; `shell` hands each back whole, so no substitution in one is scanned.
+      const after = skipHeredocBodies(command, j + 1, top.heredocs.splice(0), [], true);
+      if (COUNTED.test(command.slice(j + 1, after))) scan.alike = false;
+      j = after - 1;
+      continue;
+    }
+    if (c !== '#' && c !== '<' && c !== 'c') continue;
+    // What only a command holds: a comment, a heredoc, a `case`. An arithmetic text notes that it met one.
+    const comment = c === '#' && (j === top.from || /[\s;&|(){}<>]/.test(command[j - 1]));
+    const heredoc = c === '<' && next === '<';
+    const cased = c === 'c' && command.startsWith('case', j) && !/\w/.test(command[j - 1]) && !/\w/.test(command[j + 4] ?? ' ');
+    if (!comment && !heredoc && !cased) continue;
+    if (kind === '((') { top.shell = true; if (heredoc) j++; continue; }
+    if (cased) { scan.alike = false; continue; }
+    if (comment) {
+      const newline = command.indexOf('\n', j);
+      const stop = newline < 0 ? command.length : newline;
+      const text = command.slice(j, stop);
+      if (COUNTED.test(text) || text.includes('<<')) scan.alike = false;
+      j = stop - 1;
+      continue;
+    }
+    if (command[j + 2] === '<') { j += 2; continue; } // a here-string
+    const stripTabs = command[j + 2] === '-';
+    const delimiter = heredocDelimiter(command, j + (stripTabs ? 3 : 2));
+    if (delimiter && !delimiter.unknown) {
+      (top.heredocs ||= []).push({ word: delimiter.word, quoted: delimiter.quoted, stripTabs });
+      j = delimiter.end - 1;
+    } else {
+      if (delimiter) scan.alike = false;
+      j++;
+    }
   }
-  return command.length;
+  return unclosed();
 }
+
+/**
+ * What a backquoted span runs, wherever it stands — a word, an assignment, a `${…}`, a `$(…)`, a heredoc body the shell
+ * expands: its text as the shell hands it to the inner reading, the backslash before a backquote, `$` or `\` off, in
+ * one pass. Both shells run ``x=`echo \`date\`` `` as `echo `date``, and the span that leaves is read the same way one
+ * level down: `\\\`` is `\``, then a backquote. Inside `"…"` the string takes more off (backquotedInString).
+ */
+const backquoted = (inside) => inside.replace(/\\([\\$`])/g, (_, escaped) => escaped);
+
+/**
+ * What a backquoted span inside `"…"` runs: its text as the string hands it on — the backslash before `"`, `\`, `$`
+ * or a backquote off, a backslash-newline gone whole, as unquote reads a string. Both shells run ``"`echo \"a b\"`"``
+ * as `echo "a b"`.
+ */
+const backquotedInString = (inside) => inside.replace(/\\(["\\$`\n])/g, (_, escaped) => (escaped === '\n' ? '' : escaped));
 
 /**
  * The ANSI-C escapes `$'…'` decodes to one character, alike in bash 3.2 and
@@ -302,6 +458,9 @@ function ansiC(command, from) {
   return { value, end: command.length, exact: false };
 }
 
+/** What a double-quoted heredoc delimiter holds when the guard does not read it: a backquote, a `$(`, `${` or `$[`, or a backslash the shells take off — one before `$`, a backquote, `"`, `\` or a newline, the string's last character included. */
+const DELIMITER_UNREAD = /`|\$[({[]|\\(?:[$`"\\\n]|$)/;
+
 /**
  * The delimiter word of a `<<` or `<<-` whose operator ends just before `from`,
  * AS BASH 3.2 AND ZSH BOTH READ IT: `{ raw, word, quoted, end }` — the word as
@@ -314,16 +473,20 @@ function ansiC(command, from) {
  * of `;&|<>()`. A `\r`, a form feed or a vertical tab is part of it, as both
  * shells keep it: `<<EOF` on a CRLF line is the word `EOF\r`. A backslash-newline
  * is a continuation (both go, the word goes on); any other backslash quotes the
- * character after it. `'…'` is taken as it stands, `"…"` too unless it holds a
- * backslash or an expansion, and `$'…'` decoded (ansiC).
+ * character after it. `'…'` is taken as it stands, `"…"` too unless it holds an
+ * expansion or a backslash the shells take off, and `$'…'` decoded (ansiC).
+ * Inside `"…"` a backslash before anything but `$`, a backquote, `"`, `\` or a
+ * newline stays, with its character (1.16.0): `<<"\EOF"` ends at the line
+ * `\EOF` in both shells.
  *
  * UNKNOWN — the lines after it are read as commands, and no heredoc body is
  * skipped after it (tokenize): a word holding `$(`, `${`, `$[` or a backquote,
  * which the shells take literally where the guard cannot follow them; `$"…"`,
  * which zsh ends at `$EOF` where bash ends it at `EOF`; `$$`; a `$'…'` the two
  * shells read differently (ansiC's `exact`: `\u`, `\U`, `\cX`, an unknown or
- * malformed escape, a NUL, a byte past 0x7f); a `"…"` holding a backslash or an
- * expansion; a quote that never closes.
+ * malformed escape, a NUL, a byte past 0x7f); a `"…"` holding an expansion or
+ * a backslash before `$`, a backquote, `"`, `\` or a newline (DELIMITER_UNREAD);
+ * a quote that never closes.
  */
 function heredocDelimiter(command, from) {
   let i = from;
@@ -349,7 +512,7 @@ function heredocDelimiter(command, from) {
     if (c === "'" || c === '"') {
       const end = command.indexOf(c, i + 1);
       const inner = end < 0 ? '' : command.slice(i + 1, end);
-      if (end < 0 || (c === '"' && /[\\`]|\$[({[]/.test(inner))) return unknown;
+      if (end < 0 || (c === '"' && DELIMITER_UNREAD.test(inner))) return unknown;
       word += inner;
       quoted = true;
       i = end + 1;
@@ -412,7 +575,8 @@ function skipHeredocBodies(command, pos, heredocs, spans, shell = false) {
       if (body[k] === '\\') { k++; continue; } // `\$(` and `` \` `` are literal in a body
       if (!((body[k] === '$' && body[k + 1] === '(') || body[k] === '`')) continue;
       const end = substitutionEnd(body, k);
-      spans.push(body.slice(k + (body[k] === '`' ? 1 : 2), end));
+      const inside = body.slice(k + (body[k] === '`' ? 1 : 2), end);
+      spans.push(body[k] === '`' ? backquoted(inside) : inside);
       k = end;
     }
   }
@@ -430,6 +594,20 @@ function skipHeredocBodies(command, pos, heredocs, spans, shell = false) {
  * command is read as before. Quotes, backslashes and substitutions are skipped,
  * so a `)`, `}` or `]` inside them closes nothing.
  *
+ * DO BOTH SHELLS END IT THERE? `scan.alike` is set to false where bash 3.2 or
+ * zsh may end the region elsewhere (probes of 2026-12-13), and the caller reads
+ * the rest of the command as unread (tokenize, WHERE A TEXT'S END IS NOT KNOWN):
+ *   - a string or a substitution inside it that says so itself (substitutionEnd);
+ *   - in a `${…}`, a `{` no `$` opens — bash ends `${x:-{}` at that `}`, and
+ *     runs what the guard reads on as the word — or a parenthesis;
+ *   - in `((…))`, a quote or a backslash: zsh runs `((echo RAN ")"))` as a
+ *     command; in a subscript or `$[…]`, a backslash;
+ *   - in any of them, a `${` or `$[` of its own that is not plain
+ *     (plainExpansionEnd; inside a `${…}` a nested `${` is counted, as both
+ *     shells count it).
+ * A `<<`, a `#` or a quote is none of these where it stands: `a[1<<2]=x` and
+ * `${x:-"}"}` end alike in both.
+ *
  * ONE BUDGET PER COMMAND. Every call made for one tokenize shares `budget`, the
  * characters left to examine: `a[a[a[…` unclosed would otherwise scan to the end
  * from every opener — quadratic, 120 KB took 73.5 s against the hook's 150 s
@@ -439,28 +617,42 @@ function skipHeredocBodies(command, pos, heredocs, spans, shell = false) {
  */
 const OPAQUE_SCAN_BUDGET = 1 << 20;
 
-function opaqueEnd(command, start, kind, budget) {
+function opaqueEnd(command, start, kind, budget, scan = {}) {
   const [open, close] = kind === '{' ? '{}' : kind === '((' ? '()' : '[]';
   let depth = 0;
-  let quote = '';
   for (let j = start; j < command.length; j++) {
     if (--budget.left < 0) return -1;
     const c = command[j];
-    if (quote) { if (c === quote) quote = ''; continue; }
-    if (c === '"' || c === "'") { quote = c; continue; }
-    if (c === '\\') { j++; continue; }
-    if ((c === '$' && command[j + 1] === '(') || c === '`') {
-      const end = substitutionEnd(command, j);
-      budget.left -= end - j;
-      j = end;
+    const next = command[j + 1];
+    if (c === '\\') {
+      if (kind !== '{') scan.alike = false;
+      j++;
       continue;
     }
-    if (c === open) depth++;
-    else if (c === close) {
+    if (c === "'" || c === '"' || c === '`' || (c === '$' && next === '(')) {
+      // A quoted span or a substitution, to its own end (1.16.0): `\"` closes no string, and a `"` inside a `$(…)`
+      // that a string holds is the substitution's. One that never closes takes the scan past the command's end.
+      if (kind === '((' && c !== '$') scan.alike = false;
+      const end = c === "'" ? command.indexOf("'", j + 1) : substitutionEnd(command, j, scan);
+      const stop = end < 0 ? command.length : end;
+      budget.left -= stop - j;
+      j = stop;
+      continue;
+    }
+    if (c === '$' && (next === '[' || (next === '{' && kind !== '{'))) {
+      const end = plainExpansionEnd(command, j + 1);
+      if (end < 0) scan.alike = false;
+      else { budget.left -= end - j; j = end; }
+      continue;
+    }
+    if (c === open) {
+      if (kind === '{' && depth > 0 && command[j - 1] !== '$') scan.alike = false;
+      depth++;
+    } else if (c === close) {
       depth--;
       if (kind === '((' && depth === 1) return command[j + 1] === ')' ? j + 1 : -1;
       if (depth === 0) return j;
-    }
+    } else if (kind === '{' && (c === '(' || c === ')')) scan.alike = false;
   }
   return -1;
 }
@@ -547,7 +739,7 @@ const LEADS_A_COMMAND = new Set(['!', '{', '(', 'if', 'then', 'elif', 'else', 'd
 /** An assignment word, `name=…`, `name+=…` or `name[…]=…`: the command position goes on after it. */
 const ASSIGNMENT_WORD = /^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/;
 
-/** A group nothing closes: from where the guard cannot place a close as both shells do, every later line stands in one. */
+/** A group nothing closes: from where the guard cannot place a close as both shells do, or cannot tell where a text ends, every later line stands in one. */
 const UNREAD_GROUP = '?';
 /**
  * THE GROUPS A LINE MAY STAND IN (1.10.1; tokenize, A GROUP STILL OPEN). The reserved words that open a compound
@@ -563,55 +755,6 @@ const GROUP_OPENERS = new Map([
 const GROUP_CLOSERS = new Map([['fi', 'if'], ['esac', 'case'], ['done', 'loop'], ['}', '{']]);
 /** The longest word of the two maps and of `[[` / `]]`: a longer piece of a word is none of them. */
 const LONGEST_RESERVED = 7;
-
-/**
- * DO BOTH SHELLS END THIS NESTED TEXT WHERE THE GUARD ENDED IT? The guard ends a `$(…)` by counting parentheses
- * outside quotes (substitutionEnd), a `${…}` or `((…))` likewise (opaqueEnd), and a `"…"` at its first unescaped
- * quote; bash 3.2 and zsh read what is inside, and end it later — or earlier — where it holds something that hides
- * a delimiter from them or shows them one: `$(echo \))`, `$(echo a # )` + newline + `)`, `$(case x in a) …)` (zsh),
- * `"$(echo ")")"`, `"${x:-")"}"`. The text between the two ends is then read here as the outer command's, and a `)`,
- * a `}` or a `fi` in it would close a group the shell still holds open.
- *
- * So `from`..`to` (a substitution's inside, an opaque region whole, or a double-quoted span with its quotes) is
- * read alike only when it holds none of: a backslash or a backquote anywhere; outside single quotes, a `${` whose
- * braces hold a quote, a parenthesis or a brace; in a `"…"`, a `$(` that the same quotes do not see closed, or one
- * whose single-quoted span is left open or holds a `"`; and, where a command is read (outside quotes, or in a
- * quoted `$(`), a `#` that starts a word, a `<<`, or the word `case`; nor may it end inside a `${`.
- * Whatever it cannot follow, the answer is no, and the caller keeps every group open (UNREAD_GROUP).
- *
- * One pass, no recursion: linear in the region.
- */
-function endsAlike(command, from, to) {
-  let quote = '';
-  let nested = 0; //     inside "…": how deep in the parentheses of a `$(` it holds
-  let brace = false; //  inside a `${…}`
-  for (let j = from; j < to; j++) {
-    const c = command[j];
-    if (c === '\\' || c === '`') return false;
-    if (quote === "'") { if (c === "'") quote = ''; continue; }
-    if (brace) {
-      if (c === '}') brace = false;
-      else if (c === '"' || c === "'" || c === '(' || c === ')' || c === '{') return false;
-      continue;
-    }
-    if (c === '$' && command[j + 1] === '{') { brace = true; j++; continue; }
-    if (quote) {
-      if (c === '"') { if (nested) return false; quote = ''; continue; }
-      if (!nested) { if (c === '$' && command[j + 1] === '(') { nested = 1; j++; } continue; }
-      if (c === "'") {
-        for (j++; j < to && command[j] !== "'"; j++) if (command[j] === '"' || command[j] === '\\') return false;
-        if (j >= to) return false;
-        continue;
-      }
-      if (c === '(') nested++;
-      else if (c === ')') nested--;
-    } else if (c === '"' || c === "'") { quote = c; continue; }
-    if (c === '#' && (j === from || /[\s;&|(){}<>]/.test(command[j - 1]))) return false;
-    if (c === '<' && command[j + 1] === '<') return false;
-    if (c === 'c' && command.startsWith('case', j) && !/\w/.test(command[j - 1] ?? ' ') && !/\w/.test(command[j + 4] ?? ' ')) return false;
-  }
-  return !brace; // a quote is closed here wherever the guard closed it: the two read quotes alike up to this point
-}
 
 /**
  * The whole command as WORDS and SEPARATORS, in one left-to-right pass. A quoted
@@ -644,6 +787,13 @@ function endsAlike(command, from, to) {
  * process substitution, `<(…)` or `>(…)`, is read exactly the same way — `diff
  * <(git tag -l) <(git branch -l)` is a diff of two listings — and so is one in
  * a redirection's target: `echo x > >(git commit -m y)` commits.
+ * INSIDE `"…"` IT IS ITS OWN TEXT TOO (1.16.0): a `$(…)` or a backquoted span a
+ * string holds ends where its own rules end it (substitutionEnd) — a `"` inside
+ * it neither closes the string nor is closed by it, so `"$(echo "a b")"` is one
+ * word — stands in the word as its bare delimiters and is handed back as the
+ * command it runs. Until 1.16.0 the string ended at the first `"`, and `echo
+ * "$(awk -f - <<'EOF'` + `BEGIN{system("git commit")}` + `EOF` + `)"` was read
+ * as words that named no git.
  *
  * A REDIRECTION IS THE SHELL'S. An unquoted `<`, `>`, `>>`, `>|`, `<>`, `&>`,
  * `&>>`, `>&`, `<&`, `<<`, `<<-` or `<<<` ends the word before it, takes a
@@ -724,12 +874,28 @@ function endsAlike(command, from, to) {
  *     word followed by a no-break space is a closer to neither. A `)` closes
  *     the innermost `(` only.
  *   - WHERE THE GUARD CANNOT PLACE A CLOSE, NOTHING CLOSES: a closer that does
- *     not match stays unread, and a nested text the shells may end elsewhere
- *     (endsAlike), read while a group is open, opens UNREAD_GROUP, which
- *     nothing closes. Every later heredoc is then in a group: an
- *     over-refusal, never a depth counted too low.
+ *     not match stays unread, and a text whose end is not known (below) opens
+ *     UNREAD_GROUP, which nothing closes. Every later heredoc is then in a
+ *     group: an over-refusal, never a depth counted too low.
  * A quoted word of a NON_EXEC program (QUOTED_WORD) is text whatever group it
  * names: its heredocs stay bodies.
+ *
+ * WHERE A TEXT'S END IS NOT KNOWN (1.16.0), THE LINE FEEDS A SHELL. The guard
+ * does not know where a text ends when a shell may end a nested one elsewhere
+ * (`scan.alike` of substitutionEnd and opaqueEnd, which list the cases), when
+ * a quote or a substitution never closes, and after a heredoc delimiter it
+ * cannot read (heredocDelimiter's unknown). Until 1.16.0 only a line inside an
+ * open group was then read as fed. Now, group or none:
+ *   - UNREAD_GROUP opens, so that line and every later one stand in a group:
+ *     their heredoc bodies are commands and their quoted words and
+ *     substitutions are read as run (endLine);
+ *   - `unread` is where that text starts — the first one, in the command — and
+ *     from there to the command's end nothing is taken for quoted text, for a
+ *     body or for a comment: forbidden asks namedWrites which git writes the
+ *     rest spells out, and refuses those.
+ * The cost, accepted: a command whose nested quotes the guard cannot pair and
+ * whose unread text spells a git write is refused, and the role splits the
+ * command. One that spells none is not refused for it.
  *
  * A TARGET THAT IS A FILE is handed back too, in `targets`, for the curated
  * rule (bashWrites): its path with the quotes off, its operator without the fd
@@ -739,11 +905,12 @@ function endsAlike(command, from, to) {
  * an fd number or `-` with a subshell's closing `)` glued on (`(ls > a 2>&1)`)
  * duplicates a descriptor and is no target (FD_DUPLICATE).
  *
- * @returns {object} `{ tokens, spans, targets }`: each token `{ text, quoted,
- *   separator }`, each span a text to read again as a command — a quoted word
- *   with its quotes off, or what a command or process substitution runs — each
- *   target `{ path, op, at }` with `op` one of WRITE_REDIRECTS; plus `exhausted:
- *   true`, and nothing read past that point, when the brackets spent
+ * @returns {object} `{ tokens, spans, targets, unread }`: each token `{ text,
+ *   quoted, separator }`, each span a text to read again as a command — a quoted
+ *   word with its quotes off, or what a command or process substitution runs —
+ *   each target `{ path, op, at }` with `op` one of WRITE_REDIRECTS, and `unread`
+ *   the index from which the command is unread, -1 when all of it is read; plus
+ *   `exhausted: true`, and nothing read past that point, when the brackets spent
  *   OPAQUE_SCAN_BUDGET
  */
 function tokenize(command, fed = NOT_FED) {
@@ -786,10 +953,20 @@ function tokenize(command, fed = NOT_FED) {
   let pieceWord = ''; //       …those characters, while they are few enough to spell a reserved word
   let pieceBrace = false; //   its first character is a plain `{`
   let quoteAt = -1; //         the index of the open quote's first character
-  let quoteNests = false; //   the open `"…"` holds a `$(`, a `${` or a backquote
+  let unreadFrom = -1; //      where the first text starts whose end the guard does not know (WHERE A TEXT'S END IS NOT KNOWN)
   let i = 0; //                the scan: a piece ends at `command[i]`
   const span = (text, kind) => { spans.push(text); kinds.push(kind); };
-  const unreadGroups = () => { if (groups.length || cond) groups.push(UNREAD_GROUP); };
+  const scan = { alike: true }; // what the last nested text read answered: do both shells end it where the guard did?
+  // The text that starts at `at` may end elsewhere for a shell: from this line on every line stands in a group nothing closes.
+  const unread = (at) => { groups.push(UNREAD_GROUP); if (unreadFrom < 0) unreadFrom = at; };
+  // Where the substitution opened at `at` ends, by its own rules (substitutionEnd); the text it stands in starts at
+  // `from`, and is unread from there when a shell may end the substitution elsewhere.
+  const substitutionEndAt = (at, from = at) => {
+    scan.alike = true;
+    const end = substitutionEnd(command, at, scan);
+    if (!scan.alike) unread(from);
+    return end;
+  };
   const startPiece = (at) => { pieceAt = at; plainLength = 0; pieceWord = ''; pieceBrace = false; };
   // The piece that ends here — at its word's end (`end` is ''), or at the `(` or `)` in `end`, `stop` its end in `text`.
   const readPiece = (end, stop = text.length) => {
@@ -881,12 +1058,25 @@ function tokenize(command, fed = NOT_FED) {
     if (quote) {
       if (c === '\\' && (quote === '"' || ansi) && i + 1 < command.length) { text += c + command[++i]; continue; }
       if (c === quote) {
-        if (quoteNests && !endsAlike(command, quoteAt, i + 1)) unreadGroups();
         quote = '';
         ansi = false;
-        quoteNests = false;
-      } else if (quote === '"' && (c === '`' || (c === '$' && (command[i + 1] === '(' || command[i + 1] === '{')))) quoteNests = true;
-      text += c;
+      } else if (quote === '"' && (c === '`' || (c === '$' && command[i + 1] === '('))) {
+        // A substitution inside "…" is a text of its own (1.16.0): it ends where its own rules end it, whatever
+        // quotes it holds, stands in the word as its bare delimiters and is handed back as the command it runs.
+        const end = substitutionEndAt(i, quoteAt);
+        const inside = command.slice(i + (c === '`' ? 1 : 2), end);
+        span(c === '`' ? backquotedInString(inside) : inside, 'sub');
+        const closed = end < command.length;
+        text += c === '`' ? (closed ? '``' : '`') : (closed ? '$()' : '$(');
+        i = end;
+        continue;
+      } else if (quote === '"' && c === '$' && (command[i + 1] === '{' || command[i + 1] === '[')) {
+        // A `${…}` or `$[…]` the string holds is the string's text; one that is not plain may end the string elsewhere.
+        const end = plainExpansionEnd(command, i + 1);
+        if (end < 0) unread(quoteAt);
+        else { text += command.slice(i, end); i = end; }
+      }
+      text += command[i];
       continue;
     }
     const next = command[i + 1] ?? '';
@@ -924,34 +1114,38 @@ function tokenize(command, fed = NOT_FED) {
     }
     let opaque = -1;
     let arithmetic = false;
+    scan.alike = true;
     if (c === '(' && command[real(i + 1)] === '(' && (!text || text === '!')) {
-      opaque = opaqueEnd(command, i, '((', budget);
+      opaque = opaqueEnd(command, i, '((', budget, scan);
       arithmetic = true;
-    } else if (c === '$' && command[real(i + 1)] === '{') opaque = opaqueEnd(command, real(i + 1), '{', budget);
-    else if (c === '$' && command[real(i + 1)] === '[') opaque = opaqueEnd(command, real(i + 1), '$[', budget);
+    } else if (c === '$' && command[real(i + 1)] === '{') opaque = opaqueEnd(command, real(i + 1), '{', budget, scan);
+    else if (c === '$' && command[real(i + 1)] === '[') opaque = opaqueEnd(command, real(i + 1), '$[', budget, scan);
     else if (c === '[' && position !== 'argument' && wordShape === 1) {
-      const end = opaqueEnd(command, i, '[', budget);
+      const end = opaqueEnd(command, i, '[', budget, scan);
       if (position === 'command') opaque = end;
       // After a `\r` bash may read a subscript or not: a `<<` inside it is no body to skip.
       else if (end >= 0 && command.slice(i, end).includes('<<')) skipBodies = false;
     }
     if (budget.left < 0) return { tokens, spans, targets, exhausted: true }; // no partial reading: refused whole
     if (opaque >= 0) {
-      // Part of the word, `<<` and all; only its substitutions are commands.
-      if (!endsAlike(command, i, opaque + 1)) unreadGroups();
-      let inner = '';
+      // Part of the word, `<<` and all; only its substitutions are commands — those a `"…"` holds too, each read
+      // to its own end as opaqueEnd read it, and a backslash escapes inside `"…"` as it does outside quotes.
+      if (!scan.alike) unread(i);
+      let inner = ''; // the quote open where the walk stands
       for (let k = i; k <= opaque; k++) {
         const ch = command[k];
-        if (inner) { if (ch === inner) inner = ''; text += ch; continue; }
-        if (ch === '"' || ch === "'") { inner = ch; text += ch; continue; }
+        if (inner === "'") { if (ch === "'") inner = ''; text += ch; continue; }
         if (ch === '\\') { text += command.slice(k, k + 2); k++; continue; }
         if ((ch === '$' && command[k + 1] === '(') || ch === '`') {
           const end = substitutionEnd(command, k);
-          span(command.slice(k + (ch === '`' ? 1 : 2), end), 'sub');
+          const inside = command.slice(k + (ch === '`' ? 1 : 2), end);
+          span(ch !== '`' ? inside : inner ? backquotedInString(inside) : backquoted(inside), 'sub');
           text += ch === '`' ? '``' : '$()';
           k = end;
           continue;
         }
+        if (ch === '"') inner = inner ? '' : '"';
+        else if (ch === "'" && !inner) inner = "'";
         text += ch;
       }
       i = opaque;
@@ -960,10 +1154,10 @@ function tokenize(command, fed = NOT_FED) {
       continue;
     }
     if (((c === '$' || c === '<' || c === '>') && next === '(') || c === '`') {
-      const end = substitutionEnd(command, i);
+      const end = substitutionEndAt(i);
       const open = c === '`' ? '`' : `${c}(`;
-      if (c !== '`' && end < command.length && !endsAlike(command, i + 2, end)) unreadGroups();
-      span(command.slice(i + open.length, end), 'sub');
+      const inside = command.slice(i + open.length, end);
+      span(c === '`' ? backquoted(inside) : inside, 'sub');
       if (c !== '$' && c !== '`') lineProcSub = true;
       // Its bare delimiters, never longer than what they stand for, so a word
       // read again is never longer than the one it came from.
@@ -996,7 +1190,11 @@ function tokenize(command, fed = NOT_FED) {
           text = delimiter.raw;
           push();
           i = delimiter.end - 1;
-        } else if (delimiter) skipBodies = false; // its word is read on as a word, and no body is skipped from here
+        } else if (delimiter) {
+          // Its word is read on as a word, no body is skipped from here, and the rest of the command is unread.
+          skipBodies = false;
+          unread(i + 1);
+        }
         continue;
       }
       if (follows('(')) {
@@ -1004,9 +1202,8 @@ function tokenize(command, fed = NOT_FED) {
         // `>|(…)` — is a process substitution as the target: zsh runs what is
         // inside it. Read as `>(…)` is above: the target word goes (its bare
         // `()`), what it runs is handed back.
-        const end = substitutionEnd(command, i);
+        const end = substitutionEndAt(i);
         span(command.slice(i + 2, end), 'sub');
-        if (end < command.length && !endsAlike(command, i + 2, end)) unreadGroups();
         lineProcSub = true;
         text += end < command.length ? '()' : '(';
         i = end;
@@ -1057,9 +1254,10 @@ function tokenize(command, fed = NOT_FED) {
     if (wordShape === 0) wordShape = c === '(' ? 0 : /[A-Za-z_]/.test(c) ? 1 : 2;
     else if (wordShape === 1 && !/\w/.test(c)) wordShape = 2;
   }
+  if (quote) unread(quoteAt);
   push(); // a quote the command never closed runs to its end, inside the last word
   endLine();
-  return { tokens, spans, feeds, targets };
+  return { tokens, spans, feeds, targets, unread: unreadFrom };
 }
 
 /**
@@ -2565,17 +2763,47 @@ const FED_BY_XARGS_WRITES = new Map([
  */
 const QUOTE_DEPTH = 4;
 
+/** A span that is one empty substitution and nothing else: what tokenize leaves of a string that was one substitution, `"$(…)"` or ``"`…`"``, as its word. */
+const ONLY_A_SUBSTITUTION = /^\s*(?:\$\(\)|``)\s*$/;
+
 /**
  * A span past QUOTE_DEPTH is not read again (forbidden). One that names `git` is refused; one that holds anything that
  * could still make a git word — a git word its quotes or escapes join (`'g'it`, `g\it`), a brace group with a comma or
  * `..`, an expansion, a command or process substitution — is refused unread (1.9.0: it fails closed; before,
  * `{g,x}it commit` six levels down passed). Read with its quotes and escapes off, so plain words pass however they
  * are quoted: `echo hi` six `$(…)` or six `sh -c "…"` levels down.
+ *
+ * A STRING THAT IS ONE SUBSTITUTION COSTS ONE LEVEL (1.16.0), as a substitution outside a string does. Of `"$(…)"`
+ * tokenize hands back what the substitution runs and, as the word, its bare delimiters (ONLY_A_SUBSTITUTION): that
+ * word holds no text a deeper level could read and none of its own to make a git word with, so it passes here and
+ * the level is paid by what the substitution runs. A word with text around its substitution is refused unread as
+ * before: `"$(echo gi)t commit"` leaves the word `$()t commit`, and a shell that is handed it runs git.
  */
 const pastDepth = (span) => {
   if (/\bgit\b/.test(span)) return HISTORY;
+  if (ONLY_A_SUBSTITUTION.test(span)) return false;
   const joined = span.replace(/['"\\]/g, '');
   return /\bgit\b/.test(joined) || SUBSTITUTED.test(joined) || /[<>]\(/.test(joined) || braceScan(joined) !== null ? UNREAD_SUBCOMMAND : false;
+};
+
+/** What quotes a character in a shell: a quote or a backslash — and a backslash-newline, which goes whole. In an unread text it quotes nothing and is no character of a word. */
+const QUOTING = /\\\n|[\\'"]/g;
+/** What groups a text, nests one in it, redirects it or makes a comment of it: in an unread text, a blank. */
+const GROUPING = /[`$(){}[\]<>#]/g;
+
+/**
+ * THE GIT WRITES AN UNREAD TEXT NAMES (1.16.0; tokenize, WHERE A TEXT'S END IS NOT KNOWN). From where the guard cannot
+ * tell where a nested text ends, nothing is taken for quoted text, for a group, for a heredoc's body or for a comment:
+ * the characters of QUOTING go, as a shell takes them off a word under any pairing (`'g'it` and `g\it` are `git`),
+ * those of GROUPING are blanks, and what that leaves is read as command lines. The classes of the writes those
+ * lines hold — a git word with a subcommand that writes, read by invocations and writeOf as anywhere — are the answer:
+ * `sh -c "git commit -m x"` in a text whose quotes the guard paired wrongly is still the line `sh -c git commit -m x`.
+ * A text that names no git write answers nothing, and an invocation this reading cannot finish (UNREAD_SUBCOMMAND)
+ * is no answer either: the cost of not knowing where a text ends is a refusal only where a write is spelled out.
+ */
+const namedWrites = (text) => {
+  const { tokens } = tokenize(text.replace(QUOTING, '').replace(GROUPING, ' '));
+  return invocations(tokens).map(writeOf).filter((write) => typeof write === 'string');
 };
 
 /** A command whose brackets spent OPAQUE_SCAN_BUDGET, at any level: refused unread, by TOO_DEEP. */
@@ -2590,7 +2818,8 @@ class TooWide extends TooDeep {}
  * by their arguments (WRITES_BY_ARGUMENTS). Then every quoted word and every
  * command or process substitution is asked the same question, because `sh -c
  * 'git commit'`, `$(git commit)` and `>(git commit)` run it. Each step is a single pass and there are at most QUOTE_DEPTH + 1
- * levels, so a 10 KB command costs milliseconds and is never tiled.
+ * levels, so a 10 KB command costs milliseconds and is never tiled. Where tokenize could not tell where a text of this
+ * level ends (`unread`, 1.16.0), the git writes the rest of the level spells out are answered with its own (namedWrites).
  *
  * A CLASS ADDED AFTER 1.10.0 LETS THROUGH NO WRITE 1.10.0 REFUSED (1.10.1). A history write and an invocation read as
  * unread are answered as they always were, level by level; the first write of a later class — CONFIG, TREE, and the
@@ -2611,10 +2840,11 @@ class TooWide extends TooDeep {}
  */
 const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false }) => {
   if (depth === 0) braceSpent = { groups: 0, words: 0 };
-  const { tokens, spans, feeds, exhausted } = tokenize(raw, fed);
+  const { tokens, spans, feeds, exhausted, unread: unreadFrom } = tokenize(raw, fed);
   if (exhausted) throw new TooDeep();
   const calls = invocations(tokens);
   const writes = calls.map(writeOf);
+  if (unreadFrom >= 0) writes.push(...namedWrites(raw.slice(unreadFrom)));
   if (writes.includes(HISTORY)) return HISTORY;
   if (calls.some(({ name, unread }) => unread || name === UNREAD_SUBCOMMAND)) return UNREAD_SUBCOMMAND;
   later.verdict ||= writes.find(Boolean) ?? false;
