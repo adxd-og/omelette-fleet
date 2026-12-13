@@ -70,6 +70,13 @@
  * denied: it exits 1, and success is the directory being empty), then removeRun
  * removes the emptied directories, each step within the tail's deadline: a
  * removal it cuts leaves the run, in one log line. `gemini.testKeep` keeps the run.
+ * After that removal, kept or not, the owner record of a run that still stands
+ * says the call ended (core/runs.mjs's endRun).
+ *
+ * THE RUNS PASS — core/runs.mjs's sweepRuns over the runs root, started and
+ * never awaited, at the tool's first call in the server's life (past the gate
+ * and the platform) and after every call of it ends: what a dead server left
+ * goes under core/remove.sb; a run whose owner lives, or that was kept, stays.
  *
  * Never retried: a second run would execute the model's tests again.
  *
@@ -85,9 +92,10 @@ import { checkCwd } from '../../core/cwd.mjs';
 import { INVISIBLE_CHARS } from '../../core/log.mjs';
 import { PROFILE_NOT_LOADED, SANDBOX_EXEC, assertNodeReach, profileNotLoaded, profileRefusal, sandboxExecFound } from '../../core/seatbelt.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
+import { endRun, sweepRuns } from '../../core/runs.mjs';
 import { EXHAUSTED_PATTERNS, HARD_KILL_GRACE_MS, parseAgyResult } from './agy.mjs';
 import {
-  WALK_MAX, checkDeps, checkTestCommand, copyDeps, discardRun, findRunLink, parsePrograms, pathWithoutDenied, prepareTestRun, profileBArgs, programNeeds, resolveProgram,
+  TEST_RUNS, WALK_MAX, checkDeps, checkTestCommand, copyDeps, discardRun, findRunLink, parsePrograms, pathWithoutDenied, prepareTestRun, profileBArgs, programNeeds, resolveProgram,
   runTestCommand, safeOutput, testChangedPaths, testDiff, testGuards, testIgnored, testRunsRoot, toolchainReach, writeProfileA,
 } from './test-run.mjs';
 
@@ -606,6 +614,17 @@ const refuse = (text) => ({ text, isError: true });
 /** The largest brief, in UTF-8 bytes: it travels on agy's command line. */
 const PROMPT_MAX = 256 * 1024;
 
+/** No pass over the runs root started yet in this server's life. */
+let firstPass = true;
+
+/**
+ * The runs pass over `<OS temp>/omelette-gemini-test` (THE RUNS PASS): started, never awaited; the root is named
+ * now and never made here. `ctx.sweepRuns` is a test world's seam the runtime never sets.
+ */
+function startPass(ctx) {
+  (ctx.sweepRuns || sweepRuns)({ root: join(tmpdir(), TEST_RUNS), tool: 'gemini_test', log: ctx.log });
+}
+
 /**
  * gemini_test: Neon writes tests in a disposable copy under profile A, the
  * unit runs the test command under profile B, the answer carries the unit's
@@ -615,6 +634,19 @@ const PROMPT_MAX = 256 * 1024;
 export async function runGeminiTest(args, ctx) {
   if (!reproAllowed()) return refuse(TEST_CLOSED);
   if (!sandboxExecFound()) return refuse(`Error: gemini_test: macOS only (1.13.0) — sandbox-exec is not available on ${process.platform}`);
+  if (firstPass) {
+    firstPass = false;
+    startPass(ctx);
+  }
+  try {
+    return await testCall(args, ctx);
+  } finally {
+    startPass(ctx);
+  }
+}
+
+/** gemini_test past its gate and the platform check: the call itself. */
+async function testCall(args, ctx) {
   const prompt = String(args.prompt || '').trim();
   if (!prompt) return refuse('Error: "prompt" is required.');
   if (Buffer.byteLength(prompt, 'utf8') > PROMPT_MAX) return refuse('Error: "prompt" is larger than 256 KB — the brief travels on agy\'s command line; put the detail in a file in the work tree and name it');
@@ -646,7 +678,7 @@ export async function runGeminiTest(args, ctx) {
   const deadline = start + ctx.cfg.testTimeoutS * 1000;
   const fleet = ctx.home;
   const keep = ctx.cfg.testKeep === true;
-  const run = prepareTestRun({ cwd: c.cwd, patch: args.patch, home, log: ctx.log });
+  const run = prepareTestRun({ cwd: c.cwd, patch: args.patch, home, log: ctx.log, kept: keep });
   let reach = null;
   // The tail's end (ONE DEADLINE AFTER THE BUDGET): set once the rounds end; the removal in `finally` keeps to it.
   let tailEnd = null;
@@ -847,11 +879,17 @@ export async function runGeminiTest(args, ctx) {
     if (keep) throw new Error(`${messageOf(e)} — run kept: ${run.runDir}`);
     throw e;
   } finally {
-    if (!keep) {
-      // A call that threw before the rounds ended still keeps to a tail counted from now or the budget's end.
-      const endBy = tailEnd ?? Math.min(Date.now(), deadline) + TAIL_MS;
-      if (run.sandboxed) removeSandboxedRun(run, { home, fleet, reach: reach || toolchainReach({ home, binaries: [] }) }, ctx.log, endBy);
-      else discardRun(run);
+    try {
+      if (!keep) {
+        // A call that threw before the rounds ended still keeps to a tail counted from now or the budget's end.
+        const endBy = tailEnd ?? Math.min(Date.now(), deadline) + TAIL_MS;
+        if (run.sandboxed) removeSandboxedRun(run, { home, fleet, reach: reach || toolchainReach({ home, binaries: [] }) }, ctx.log, endBy);
+        else discardRun(run);
+      }
+    } finally {
+      // The call is over: what its own removal left says so, and so does a kept run, which no pass ever takes. After
+      // the removal, never before: a pass another call started must not take a run this call is still removing.
+      endRun(run.runDir);
     }
   }
 }

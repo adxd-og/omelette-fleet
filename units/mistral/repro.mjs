@@ -63,6 +63,9 @@ export function reproSupported({ platform = process.platform, sandboxExec = SAND
 
 const MB = 1024 * 1024;
 
+/** The name of the runs root under the OS temp dir. */
+export const REPRO_RUNS = 'omelette-mistral-repro';
+
 /**
  * The one parent of every repro run (`run-*`) and every review spool
  * (`review-*`): `<OS temp>/omelette-mistral-repro`, created 0700 when absent.
@@ -73,7 +76,7 @@ const MB = 1024 * 1024;
  * @returns {string} the parent's path (unresolved: the caller resolves it)
  */
 export function runsRoot() {
-  return shared.runsRootAt('omelette-mistral-repro', 'mistral');
+  return shared.runsRootAt(REPRO_RUNS, 'mistral');
 }
 
 /** The most symlinks outsideLinks reads under a directory; past it the directory is refused as unchecked. */
@@ -116,10 +119,11 @@ export function outsideLinks(dir) {
  * clone's short `head`, `dirty` — the work tree had uncommitted changes —
  * `ids`, the lstat `{ dev, ino }` of the clone and tmp dirs (assertRun), and
  * `top`, the work tree's top (the profile's SRC). The clone keeps no remote and no reflog.
+ * `kept` (`mistral.reproKeep`) goes into the run's owner record (core/runs.mjs).
  * Throws, before making anything, when `cwd` is not inside a git work tree.
  */
-export function prepareClone({ cwd, log = () => {} }) {
-  return shared.prepareClone({ cwd, log, unit: 'mistral', tool: 'mistral_security_repro', root: runsRoot, drop: ['.vibe'] });
+export function prepareClone({ cwd, log = () => {}, kept = false }) {
+  return shared.prepareClone({ cwd, log, unit: 'mistral', tool: 'mistral_security_repro', root: runsRoot, drop: ['.vibe'], kept });
 }
 
 /**

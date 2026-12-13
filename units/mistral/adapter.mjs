@@ -29,6 +29,11 @@
  * read_file follows a symlink out of the workdir despite `outside_workdir =
  * "deny"` (probe 2026-11-06) — one a bash command may plant in the clone.
  * Never retried. The clone, the gate and the diff: units/mistral/repro.mjs.
+ * After its removal, the owner record of a run that still stands says the call ended, kept or not
+ * (core/runs.mjs's endRun); core/runs.mjs's sweepRuns over the runs root — the
+ * `run-*` a dead server left, and every `review-*` spool older than a day — is
+ * started, never awaited, at the repro tool's first call in the server's life
+ * (past the gate and the platform) and after every call of it ends.
  *
  * HOMES — `VIBE_HOME` is `<fleet home>/vibe/review/`, rendered by
  * units/mistral/home.mjs before every spawn (the policy block, the catalog as
@@ -106,10 +111,11 @@ import { makeCatalog } from '../../core/catalog.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { readRegularFile } from '../../core/status.mjs';
+import { endRun, sweepRuns } from '../../core/runs.mjs';
 import { ensureHome, resolveAlias, vibeAlias } from './home.mjs';
 import { EFFORTS, GUIDE, MISTRAL_MODELS } from './models.js';
 import {
-  appendPatch, assertNodeReach, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, outsideLinks, prepareClone, profileCheck, profileRefusal, readEnv, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot,
+  REPRO_RUNS, appendPatch, assertNodeReach, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, outsideLinks, prepareClone, profileCheck, profileRefusal, readEnv, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot,
 } from './repro.mjs';
 
 export const catalog = makeCatalog({
@@ -650,8 +656,8 @@ async function reviewOnce(ctx, { prompt, workdir, requested }) {
 async function reproOnce(ctx, { prompt, cwd, requested }) {
   const { dir: vibeHome } = ensureHome({ home: ctx.home, profile: 'repro', log: ctx.log });
   capVibeLogs(vibeHome, { liveS: Math.max(ctx.cfg.timeoutS, ctx.cfg.reproTimeoutS) + 60, log: ctx.log });
-  const run = prepareClone({ cwd, log: ctx.log });
   const keep = ctx.cfg.reproKeep === true;
+  const run = prepareClone({ cwd, log: ctx.log, kept: keep });
   const kept = keep ? `\n\n_(clone kept: ${run.clone})_` : '';
   let fix = null;
   let clear = null;
@@ -725,8 +731,25 @@ async function reproOnce(ctx, { prompt, cwd, requested }) {
     if (keep) throw new Error(`${(e && e.message) || e}${kept}`);
     throw e;
   } finally {
-    if (!keep) removeRun(run.runDir, { log: ctx.log, fix, clear });
+    try {
+      if (!keep) removeRun(run.runDir, { log: ctx.log, fix, clear });
+    } finally {
+      // The call is over: what its own removal left says so, and so does a kept run, which no pass ever takes. After
+      // the removal, never before: a pass another call started must not take a run this call is still removing.
+      endRun(run.runDir);
+    }
   }
+}
+
+/** No pass over the repro runs root started yet in this server's life. */
+let firstPass = true;
+
+/**
+ * The runs pass over `<OS temp>/omelette-mistral-repro`, its `review-*` spools included (core/runs.mjs): started,
+ * never awaited; the root is named now and never made here. `ctx.sweepRuns` is a test world's seam the runtime never sets.
+ */
+function startPass(ctx) {
+  (ctx.sweepRuns || sweepRuns)({ root: join(tmpdir(), REPRO_RUNS), tool: 'mistral_security_repro', log: ctx.log, reviews: true });
 }
 
 /** The operator's home, resolved: the HOME Vibe runs with and the repro profile denies, and the one nodeReach keeps clear of. */
@@ -864,17 +887,25 @@ export default defineUnit({
         if (!reproAllowed()) return { text: REPRO_CLOSED, isError: true };
         const supported = reproSupported();
         if (!supported.ok) return { text: `Error: ${supported.reason}`, isError: true };
-        const prompt = String(args.prompt || '').trim();
-        if (!prompt) return { text: 'Error: "prompt" is required.', isError: true };
-        const c = checkCwd(args.cwd);
-        if (c.error) return { text: c.error, isError: true };
-        if (ctx.cfg.reproTimeoutS <= 15) return { text: `Error: mistral.reproTimeoutS must be above 15 — Vibe's --time-limit is reproTimeoutS − 15 s (configured: ${ctx.cfg.reproTimeoutS})`, isError: true };
-        // A node prefix outside the home that is or holds a denied place (assertNodeReach): refused before the home is
-        // rendered, the clone made or anything spawned.
-        try { assertNodeReach({ home: operatorHome(), tmproot: realpathSync(tmpdir()) }); } catch (e) { throw new Error(`mistral: ${e.message}`); }
-        const requested = pickAlias(ctx);
-        // No ctx.retry: a second run would execute the model's commands again.
-        return reproOnce(ctx, { prompt, cwd: c.cwd || process.cwd(), requested });
+        if (firstPass) {
+          firstPass = false;
+          startPass(ctx);
+        }
+        try {
+          const prompt = String(args.prompt || '').trim();
+          if (!prompt) return { text: 'Error: "prompt" is required.', isError: true };
+          const c = checkCwd(args.cwd);
+          if (c.error) return { text: c.error, isError: true };
+          if (ctx.cfg.reproTimeoutS <= 15) return { text: `Error: mistral.reproTimeoutS must be above 15 — Vibe's --time-limit is reproTimeoutS − 15 s (configured: ${ctx.cfg.reproTimeoutS})`, isError: true };
+          // A node prefix outside the home that is or holds a denied place (assertNodeReach): refused before the home is
+          // rendered, the clone made or anything spawned.
+          try { assertNodeReach({ home: operatorHome(), tmproot: realpathSync(tmpdir()) }); } catch (e) { throw new Error(`mistral: ${e.message}`); }
+          const requested = pickAlias(ctx);
+          // No ctx.retry: a second run would execute the model's commands again.
+          return await reproOnce(ctx, { prompt, cwd: c.cwd || process.cwd(), requested });
+        } finally {
+          startPass(ctx);
+        }
       },
     },
     {

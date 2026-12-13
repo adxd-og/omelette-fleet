@@ -312,6 +312,17 @@ test('the clone is removed after the call; reproKeep keeps it and the answer nam
   assert.equal(r.text.split('\n').at(-1), `_(clone kept: ${workdir})_`);
 });
 
+// orphans-2 T4: the run's owner record takes `kept` from mistral.reproKeep and says `ended` once the call is over.
+test('a kept repro run\'s owner record says kept and ended once the call is over', { skip: !DARWIN }, async () => {
+  const k = world({ config: { reproKeep: true } });
+  const r = await k.repro();
+  assert.equal(r.isError, undefined, r.text);
+  const runDir = dirname(k.spawns()[0].workdir);
+  made.push(runDir);
+  const record = JSON.parse(readFileSync(join(runDir, 'owner.json'), 'utf8'));
+  assert.deepEqual(record, { v: 1, pid: process.pid, tool: 'mistral_security_repro', made: record.made, kept: true, ended: true });
+});
+
 test('an unchanged clone says so', { skip: !DARWIN }, async () => {
   const w = world();
   const r = await w.repro();
@@ -1201,7 +1212,8 @@ test('removeRun with clear removes the clone only once empty: a clear that left 
   try {
     assert.equal(removeRun(run.runDir, { log: (m) => logs.push(m), clear: () => {} }), false);
     assert.ok(existsSync(join(run.clone, 'README.md')), 'the adapter walked the clone');
-    assert.equal(existsSync(run.out), false, 'OUT, which no command can write, is removed');
+    // orphans-2 T4 re-pins this: OUT goes last, after the other directories, so it stays while the clone does.
+    assert.equal(existsSync(run.out), true, 'OUT stays while the clone could not be removed');
     assert.equal(logs.length, 1);
     assert.match(logs[0], /^mistral_security_repro run dir not removed: /);
   } finally {

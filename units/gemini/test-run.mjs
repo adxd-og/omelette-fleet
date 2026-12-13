@@ -7,8 +7,9 @@
  * `<OS temp>/omelette-gemini-test/run-*` (0700, the operator's), four dirs:
  * `clone/` (a HEAD-only clone of the work tree, the patch applied and committed
  * on top), `tmp/`, `home/` (agy's scratch HOME) and `out/` (the fresh `.git`
- * copy the diff is taken against; nothing sandboxed reads or writes it). Never
- * under the fleet home: the profiles deny it.
+ * copy the diff is taken against; nothing sandboxed reads or writes it), and
+ * the run's owner record beside them (core/runs.mjs). Never under the fleet
+ * home: the profiles deny it.
  *
  * WHY THE TOP — `cwd` must be the top of its work tree: the patch (`git diff
  * HEAD`), the `deps` entries and the test command all name paths from one root,
@@ -130,12 +131,13 @@ function checkPatch(patch) {
  * the session's `patch` applied and committed, the run's `tmp/`, a scratch
  * `home/` holding only `Library/Keychains` linked to `<home>/Library/Keychains`,
  * and `out/`. `home` is the operator's resolved home. Each refusal comes before
- * anything is made; one after the run dir exists removes it first.
- * @param {{cwd: string, patch: string, home: string, log?: (line: string) => void}} o
+ * anything is made; one after the run dir exists removes it first. `kept`
+ * (`gemini.testKeep`) goes into the run's owner record (core/runs.mjs).
+ * @param {{cwd: string, patch: string, home: string, log?: (line: string) => void, kept?: boolean}} o
  * @returns {{runDir: string, clone: string, tmp: string, home: string, out: string, top: string, head: string, ids: Record<string, {dev: number, ino: number}>, deps: []}}
  *   `head` is the work tree's short HEAD (the patch commit's parent); `ids` covers clone, tmp and home (assertRun); `deps` is empty until copyDeps
  */
-export function prepareTestRun({ cwd, patch, home, log = () => {} }) {
+export function prepareTestRun({ cwd, patch, home, log = () => {}, kept = false }) {
   const top = workTreeTop(cwd);
   checkPatch(patch);
   let head = null;
@@ -151,7 +153,7 @@ export function prepareTestRun({ cwd, patch, home, log = () => {} }) {
       '-c', 'user.name=omelette-fleet', '-c', 'user.email=gemini-test@omelette.invalid', '-c', 'commit.gpgsign=false',
       'commit', '-q', '--no-verify', '-m', 'gemini_test: the patch under test'], { env, timeout: 60_000 });
   };
-  const run = prepareClone({ cwd: top, log, unit: 'gemini', tool: 'gemini_test', root: testRunsRoot, drop: DROP, dirs: ['tmp', 'home', 'out'], setup });
+  const run = prepareClone({ cwd: top, log, unit: 'gemini', tool: 'gemini_test', root: testRunsRoot, drop: DROP, dirs: ['tmp', 'home', 'out'], setup, kept });
   try {
     mkdirSync(join(run.home, 'Library'), { mode: 0o700 });
     symlinkSync(join(home, 'Library', 'Keychains'), join(run.home, 'Library', 'Keychains'));

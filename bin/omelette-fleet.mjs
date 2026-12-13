@@ -66,6 +66,9 @@ import grokUnit from '../units/grok/adapter.mjs';
 import mistralUnit from '../units/mistral/adapter.mjs';
 import { reproAllowed, reproSupported } from '../units/mistral/repro.mjs';
 import { sandboxExecFound } from '../core/seatbelt.mjs';
+import { runsRow } from '../core/runs.mjs';
+import { TEST_RUNS } from '../units/gemini/test-run.mjs';
+import { REPRO_RUNS } from '../units/mistral/repro.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const PKG = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
@@ -3277,6 +3280,10 @@ async function cmdDoctor(argv) {
   // What the fleet or its tests left running (1.14.7): a note, never a fault — the exit code does not change, and the
   // scan kills nothing. Under a sandbox that hides other processes it finds none.
   for (const line of stragglerRows(scanStragglers({ root: ROOT }))) out(line);
+  // The runs gemini_test and mistral_security_repro left (1.15.1), by core/runs.mjs's sweep table: counted, never
+  // swept here, no runs root made; no row while neither root holds a run-*. A note, never a fault.
+  const runs = runsRow([TEST_RUNS, REPRO_RUNS].map((name) => join(tmpdir(), name)));
+  if (runs) out(runs);
   // ONE line, and only while something is missing — see nextStep. Never a fault.
   // The first-run steps come first and the timeout wall only once they are
   // done: "raise MCP_TOOL_TIMEOUT" is tuning advice for a machine that works,

@@ -213,7 +213,7 @@ test('profile: nothing is created, moved over or linked at <clone>/.vibe; its ne
 
 /* ── B. the clone, the run, the links ─────────────────────────────────────────────────────────────────────── */
 
-test('removeRun: a 000 directory and a deny-delete ACL file in the clone — the run dir stays, one log line names it, OUT is gone, the operator\'s file is untouched', { skip: !KERNEL }, () => {
+test('removeRun: a 000 directory and a deny-delete ACL file in the clone — the run dir stays, one log line names it, OUT stays with it, the operator\'s file is untouched', { skip: !KERNEL }, () => {
   const home = tempHome('acl');
   writeFileSync(join(home, 'keep'), 'operator file\n');
   const s = sandboxedRun({ home });
@@ -236,7 +236,8 @@ test('removeRun: a 000 directory and a deny-delete ACL file in the clone — the
     assert.match(logs[0], new RegExp(`^mistral_security_repro run dir not removed: ${regexLiteral(s.run.runDir)} — `));
     assert.equal(existsSync(join(clone, 'pinned')), true, 'what the profile could not remove stays');
     assert.equal(existsSync(join(clone, 'locked')), false, 'the 000 directory was given back and removed');
-    assert.equal(existsSync(s.run.out), false, 'OUT, which no command can write, goes');
+    // orphans-2 T4 re-pins this: OUT goes last, after the other directories, so it stays while the clone does.
+    assert.equal(existsSync(s.run.out), true, 'OUT stays while the clone could not be removed');
     assert.equal(readFileSync(join(home, 'keep'), 'utf8'), 'operator file\n');
   } finally {
     spawnSync('/bin/chmod', ['-N', join(clone, 'pinned')]);

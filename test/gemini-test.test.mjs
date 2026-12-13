@@ -1176,6 +1176,22 @@ test('with testKeep a link refused before round 1 names the kept run, and the ru
   } finally { if (m) rmSync(m[1], { recursive: true, force: true }); }
 });
 
+// orphans-2 T4: the run's owner record takes `kept` from gemini.testKeep and says `ended` once the call is over.
+test('a kept run\'s owner record says kept and ended once the call is over', STUB_ROW, async () => {
+  const { symlinkSync } = await import('node:fs');
+  const w = toolWorld({ config: { testKeep: true }, stub: () => { throw new Error('no spawn may happen'); } });
+  symlinkSync('../home/.gemini/settings.json', join(w.work, 'cfg'));
+  gitIn(w.work, 'add', 'cfg');
+  gitIn(w.work, 'commit', '-qm', 'link');
+  const r = await w.call();
+  const m = / \u{2014} run kept: (.+)$/u.exec(r.text);
+  try {
+    assert.ok(m, r.text);
+    const record = JSON.parse(readFileSync(join(m[1], 'owner.json'), 'utf8'));
+    assert.deepEqual(record, { v: 1, pid: process.pid, tool: 'gemini_test', made: record.made, kept: true, ended: true });
+  } finally { if (m) rmSync(m[1], { recursive: true, force: true }); }
+});
+
 test('a round agy ended early marks the answer partial with its status', STUB_ROW, async () => {
   const w = toolWorld({ stub: scripted({ agy: [{ ...agyOk({ status: 'TIME(OUT)', response: 'half a report' }), stderr: '' }] }) });
   const r = await w.call();

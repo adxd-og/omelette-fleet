@@ -1,0 +1,6 @@
+(version 1)
+(allow default)
+(deny network*)
+(deny file-write*)
+(allow file-write* (subpath (param "CLONE")) (subpath (param "TMP")) (subpath (param "HOME")) (literal "/dev/null"))
+(deny file-write-unlink (literal (param "CLONE")) (literal (param "TMP")) (literal (param "HOME")))

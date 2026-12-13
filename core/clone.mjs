@@ -36,6 +36,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, rmdirSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { OWNER_FILE, OWNER_TEMP, writeOwner } from './runs.mjs';
 import { BILLING_ENV } from './spawn.mjs';
 
 const MB = 1024 * 1024;
@@ -168,8 +169,11 @@ export function runsRootAt(name, unit) {
  * `tool` is the calling tool's name (`gemini_test`, `mistral_security_repro`),
  * which the refusal and the log line name; a call that names none is refused
  * before anything else.
+ * The run's owner record (core/runs.mjs's writeOwner: this server's pid,
+ * `tool`, the time, `kept` — the tool's keep key — and not ended) is written
+ * right after the mkdtemp, before anything else in the run dir.
  */
-export function prepareClone({ cwd, log = () => {}, unit, tool, root, drop = [], dirs = ['tmp', 'out'], setup = null }) {
+export function prepareClone({ cwd, log = () => {}, unit, tool, root, drop = [], dirs = ['tmp', 'out'], setup = null, kept = false }) {
   if (typeof tool !== 'string' || !tool) throw new Error('prepareClone: tool must name the calling tool (gemini_test, mistral_security_repro)');
   if (!Array.isArray(dirs)) throw new Error('prepareClone: dirs must be an array of directory names');
   for (const d of dirs) {
@@ -194,6 +198,8 @@ export function prepareClone({ cwd, log = () => {}, unit, tool, root, drop = [],
   // `root` as a function is called only now: a refused cwd has made nothing, and its refusal comes before the runs root's own.
   const runDir = realpathSync(mkdtempSync(join(typeof root === 'function' ? root() : root, 'run-')));
   try {
+    // Who owns the run, before anything else is in it: a pass of another server's never takes a run whose owner lives.
+    writeOwner(runDir, { tool, kept });
     const clone = join(runDir, 'clone');
     const made = Object.fromEntries(runDirs.map((d) => [d, join(runDir, d)]));
     for (const p of Object.values(made)) mkdirSync(p, { mode: 0o700 });
@@ -436,18 +442,25 @@ function removeEntry(p) {
   }
 }
 
-/** The run dir once its `dirs` are emptied: OUT (no command can write it) recursively, each of `dirs` and the run dir only when empty. */
+/**
+ * The run dir once its `dirs` are emptied: each of `dirs` only when empty, then OUT (no command can write it)
+ * recursively — last, so a second attempt still has what its profiles read there (gemini_test's profile A file, the
+ * out dir profile B resolves) — then the owner record and the run dir, which must be empty.
+ */
 function removeEmptied(runDir, dirs) {
-  rmSync(join(runDir, 'out'), { recursive: true, force: true });
   for (const d of dirs) removeEntry(join(runDir, d));
+  rmSync(join(runDir, 'out'), { recursive: true, force: true });
+  removeEntry(join(runDir, OWNER_TEMP));
+  removeEntry(join(runDir, OWNER_FILE));
   removeEntry(runDir);
 }
 
 /**
  * The run's directory, clone and all; never throws. A run a model command
  * touched passes `clear` (the unit's removal of the contents of `dirs`, under
- * its sandbox): the unit's code itself removes only OUT and the `dirs` once
- * empty — it never walks a directory a command could still write. When that
+ * its sandbox): the unit's code itself removes only the `dirs` once empty,
+ * then OUT and the owner record — it never walks a directory a command could
+ * still write. When that
  * fails (a directory the model left mode 000, which rm cannot enter), `fix`
  * runs and the removal is tried once more; what still stands is one log line.
  * Without `clear` (no command ran: prepareClone's own failure) the run dir is
