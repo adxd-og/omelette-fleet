@@ -26,7 +26,21 @@ const HANDOFF_LINE = 'HANDOFF: re-read .omelette/ledger-*.md before continuing.\
 const STAMP = /\n## Compaction \S+ \(trigger: auto\) — branch \S+ · HEAD \S+ · \S+ dirty files — re-read this ledger before continuing\n$/;
 const bytes = (s) => Buffer.byteLength(s, 'utf8');
 
-function guard({ pkg = ROOT, enabled = true } = {}) {
+const real = (name) => JSON.stringify(pathToFileURL(join(ROOT, 'core', name)).href);
+/**
+ * The default package root: a copy of the real modules the guard imports, made once for the file, whose stragglers scan
+ * finds nothing — so a real straggler on the machine adds no line to any output here.
+ */
+const PKG = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'omelette-pkg-t173-default-'));
+  mkdirSync(join(dir, 'core'));
+  writeFileSync(join(dir, 'core', 'ledger.mjs'), `export * from ${real('ledger.mjs')};\n`);
+  writeFileSync(join(dir, 'core', 'rules.mjs'), `export * from ${real('rules.mjs')};\n`);
+  writeFileSync(join(dir, 'core', 'stragglers.mjs'), `export * from ${real('stragglers.mjs')};\nexport const scanStragglers = () => ({ ok: true, found: [] });\n`);
+  return dir;
+})();
+
+function guard({ pkg = PKG, enabled = true } = {}) {
   const path = join(mkdtempSync(join(tmpdir(), 'omelette-guard-t173-')), HOOK_FILES[0]);
   writeFileSync(path, renderHookFile(HOOK_FILES[0], '1.7.3', { enabled }, pkg));
   return path;
