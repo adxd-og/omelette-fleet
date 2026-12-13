@@ -3260,9 +3260,9 @@ const AUTO_HANDOFF = {
 const PACKAGE_ROOT = {{package}};
 const LEDGER_MODULE = join(String(PACKAGE_ROOT), 'core', 'ledger.mjs');
 const IMPORT_CLOCK_MS = 2000;
-/** The stragglers scan (1.14.7): core/stragglers.mjs from the same root, its `ps` bounded at 2 s here (5 s in doctor). */
+/** The stragglers scan (1.14.7): core/stragglers.mjs from the same root, its `ps` bounded at 1 s here (5 s in doctor). */
 const STRAGGLERS_MODULE = join(String(PACKAGE_ROOT), 'core', 'stragglers.mjs');
-const STRAGGLERS_PS_MS = 2000;
+const STRAGGLERS_PS_MS = 1000;
 /** The units-off line (1.15.0): core/rules.mjs from the same root, which renders the marker it reads back. */
 const RULES_MODULE = join(String(PACKAGE_ROOT), 'core', 'rules.mjs');
 
@@ -3617,15 +3617,24 @@ function repoFacts(cwd) {
 
 /**
  * Sweep, then mark every ledger left open or untracked, then say so on stdout —
- * unless `handoff.enabled` is false. The sweep comes FIRST: a ledger it
- * archives is not stamped, and one it found closed but could not move is
- * skipped. Without the module every ledger in the root is stamped, as before
- * 1.7.3.
+ * unless `handoff.enabled` is false — and only then the stragglers line, on
+ * stderr, on every path out (orphans-2 T3: the ledgers are stamped before the
+ * scan is paid). The sweep comes FIRST: a ledger it archives is not stamped,
+ * and one it found closed but could not move is skipped. Without the module
+ * every ledger in the root is stamped, as before 1.7.3.
  */
 async function preCompact(event) {
-  // The stragglers line first, whatever the handoff switch and the ledgers say: it is about processes, not ledgers.
-  const strays = await stragglersLine();
-  if (strays) say(process.stderr, `${strays}\n`);
+  try {
+    await stampLedgers(event);
+  } finally {
+    // The stragglers line, whatever the handoff switch and the ledgers say: it is about processes, not ledgers.
+    const strays = await stragglersLine();
+    if (strays) say(process.stderr, `${strays}\n`);
+  }
+}
+
+/** preCompact's ledger half: sweep, stamp, announce. */
+async function stampLedgers(event) {
   if (!AUTO_HANDOFF.enabled) return;
   const found = ledgerDir(event);
   if (!found) return; // a `.omelette` that is not ours to write: no marker, and nothing to announce

@@ -1,12 +1,14 @@
 /**
  * omelette-fleet :: core/stragglers.mjs
  * What the fleet or its tests left running (1.14.7, spec git show 376fc0a:docs/superpowers/specs/2026-12-09-orphans-design.md, D):
- * one `ps -axo pid=,ppid=,etime=,command=`, no shell, bounded (5 s for doctor, 2 s for the guard), read for two
- * classes — and nothing is killed: a pid's command line is not proof of ownership.
+ * one `ps -axo pid=,ppid=,uid=,etime=,command=`, no shell, bounded (5 s for doctor, 1 s for the guard), read for two
+ * classes among this user's processes (orphans-2 T3) — and nothing is killed: a pid's command line is not proof of
+ * ownership.
  *   1. a unit server with no parent: the command names `<root>/servers/<unit>.mjs` of this package as a word of its
  *      own, and the parent is pid 1;
  *   2. a node process under a fleet scratch, older than 10 minutes: the command names a path under the temp root's
- *      `omelette-*` — the root as given and as its real path (on macOS /var is /private/var).
+ *      `omelette-<name>`, a name the fleet could have written (1–64 of `[A-Za-z0-9._-]`) — the root as given and as
+ *      its real path (on macOS /var is /private/var).
  * The scan sees what `ps` shows it: under a sandbox that hides other processes it finds nothing.
  *
  * The row's shape and the self-and-ancestors walk are scripts/mutants.mjs's (`processTable`, `findProcesses`), copied
@@ -21,8 +23,8 @@ import { basename, resolve } from 'node:path';
 import { visible } from './log.mjs';
 
 /** The one `ps` the scan runs (spec D), its arguments as given. */
-export const PS_ARGV = Object.freeze(['-axo', 'pid=,ppid=,etime=,command=']);
-/** doctor's bound on that `ps`; the guard passes its own, 2 s. */
+export const PS_ARGV = Object.freeze(['-axo', 'pid=,ppid=,uid=,etime=,command=']);
+/** doctor's bound on that `ps`; the guard passes its own, 1 s. */
 export const DOCTOR_PS_MS = 5000;
 /** A scratch process is a straggler past this age, in seconds: 10 minutes. */
 export const SCRATCH_MIN_AGE_S = 600;
@@ -42,12 +44,12 @@ export function etimeSeconds(etime) {
   return Number(m[1] || 0) * 86400 + Number(m[2] || 0) * 3600 + Number(m[3]) * 60 + Number(m[4]);
 }
 
-/** `ps -o pid=,ppid=,etime=,command=` output as rows `{ pid, ppid, etime, ageS, command }`; a line of another shape is skipped. */
+/** `ps -o pid=,ppid=,uid=,etime=,command=` output as rows `{ pid, ppid, uid, etime, ageS, command }`; a line of another shape is skipped. */
 export function parsePs(text) {
   const rows = [];
   for (const line of String(text ?? '').split('\n')) {
-    const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(line);
-    if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), etime: m[3], ageS: etimeSeconds(m[3]), command: m[4] });
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(line);
+    if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), uid: Number(m[3]), etime: m[4], ageS: etimeSeconds(m[4]), command: m[5] });
   }
   return rows;
 }
@@ -74,10 +76,13 @@ function serverNamed(command, roots) {
   return '';
 }
 
-/** The `<temp root>/omelette-…` directory a command names (as a word, after `=`, or in a file URL), or ''. */
+/**
+ * The `<temp root>/omelette-<name>` directory a command names (as a word, after `=`, or in a file URL), or '': a name
+ * the fleet could have written, 1–64 of `[A-Za-z0-9._-]`, ended by `/`, whitespace or the end of the command.
+ */
 function scratchNamed(command, tmpRoots) {
   for (const t of tmpRoots) {
-    const m = new RegExp(`(?:^|[\\s=]|file://)(${escapeRe(t)}/omelette-[^/\\s]+)`).exec(command);
+    const m = new RegExp(`(?:^|[\\s=]|file://)(${escapeRe(t)}/omelette-[A-Za-z0-9._-]{1,64})(?=/|\\s|$)`).exec(command);
     if (m) return m[1];
   }
   return '';
@@ -89,16 +94,18 @@ const isNode = (command) => /^(node|nodejs)$/.test(basename(command.split(/\s/, 
 /**
  * The stragglers among `rows` (parsePs's), oldest first: `{ pid, ppid, ageS, kind, path }` — kind `server` (class 1,
  * which wins when a row is both) or `scratch` (class 2: age above `minAgeS`). `self` and every ancestor of it in the
- * table are never listed: the scanning process and the shell or session that started it.
+ * table are never listed: the scanning process and the shell or session that started it. The walk reads the whole
+ * table; then a row whose `uid` is not `uid` (this user's, by default) is dropped — null drops none.
  * @param {object[]} rows
- * @param {{ roots?: string[], tmpRoots?: string[], minAgeS?: number, self?: number }} [o]
+ * @param {{ roots?: string[], tmpRoots?: string[], minAgeS?: number, self?: number, uid?: number | null }} [o]
  */
-export function classifyStragglers(rows, { roots = [], tmpRoots = [], minAgeS = SCRATCH_MIN_AGE_S, self = process.pid } = {}) {
+export function classifyStragglers(rows, { roots = [], tmpRoots = [], minAgeS = SCRATCH_MIN_AGE_S, self = process.pid, uid = typeof process.getuid === 'function' ? process.getuid() : null } = {}) {
   const parentOf = new Map(rows.map((r) => [r.pid, r.ppid]));
   const mine = new Set([self]);
   for (let p = parentOf.get(self); p !== undefined && p > 1 && !mine.has(p); p = parentOf.get(p)) mine.add(p);
   const found = [];
   for (const r of rows) {
+    if (uid !== null && r.uid !== uid) continue;
     if (mine.has(r.pid)) continue;
     const server = r.ppid === 1 ? serverNamed(r.command, roots) : '';
     if (server) { found.push({ pid: r.pid, ppid: r.ppid, ageS: r.ageS, kind: 'server', path: server }); continue; }
@@ -167,14 +174,25 @@ export function describeStraggler(s) {
  * model's context, and a kill there loses the answer the drain exists to keep.
  */
 const LINE_NOTE = ' (nothing killed: a server with no parent may still be finishing a call)';
+/** The note when every row it speaks for is a scratch process (orphans-2 T3): a call or a test may still be running. */
+const SCRATCH_NOTE = ' (nothing killed: a process under a fleet scratch may be a call or a test still running)';
 
 /**
- * The guard's line: `stragglers: N — <row>; <row>; <row>`, LINE_MAX rows at most, then `; … <n> more`, then LINE_NOTE;
- * '' for a scan that failed or found none.
+ * The reason the note gives for `rows`, without its parentheses and leading space: LINE_NOTE's when a row is a
+ * server, SCRATCH_NOTE's otherwise. The guard's line passes the rows it lists; doctor passes every row found.
+ */
+export function stragglerNote(rows) {
+  const note = Array.isArray(rows) && rows.some((s) => s && s.kind === 'server') ? LINE_NOTE : SCRATCH_NOTE;
+  return note.slice(2, -1);
+}
+
+/**
+ * The guard's line: `stragglers: N — <row>; <row>; <row>`, LINE_MAX rows at most, then `; … <n> more`, then the note
+ * for the listed rows (stragglerNote); '' for a scan that failed or found none.
  */
 export function stragglerLine(scan) {
   if (!scan || scan.ok !== true || !Array.isArray(scan.found) || !scan.found.length) return '';
   const n = scan.found.length;
-  const rows = scan.found.slice(0, LINE_MAX).map(describeStraggler);
-  return `stragglers: ${n} — ${rows.join('; ')}${n > LINE_MAX ? `; … ${n - LINE_MAX} more` : ''}${LINE_NOTE}`;
+  const listed = scan.found.slice(0, LINE_MAX);
+  return `stragglers: ${n} — ${listed.map(describeStraggler).join('; ')}${n > LINE_MAX ? `; … ${n - LINE_MAX} more` : ''} (${stragglerNote(listed)})`;
 }

@@ -13,24 +13,28 @@ import { join } from 'node:path';
 import { PS_ARGV, classifyStragglers, etimeSeconds, formatAge, parsePs, psBinary, scanStragglers, stragglerLine } from '../core/stragglers.mjs';
 
 // Recorded on macOS 2026-12-09 (`ps -axo pid=,ppid=,etime=,command=`), paths replaced; procps prints the same columns.
+// The uid column (orphans-2 T3) is this user's, so the default `uid` of classifyStragglers keeps every row.
+const ME = process.getuid();
 const PS_TEXT = [
-  '    1     0 02-22:43:17 /sbin/launchd',
-  ' 4242     1    08:03:20 node /opt/fleet/servers/gemini.mjs',
-  ' 4243  4617    08:03:20 node /opt/fleet/servers/grok.mjs',
-  ' 4244     1    08:03:20 node /opt/other/servers/codex.mjs',
-  ' 4250     1    08:03:20 node /x/opt/fleet/servers/gemini.mjs',
-  ' 4245     1       11:00 /usr/local/bin/node /var/folders/xy/T/omelette-t7-Ab12Cd/fake-agy-group',
-  ' 4246     1       09:59 /usr/local/bin/node /var/folders/xy/T/omelette-t7-Zz99Yy/fake-agy-group',
-  ' 4247   777 01-02:00:00 node --test /private/var/folders/xy/T/omelette-mutants-Qq11Ww/work/test/a.test.mjs',
-  ' 4248     1    10:00:00 /bin/sleep 600 /var/folders/xy/T/omelette-x-Aa11Bb/f',
-  ' 4249     1    10:00:00 node /var/folders/xy/T/omelette-gemini-research-Cc22Dd',
-  '  777     1       00:05 /bin/zsh',
+  `    1     0 ${ME} 02-22:43:17 /sbin/launchd`,
+  ` 4242     1 ${ME}    08:03:20 node /opt/fleet/servers/gemini.mjs`,
+  ` 4243  4617 ${ME}    08:03:20 node /opt/fleet/servers/grok.mjs`,
+  ` 4244     1 ${ME}    08:03:20 node /opt/other/servers/codex.mjs`,
+  ` 4250     1 ${ME}    08:03:20 node /x/opt/fleet/servers/gemini.mjs`,
+  ` 4245     1 ${ME}       11:00 /usr/local/bin/node /var/folders/xy/T/omelette-t7-Ab12Cd/fake-agy-group`,
+  ` 4246     1 ${ME}       09:59 /usr/local/bin/node /var/folders/xy/T/omelette-t7-Zz99Yy/fake-agy-group`,
+  ` 4247   777 ${ME} 01-02:00:00 node --test /private/var/folders/xy/T/omelette-mutants-Qq11Ww/work/test/a.test.mjs`,
+  ` 4248     1 ${ME}    10:00:00 /bin/sleep 600 /var/folders/xy/T/omelette-x-Aa11Bb/f`,
+  ` 4249     1 ${ME}    10:00:00 node /var/folders/xy/T/omelette-gemini-research-Cc22Dd`,
+  `  777     1 ${ME}       00:05 /bin/zsh`,
   'not a ps line',
   '',
 ].join('\n');
 const WHERE = { roots: ['/opt/fleet'], tmpRoots: ['/var/folders/xy/T', '/private/var/folders/xy/T'], self: 900 };
 /** What closes every stragglers line: a listed server may be draining a call, so the reader is told nothing was killed. */
 const NOTE = ' (nothing killed: a server with no parent may still be finishing a call)';
+/** What closes a line whose listed rows are all scratch processes (orphans-2 T3). */
+const SCRATCH_NOTE = ' (nothing killed: a process under a fleet scratch may be a call or a test still running)';
 
 test('etimeSeconds reads the three elapsed forms ps prints, and nothing else', () => {
   assert.equal(etimeSeconds('00:01'), 1);
@@ -42,8 +46,8 @@ test('etimeSeconds reads the three elapsed forms ps prints, and nothing else', (
 test('parsePs keeps pid, parent, age and the whole command of each ps line, and skips a line of another shape', () => {
   const rows = parsePs(PS_TEXT);
   assert.equal(rows.length, 11);
-  assert.deepEqual(rows[1], { pid: 4242, ppid: 1, etime: '08:03:20', ageS: 29000, command: 'node /opt/fleet/servers/gemini.mjs' });
-  assert.deepEqual(rows[7], { pid: 4247, ppid: 777, etime: '01-02:00:00', ageS: 93600, command: 'node --test /private/var/folders/xy/T/omelette-mutants-Qq11Ww/work/test/a.test.mjs' });
+  assert.deepEqual(rows[1], { pid: 4242, ppid: 1, uid: ME, etime: '08:03:20', ageS: 29000, command: 'node /opt/fleet/servers/gemini.mjs' });
+  assert.deepEqual(rows[7], { pid: 4247, ppid: 777, uid: ME, etime: '01-02:00:00', ageS: 93600, command: 'node --test /private/var/folders/xy/T/omelette-mutants-Qq11Ww/work/test/a.test.mjs' });
 });
 
 test("the two classes: a server of this package whose parent is pid 1, a node older than 10 minutes under the temp root's omelette-*", () => {
@@ -56,7 +60,7 @@ test("the two classes: a server of this package whose parent is pid 1, a node ol
 });
 
 test('the scanning process and its ancestors are never listed, though they match', () => {
-  const rows = parsePs(`${PS_TEXT}\n 5000  4245       00:01 node /var/folders/xy/T/omelette-t7-Ab12Cd/child\n`);
+  const rows = parsePs(`${PS_TEXT}\n 5000  4245 ${ME}       00:01 node /var/folders/xy/T/omelette-t7-Ab12Cd/child\n`);
   assert.deepEqual(classifyStragglers(rows, { ...WHERE, self: 5000 }).map((s) => s.pid), [4247, 4249, 4242]);
   assert.deepEqual(classifyStragglers(rows, { ...WHERE, self: 4242 }).map((s) => s.pid), [4247, 4249, 4245]);
 });
@@ -72,7 +76,7 @@ test("formatAge and the guard's line: three rows at most, then how many more; no
     + '4249 10h00m node under a fleet scratch /var/folders/xy/T/omelette-gemini-research-Cc22Dd; '
     + `4242 8h03m unit server with no parent /opt/fleet/servers/gemini.mjs; … 1 more${NOTE}`);
   assert.equal(stragglerLine({ ok: true, found: [{ pid: 1, ppid: 1, ageS: 5, kind: 'scratch', path: '/t/omelette-a\u001b[2K\nb' }] }),
-    `stragglers: 1 — 1 5s node under a fleet scratch /t/omelette-a\\u001b[2K\\u000ab${NOTE}`);
+    `stragglers: 1 — 1 5s node under a fleet scratch /t/omelette-a\\u001b[2K\\u000ab${SCRATCH_NOTE}`);
 });
 
 /** A fake ps under `dir`: records its argv in `<dir>/argv`, then runs `body`. */
@@ -86,8 +90,8 @@ function fakePs(dir, body) {
 test("scanStragglers runs ps with the spec's arguments and reads its rows; a missing, slow or failing ps is { ok: false }", { timeout: 15_000 }, () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-strag-ps-')));
   const r = scanStragglers({ root: '/opt/fleet', tmpRoot: '/var/folders/xy/T', ps: fakePs(dir, `process.stdout.write(${JSON.stringify(PS_TEXT)});`), self: 900 });
-  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'argv'), 'utf8')), ['-axo', 'pid=,ppid=,etime=,command=']);
-  assert.deepEqual([...PS_ARGV], ['-axo', 'pid=,ppid=,etime=,command=']);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'argv'), 'utf8')), ['-axo', 'pid=,ppid=,uid=,etime=,command=']);
+  assert.deepEqual([...PS_ARGV], ['-axo', 'pid=,ppid=,uid=,etime=,command=']);
   assert.equal(r.ok, true);
   // The temp root as given only (it does not exist here, so it has no real path): /private/var/… is not read as it.
   assert.deepEqual(r.found.map((s) => s.pid), [4249, 4242, 4245]);

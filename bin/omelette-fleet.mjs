@@ -49,7 +49,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { absolutePathEntries, runProcess } from '../core/spawn.mjs';
-import { describeStraggler, scanStragglers } from '../core/stragglers.mjs';
+import { describeStraggler, scanStragglers, stragglerNote } from '../core/stragglers.mjs';
 import { readRegularFile } from '../core/status.mjs';
 import { visible } from '../core/log.mjs';
 import { callUnitServer } from '../core/client.mjs';
@@ -3130,12 +3130,14 @@ function mcpLine(name, prefix, reg, expected) {
 
 /**
  * Doctor's `stragglers` rows (1.14.7): `none`, one row per process the scan found — pid, age, class, path
- * (core/stragglers.mjs) — or `unknown (<why>)` when `ps` could not answer. A note, never a fault.
+ * (core/stragglers.mjs), closed by one continuation row with the note's reason for every row found, its colon an em
+ * dash (`nothing killed — …`) — or `unknown (<why>)` when `ps` could not answer. A note, never a fault.
  */
 function stragglerRows(scan) {
   if (!scan.ok) return [`stragglers    unknown (${visible(scan.why)})`];
   if (!scan.found.length) return ['stragglers    none'];
-  return scan.found.map((s, i) => `${i ? '              ' : 'stragglers    '}${describeStraggler(s)}`);
+  const rows = scan.found.map((s, i) => `${i ? '              ' : 'stragglers    '}${describeStraggler(s)}`);
+  return [...rows, `              ${stragglerNote(scan.found).replace(': ', ' — ')}`];
 }
 
 async function cmdDoctor(argv) {

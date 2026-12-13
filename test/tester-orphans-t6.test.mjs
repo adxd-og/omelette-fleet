@@ -136,7 +136,7 @@ test('PreCompact: the line is stderr only, exit 0 and the announcement on stdout
   }
 });
 
-test('the scan gets the package root and a 2 s bound, runs once on SessionStart and once on PreCompact, and never on PreToolUse, SubagentStop or another event', () => {
+test('the scan gets the package root and a 1 s bound, runs once on SessionStart and once on PreCompact, and never on PreToolUse, SubagentStop or another event', () => {
   const log = join(mkdtempSync(join(tmpdir(), 'omelette-t6-log-')), 'calls');
   const pkg = pkgWith(`import { appendFileSync } from 'node:fs';\nexport * from ${JSON.stringify(real)};\nexport const scanStragglers = (o) => { appendFileSync(${JSON.stringify(log)}, JSON.stringify(o) + '\\n'); return { ok: true, found: [] }; };\n`);
   const g = guard(pkg);
@@ -158,7 +158,7 @@ test('the scan gets the package root and a 2 s bound, runs once on SessionStart 
   const all = calls();
   assert.equal(all.length, 5, 'one scan per PreCompact');
   for (const o of all) {
-    assert.equal(o.timeoutMs, 2000);
+    assert.equal(o.timeoutMs, 1000);
     assert.equal(o.root, pkg);
   }
 });
