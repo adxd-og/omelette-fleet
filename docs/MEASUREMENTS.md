@@ -466,7 +466,7 @@ From 1.15.0 a release records `node scripts/context-by-source.mjs <session.jsonl
 |---|---:|---:|---:|---:|---:|---:|
 | since 2026-12-10T07:20:00Z | 139 | 222 782 | 367 956 | 344 516 | 30 621 860 | 119 371 |
 
-The sixteen sub-agents together read 132.3 M tokens from the cache; the session alone read 30.6 M over 139 requests at a mean context of 223 k — the orchestrator's rent is of the order of its two largest coders. The vendor CLI matrix has no 1.15.0 row yet: `agy` updated itself to 1.5.28 during the release and Gemini's quota was empty, so no Gemini call ran on it; the row and the unit's `measured` follow the first live call.
+The sixteen sub-agents together read 132.3 M tokens from the cache; the session alone read 30.6 M over 139 requests at a mean context of 223 k — the orchestrator's rent is of the order of its two largest coders. The vendor CLI matrix got its 1.15.0 row on 2026-12-13: Gemini's quota was empty at the tag, and by the first live calls `agy` had updated itself to 1.5.30.
 
 
 ## Sub-agents by role
@@ -685,6 +685,7 @@ The versions the live gate ran on, from the ledgers' live-gate lines and the CHA
 | 1.14.5 (2026-12-05) | 1.5.25 | 1.0.62 | 0.166.0 | 3.2.1 |
 | 1.14.6 (2026-12-09) | 1.5.27 | 1.0.62 | 0.166.0 | 3.2.1 |
 | 1.14.7 (2026-12-09) | 1.5.27 | 1.0.62 | 0.166.0 | 3.2.1 |
+| 1.15.0 (2026-12-10; read 2026-12-13, when Gemini's quota was back — agy had been 1.5.28 at the tag) | 1.5.30 | 1.0.62 | 0.166.0 | 3.2.1 |
 
 Each release adds its row at the live gate (a step of the release procedure the ledger records; this repository's own checklist is the operator's, not a published file). From 1.14.7 the same step sets each unit's `measured` (`units/<unit>/adapter.mjs`) to the row's version, before the merge: `doctor` notes a CLI newer than it, and `test/cli-versions.test.mjs` fails until the two agree.
 
