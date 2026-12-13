@@ -16,7 +16,6 @@ import { fileURLToPath } from 'node:url';
 const BIN = join(dirname(dirname(fileURLToPath(import.meta.url))), 'bin', 'omelette-fleet.mjs');
 
 const NOT_RERENDERED = 'config; rules not re-rendered — run rules';
-const ANOTHER_VERSION = 'config; rules from another version — run rules';
 const NOTE = '  note: `omelette-fleet rules` re-renders the rules file with the new value.';
 
 /** A temp fleet home with a project inside it; HOME is the home, so the global file is <dir>/.claude/rules. */
@@ -62,27 +61,29 @@ test('policy lines: a rules file that spells the other policy says `not re-rende
   assert.deepEqual(policyLines(cli(q, ['doctor']).out), plain, 'doctor, project file');
   assert.deepEqual(installLines(q), asInstall(plain), 'install --rules, project file');
 
-  // Both scopes hold a file of ours: the project's answers, whatever the global one says.
+  // Both scopes hold a file of ours: each is named with its state (orphans-2 T1).
   const r = setup(policy('session', 'operator'));
   assert.equal(cli(r, ['rules', '--global']).code, 0);   // global: operator
   writeConfig(r, policy('session', 'session'));
   assert.equal(cli(r, ['rules']).code, 0);               // project: session, in step
-  assert.deepEqual(policyLines(cli(r, ['doctor']).out), [`merge policy  session (rules rendered)`, `push policy   session (rules rendered)`], 'project in step, global behind: nothing to run');
+  assert.deepEqual(policyLines(cli(r, ['doctor']).out), [`merge policy  session (rules rendered)`, `push policy   session (config; project rules rendered, global rules not re-rendered — run rules --global)`], 'project in step, global behind: the global one to run');
   writeConfig(r, policy('session', 'operator'));         // now the project file is the one behind; the global one matches the config
-  assert.deepEqual(policyLines(cli(r, ['doctor']).out), [`merge policy  session (rules rendered)`, `push policy   operator (${NOT_RERENDERED})`], 'project behind, global in step: the project file answers, plain command');
+  assert.deepEqual(policyLines(cli(r, ['doctor']).out), [`merge policy  session (rules rendered)`, `push policy   operator (config; project rules not re-rendered, global rules rendered — run rules)`], 'project behind, global in step: the project one to run');
 });
 
-test('policy lines: a global file from another version, with a project file of ours from the current one, answers with the project\'s state', () => {
+test('policy lines: a global file from another version beside a project file of ours from the current one, and the other way round: both named, each with its state', () => {
   const p = setup(policy('session', 'operator'));
   assert.equal(cli(p, ['rules']).code, 0);
   const fresh = readFileSync(projectRules(p), 'utf8');
   mkdirSync(dirname(globalRules(p)), { recursive: true });
   writeFileSync(globalRules(p), fresh.replace('ready. Pushing', 'ready; pushing'));
-  assert.deepEqual(policyLines(cli(p, ['doctor']).out), [`merge policy  session (rules rendered)`, `push policy   operator (rules rendered)`]);
+  const globalOld = 'config; project rules rendered, global rules from another version — run rules --global';
+  assert.deepEqual(policyLines(cli(p, ['doctor']).out), [`merge policy  session (${globalOld})`, `push policy   operator (${globalOld})`]);
   // And the other way round: the project file is the old one, the global one current.
   writeFileSync(projectRules(p), fresh.replace('ready. Pushing', 'ready; pushing'));
   writeFileSync(globalRules(p), fresh);
-  assert.deepEqual(policyLines(cli(p, ['doctor']).out), [`merge policy  session (${ANOTHER_VERSION})`, `push policy   operator (${ANOTHER_VERSION})`], 'the project file answers, plain');
+  const projectOld = 'config; project rules from another version, global rules rendered — run rules';
+  assert.deepEqual(policyLines(cli(p, ['doctor']).out), [`merge policy  session (${projectOld})`, `push policy   operator (${projectOld})`], 'the project file behind, plain command');
 });
 
 test('$CLAUDE_CONFIG_DIR is the global file\'s place: the policy lines and the units-off line name `--global` for it', () => {

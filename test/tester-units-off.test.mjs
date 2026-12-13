@@ -147,7 +147,7 @@ const contextOf = (r) => JSON.parse(r.stdout).hookSpecificOutput.additionalConte
 
 // ── doctor and the guard: which file answers ──────────────────────────────────
 
-test('a file that is not ours in the project does not hide a global file of ours that is behind; a project file in step hides a global one that is behind', () => {
+test('a file that is not ours in the project does not hide a global file of ours that is behind; nor does a project file in step (orphans-2 T1)', () => {
   const g = guard(pkg());
   // Project: somebody else's file. Global: ours, rendered with every unit on, while the config switches codex off.
   const a = setup(off('codex'));
@@ -157,12 +157,12 @@ test('a file that is not ours in the project does not hide a global file of ours
   const r = fire(g, start(a.proj), a.dir);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(contextOf(r), `${GUARD_LINE('none', 'codex')} --global\n`, 'guard: the global file answers');
-  // Project: ours and in step. Global: ours and behind. The project's is the one a session reads.
+  // Project: ours and in step. Global: ours and behind. Both are in a session's context: the global one is named.
   const b = setup(off('codex'));
   put(projectRules(b), renderRulesFile(VERSION, {}, ['codex']));
   put(globalRules(b), renderRulesFile(VERSION, {}, []));
-  assert.deepEqual(doctor(b), [], 'doctor: the project file answers, in step');
-  assert.equal(fire(g, start(b.proj), b.dir).stdout, '', 'guard: the project file answers, in step');
+  assert.deepEqual(doctor(b), [`${DRIFT('none', 'codex')} --global`], 'doctor: the global file behind is named');
+  assert.equal(contextOf(fire(g, start(b.proj), b.dir)), `${GUARD_LINE('none', 'codex')} --global\n`, 'guard: the global file behind is named');
   // Project absent, global ours and in step: nothing.
   const c = setup(off('codex'));
   put(globalRules(c), renderRulesFile(VERSION, {}, ['codex']));

@@ -329,13 +329,13 @@ test('guard SessionStart: the command names the scope that answered — `--globa
   writeFileSync(globalRules(p), renderRulesFile(VERSION, {}, []));
   const g = guard();
   assert.equal(fire(g, start(p.proj), p.dir).stdout, context(`${GUARD_LINE('none', 'codex')} --global`), 'the global file alone, behind');
-  // An older core/rules.mjs: the same answer without `scope` keeps the line as it was.
+  // An older core/rules.mjs (no unitsOffDrifts): the same answer without `scope` keeps the line as it was.
   const older = pkg();
-  writeFileSync(join(older, 'core', 'rules.mjs'), `export * from ${JSON.stringify(pathToFileURL(join(ROOT, 'core', 'rules.mjs')).href)};\nexport const unitsOffDrift = () => ({ rendered: [], config: ['codex'], path: '/x' });\n`);
+  writeFileSync(join(older, 'core', 'rules.mjs'), 'export const unitsOffDrift = () => ({ rendered: [], config: [\'codex\'], path: \'/x\' });\n');
   assert.equal(fire(guard(older), start(p.proj), p.dir).stdout, context(GUARD_LINE('none', 'codex')), 'no scope in the answer');
   mkdirSync(dirname(projectRules(p)), { recursive: true });
   writeFileSync(projectRules(p), renderRulesFile(VERSION, {}, ['grok']));
-  assert.equal(fire(g, start(p.proj), p.dir).stdout, context(GUARD_LINE('grok', 'codex')), 'the project file answers');
+  assert.equal(fire(g, start(p.proj), p.dir).stdout, context(`${GUARD_LINE('grok', 'codex')}\n${GUARD_LINE('none', 'codex')} --global`), 'both files behind: the project\'s line, then the global one\'s');
 });
 
 test('guard SessionStart: on clear the line rides the print, after the marker and before the newest handoff', () => {

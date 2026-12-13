@@ -49,9 +49,9 @@
  * entry where it cannot see plain stdout — the mod adds the same text as its
  * own SessionStart entry only when this one is not there, one copy.
  * PreCompact's stdout stays plain: PreCompact reads no JSON. On every source,
- * SessionStart also leads with one line when the rules file was rendered with
- * other units switched off than the fleet config switches off (1.15.0,
- * unitsOffLine).
+ * SessionStart also leads with one line per rules file of ours that was
+ * rendered with other units switched off than the fleet config switches off
+ * (1.15.0, unitsOffLine).
  *
  * SubagentStop (1.8.0) — the touched record: when a guarded role stops, the
  * paths it wrote, read out of its own transcript, go to
@@ -3479,24 +3479,33 @@ async function stragglersLine() {
 let rulesModule; // undefined until the first load; the module, or null, after it
 
 /**
- * THE UNITS-OFF LINE (1.15.0): one sentence when the rules file a session reads — the project's, then the global one,
- * the first of ours — was rendered with other units switched off than the fleet config switches off; '' when they
- * agree, when there is no rules file of ours, when the config cannot be read or is larger than LEDGER_READ_MAX, and
- * when the module is missing or older (no such function). core/rules.mjs answers: it writes the marker this compares,
- * and it resolves `enabled` as the unit servers do. It reads the rules file's first 8 KiB and the config, and spawns
- * nothing. The command ends in `--global` when the answer's `scope` says the global file answered; an answer without
- * one (an older module) gets the plain command, as before.
+ * THE UNITS-OFF LINES (1.15.0; every file since 1.15.1): one sentence, on its own line, for each rules file of ours in
+ * a session's context — the project's, then the global one — that was rendered with other units switched off than the
+ * fleet config switches off; '' when they agree, when there is no rules file of ours, when the config cannot be read
+ * or is larger than LEDGER_READ_MAX, and when the module is missing or has neither function. core/rules.mjs answers:
+ * it writes the marker this compares, and it resolves `enabled` as the unit servers do. It reads each rules file's
+ * first 8 KiB and the config, and spawns nothing. `unitsOffDrifts` answers when the module exports it; a module from
+ * before it has only `unitsOffDrift`, the first file's answer, and gets that one line as before. The command ends in
+ * `--global` when an answer's `scope` says the global file; an answer without one (an older module) gets the plain
+ * command, as before.
  */
 async function unitsOffLine(event) {
   if (rulesModule === undefined) rulesModule = await importQuietly(RULES_MODULE);
   const mod = rulesModule;
-  if (!mod || typeof mod.unitsOffDrift !== 'function') return '';
+  if (!mod) return '';
   try {
-    const drift = mod.unitsOffDrift({ cwd: str(event.cwd, process.cwd()), configMaxBytes: LEDGER_READ_MAX });
-    if (!isObject(drift) || !Array.isArray(drift.rendered) || !Array.isArray(drift.config)) return '';
+    const at = { cwd: str(event.cwd, process.cwd()), configMaxBytes: LEDGER_READ_MAX };
+    const drifts = typeof mod.unitsOffDrifts === 'function' ? mod.unitsOffDrifts(at)
+      : typeof mod.unitsOffDrift === 'function' ? [mod.unitsOffDrift(at)] : [];
+    if (!Array.isArray(drifts)) return '';
     const set = (units) => (units.length ? units.join(', ') : 'none');
-    const command = drift.scope === 'global' ? 'omelette-fleet rules --global' : 'omelette-fleet rules';
-    return clean(`omelette-fleet: the rules file was rendered with ${set(drift.rendered)} switched off, the fleet config says ${set(drift.config)} — run ${command}`);
+    return drifts
+      .filter((drift) => isObject(drift) && Array.isArray(drift.rendered) && Array.isArray(drift.config))
+      .map((drift) => {
+        const command = drift.scope === 'global' ? 'omelette-fleet rules --global' : 'omelette-fleet rules';
+        return clean(`omelette-fleet: the rules file was rendered with ${set(drift.rendered)} switched off, the fleet config says ${set(drift.config)} — run ${command}`);
+      })
+      .join('\n');
   } catch {
     return '';
   }

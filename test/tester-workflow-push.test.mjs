@@ -131,8 +131,7 @@ test('an unmarked file at the project path is not ours: no rules file, unless a 
   assert.deepEqual(policyLines(run(p, ['doctor']).out), [`merge policy  session (rules rendered)`, `push policy   operator (rules rendered)`]);
 });
 
-test('both scopes hold a file of ours: the project\'s answers, as the session reads it — also when it is the older one', () => {
-  const AGAIN = 'config; rules from another version — run rules';
+test('both scopes hold a file of ours: both are in the session\'s context, so each is named with its state (orphans-2 T1)', () => {
   const globalFile = (p) => join(p.dir, '.claude', 'rules', 'omelette-fleet.md');
   const cfg = (p, workflow) => writeFileSync(join(p.dir, 'fleet.config.json'), JSON.stringify({ version: 1, workflow }));
   const p = setup();
@@ -145,12 +144,14 @@ test('both scopes hold a file of ours: the project\'s answers, as the session re
   writeFileSync(ruleFile(p), current.replace('ready. Pushing', 'ready; pushing'));
   cfg(p, { merge: 'pr' });
   // The project file is the one that tells this session to merge itself: the global `pr` file must not vouch for it.
-  assert.deepEqual(policyLines(run(p, ['doctor']).out), [`merge policy  pr (${AGAIN})`, `push policy   operator (${AGAIN})`]);
+  const projectBehind = 'config; project rules from another version, global rules rendered — run rules';
+  assert.deepEqual(policyLines(run(p, ['doctor']).out), [`merge policy  pr (${projectBehind})`, `push policy   operator (${projectBehind})`]);
 
-  // The reverse: a current project file beside a previous-version global one — the project's answers.
+  // The reverse: a current project file beside a previous-version global one — the global one is named too.
   const q = setup();
   assert.equal(run(q, ['rules']).code, 0);
   mkdirSync(join(q.dir, '.claude', 'rules'), { recursive: true });
   writeFileSync(globalFile(q), readFileSync(ruleFile(q), 'utf8').replace('ready. Pushing', 'ready; pushing'));
-  assert.deepEqual(policyLines(run(q, ['doctor']).out), ['merge policy  session (rules rendered)', 'push policy   operator (rules rendered)']);
+  const globalBehind = 'config; project rules rendered, global rules from another version — run rules --global';
+  assert.deepEqual(policyLines(run(q, ['doctor']).out), [`merge policy  session (${globalBehind})`, `push policy   operator (${globalBehind})`]);
 });

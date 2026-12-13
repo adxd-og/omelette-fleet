@@ -58,7 +58,7 @@ import { changedSince, checkPointers, parseCommit, parsePointers, readBoundedFil
 import { OMELETTE_WARN_BYTES, PLAN_NAME, hygieneWarning, omeletteStats, openLedger, registerStats, sizeLabel, sweepLedgers } from '../core/ledger.mjs';
 import { createResultStore, formatEntry, isValidResultId, renderResultHeader } from '../core/results.mjs';
 import { cachedCheck, cliVersionMarks, compareSemver, currentVersion, detectInstall, packageRoot, updateCheckEnabled } from '../core/update.mjs';
-import { HOOK_EVENTS, HOOK_FILES, KINDS, MERGE_SENTENCES, PUSH_SENTENCES, RETIRED_AGENTS, RETIRED_HOOK_EVENTS, agentSettings, contractFor, hookSettingsSnippet, parseHookHandoff, parseHookPackage, parseRulesMarker, readRulesFile, rulesTarget, settingsTarget, settingsTargets, shellWord, unitsOffDrift } from '../core/rules.mjs';
+import { HOOK_EVENTS, HOOK_FILES, KINDS, MERGE_SENTENCES, PUSH_SENTENCES, RETIRED_AGENTS, RETIRED_HOOK_EVENTS, agentSettings, contractFor, hookSettingsSnippet, parseHookHandoff, parseHookPackage, parseRulesMarker, readRulesFile, rulesFilesOfOurs, rulesTarget, settingsTarget, settingsTargets, shellWord, unitsOffDrifts } from '../core/rules.mjs';
 import { createUnitRuntime, resolveBin } from '../core/unit.mjs';
 import codexUnit, { buildArgs as buildCodexArgs, extractResult as extractCodexResult } from '../units/codex/adapter.mjs';
 import geminiUnit from '../units/gemini/adapter.mjs';
@@ -1420,9 +1420,9 @@ async function ghBranchProtected({ cwd = process.cwd(), env = process.env } = {}
 }
 
 /**
- * WHICH OF `sentences` THE RENDERED RULES FILE ACTUALLY CARRIES — the
- * project's file first, then the global one, exactly as `contractFor` looks for
- * them, and only a file of OURS counts: an unmarked file at that path is
+ * WHICH OF `sentences` EACH RENDERED RULES FILE ACTUALLY CARRIES — every file
+ * of ours a session has in its context, the project's then the global one
+ * (core/rules.mjs's `rulesFilesOfOurs`): an unmarked file at that path is
  * somebody else's and says nothing about our policy.
  *
  * It is read because the CONFIG alone cannot answer the question an operator is
@@ -1432,34 +1432,36 @@ async function ghBranchProtected({ cwd = process.cwd(), env = process.env } = {}
  * and that gap is precisely what the line has to show.
  *
  * @param {Record<string,string>} sentences `MERGE_SENTENCES` or `PUSH_SENTENCES`
- * @returns {{policy: string|null|undefined, scope: 'project'|'global'|null}}
- *   `policy`: the one the file spells; undefined when a rendered file of ours is
- *   there and spells none of them — another version of the package wrote it,
- *   with other sentences; null when there is no such file. `scope`: that of the
- *   file that answered, null when none did.
+ * @returns {{policy: string|undefined, scope: 'project'|'global'}[]} one entry
+ *   per file of ours, none when there is no such file. `policy`: the one the
+ *   file spells; undefined when it spells none of them — another version of the
+ *   package wrote it, with other sentences.
  */
 function renderedPolicy(sentences, { cwd = process.cwd(), env = process.env } = {}) {
-  for (const at of [{}, { global: true }]) {
-    const { path, scope } = rulesTarget({ ...at, cwd, env });
-    const text = readRulesFile(path, RULES_READ_MAX);
-    if (text === null || !parseRulesMarker(text)) continue;
-    // The first file of ours is the one a session reads: it answers, also when it spells none.
+  return rulesFilesOfOurs({ cwd, env, maxBytes: RULES_READ_MAX }).map(({ text, scope }) => {
     const found = Object.entries(sentences).find(([, sentence]) => text.includes(sentence));
     return { policy: found ? found[0] : undefined, scope };
-  }
-  return { policy: null, scope: null };
+  });
 }
 
 /**
- * Where the rendered file stands beside the configured policy: the parenthesis
- * of both policy lines. A file from another version is re-rendered at its own
- * scope, so a global one gets `--global`.
+ * Where the rendered files stand beside the configured policy: the parenthesis
+ * of both policy lines. A file behind is re-rendered at its own scope, so a
+ * global one gets `--global`; with two files, each is named with its state and
+ * the command names each one that is behind.
  */
-function renderedWhere(configured, { policy, scope }) {
-  return policy === configured ? 'rules rendered'
-    : policy === null ? 'config; no rules file'
-    : policy === undefined ? `config; rules from another version — run rules${scope === 'global' ? ' --global' : ''}`
-      : `config; rules not re-rendered — run rules${scope === 'global' ? ' --global' : ''}`;
+function renderedWhere(configured, files) {
+  const run = (scope) => `rules${scope === 'global' ? ' --global' : ''}`;
+  if (!files.length) return 'config; no rules file';
+  if (files.every(({ policy }) => policy === configured)) return 'rules rendered';
+  if (files.length === 1) {
+    const [{ policy, scope }] = files;
+    return policy === undefined ? `config; rules from another version — run ${run(scope)}`
+      : `config; rules not re-rendered — run ${run(scope)}`;
+  }
+  const state = ({ policy }) => (policy === configured ? 'rendered' : policy === undefined ? 'from another version' : 'not re-rendered');
+  const behind = files.filter(({ policy }) => policy !== configured).map(({ scope }) => run(scope));
+  return `config; ${files.map((f) => `${f.scope} rules ${state(f)}`).join(', ')} — run ${behind.join(' and ')}`;
 }
 
 /**
@@ -3243,15 +3245,15 @@ async function cmdDoctor(argv) {
   // this block.
   out(`merge policy  ${await mergePolicy({ cwd: process.cwd(), env: process.env })}`);
   out(`push policy   ${pushPolicy({ cwd: process.cwd(), env: process.env })}`);
-  // Which units the rules file was rendered without, against the config's —
-  // one line while they differ, none otherwise. Never a fault, like the two above.
-  // The command is the one for the file that answered: a global file is not
-  // brought into step by writing a project one beside it.
-  const unitsOff = unitsOffDrift({ cwd: process.cwd(), env: process.env });
-  if (unitsOff) {
-    const set = (units) => (units.length ? units.join(', ') : 'none');
-    out(`rules         rendered with ${set(unitsOff.rendered)} switched off, the config says ${set(unitsOff.config)} — run ${refreshCommand('rules', unitsOff.scope)}`);
-  }
+  // Which units each rules file of ours was rendered without, against the
+  // config's — one row per file while they differ, the second a continuation
+  // row; none otherwise. Never a fault, like the two above. Each row's command
+  // is its own file's: a global file is not brought into step by writing a
+  // project one beside it.
+  const set = (units) => (units.length ? units.join(', ') : 'none');
+  unitsOffDrifts({ cwd: process.cwd(), env: process.env }).forEach((drift, i) => out(
+    `${i === 0 ? 'rules         ' : '              '}rendered with ${set(drift.rendered)} switched off, the config says ${set(drift.config)} — run ${refreshCommand('rules', drift.scope)}`,
+  ));
   // The client's own two walls, against what the enabled units can take.
   // Informational, exactly like the lines above it: an operator whose client
   // gives up at 900 s on a 1800 s unit has a working machine and a wall.

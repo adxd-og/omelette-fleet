@@ -393,34 +393,72 @@ export function unitsOffInConfig(env = process.env) {
 }
 
 /**
- * WHEN THE RENDERED RULES FILE AND THE CONFIG DISAGREE about which units are
- * off — for `doctor`'s line and the guard's SessionStart line. The file is the
- * one a session reads: the project's, then the global one, the first that is
- * OURS (as `doctor`'s policy lines find it); a file without our marker answers
- * nothing. Read through readRulesFile's 8 KiB prefix: the marker is line 2.
+ * THE RULES FILES OF OURS a session has in its context: the project's, then
+ * the global one — both are loaded, so every reader that compares a file with
+ * the config (`doctor`'s policy lines, the units-off lines) reads each of them.
+ * Only a file whose line 1 is our marker counts; a file without it is the
+ * operator's and says nothing. When the two paths are one file (cwd is the home
+ * directory) it is listed once, as the global one.
+ *
+ * @param {{cwd?:string, env?:object, maxBytes?:number}} o `maxBytes` is the read
+ *   size, readRulesFile's 8 KiB unless the caller needs more of the file.
+ * @returns {{path:string, scope:'project'|'global', text:string}[]}
+ */
+export function rulesFilesOfOurs({ cwd = process.cwd(), env = process.env, maxBytes = CONTRACT_READ_BYTES } = {}) {
+  const files = [];
+  for (const at of [{}, { global: true }]) {
+    const { path, scope } = rulesTarget({ ...at, cwd, env });
+    const text = readRulesFile(path, maxBytes);
+    if (text !== null && parseRulesMarker(text)) files.push({ path, scope, text });
+  }
+  if (files.length === 2 && sameFile(files[0].path, files[1].path)) files.shift();
+  return files;
+}
+
+/** Are two paths one file — the same device and inode, whatever the spelling? False when either cannot be stat'ed. */
+function sameFile(a, b) {
+  try {
+    const [x, y] = [statSync(a, { bigint: true }), statSync(b, { bigint: true })];
+    return x.dev === y.dev && x.ino === y.ino;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * WHEN A RENDERED RULES FILE AND THE CONFIG DISAGREE about which units are
+ * off — for `doctor`'s rows and the guard's SessionStart lines. Every file of
+ * ours (rulesFilesOfOurs), in its order, is compared with the config. Read
+ * through readRulesFile's 8 KiB prefix: the units-off marker is line 2.
  *
  * `configMaxBytes` bounds the config read for a caller that must not wait on
  * a large file (the guard passes its own cap); past it, no answer.
  *
- * @returns {{rendered:string[], config:string[], path:string, scope:'project'|'global'}|null}
- *   `scope` is the file's, so the line names the command that re-renders THAT
- *   file; null when there is no rules file of ours, the config cannot be read,
- *   or they agree.
+ * @returns {{rendered:string[], config:string[], path:string, scope:'project'|'global'}[]}
+ *   one entry per file that disagrees; `scope` is the file's, so each line names
+ *   the command that re-renders THAT file. Empty when no file disagrees, when
+ *   there is no rules file of ours, or when the config cannot be read.
  */
-export function unitsOffDrift({ cwd = process.cwd(), env = process.env, configMaxBytes = Infinity } = {}) {
-  for (const at of [{}, { global: true }]) {
-    const { path, scope } = rulesTarget({ ...at, cwd, env });
-    const text = readRulesFile(path);
-    if (text === null || !parseRulesMarker(text)) continue;
-    if (Number.isFinite(configMaxBytes)) {
-      try { if (statSync(configPath(env)).size > configMaxBytes) return null; } catch { /* absent: every unit on */ }
-    }
-    const config = unitsOffInConfig(env);
-    if (config === null) return null;
-    const rendered = parseUnitsOff(text);
-    return rendered.join() === config.join() ? null : { rendered, config, path, scope };
+export function unitsOffDrifts({ cwd = process.cwd(), env = process.env, configMaxBytes = Infinity } = {}) {
+  const files = rulesFilesOfOurs({ cwd, env });
+  if (!files.length) return [];
+  if (Number.isFinite(configMaxBytes)) {
+    try { if (statSync(configPath(env)).size > configMaxBytes) return []; } catch { /* absent: every unit on */ }
   }
-  return null;
+  const config = unitsOffInConfig(env);
+  if (config === null) return [];
+  return files
+    .map(({ text, path, scope }) => ({ rendered: parseUnitsOff(text), config, path, scope }))
+    .filter(({ rendered }) => rendered.join() !== config.join());
+}
+
+/**
+ * The first of unitsOffDrifts' answers, or null — kept for a guard rendered by
+ * 1.15.0, which asks this name. A project file in step no longer hides a
+ * global one behind it.
+ */
+export function unitsOffDrift(o = {}) {
+  return unitsOffDrifts(o)[0] || null;
 }
 
 /** The version in a managed file's marker, or null when the text is not ours. */
