@@ -251,7 +251,14 @@ The file is rewritten at the same package version — the marker is the proof of
 | `config; rules from another version — run rules` | The file is ours but carries none of this key's sentences: another version of the package rendered it |
 | `config; no rules file` | This project has no rendered file of ours at all, in either scope |
 
-Where the file that answered is the global one, `run rules` in the two rows that say it reads `run rules --global`.
+A file is re-rendered at its own scope: a global one gets `run rules --global`. Since 1.15.1 every rules file of ours a session has in its context is read, the project's then the global one (one path is listed once, as global, when the working directory is the home directory), and with two files the parenthesis is:
+
+| Files of ours | Parenthesis |
+|---|---|
+| none | `config; no rules file` |
+| one | the three rows above, `run rules` or `run rules --global` by its scope |
+| two, both spell the configured policy | `rules rendered` |
+| two, at least one does not | `config; project rules <state>, global rules <state> — run <commands>`; `<state>` is `rendered`, `not re-rendered` or `from another version`; `<commands>` names each file that is not `rendered`: `rules`, `rules --global`, or `rules and rules --global` |
 
 **The PR-gated hint.** While the policy is `session` **and** the repository looks like one whose changes go through pull requests, the line ends with one hint: `— this repository looks PR-gated: consider set workflow.merge=pr`. Three signals, and any one of them is enough:
 
@@ -296,19 +303,19 @@ What `omelette-fleet rules --hooks` does for the ledger, event by event. The rul
 | Event | What the guard does for the ledger | Switched by `handoff.enabled` |
 |---|---|---|
 | `PreToolUse` (`Bash\|Write\|Edit\|NotebookEdit`) | Nothing for the ledger: it refuses a guarded role's `git` write, a truncation of a [curated file](ORCHESTRATION.md#guard-v2-the-rules) and the reviewer's writes outside its report | No: it runs whatever the switch says |
-| `PreCompact` | Writes the [stragglers line](#the-stragglers-line) first, runs the [sweep](#ledgers-and-the-decisions-register), then appends `## Compaction <ISO> (trigger: …) — branch <b> · HEAD <h> · <n> dirty files — re-read this ledger before continuing` to every ledger left open or untracked; nothing is stamped when no ledger exists | Sweep and stamp: yes. The stragglers line: no |
+| `PreCompact` | Runs the [sweep](#ledgers-and-the-decisions-register), appends `## Compaction <ISO> (trigger: …) — branch <b> · HEAD <h> · <n> dirty files — re-read this ledger before continuing` to every ledger left open or untracked (nothing is stamped when no ledger exists), and only then writes the [stragglers line](#the-stragglers-line) (since 1.15.1: the scan is paid after the stamp) | Sweep and stamp: yes. The stragglers line: no |
 | `SessionStart`, every source | Writes the stragglers line and the units-off line first, runs the sweep when `.omelette/` holds a ledger (it prints only the sweep's errors here: a removal, a cut and every refusal are silent, see `ledger sweep` and `doctor`), and on `compact` and `clear` prints the handoff: the last handoff of each open ledger, then of each untracked one, the decisions register's tail and the backlog's first table, under a marker line `--- omelette-fleet · read before continuing ---` | Sweep and print: yes. The stragglers and units-off lines: no |
 | `SubagentStop` (no matcher) | For a guarded role only, writes `.omelette/reports/touched-<role>-<first 8 of the agent id>.md` — [the touched reports](#the-touched-reports) | No |
 
 What each event does and its bounds (the print's byte and line budgets, the `newer handoff:` line, the clocks and caps on the git calls and the transcript read): [SECURITY, "The guard hook"](SECURITY.md#the-guard-hook).
 
-<a id="the-stragglers-line"></a>**The stragglers line (1.14.7).** `stragglers: N — <pid> <age> <what>; …`, three processes at most, then `… <n> more`: a unit server of this package whose parent is gone (pid 1), and a node process older than 10 minutes whose command line names a path under the temp directory's `omelette-*`. The guard reads them with one `ps -axo pid=,ppid=,etime=,command=` through `core/stragglers.mjs` (`/bin/ps`, else `/usr/bin/ps`; no shell; 2 s, then `SIGKILL`) and kills nothing. Nothing is printed when it finds none, when `ps` fails or runs past 2 s, or when the guard's package has no such module. `doctor` prints the same scan with a 5 s bound, one `stragglers` row per process — pid, age, class, path — or `stragglers    none`; it is a note, never a fault, and `doctor`'s exit code does not change.
+<a id="the-stragglers-line"></a>**The stragglers line (1.14.7).** `stragglers: N — <pid> <age> <what>; …`, three processes at most, then `… <n> more`: a unit server of this package whose parent is gone (pid 1), and a node process older than 10 minutes whose command line names a path under the temp directory's `omelette-<name>`, where `<name>` is 1–64 characters of `[A-Za-z0-9._-]` (a longer name, or one with other characters, is not a row). Only **this user's** processes are listed: the guard reads them with one `ps -axo pid=,ppid=,uid=,etime=,command=` through `core/stragglers.mjs` (`/bin/ps`, else `/usr/bin/ps`; no shell; 1 s, then `SIGKILL`; since 1.15.1) and drops every row whose `uid` is not its own before anything else. It kills nothing. Nothing is printed when it finds none, when `ps` fails or runs past 1 s, or when the guard's package has no such module. `doctor` prints the same scan with a 5 s bound, one `stragglers` row per process — pid, age, class, path — closed by one continuation row, `nothing killed — <reason>` (the reason by class, as below), or `stragglers    none`; it is a note, never a fault, and `doctor`'s exit code does not change. On `PreCompact` the ledgers are swept and stamped first and the scan runs after, so a slow `ps` never delays the stamp; `SessionStart` keeps the line as the print's first slot.
 
 What it does not cover:
 
-- The scan sees what `ps` shows it: under a sandbox that hides other processes it finds nothing and says nothing. A busybox `ps` refuses the arguments, and the scan then prints nothing.
+- The scan sees what `ps` shows it: under a sandbox that hides other processes it finds nothing and says nothing. Rows of other users are dropped, never printed. A busybox `ps` refuses the arguments, and the scan then prints nothing.
 - A path in a row is escaped and cut to 160 characters. A command line is not proof of ownership, which is why nothing is killed.
-- Work still owed is listed too. A unit server whose client went away finishes the calls it holds ([Cancellation](#cancellation)) and is a server with no parent meanwhile — each call for as long as its own tool's bound allows, which is the unit's `timeoutS` for most and well past it for three: `gemini_test` (`gemini.testTimeoutS`), `mistral_security_repro` (`mistral.reproTimeoutS`) and `gemini_deep_research` (three stages, each with a retry); a live call older than 10 minutes whose CLI runs under node (codex from npm's wrapper) is a node under a fleet scratch. The guard's line ends `(nothing killed: a server with no parent may still be finishing a call)`: look before killing, since a kill loses the answer the drain would spool for `<unit>_result`.
+- Work still owed is listed too. A unit server whose client went away finishes the calls it holds ([Cancellation](#cancellation)) and is a server with no parent meanwhile — each call for as long as its own tool's bound allows, which is the unit's `timeoutS` for most and well past it for three: `gemini_test` (`gemini.testTimeoutS`), `mistral_security_repro` (`mistral.reproTimeoutS`) and `gemini_deep_research` (three stages, each with a retry); a live call older than 10 minutes whose CLI runs under node (codex from npm's wrapper) is a node under a fleet scratch. The guard's line ends by the class of the rows it lists: when any is a server, `(nothing killed: a server with no parent may still be finishing a call)` — look before killing, since a kill loses the answer the drain would spool for `<unit>_result`; when every listed row is a scratch process, `(nothing killed: a process under a fleet scratch may be a call or a test still running)`. A drain is bounded by its calls: after a kill the pipes get 5 s, so no call outlives its bound by more than that ([Cancellation](#cancellation)).
 - With the fleet mod installed, a session start with a straggler may show the line twice: the settings hook's print and the mod's copy of it. Not verified by a run.
 - A print that would hold only this line is not a handoff print: the line goes alone, without the `read before continuing` marker.
 
@@ -497,7 +504,7 @@ Every `mistral` key is flat, `mistral.<key>`; there is no nested block.
 | `reproTimeoutS` | `2400` | The same for `mistral_security_repro` (`--time-limit` `reproTimeoutS - 15`). Must be above 15 |
 | `maxPrice` | `1` | Dollars; Vibe's `--max-price` for a review run. Binds only on the paid rows |
 | `reproMaxPrice` | `3` | The same for a repro run |
-| `reproKeep` | `false` | `true` keeps the repro run's directory (clone, tmp, output) and names the clone in the answer |
+| `reproKeep` | `false` | `true` keeps the repro run's directory (clone, tmp, output) and names the clone in the answer. A kept run is never swept: its owner record says `kept` and the sweep refuses it (1.15.1; a run kept earlier has no record and goes once a day old, so move it out of the runs root) |
 | `maxTurns` | `150` | Vibe's `--max-turns`, both tools |
 | `outputCap` | `400000` | Characters of stdout kept |
 | `model`, `effort` | `mistral-large-4-0-3`, `high` | The unit default; `effort` moves the alias within its family |
@@ -515,7 +522,7 @@ There is no `reproTools` key: a repro run gives Vibe `bash` only, because Vibe's
 | Key | Default | What it bounds |
 |---|---|---|
 | `testModel` | `Gemini 4 Neon (High)` | The model of a `gemini_test` call that names none. Separate from `gemini.model` (research stays on Hydrogen). A value outside the catalog refuses the call, and so does an id that is not a Gemini model (Claude, GPT-OSS); `doctor` marks either on its `test` line |
-| `testKeep` | `false` | `true` keeps the run's directory (the copy, its tmp, agy's scratch home, the out directory with each round's log and diff) and names it on the answer's last line. The copy holds what the model wrote |
+| `testKeep` | `false` | `true` keeps the run's directory (the copy, its tmp, agy's scratch home, the out directory with each round's log and diff) and names it on the answer's last line. The copy holds what the model wrote. A kept run is never swept: its owner record says `kept` and the sweep refuses it (1.15.1; a run kept earlier has no record and goes once a day old, so move it out of the runs root) |
 | `testRunTimeoutS` | `300` | One run of the test command. A run past it is killed (its process group with it) and the round line says so |
 | `testTimeoutS` | `1500` | The whole call, at least 90 (a smaller value is refused before the copy is made: `gemini.testTimeoutS must be at least 90`): no round, the first included, starts with less than 90 s of it left — agy's 60 s kill grace and 30 s of its own — a round that outlives it is ended, and the diff of what is there is taken. A budget of exactly 90 leaves no round its 90 s once the copy is made: set more. An agy round killed at it marks the answer partial and names this key. Within it, each agy round is also bounded by `gemini.timeoutS` |
 | `testPrograms` | `node,npm,npx,pnpm,yarn,python3` | A comma-separated string: the program names a `testCommand` may start with. Each entry is a bare name (letters, digits, `.`, `_`, `+`, `-`); a path is refused. Add one with `omelette-fleet set gemini.testPrograms=node,npm,npx,pnpm,yarn,python3,go` |
@@ -711,7 +718,7 @@ Disabling a unit is a runtime decision, not a registration one:
 - Every spawning tool returns an error result naming the config path: `Error: unit "grok" is disabled in the fleet config (/…/fleet.config.json).`
 - The unit's `<unit>_models` tool still answers — it is a local catalog read — and so does `<unit>_result`: what the spool serves was produced and paid for before anyone switched the unit off.
 - **The tool list does not change for the running session.** `tools/list` is built when the server starts, so the client still shows the tools; they just refuse. Re-enable and the next call works, again with no restart.
-- **The rules file follows on its next render.** `omelette-fleet rules` names the unit as switched off under the opening paragraph and drops it from the routing table — a row it was the only route for goes, a row with a fallback keeps the fallback. Until then `doctor` prints a `rules` line, and the guard's `SessionStart` print one sentence, saying the rendered file is behind the config. A guard installed by an earlier version prints no units-off line until `omelette-fleet rules --hooks` is re-run. `omelette-fleet set <unit>.enabled=false` prints the note ``omelette-fleet rules` re-renders the rules file with the new value.``
+- **The rules file follows on its next render.** `omelette-fleet rules` names the unit as switched off under the opening paragraph and drops it from the routing table — a row it was the only route for goes, a row with a fallback keeps the fallback. Until then `doctor` prints a `rules` row, and the guard's `SessionStart` print one sentence, for each rules file of ours — the project's and the global one — that is behind the config (since 1.15.1; before it, the first file found answered for both). A guard installed by an earlier version prints no units-off line until `omelette-fleet rules --hooks` is re-run. `omelette-fleet set <unit>.enabled=false` prints the note ``omelette-fleet rules` re-renders the rules file with the new value.``
 
 To remove the tools from the client entirely, use `omelette-fleet uninstall` (or `claude mcp remove`) and restart Claude Code.
 
@@ -747,14 +754,15 @@ Two related guarantees, neither of them configurable:
 - **A cancelled request never gets a response.** The result is recorded, not sent.
 - **Closing the connection is not a cancellation.** When the client closes the
   server's stdin, the server stops reading, waits for the calls still in flight
-  (each bounded by that unit's `timeoutS`) and only then exits. The drain runs
+  (each bounded by that unit's `timeoutS`, plus at most 5 s after a kill: see below) and only then exits. The drain runs
   only if no stop signal arrives first. On `SIGTERM` or `SIGHUP`
   — the code notes that Claude Code sends `SIGTERM` when a server outlives its
   closed stdin — the server kills the vendor process groups, removes the throwaway directories of the calls it was running (a research run's without a `cwd`, deep research's, an image run's, Mistral's review spool — never a `cwd` you passed, never a `run-*`) and exits within 1 s,
   without draining. `finish` therefore survives a client that closes stdin and
   waits; it does not survive a signal, or a `kill` of the server process.
 - **A client that stops reading counts as gone.** The first write the server cannot deliver to stdout stops it reading stdin; the calls in flight finish and are spooled (`<unit>_result` serves them), and it exits 0 with one log line, `stdout closed by the client — finishing N call(s), then exit`. A stderr nobody reads is written no more.
-- **What a stop does not remove.** `SIGKILL` or a crash still leaves the work directories; a `run-*` directory is not removed on a signal either.
+- **Every call ends (1.15.1).** After a hard kill or an abort the pipes get 5 s (`KILL_SETTLE_MS`); if the CLI left a process holding them, both are destroyed and the call settles, its exit log line marked `PIPES-HELD`, `killed: true` and the stdout read so far. A call is therefore bounded by `hardKillMs` + 5 s, and a server draining after its client went away is bounded by its calls' bounds. After the leader has exited, the group is signalled (by the hard-kill timer, the abort, or the settle's kill) only when it had a member at the exit and still has one; an empty group's id may already belong to someone else.
+- **What a stop does not remove.** `SIGKILL` or a crash still leaves the work directories; a `run-*` directory is not removed on a signal either; the next call of the tool sweeps what its dead server left ([`gemini.testKeep`](#unit-specific-extras-and-built-in-overrides), `mistral.reproKeep`, and the `runs` row of `doctor`).
 
 ## How `timeoutS` differs per unit
 
