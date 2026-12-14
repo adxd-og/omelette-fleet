@@ -128,9 +128,9 @@ const NONBLOCK = constants.O_NONBLOCK || 0;
  * arguments (invocations). Then:
  *   - a subcommand in WRITES_HISTORY writes, whatever follows it;
  *   - `branch`, `checkout`, `switch`, `tag`, `rebase`, `reset`,
- *     `symbolic-ref`, `config`, `restore` and `clean` are read by their
- *     ARGUMENTS, because a flag or a name among them decides what they do — see
- *     WRITES_BY_ARGUMENTS below;
+ *     `symbolic-ref`, `config`, `restore`, `clean` and `stash` are read by
+ *     their ARGUMENTS, because a flag or a name among them decides what they do
+ *     — see WRITES_BY_ARGUMENTS below;
  *   - the key of a `-c` or `--config-env` global option is read, and an
  *     `alias`, `include` or `includeIf` key refuses the invocation (1.10.1,
  *     configKeyVerdict): `git -c alias.ci=commit ci` commits;
@@ -159,11 +159,11 @@ const NONBLOCK = constants.O_NONBLOCK || 0;
  */
 
 /**
- * Subcommands that create a commit, move a stash or a worktree, or set or delete
- * a ref by hand (`update-ref`, `-d` included) — nothing after them makes them
- * read-only.
+ * Subcommands that create a commit, move a worktree, or set or delete a ref by
+ * hand (`update-ref`, `-d` included) — nothing after them makes them read-only.
+ * `stash` left them in 1.16.0: its `list` and `show` read (stashWrites).
  */
-const WRITES_HISTORY = new Set(['commit', 'merge', 'cherry-pick', 'revert', 'am', 'pull', 'push', 'stash', 'worktree', 'update-ref']);
+const WRITES_HISTORY = new Set(['commit', 'merge', 'cherry-pick', 'revert', 'am', 'pull', 'push', 'worktree', 'update-ref']);
 
 /**
  * WHAT A REFUSAL IS FOR: the class a verdict carries (forbidden), which picks the sentence the role reads (REFUSALS).
@@ -2933,6 +2933,65 @@ const checkoutCreates = createsBranch(CHECKOUT_CREATES);
 const switchCreates = createsBranch(SWITCH_CREATES);
 
 /**
+ * The two `git stash` verbs that read: `git stash list` and `git stash show` exit 0 and write no ref, stash entry or
+ * object (run, git 2.38.1 and 2.54) — save by git's `--output`, which writes its file (stashOutputWrites).
+ */
+const STASH_READS = new Set(['list', 'show']);
+
+/** git's `--output` with its file attached: `--output=` alone opens nothing (run). */
+const OUTPUT_ATTACHED = /^--output=./s;
+
+/**
+ * Does this `git stash list` or `git stash show` write a file through git's `--output` (1.16.0)? Each word read as git
+ * receives it, quotes and escapes off; every form below run on git 2.38.1 and 2.54. Only the whole name is the option
+ * — both gits refuse `--out=f`, `--o=f` and every other abbreviation, and `--output-indicator-new` is another option —
+ * written `--output=<file>` or `--output <file>`.
+ *   - `list` hands its words to `git log` and appends `refs/stash --`; its own parser drops the first `--`, and log
+ *     reads no option past the next. Before that one, `--output=<file>` writes, and so does a bare `--output` with a
+ *     word after it, or with none when no `--` follows: its file is then `refs/stash`, relative to the cwd. An
+ *     `--end-of-options` stops nothing here: 2.38.1 writes past it and 2.54 does not, and where the gits disagree the
+ *     guard refuses.
+ *   - `show` takes its words that do not open with `-` as the stash and hands the others, in order, to the revision
+ *     parser, which reads no option past the first `--`, wherever it stands. Before it, `--output=<file>` writes, and so
+ *     does a bare `--output` with another of those words after it, whatever it spells (`--output stash@{0} --stat`
+ *     writes `--stat`, `--output --end-of-options` writes `--end-of-options`); an `--end-of-options` that is no value
+ *     ends the options.
+ * A word whose expansion, substitution or brace would make an `--output` is not read here.
+ */
+function stashOutputWrites(verb, args) {
+  const words = args.map(({ text }) => unquote(closed(text), true));
+  if (verb === 'list') {
+    const dropped = words.indexOf('--');
+    const passed = dropped < 0 ? words : words.filter((_, k) => k !== dropped);
+    const cut = passed.indexOf('--');
+    const options = cut < 0 ? passed : passed.slice(0, cut);
+    return options.some((word, k) => OUTPUT_ATTACHED.test(word) || (word === '--output' && (k < options.length - 1 || cut < 0)));
+  }
+  if (verb !== 'show') return false;
+  const dashed = words.filter((word) => word.startsWith('-'));
+  const cut = dashed.indexOf('--');
+  const options = cut < 0 ? dashed : dashed.slice(0, cut);
+  for (let k = 0; k < options.length; k++) {
+    if (options[k] === '--end-of-options') return false;
+    if (OUTPUT_ATTACHED.test(options[k]) || (options[k] === '--output' && k < options.length - 1)) return true;
+  }
+  return false;
+}
+
+/**
+ * Does this `git stash` write (1.16.0)? Unless the first word after `stash` is literally `list` or `show` — as
+ * written, the closing parentheses of a subshell aside (`(git stash list)`) — it does: a bare `git stash`, an option
+ * (`-p`, `--keep-index`, and `--`: `git stash -- list` stashes the path `list`), an expansion, a substitution, a
+ * quoted, escaped or globbed word in that place, and every other verb (`push`, `save`, `pop`, `apply`, `drop`,
+ * `clear`, `branch`, `create`, `store`, and on 2.54 `export` and `import`), class HISTORY. A `list` or `show` that
+ * writes a file through `--output` (stashOutputWrites) writes too.
+ */
+function stashWrites(args) {
+  if (args.length > 0 && stashOutputWrites(closed(args[0].text), args.slice(1))) return true;
+  return !(args.length > 0 && STASH_READS.has(closed(args[0].text)));
+}
+
+/**
  * The subcommands read by their arguments, and the question each one is asked. A reader answers false; true, a write
  * of HISTORY; the class of another write (CONFIG, TREE); or UNREAD_SUBCOMMAND, where what decides it cannot be read.
  * `checkout` and `switch` are asked two questions, the branch one first: `git checkout -f -b x` creates a branch, and
@@ -2949,6 +3008,7 @@ const WRITES_BY_ARGUMENTS = new Map([
   ['config', configWrites],
   ['restore', restoreDiscards],
   ['clean', cleanDiscards],
+  ['stash', stashWrites],
 ]);
 
 /**
@@ -2980,12 +3040,16 @@ const SUBCOMMAND_BRACED = new RegExp(`^(${[...WRITES_HISTORY, ...WRITES_BY_ARGUM
  * (1.10.1) writes by its positionals or a flag, as `tag` does; `restore` and
  * `clean` (1.10.1) discard work in every form but one, and what xargs appends
  * may be the flag that undoes it (`--worktree` behind restore's `--staged`,
- * `--no-dry-run -f` behind clean's `-n`). Each of the eight maps to the class
+ * `--no-dry-run -f` behind clean's `-n`). Each of the nine maps to the class
  * of its write.
+ * `stash` (1.16.0) reads only by its first word, `list` or `show`, and a bare
+ * `xargs git stash` takes that word from xargs' input; as with the others, a
+ * `git stash` xargs runs is refused whatever follows it — `xargs git stash
+ * list`, which only lists, too.
  */
 const FED_BY_XARGS_WRITES = new Map([
   ['branch', HISTORY], ['checkout', HISTORY], ['switch', HISTORY], ['symbolic-ref', HISTORY], ['tag', HISTORY],
-  ['config', CONFIG], ['restore', TREE], ['clean', TREE],
+  ['config', CONFIG], ['restore', TREE], ['clean', TREE], ['stash', HISTORY],
 ]);
 
 /**
@@ -4437,11 +4501,19 @@ function cdStep(dirs, cd) {
  * Top-level words only: what a quoted `sh -c` or a substitution runs is not
  * read here. A command whose brackets spent the scan budget is not read at all:
  * TooDeep is thrown, as `forbidden` throws it, and the caller refuses it.
+ *
+ * `interpreters`, when given, collects the name of each interpreter the command runs inline code with
+ * (runsInlineCode), for the touched record (1.16.0).
  */
-function bashWrites(command, cwd) {
+function bashWrites(command, cwd, interpreters = null) {
   const { tokens, targets, exhausted } = tokenize(String(command));
   if (exhausted) throw new TooDeep();
   const commands = simpleCommands(tokens);
+  if (interpreters) for (const c of commands) {
+    // The last word of a subshell carries its `)`: `(echo x | python3)` ran python3.
+    const name = typeof c.name === 'string' ? closed(c.name) : c.name;
+    if (runsInlineCode({ name, args: c.args })) interpreters.add(name);
+  }
   const firstCd = commands.find(({ name }) => CD_LIKE.has(name));
   const afterCd = (at) => firstCd !== undefined && firstCd.at < at;
   const globWords = new Set();
@@ -5813,6 +5885,20 @@ const PATH_TOOLS = { Write: 'file_path', Edit: 'file_path', NotebookEdit: 'noteb
 const writesNoFile = (path) => path.startsWith('/dev/');
 
 /**
+ * THE INTERPRETERS THE RECORD NAMES (1.16.0): a program that runs code handed to it on the line writes what that
+ * code writes, and no word of the command says what — the operator's ruling of 2026-12-13 keeps that a residual of
+ * the curated rule — so the record says the program ran, once per program, and the session compares `git status`.
+ * The program is the command's name past its wrappers (simpleCommands: `timeout 5 ruby -e …` is ruby), `python*`
+ * read as the glob it spells (`python3.12`, `pythonw`). The code comes by `-c`, `-e` or `-E` (alone, glued to the
+ * code, or ending a short cluster: `-pe`, `-lne`), `--eval[=…]`, `-` (stdin), or with no argument at all: a heredoc
+ * or a pipe is then the program.
+ */
+const INTERPRETER = /^(?:python.*|node|deno|bun|perl|ruby|php|osascript)$/;
+const INLINE_CODE = /^(?:-|--eval(?:=.*)?|-[A-Za-z]*[ceE]|-[ceE].+)$/s;
+const runsInlineCode = ({ name, args }) => INTERPRETER.test(name) && (args.length === 0 || args.some((arg) => INLINE_CODE.test(arg)));
+const INLINE_LINE = (program) => `- (${clean(program)} ran inline code: files it wrote are not listed — compare git status)`;
+
+/**
  * Where a transcript may lie: under `~/.claude/projects` or
  * `$CLAUDE_CONFIG_DIR/projects`. Compared after `resolve` — `..` folded as
  * text, no symlink followed — and the open behind it is O_NOFOLLOW.
@@ -5916,6 +6002,8 @@ function writeReport(dir, name, text) {
  * `id`: the harness also writes `api-request-blob` records that repeat the
  * assistant's tool uses. The session opens the file beside the role's report
  * and compares it with the `## DIFF`.
+ * An interpreter that ran code handed to it on the line (runsInlineCode) is one line after the paths, once per
+ * program (1.16.0): what it wrote is not listed.
  *
  * Nothing is refused and nothing goes to stdout: an `additionalContext` would
  * land in the stopped agent's own transcript, which nobody reads (probe P6).
@@ -5940,6 +6028,7 @@ function subagentStop(event) {
   const touched = new Map(); // path → the kind it was first seen as
   const counts = new Map(); //  tool name → calls, in first-seen order
   const ids = new Set();
+  const inline = new Set(); // the interpreters that ran inline code, first seen first
   let malformed = 0;
   let tooDeep = 0;
   const note = (p, kind) => { if (!touched.has(p)) touched.set(p, kind); };
@@ -5962,7 +6051,7 @@ function subagentStop(event) {
         if (p) note(resolve(cwd, p), name);
       } else if (name === 'Bash') {
         try {
-          for (const w of bashWrites(str(input.command), cwd)) {
+          for (const w of bashWrites(str(input.command), cwd, inline)) {
             // After a cd the path is as written, resolved here: the record says so. An xargs candidate is no known write,
             // a find's start point is where it looks, not a file it writes, and an mv's source is the fence's alone.
             if (!writesNoFile(w.path) && !w.xargs && w.find === undefined && w.kind !== 'away') note(w.path, `bash ${w.kind}${w.name === undefined ? '' : ', after cd'}`);
@@ -6006,7 +6095,8 @@ function subagentStop(event) {
     ...(skipped.length ? [`skipped: ${skipped.join('; ')}`] : []),
     '',
     ...[...touched].map(([p, kind]) => `- ${shown(cwd, p)} (${kind})`),
-    ...(touched.size ? [''] : []),
+    ...[...inline].map(INLINE_LINE),
+    ...(touched.size || inline.size ? [''] : []),
     `tool calls: ${total}${tally.length ? ` (${tally.join(', ')})` : ''}`,
     '',
   ].join('\n');

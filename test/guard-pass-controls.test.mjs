@@ -15,6 +15,8 @@ const CONTROLS = [
   'echo "it\'s $(date)"',
   'echo "$(echo "a\\"b")"',
   'git log --format="%h %s" | head',
+  'git stash list',
+  'git stash show -p stash@{0}',
   'git switch main',
   "git branch --list 'feat/*'",
   'tar -czf a.tgz src',

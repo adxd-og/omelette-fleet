@@ -358,14 +358,18 @@ export function touchedPath(agentType, agentId) {
   return `.omelette/reports/touched-${agentType}-${agentId.slice(0, 8)}.md`;
 }
 
+/** A touched record's line that names an interpreter, not a file (the guard's SubagentStop, 1.16.0). */
+const INLINE_NOTE = /^- \(.+ ran inline code: files it wrote are not listed — compare git status\)$/;
+
 /**
  * The pane's line for a touched record: `touched: <path> — <n> files`, `n`
- * the record's `- ` lines (one per path the agent wrote).
+ * the record's `- ` lines (one per path the agent wrote) — an interpreter's
+ * line (INLINE_NOTE, 1.16.0) names a program, not a file, and is not counted.
  * @param {string} path
  * @param {string} record the record's text
  * @returns {string}
  */
 export function touchedLine(path, record) {
-  const files = String(record).split('\n').filter((line) => line.startsWith('- ')).length;
+  const files = String(record).split('\n').filter((line) => line.startsWith('- ') && !INLINE_NOTE.test(line)).length;
   return `touched: ${path} — ${files} ${files === 1 ? 'file' : 'files'}`;
 }

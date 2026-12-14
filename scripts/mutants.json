@@ -513,8 +513,8 @@
   {
     "id": "guard-push-allowed",
     "file": "hooks/omelette-guard.mjs",
-    "find": "'pull', 'push', 'stash'",
-    "replace": "'pull', 'stash'",
+    "find": "'pull', 'push', 'worktree'",
+    "replace": "'pull', 'worktree'",
     "breaks": "a guarded agent may run git push"
   },
   {
@@ -1202,5 +1202,54 @@
     "find": "for (const path of [join(cwd, '.claude', 'settings.local.json'), join(cwd, '.claude', 'settings.json'), join(root, 'settings.local.json'), join(root, 'settings.json')]) {",
     "replace": "for (const path of [join(root, 'settings.local.json'), join(root, 'settings.json')]) {",
     "breaks": "doctor reports the mod enabled where the project's settings turn it off"
+  },
+  {
+    "id": "guard-stash-list-writes",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "return !(args.length > 0 && STASH_READS.has(closed(args[0].text)));",
+    "replace": "return true;",
+    "breaks": "git stash list is refused as a write"
+  },
+  {
+    "id": "guard-stash-any-verb-reads",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "STASH_READS.has(closed(args[0].text))",
+    "replace": "!closed(args[0].text).startsWith('-')",
+    "breaks": "git stash pop and every other verb pass as reads"
+  },
+  {
+    "id": "guard-stash-xargs-unlisted",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "['clean', TREE], ['stash', HISTORY]",
+    "replace": "['clean', TREE]",
+    "breaks": "xargs git stash list passes"
+  },
+  {
+    "id": "guard-record-interpreter-off",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (runsInlineCode({ name, args: c.args })) interpreters.add(name);",
+    "replace": "void name;",
+    "breaks": "the touched record says nothing of python3 -c or node -e"
+  },
+  {
+    "id": "guard-record-stdin-program-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "(args.length === 0 || args.some((arg) => INLINE_CODE.test(arg)))",
+    "replace": "args.some((arg) => INLINE_CODE.test(arg))",
+    "breaks": "an interpreter fed a heredoc is not named in the record"
+  },
+  {
+    "id": "mod-touched-counts-interpreter-lines",
+    "file": "mods/omelette-fleet/hooks/guard.mjs",
+    "find": "line.startsWith('- ') && !INLINE_NOTE.test(line)",
+    "replace": "line.startsWith('- ')",
+    "breaks": "the pane counts an interpreter line as a file"
+  },
+  {
+    "id": "guard-stash-output-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (args.length > 0 && stashOutputWrites(closed(args[0].text), args.slice(1))) return true;",
+    "replace": "void stashOutputWrites;",
+    "breaks": "git stash list --output=f and git stash show --output=f pass as reads, and write the file"
   }
 ]
