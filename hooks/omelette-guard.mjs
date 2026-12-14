@@ -205,9 +205,13 @@ const GLOBAL_NO_VALUE = new Set([
  */
 const SEPARATORS = new Set([';', '&', '|', '\n']);
 
-/** The redirections that write their target, and the two of them that only append to it. `>!` and `&>!` are zsh's clobber, `>|` and `&>|` by another name. */
-const WRITE_REDIRECTS = new Set(['>', '>|', '>!', '>>', '<>', '&>', '&>|', '&>!', '&>>']);
-const APPEND_REDIRECTS = new Set(['>>', '&>>']);
+/**
+ * The redirections that write their target, and those of them that only append to it. `>!` and `&>!` are zsh's
+ * clobber, `>|` and `&>|` by another name; zsh's `>&|`, `>&!` and the `>>&` forms (1.16.0) write a file whatever the
+ * word, a digit or `-` too (run: `echo x >>& 1` appends to a file `1`).
+ */
+const WRITE_REDIRECTS = new Set(['>', '>|', '>!', '>>', '<>', '&>', '&>|', '&>!', '&>>', '>&|', '>&!', '>>|', '>>!', '>>&', '>>&|', '>>&!', '&>>|', '&>>!']);
+const APPEND_REDIRECTS = new Set(['>>', '&>>', '>>|', '>>!', '>>&', '>>&|', '>>&!', '&>>|', '&>>!']);
 /** The word after `>&` that duplicates or closes a descriptor rather than naming a file: digits or `-`, and the `)` of a subshell the word ends in. */
 const FD_DUPLICATE = /^(?:\d+|-)\)*$/;
 
@@ -1024,6 +1028,8 @@ function tokenize(command, fed = NOT_FED) {
   let ansi = false; //    the open quote is an ANSI-C `$'…'`, where a backslash escapes
   let redirect = false; // the next word is a redirection's target
   let redirectOp = ''; //  …of this operator
+  let bang = ''; //        …read short, `>>` or `>&` with a `!` behind it: zsh's `>>!` or `>&!`, whose target is the word past the `!`
+  let bangNext = ''; //    …or, when that `!` stands alone, the next word: an argument to bash, zsh's target
   let position = 'command'; // where the word being read started: 'command' or 'argument'
   let operatorEnd = false; //  the word so far ends in a bare `(` or `)` or a `((…))`: a `#` after it starts a comment
   // What the word so far is, kept per character (a regexp over a growing word is quadratic): 0 nothing
@@ -1150,6 +1156,7 @@ function tokenize(command, fed = NOT_FED) {
     if (!redirect) {
       readPiece('');
       tokens.push({ text, quoted, separator: false });
+      if (bangNext) { targets.push({ path: unquote(text, true), raw: text, op: bangNext, at: tokens.length - 1 }); bangNext = ''; }
       const lead = text.replace(/^\(+/, '');
       if (position !== 'argument' && lead && !LEADS_A_COMMAND.has(lead) && !ASSIGNMENT_WORD.test(lead)) position = 'argument';
       // A reserved word may still follow one that leads a command, an option (`time -p if`) or zsh's `coproc`.
@@ -1180,6 +1187,8 @@ function tokenize(command, fed = NOT_FED) {
       // `raw` is the word as written, where an unquoted glob is told from a quoted one.
       if (WRITE_REDIRECTS.has(op)) targets.push({ path: unquote(text, true), raw: text, op, at: tokens.length });
       if (redirectOp !== '<<' && redirectOp !== '<<-') lineTargets.push(text);
+      if (bang && text.length > 1) targets.push({ path: unquote(text.slice(1), true), raw: text.slice(1), op: bang, at: tokens.length });
+      else if (bang) bangNext = bang;
     }
     // A word that held a quote or an escape, with both off as the first shell hands it on (A WORD THAT HELD AN ESCAPE).
     if (plain !== text || text.includes('\\')) {
@@ -1189,6 +1198,7 @@ function tokenize(command, fed = NOT_FED) {
     text = '';
     quoted = false;
     redirect = false;
+    bang = '';
     operatorEnd = false;
     wordShape = 0;
     startPiece(0);
@@ -1311,13 +1321,24 @@ function tokenize(command, fed = NOT_FED) {
     }
     if (c === '<' || c === '>' || (c === '&' && next === '>')) {
       if (/^\d+$/.test(text)) { text = ''; wordShape = 0; startPiece(0); } else push(); // `2>`: the fd number is part of the operator
+      bangNext = '';
       if (position === 'command') position = 'argument'; // bash reads no subscript after a redirection
       const opAt = i;
       if (c === '&') i++; //                             `&>`, `&>>`: the `>` comes next
       const follows = (chars) => i + 1 < command.length && chars.includes(command[i + 1]);
       let heredoc = false;
-      if (command[i] === '>' && follows('>|&!')) i++; //   `>>`, `>|`, `>&`, zsh's `>!`
-      else if (command[i] === '<' && command[real(i + 1)] === '<') { // `<<`, `<<<`, `<<-`, across a continuation
+      if (command[i] === '>') {
+        // Read whole as zsh reads them (1.16.0; bash 3.2 calls the longer ones syntax errors, run): a second `>`
+        // appends, then — behind `>` alone — an `&` sends both streams, then a `|` or `!` clobbers: `>>`, `>&`, `>|`,
+        // `>!`, `>>&`, `>&|`, `>>&!`, `&>>|`, … Read short, `>>&` is `>>` and a separator, and no target is read.
+        // Save `>>!` and `>&!`, which bash runs as `>>` or `>&` and a word that opens with `!` (run: `echo x >>! f`
+        // appends `x f` to a file `!`): read as bash reads them, zsh's target handed back besides (`bang`).
+        if (follows('>')) i++;
+        if (c !== '&' && follows('&')) i++;
+        const short = command.slice(opAt, i + 1);
+        if (follows('!') && (short === '>>' || short === '>&')) bang = `${short}!`;
+        else if (follows('|!')) i++;
+      } else if (command[i] === '<' && command[real(i + 1)] === '<') { // `<<`, `<<<`, `<<-`, across a continuation
         i = real(i + 1);
         const after = real(i + 1);
         heredoc = command[after] !== '<' && command[after] !== '(';
@@ -1356,6 +1377,7 @@ function tokenize(command, fed = NOT_FED) {
       push();
       endCommand();
       redirect = false;
+      bangNext = '';
       tokens.push({ text: c, quoted: false, separator: true });
       position = 'command';
       reserved = true;
@@ -3826,7 +3848,20 @@ function copyLikeWrites(args, intoDir, { short = 'St', long = ['--suffix', '--ta
   const into = !has('-T', '--no-target-directory') && intoDir(dest);
   return [...writesOf([dest]), ...(into ? under(dest, operands.slice(0, -1)) : [])];
 }
-const moveWrites = (args, intoDir) => copyLikeWrites(args, intoDir);
+const copyWrites = (args, intoDir) => copyLikeWrites(args, intoDir);
+
+/**
+ * `mv` writes as cp does (copyLikeWrites), and each SOURCE leaves its place (1.16.0, the session's ruling on T6): an
+ * entry of kind `away` — every operand under `-t <dir>`, else all but the last. Only the reviewer's fence reads one
+ * (a file moved out of the project is gone from it, as one removed is); the curated rule reads `write` entries, so
+ * moving a curated file away stays the way to replace it, and the touched record lists none.
+ */
+function moveWrites(args, intoDir) {
+  const { options, operands } = parseArgs(args, 'St', ['--suffix', '--target-directory']);
+  const toDir = options.find(({ name }) => name === '-t' || name === '--target-directory');
+  const sources = !toDir ? operands.slice(0, -1) : typeof toDir.value === 'string' ? operands : [];
+  return [...copyLikeWrites(args, intoDir), ...sources.map((word) => ({ word, kind: 'away' }))];
+}
 
 /** `dd` writes the file each `of=<file>` operand names (1.16.0); an empty `of=` names none (dd refuses it, run). */
 const ddWrites = (args) => writesOf(args.filter((arg) => arg.startsWith('of=') && arg.length > 3).map((arg) => arg.slice(3)));
@@ -3962,7 +3997,7 @@ const truncateWrites = (args) => writesOf(parseArgs(args, 'rs', ['--reference', 
  */
 const WORD_RULES = new Map([
   ['tee', teeWrites], ['sed', sedWrites], ['perl', perlWrites], ['sort', sortWrites],
-  ['mv', moveWrites], ['cp', moveWrites], ['rm', removeWrites], ['truncate', truncateWrites],
+  ['mv', moveWrites], ['cp', copyWrites], ['rm', removeWrites], ['truncate', truncateWrites],
   ['dd', ddWrites], ['ln', lnWrites], ['rsync', rsyncWrites], ['install', installWrites], ['find', findWrites],
 ]);
 
@@ -4358,10 +4393,11 @@ function cdStep(dirs, cd) {
 
 /**
  * EVERY PATH A BASH COMMAND WRITES, as far as its words say: each redirection
- * that writes a file (`>`, `>|`, `>!`, `<>`, `&>` rewrite it; `>>`, `&>>`
- * append), and the commands in WORD_RULES. Each entry `{ path, name, dirs, rel,
- * kind, glob, recursive, from, into, find, xargs }` — `kind` `write` or `append`
- * — in the order the words come, `path` always resolved against `cwd`, `rel` the
+ * that writes a file (`>`, `>|`, `>!`, `<>`, `&>`, zsh's `>&|` rewrite it; `>>`,
+ * `&>>`, zsh's `>>&` append — WRITE_REDIRECTS), and the commands in WORD_RULES.
+ * Each entry `{ path, name, dirs, rel, kind, glob, recursive, from, into, find,
+ * xargs }` — `kind` `write`, `append`, or `away` for a source `mv` takes away
+ * (moveWrites) — in the order the words come, `path` always resolved against `cwd`, `rel` the
  * path as written. `glob` (1.16.0): a command's word or a redirection target
  * whose token holds an unquoted `*`, `?` or `[…]`, so the path is a pattern for
  * the files it names (expandGlob); a word written twice, quoted once and bare
@@ -4866,7 +4902,9 @@ const FENCED_TOOLS = new Set(['Write', 'Edit', 'NotebookEdit']);
  * an absent directory is no link, so the first report of a fresh project passes.
  */
 function reviewerMayWrite(cwd, filePath) {
-  if (!filePath) return false;
+  // A NUL or a `..` component, before any resolution (1.16.0): the Write tool folds `lnk/../` as text where a reader
+  // of the path follows the link, and no report is spelled either way.
+  if (!filePath || filePath.includes('\0') || filePath.split('/').includes('..')) return false;
   const name = basename(filePath);
   if (!/^[^/]+-review\.md$/.test(name)) return false;
   try {
@@ -4892,19 +4930,116 @@ function lstatExists(path) {
   try { lstatSync(path); return true; } catch { return false; }
 }
 
+/** Each path the fence lstat'd — 'link', 'there', or null when nothing is — and each one it realpath'd, once per event (onDisk). */
+const presence = new Map();
+const realPaths = new Map();
+
+/**
+ * WHERE A WRITE LIES ON DISK, for the fence (1.16.0, the session's finding F2 on T6): its nearest existing ancestor —
+ * the path itself when it is there — realpath'd, the rest as written. A case alias reaches the directory it names on
+ * a case-insensitive volume (macOS by default), and a link above the path is followed, as the kernel follows it:
+ * `<parent>/PROJ/src/a.js` is `<parent>/proj/src/a.js` there. A last component that is a link is the link itself,
+ * under its directory's realpath (rm and mv act on the link). No case is folded here: a name that is not there stays
+ * as written, so `PROJ` on a case-sensitive volume is another directory. Walked from the top, each prefix lstat'd once
+ * per event: the walk stops at the first component that is not there. One that does not realpath (a dangling link)
+ * leaves the path as written.
+ */
+function onDisk(abs) {
+  const parts = abs.split(sep).filter(Boolean);
+  let reached = sep;
+  let k = 0;
+  for (; k < parts.length; k++) {
+    const next = childPath(reached, parts[k]);
+    if (!presence.has(next)) {
+      let found = null;
+      try { found = lstatSync(next).isSymbolicLink() ? 'link' : 'there'; } catch { /* not there, or not ours to see */ }
+      presence.set(next, found);
+    }
+    const found = presence.get(next);
+    if (found === null || (found === 'link' && k === parts.length - 1)) break;
+    reached = next;
+  }
+  if (!realPaths.has(reached)) {
+    let real = null;
+    try { real = realpathSync.native(reached); } catch { /* a dangling link: the path as written */ }
+    realPaths.set(reached, real);
+  }
+  const real = realPaths.get(reached);
+  if (real === null) return abs;
+  return k === parts.length ? real : childPath(real, parts.slice(k).join(sep));
+}
+
+/**
+ * Does a reviewer's Bash command write inside the project (1.16.0, spec T6.3, the operator's ruling on backlog line
+ * 163)? The project is the nearest directory holding `.omelette/` (projectRoot), by its path as given and by its
+ * realpath; a write's path is read as text and as it lies on disk (onDisk): a case alias of the project's path, or a
+ * link above the write, reaches inside. A write outside it, one under /dev/, and the report itself (reviewerMayWrite)
+ * are the reviewer's; anything else inside is fenced, as a Write there is — an `mv`'s source too (kind `away`) when
+ * something is there: it leaves the project. Each of bashWrites' entries is read where the shell may put it, as
+ * bashTruncates reads it:
+ *   - after a `cd`, from every directory the shell may be in (`dirs`); after one the guard cannot follow (`dirs`
+ *     null), a relative write may land anywhere, the project included, and is fenced;
+ *   - a glob by its text and by what it expands to there (expandGlob): `> <parent>/pro?/src/a.js` reaches in from
+ *     outside. An expansion inside the project is fenced, the report included: the report is written by its name;
+ *   - a recursive write or a `find` that deletes also when the project lies under it: `find .. -delete`,
+ *     `rm -rf <parent>` (run, bash 3.2 and zsh 5.9: both remove the project's files; rm refuses `..` itself);
+ *   - the report is judged as the word spells it, never folded: the kernel follows a link before a `..` (run, both
+ *     shells: with `back` -> src, `> .omelette/reports/back/../x-review.md` writes x-review.md at the project's
+ *     root, not in reports/), so a `..` is fenced inside the project and passes outside it.
+ * Expansions spend the event's read budget: TooMuchToRead (spendRead) is thrown for the caller to refuse.
+ */
+function reviewerBashWrite(cwd, found) {
+  const { root } = projectRoot(cwd);
+  const roots = [root];
+  try { const real = realpathSync.native(root); if (real !== root) roots.push(real); } catch { /* a root that is gone: its path as given alone */ }
+  const under = (dir, abs) => {
+    const rel = relative(dir, abs);
+    return rel === '' || (!isAbsolute(rel) && rel.split(sep)[0] !== '..');
+  };
+  for (const w of found) {
+    const bases = w.name === undefined ? [cwd] : w.dirs;
+    if (bases === null) return true;
+    const deep = w.recursive || w.find !== undefined;
+    const inside = (abs) => roots.some((r) => under(r, abs) || (deep && under(abs, r)));
+    const lands = (abs) => !writesNoFile(abs) && (inside(abs) || inside(onDisk(abs)));
+    // An mv's source leaves the project only when something is there to move; what a glob expands to always is.
+    const leaves = (abs) => w.kind !== 'away' || lstatExists(abs);
+    for (const base of bases) {
+      const spelled = isAbsolute(w.rel) ? w.rel : `${base}/${w.rel}`;
+      const abs = resolve(base, w.rel);
+      if (lands(abs) && leaves(abs) && !reviewerMayWrite(cwd, spelled)) return true;
+      if (w.glob && expandGlob(base, w.rel).some(({ path }) => lands(path))) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Exit 2 = "do not run this", with the reason on stderr for the agent to read.
  * The curated rules first, for every agent and the main thread; then the
- * reviewer's write fence; then the git rule, for the guarded roles' Bash calls.
+ * reviewer's write fence — its Write, Edit and NotebookEdit paths, and since
+ * 1.16.0 its Bash writes; then the git rule, for the guarded roles' Bash calls.
  */
 async function preToolUse(event) {
   const input = event.tool_input && typeof event.tool_input === 'object' ? event.tool_input : {};
-  let reason = await curatedRefusal(event, input, resolve(str(event.cwd, process.cwd())));
+  const cwd = resolve(str(event.cwd, process.cwd()));
+  let reason = await curatedRefusal(event, input, cwd);
   const agent = str(event.agent_type);
   if (!reason && agent === 'omelette-reviewer' && FENCED_TOOLS.has(event.tool_name)) {
     const path = str(event.tool_name === 'NotebookEdit' ? input.notebook_path : input.file_path);
-    if (reviewerMayWrite(resolve(str(event.cwd, process.cwd())), path)) return;
+    if (reviewerMayWrite(cwd, path)) return;
     reason = FENCE_REFUSAL;
+  }
+  if (!reason && agent === 'omelette-reviewer' && event.tool_name === 'Bash') {
+    try {
+      if (reviewerBashWrite(cwd, bashWrites(str(input.command), cwd))) reason = FENCE_REFUSAL;
+    } catch (e) {
+      // Both refuse: a command not read whole is not let through. curatedRefusal answers a TooDeep first; kept so a
+      // change there cannot open this.
+      if (e instanceof TooMuchToRead) reason = TOO_MUCH_TO_READ(agent);
+      else if (e instanceof TooDeep) reason = TOO_DEEP(agent);
+      else throw e;
+    }
   }
   if (!reason) {
     if (!GUARDED_AGENTS.has(agent) || event.tool_name !== 'Bash') return;
@@ -5829,8 +5964,8 @@ function subagentStop(event) {
         try {
           for (const w of bashWrites(str(input.command), cwd)) {
             // After a cd the path is as written, resolved here: the record says so. An xargs candidate is no known write,
-            // and a find's start point is where it looks, not a file it writes.
-            if (!writesNoFile(w.path) && !w.xargs && w.find === undefined) note(w.path, `bash ${w.kind}${w.name === undefined ? '' : ', after cd'}`);
+            // a find's start point is where it looks, not a file it writes, and an mv's source is the fence's alone.
+            if (!writesNoFile(w.path) && !w.xargs && w.find === undefined && w.kind !== 'away') note(w.path, `bash ${w.kind}${w.name === undefined ? '' : ', after cd'}`);
           }
         } catch (e) {
           if (!(e instanceof TooDeep)) throw e;

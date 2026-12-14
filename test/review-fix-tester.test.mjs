@@ -510,7 +510,7 @@ test('guard: a heredoc body is read as a command when a shell, eval or source is
     // A second heredoc inside the body: its text is data until the shell's own body goes on.
     [`bash <<'EOF'\ncat <<'IN'\nhello\nIN\ngit ${C} -m x\nEOF`, REFUSED],
     [`bash <<'EOF'\ncat <<'IN'\ngit ${C} -m x\nIN\nEOF`, ALLOWED],
-    [`cat <<'EOF' > s.sh${body}\nbash s.sh`, ALLOWED],
+    [`cat <<'EOF' > ${join(BASE, 's.sh')}${body}\nbash s.sh`, ALLOWED],
     [`bash <<'EOF'\ngit status\nEOF`, ALLOWED],
     // Only the heredoc's own line counts: a shell on an earlier line feeds nothing here, one on this line does.
     [`bash x\ncat <<'EOF'\ngit ${C} -m x\nEOF`, ALLOWED],

@@ -2411,6 +2411,13 @@ const SESSION_SOURCES = ['startup', 'resume', 'clear', 'compact'];
 const ALSO_MATCHED_ON = { PreToolUse: 'Write' };
 const BASH_ONLY = '(Bash only — re-merge the PreToolUse group for Write/Edit)';
 
+/**
+ * …and the tools the reviewer's fence and the curated files read (1.16.0): the guard line checks the PreToolUse
+ * entries together for each, and names the ones none of them matches — an entry set that sees Bash and Write but
+ * not Edit leaves the reviewer's Edit unfenced.
+ */
+const FENCE_TOOLS = ['Write', 'Edit', 'NotebookEdit'];
+
 /** A matcher as the guard line prints it: the "everything" forms as `*`, anything else escaped. */
 const shownMatcher = (m) => (m === undefined || m === '' ? '*' : visible(String(m)));
 
@@ -2429,8 +2436,9 @@ const shownMatcher = (m) => (m === undefined || m === '' ? '*' : visible(String(
  *   installed from every angle and guards nothing, so it is reported instead of
  *   being counted either way. Plus, for the guard line and BASH_ONLY: whether a
  *   calling PreToolUse entry sees Write (`seesWrite`), the matchers of those that
- *   see Bash or Write, each with whether it sees Bash (`guardMatchers`), and
- *   whether a SubagentStop entry calls the guard (`subagentStop`).
+ *   see Bash or Write, each with whether it sees Bash (`guardMatchers`),
+ *   whether a SubagentStop entry calls the guard (`subagentStop`), and the
+ *   FENCE_TOOLS some calling PreToolUse entry sees (`seesTools`, 1.16.0).
  */
 function hookWiring(config) {
   const hooks = isObj(config) && isObj(config.hooks) ? config.hooks : {};
@@ -2466,6 +2474,7 @@ function hookWiring(config) {
     guardMatchers: toolEntries.filter((g) => sees(g, MATCHED_ON.PreToolUse) || sees(g, ALSO_MATCHED_ON.PreToolUse))
       .map((g) => ({ matcher: shownMatcher(g.matcher), bash: sees(g, MATCHED_ON.PreToolUse) })),
     subagentStop: callingOn('SubagentStop').length > 0,
+    seesTools: FENCE_TOOLS.filter((tool) => toolEntries.some((g) => sees(g, tool))),
   };
 }
 
@@ -2490,6 +2499,7 @@ function hookWiringAt({ global = false, cwd = process.cwd(), env = process.env }
   let matcherProblem = null;
   let seesWrite = false;
   let subagentStop = false;
+  const seesTools = new Set();
   for (const { name, path } of settingsTargets({ global, cwd, env })) {
     const raw = readSettingsFile(path);
     if (raw === null) continue; // absent is the normal case
@@ -2505,6 +2515,7 @@ function hookWiringAt({ global = false, cwd = process.cwd(), env = process.env }
     guardMatchers.push(...here.guardMatchers);
     seesWrite = seesWrite || here.seesWrite;
     subagentStop = subagentStop || here.subagentStop;
+    for (const tool of here.seesTools) seesTools.add(tool);
   }
   // A matcher that covers nothing is only a finding while something is still
   // missing: once the files together wire every event, the guard does see the
@@ -2519,22 +2530,26 @@ function hookWiringAt({ global = false, cwd = process.cwd(), env = process.env }
     sessionSources: SESSION_SOURCES.filter((s) => sessionSources.has(s)),
     bashOnly: wired.has('PreToolUse') && !seesWrite,
     guardMatchers, subagentStop,
+    seesTools: FENCE_TOOLS.filter((tool) => seesTools.has(tool)),
   };
 }
 
 /**
- * The omelette-fleet mod as the USER scope's files describe it: ENABLED when
- * `enabledPlugins` holds `omelette-fleet@<marketplace>: true` (settings.local.json
- * read before settings.json, as the client reads them), and the version
- * INSTALLED from `plugins/installed_plugins.json` — both under $CLAUDE_CONFIG_DIR
- * or `<home>/.claude`, both through readSettingsFile (one O_NONBLOCK descriptor
- * that must fstat as a regular file, bounded, never written). What a session
- * has LOADED is not visible from here, and nothing says it is.
+ * The omelette-fleet mod as the settings files describe it: ENABLED when
+ * `enabledPlugins` holds `omelette-fleet@<marketplace>: true`, read in Claude
+ * Code's precedence — the project's settings.local.json, the project's
+ * settings.json (1.16.0: these two were not read), then the user scope's
+ * settings.local.json and settings.json — the first file that names the plugin
+ * deciding; and the version INSTALLED from `plugins/installed_plugins.json`.
+ * The user scope is $CLAUDE_CONFIG_DIR or `<home>/.claude`; every file through
+ * readSettingsFile (one O_NONBLOCK descriptor that must fstat as a regular
+ * file, bounded, never written). What a session has LOADED is not visible from
+ * here, and nothing says it is.
  *
  * @returns {{enabled: boolean, installed: string|null}|undefined} undefined
- *   when neither file names the plugin.
+ *   when no file names the plugin.
  */
-function modInstall({ home = homedir(), env = process.env } = {}) {
+function modInstall({ home = homedir(), env = process.env, cwd = process.cwd() } = {}) {
   const root = String(env.CLAUDE_CONFIG_DIR || '').trim() || join(home, '.claude');
   const read = (path) => {
     const raw = readSettingsFile(path);
@@ -2543,8 +2558,8 @@ function modInstall({ home = homedir(), env = process.env } = {}) {
   };
   const ours = (key) => key.split('@')[0] === MOD_REF.split('@')[0];
   let enabled;
-  for (const name of ['settings.local.json', 'settings.json']) {
-    const config = read(join(root, name));
+  for (const path of [join(cwd, '.claude', 'settings.local.json'), join(cwd, '.claude', 'settings.json'), join(root, 'settings.local.json'), join(root, 'settings.json')]) {
+    const config = read(path);
     const plugins = config && isObj(config.enabledPlugins) ? config.enabledPlugins : {};
     const key = Object.keys(plugins).find(ours);
     if (key !== undefined) { enabled = plugins[key] === true; break; }
@@ -2567,8 +2582,10 @@ const PROJECT_GUARD_UNRECORDED = 'project guard not recorded by this install —
  * Write, by its matcher, and a SubagentStop entry — and the mod (modInstall),
  * whose installed copy behind the package is a cache that carries no guard.
  * PreToolUse counts as wired by the hooks line's rule, an entry that sees Bash;
- * entries that see only Write are named as NOT wired, with what they miss, and
- * so is a SubagentStop entry with no PreToolUse entry beside it. The half that
+ * entries that see only Write are named as NOT wired, and so is a SubagentStop
+ * entry with no PreToolUse entry beside it. What the entries together miss —
+ * Bash, and since 1.16.0 any of FENCE_TOOLS — is named after the last of
+ * them, wired or not. The half that
  * holds is printed; with neither, no line: the hooks line already says what to
  * paste. Beside either half, a project guard that guards.json does not record
  * by its bytes (core/guards.mjs guardRecordState) is named: the mod passes it over.
@@ -2577,9 +2594,12 @@ function guardLine(wiring, mod, version, projectGuard = 'absent') {
   const entries = new Map();
   for (const g of [...wiring.project.guardMatchers, ...wiring.global.guardMatchers]) entries.set(g.matcher, g.bash);
   const bash = [...entries.values()].some(Boolean);
-  const groups = entries.size
-    ? [...entries.keys()].map((m) => (bash ? `PreToolUse ${m}` : `PreToolUse ${m} — Bash not matched, re-merge the PreToolUse group`))
-    : ['no PreToolUse entry — re-merge the PreToolUse group'];
+  // What the PreToolUse entries leave unseen together, named once after the last of them: Bash for the git rule, and
+  // the three tools the reviewer's fence and the curated files read (1.16.0).
+  const seen = new Set([...(wiring.project.seesTools || []), ...(wiring.global.seesTools || [])]);
+  const missed = [...(bash ? [] : ['Bash']), ...FENCE_TOOLS.filter((tool) => !seen.has(tool))];
+  const groups = entries.size ? [...entries.keys()].map((m) => `PreToolUse ${m}`) : ['no PreToolUse entry — re-merge the PreToolUse group'];
+  if (entries.size && missed.length) groups[groups.length - 1] += ` — ${missed.join(', ')} not matched, re-merge the PreToolUse group`;
   const subagentStop = wiring.project.subagentStop || wiring.global.subagentStop;
   if (subagentStop) groups.push('SubagentStop');
   const halves = entries.size || subagentStop ? [`settings hook ${bash ? 'wired' : 'not wired'} (${groups.join(', ')})`] : [];
@@ -3244,7 +3264,7 @@ async function cmdDoctor(argv) {
   }
   // Both deliveries of the guard's answer: the settings hook and the mod.
   const projectGuard = guardRecordState(join(KINDS.hooks.dir({}).dir, HOOK_FILES[0]));
-  const guard = guardLine(wiring, modInstall({ home: homedir(), env: process.env }), PKG.version, projectGuard);
+  const guard = guardLine(wiring, modInstall({ home: homedir(), env: process.env, cwd: process.cwd() }), PKG.version, projectGuard);
   if (guard) out(`guard         ${guard}`);
   for (const line of hookImportLines()) out(line);
   // What the installed guard will do about the handoff — read out of the script

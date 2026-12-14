@@ -291,6 +291,17 @@ test('cost: a walk is read once per event, and a command of many distinct walks 
   }
 });
 
+// F1 (probed in bash 3.2.57 and zsh 5.9, 2026-12-14): zsh reads `>&|` and `>&!` as clobbering both streams into a file,
+// and every `>>…` form as an append; bash 3.2 calls them syntax errors, or reads `>>` / `>&` and a word opening with `!`.
+// The first rewrite a curated file, from any descriptor and glued to the word; the others append to it as `>>` does.
+test('zsh\'s longer redirections: `>&|` and `>&!` rewrite a curated file, from any fd and glued; the `>>` forms append as `>>` does', () => {
+  rows(project(), [
+    [`echo x 2>&|${B}`, 2, B], [`echo x 1>&!${B}`, 2, B], [`echo x >&!${L}`, 2, L], ['cd .omelette && echo x >&| backlog.md', 2, 'backlog.md'],
+    [`echo x >>& ${B}`, 0], [`echo x >>&|${B}`, 0], [`echo x 2>>&! ${B}`, 0], [`echo x >>| ${B}`, 0], [`echo x >>! ${B}`, 0], [`echo x >>!${B}`, 0],
+    [`echo x &>>| ${B}`, 0], [`echo x &>>!${B}`, 0], [`echo x 2>&1 >> ${B}`, 0],
+  ]);
+});
+
 test('the touched record lists no find start point: it is where find looks, not a file it writes', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-t5b-touched-')));
   const home = join(root, 'home');
@@ -300,10 +311,11 @@ test('the touched record lists no find start point: it is where find looks, not 
   const id = 'abcdef0123456789';
   const use = (n, command) => JSON.stringify({ type: 'assistant', isSidechain: true, agentId: id, message: { role: 'assistant', content: [{ type: 'tool_use', id: `toolu_${n}`, name: 'Bash', input: { command } }] } });
   const transcript = join(subagents, `agent-${id}.jsonl`);
-  writeFileSync(transcript, [use(1, "find . -name '*.tmp' -delete"), use(2, 'find src -name x -exec rm {} +'), use(3, 'echo x > a.txt'), ''].join('\n'));
+  // …and no mv source: the reviewer's fence reads one (F3), the record lists the destination alone.
+  writeFileSync(transcript, [use(1, "find . -name '*.tmp' -delete"), use(2, 'find src -name x -exec rm {} +'), use(3, 'echo x > a.txt'), use(4, 'mv b.txt c.txt'), ''].join('\n'));
   const event = { hook_event_name: 'SubagentStop', cwd: proj, agent_id: id, agent_transcript_path: transcript, agent_type: 'omelette-coder' };
   const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd: proj, timeout: 30000, env: { PATH: process.env.PATH, HOME: home } });
   assert.equal(r.status, 0, r.stderr);
   const record = readFileSync(join(proj, '.omelette', 'reports', `touched-omelette-coder-${id.slice(0, 8)}.md`), 'utf8');
-  assert.deepEqual(record.split('\n').filter((line) => line.startsWith('- ')), ['- a.txt (bash write)'], record);
+  assert.deepEqual(record.split('\n').filter((line) => line.startsWith('- ')), ['- a.txt (bash write)', '- c.txt (bash write)'], record);
 });

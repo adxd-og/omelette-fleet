@@ -1104,5 +1104,103 @@
     "find": "if (name === 'find' || !fedToWriter.has(pipeline)) continue;",
     "replace": "if (!fedToWriter.has(pipeline)) continue;",
     "breaks": "find . -name __pycache__ | xargs rm -rf is refused: find's start point . is read as rm -r of the project"
+  },
+  {
+    "id": "guard-fence-dotdot-resolved",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (!filePath || filePath.includes('\\0') || filePath.split('/').includes('..')) return false;",
+    "replace": "if (!filePath) return false;",
+    "breaks": "the reviewer writes through lnk/../ and a ..-folded path that lands in reports/"
+  },
+  {
+    "id": "guard-fence-bash-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (reviewerBashWrite(cwd, bashWrites(str(input.command), cwd))) reason = FENCE_REFUSAL;",
+    "replace": "void 0;",
+    "breaks": "the reviewer's echo x > src/a.js passes"
+  },
+  {
+    "id": "guard-fence-bash-realpath-off",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "try { const real = realpathSync.native(root); if (real !== root) roots.push(real); } catch { /* a root that is gone: its path as given alone */ }",
+    "replace": "void 0;",
+    "breaks": "a reviewer in a linked cwd writes into the project by its real path"
+  },
+  {
+    "id": "guard-fence-bash-unknown-cd-passes",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (bases === null) return true;",
+    "replace": "if (bases === null) continue;",
+    "breaks": "a reviewer's write after cd \"$D\" passes wherever it lands"
+  },
+  {
+    "id": "guard-fence-bash-glob-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (w.glob && expandGlob(base, w.rel).some(({ path }) => lands(path))) return true;",
+    "replace": "",
+    "breaks": "a reviewer's echo x > <parent>/pro?/src/a.js writes the project's file from outside it"
+  },
+  {
+    "id": "guard-fence-bash-ancestor-open",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "roots.some((r) => under(r, abs) || (deep && under(abs, r)))",
+    "replace": "roots.some((r) => under(r, abs))",
+    "breaks": "a reviewer's find .. -name a.js -delete removes the project's file"
+  },
+  {
+    "id": "guard-fence-bash-rm-r-ancestor-open",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const deep = w.recursive || w.find !== undefined;",
+    "replace": "const deep = w.find !== undefined;",
+    "breaks": "a reviewer's rm -rf <parent> removes the project"
+  },
+  {
+    "id": "guard-fence-bash-report-folded",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const spelled = isAbsolute(w.rel) ? w.rel : `${base}/${w.rel}`;",
+    "replace": "const spelled = resolve(base, w.rel);",
+    "breaks": "a reviewer's echo x > .omelette/reports/back/../x-review.md (back -> src) writes the project root's x-review.md through the link"
+  },
+  {
+    "id": "guard-fence-bash-budget-passes",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (e instanceof TooMuchToRead) reason = TOO_MUCH_TO_READ(agent);",
+    "replace": "if (false) reason = TOO_MUCH_TO_READ(agent);",
+    "breaks": "a reviewer's Bash write whose globs spend the event's read budget crashes the fence, and the guard exits 0"
+  },
+  {
+    "id": "guard-redirect-fd-duplicate-as-file",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const op = redirectOp === '>&' && !FD_DUPLICATE.test(plain) ? '&>' : redirectOp;",
+    "replace": "const op = redirectOp === '>&' ? '&>' : redirectOp;",
+    "breaks": "2>&1 and >&- read as writes to files named 1 and -: the reviewer's echo x 2>&1 is refused"
+  },
+  {
+    "id": "guard-fence-bash-on-disk-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const lands = (abs) => !writesNoFile(abs) && (inside(abs) || inside(onDisk(abs)));",
+    "replace": "const lands = (abs) => !writesNoFile(abs) && inside(abs);",
+    "breaks": "a reviewer's write through a case alias of the project path, or a link above it, lands in the project"
+  },
+  {
+    "id": "guard-fence-bash-mv-source-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "['mv', moveWrites], ['cp', copyWrites],",
+    "replace": "['mv', copyWrites], ['cp', copyWrites],",
+    "breaks": "a reviewer's mv src/a.js <outside>/gone.js takes the file out of the project"
+  },
+  {
+    "id": "bin-guard-line-fence-tools-unread",
+    "file": "bin/omelette-fleet.mjs",
+    "find": "const missed = [...(bash ? [] : ['Bash']), ...FENCE_TOOLS.filter((tool) => !seen.has(tool))];",
+    "replace": "const missed = bash ? [] : ['Bash'];",
+    "breaks": "doctor's guard line is silent about a PreToolUse matcher that misses Edit or NotebookEdit"
+  },
+  {
+    "id": "bin-mod-project-settings-unread",
+    "file": "bin/omelette-fleet.mjs",
+    "find": "for (const path of [join(cwd, '.claude', 'settings.local.json'), join(cwd, '.claude', 'settings.json'), join(root, 'settings.local.json'), join(root, 'settings.json')]) {",
+    "replace": "for (const path of [join(root, 'settings.local.json'), join(root, 'settings.json')]) {",
+    "breaks": "doctor reports the mod enabled where the project's settings turn it off"
   }
 ]

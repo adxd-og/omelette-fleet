@@ -37,14 +37,15 @@ function fire(cwd, { agent = 'omelette-reviewer', tool = 'Write', input }) {
 }
 const write = (cwd, file_path, extra = {}) => fire(cwd, { input: { file_path, content: 'x' }, ...extra });
 
-test('fence: a ".." in the path is resolved first — it is the report only when it lands in reports/', () => {
+test('fence: a ".." component is refused before anything is resolved (1.16.0) — wherever it would land', () => {
   const dir = project();
   for (const base of ['', `${dir}/`]) {
     const up = write(dir, `${base}.omelette/reports/../x-review.md`);
     assert.equal(up.code, 2, `leaves reports/: ${up.err}`);
     assert.equal(up.err, FENCE);
     const around = write(dir, `${base}.omelette/reports/sub/../x-review.md`);
-    assert.equal(around.code, 0, `lands in reports/: ${around.err}`);
+    assert.equal(around.code, 2, `a .. component: ${around.err}`);
+    assert.equal(around.err, FENCE);
   }
 });
 

@@ -2277,7 +2277,7 @@ test('doctor: the guard line names both deliveries — the settings hook by its 
   const wired = readFileSync(settings, 'utf8');
   writeFileSync(settings, JSON.stringify({ hooks: { ...snippet.hooks, PreToolUse: [{ ...snippet.hooks.PreToolUse[0], matcher: 'Write' }] } }));
   assert.match(doctor(), /^hooks {9}project: v\S+ \(NOT wired \(PreToolUse matcher is not Bash\)/m);
-  assert.equal(guardLine(), 'guard         settings hook not wired (PreToolUse Write — Bash not matched, re-merge the PreToolUse group, SubagentStop)');
+  assert.equal(guardLine(), 'guard         settings hook not wired (PreToolUse Write — Bash, Edit, NotebookEdit not matched, re-merge the PreToolUse group, SubagentStop)');
   writeFileSync(settings, wired);
 
   const user = join(dir, '.claude');
