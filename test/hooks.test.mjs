@@ -1721,7 +1721,7 @@ test('curated (round 2): an absent target passes for Bash as it does for Write â
     assert.equal(r.code, 2, `${command} once the file exists: ${r.err}`);
     assert.equal(r.err.trim(), BASH_CURATED(file));
   }
-  // A symlink at a curated name is there, whatever it points to; a glob is never known to be absent.
+  // A symlink at a curated name is there, whatever it points to; a glob names the ledgers that are there (1.16.0).
   symlinkSync(join(dir, 'nowhere.md'), join(dir, '.omelette', 'ledger-d.md'));
   assert.equal(run('cat > .omelette/ledger-d.md').code, 2);
   assert.equal(run('rm .omelette/ledger-*.md').code, 2);

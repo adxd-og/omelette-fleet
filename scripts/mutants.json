@@ -887,5 +887,82 @@
     "find": "try { return fleetHomes.real.has(realpathSync.native(dir)); } catch { return false; }",
     "replace": "return false;",
     "breaks": "a symlinked fleet home is taken for a project and its backlog curated"
+  },
+  {
+    "id": "guard-timeout-not-wrapper",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "'stdbuf', 'sudo', 'time', 'timeout']);",
+    "replace": "'stdbuf', 'sudo', 'time']);",
+    "breaks": "timeout 5 rm .omelette/backlog.md passes: timeout is read as the command"
+  },
+  {
+    "id": "guard-stdbuf-not-wrapper",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "'nohup', 'stdbuf', 'sudo',",
+    "replace": "'nohup', 'sudo',",
+    "breaks": "stdbuf -o0 rm .omelette/backlog.md passes: stdbuf is read as the command"
+  },
+  {
+    "id": "guard-timeout-duration-read-as-command",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (duration) { duration = false; wrapper = null; continue; }",
+    "replace": "if (false) { duration = false; wrapper = null; continue; }",
+    "breaks": "timeout 5 rm .omelette/backlog.md passes: the duration 5 is read as the command"
+  },
+  {
+    "id": "guard-env-split-string-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "wrapper === 'env' && splices < QUOTE_DEPTH",
+    "replace": "false && splices < QUOTE_DEPTH",
+    "breaks": "env -S \"rm .omelette/backlog.md\" passes: the string is stepped over as the option's value"
+  },
+  {
+    "id": "guard-sudo-host-no-value",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "short: 'CDghpRrTtUu'",
+    "replace": "short: 'CDgpRrTtUu'",
+    "breaks": "sudo -h host rm .omelette/backlog.md passes: host is read as the command"
+  },
+  {
+    "id": "guard-glob-operand-literal",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "return w.glob ? firstPresent(expandGlob(base, w.rel).map(({ path }) => path)) : null;",
+    "replace": "return null;",
+    "breaks": "rm .omelette/* passes: a glob operand is read as the literal name"
+  },
+  {
+    "id": "guard-rm-recursive-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "return curatedUnder(cwd, operands, w.rel.endsWith(sep));",
+    "replace": "return rewritesCurated(cwd, abs) ? abs : null;",
+    "breaks": "rm -r .omelette passes: a directory holding a curated file is removed whole"
+  },
+  {
+    "id": "guard-rm-scan-direct-only",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const RM_SCAN_DEPTH = 3;",
+    "replace": "const RM_SCAN_DEPTH = 0;",
+    "breaks": "rm -fr nested passes when its .omelette/ lies two directories down"
+  },
+  {
+    "id": "guard-glob-range-throws",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (item.lo.codePointAt(0) <= code && code <= item.hi.codePointAt(0)) return true;",
+    "replace": "if (new RegExp(`[${item.lo}-${item.hi}]`, 'u').test(c)) return true;",
+    "breaks": "git commit -m x; rm [z-a] passes for omelette-coder: a reversed range throws, the catch-all exits 0 and the command goes unread"
+  },
+  {
+    "id": "guard-glob-directory-component-literal",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if ((last || e.dir || e.link) && globMatches(glob, e.name))",
+    "replace": "if (last && globMatches(glob, e.name))",
+    "breaks": "rm */.omelette/backlog.md passes: a glob in a directory component expands to nothing"
+  },
+  {
+    "id": "guard-env-split-words-spread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "run = run.slice(0, k).concat(split.words, run.slice(k + split.width));",
+    "replace": "run.splice(k, split.width, ...split.words);",
+    "breaks": "git commit -m x; env -S \"<130000 words>\" passes for omelette-coder: the spread overflows the stack, the catch-all exits 0 and the command goes unread"
   }
 ]
