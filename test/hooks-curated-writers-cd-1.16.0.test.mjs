@@ -134,6 +134,10 @@ test('find: an expression that is no plain conjunction of name patterns is rm -r
     ['find . -name .omelette -exec rm -rf {} +', 2, B],
     ['find . -name backlog.md -exec env rm {} +', 2, B],
     [`find /dev/null -exec rm ${B} \\;`, 2, B],
+    // A test after the action narrows nothing (run, macOS find: both delete every file under the start point).
+    ["find . -delete -name '*.tmp'", 2, B],
+    ['find . -delete -type d', 2, B],
+    ["find . -name '*.tmp' -delete -print", 0],
     ['find . -type d -delete', 0],
     ['find . -type d -empty -delete', 0],
     ['find . -name __pycache__ -exec rm -rf {} +', 0],

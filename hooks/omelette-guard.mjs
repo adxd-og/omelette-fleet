@@ -4266,6 +4266,9 @@ const FIND_NOT_PLAIN = new Set(['!', '-not', '-o', '-or', ',', '(', ')', '-regex
  * -delete` removes src/empty and leaves the files). A writer that removes what it is handed
  * recursively (`-exec rm -rf {} +`) takes what lies under a directory it is handed: `deep`, a pattern that matches a
  * curated file's directory, or one above it, under the start point is a hit (`-name .omelette -exec rm -rf {} +`).
+ * A test that stands after `-delete` or an `-exec` is read as narrowing nothing (`late`): `find . -delete -name x` and
+ * `find . -delete -type d` delete everything under the start point (run, macOS find), and are read as `all` — also
+ * where the earlier action only reads (`-exec echo {} \; -name x -delete`), an accepted over-refusal.
  *
  * The start points: after the leading options (FIND_LEADING; GNU's `-D <v>`
  * with its value; BSD's `-f <path>` names one, run), every word up to the first that opens with `-`, `(`, `)`, `!` or
@@ -4292,9 +4295,11 @@ function findWrites(args, intoDir) {
   let plain = true; // no word of FIND_NOT_PLAIN in the expression
   let typeD = false; // a `-type d`
   let execWrites = false; // a command -exec and its kin run writes the names found
+  let acted = false; // an action stood before this word
+  let late = false; // a test after an action narrows nothing: `find . -delete -name x` deletes all (run, macOS find)
   for (; k < args.length; k++) {
     const word = args[k];
-    if (word === '-delete') kind = 'write';
+    if (word === '-delete') { kind = 'write'; acted = true; }
     else if (FIND_EXEC.has(word)) {
       let end = k + 1;
       while (end < args.length && args[end] !== ';' && args[end] !== '+') end++;
@@ -4312,15 +4317,16 @@ function findWrites(args, intoDir) {
         else if (write.kind === 'away' && kind === null) kind = 'away';
       }
       k = end;
-    } else if (FIND_PATTERNS.has(word) && k + 1 < args.length) find[FIND_PATTERNS.get(word)].push(args[++k]);
+      acted = true;
+    } else if (FIND_PATTERNS.has(word) && k + 1 < args.length) { find[FIND_PATTERNS.get(word)].push(args[++k]); late ||= acted; }
     else if (FIND_NOT_PLAIN.has(word)) plain = false;
-    else if (word === '-type' && args[k + 1] === 'd') { typeD = true; k++; }
+    else if (word === '-type' && args[k + 1] === 'd') { typeD = true; late ||= acted; k++; }
   }
   if (kind === null) return own;
   const patterned = find.names.length + find.inames.length + find.paths.length + find.ipaths.length > 0;
-  if (!plain || !patterned) {
+  if (!plain || !patterned || late) {
     // `-delete` of empty directories alone: no file goes, directories are taken away — the reviewer's fence reads it.
-    if (kind === 'write' && plain && typeD && !execWrites) kind = 'away';
+    if (kind === 'write' && plain && typeD && !execWrites && !late) kind = 'away';
     else find.all = true;
   }
   return [...own, ...(starts.length ? starts : ['.']).map((word) => ({ word, kind, find }))];

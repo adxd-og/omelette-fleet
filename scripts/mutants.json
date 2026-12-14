@@ -1003,8 +1003,8 @@
   {
     "id": "guard-find-delete-unread",
     "file": "hooks/omelette-guard.mjs",
-    "find": "if (word === '-delete') kind = 'write';",
-    "replace": "if (false) kind = 'write';",
+    "find": "if (word === '-delete') { kind = 'write'; acted = true; }",
+    "replace": "if (false) { kind = 'write'; acted = true; }",
     "breaks": "find .omelette -delete passes: -delete is not a write"
   },
   {
@@ -1353,15 +1353,22 @@
   {
     "id": "guard-find-unpatterned-not-rm-r",
     "file": "hooks/omelette-guard.mjs",
-    "find": "if (!plain || !patterned) {",
-    "replace": "if (false) {",
+    "find": "if (!plain || !patterned || late) {",
+    "replace": "if (late) {",
     "breaks": "find . -delete, find . -type f -delete and find . ! -name x -delete pass: an expression that is no plain conjunction of name patterns is not read as rm -r of its start points"
+  },
+  {
+    "id": "guard-find-test-after-action-narrows",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "late ||= acted; }\n    else if (FIND_NOT_PLAIN",
+    "replace": "}\n    else if (FIND_NOT_PLAIN",
+    "breaks": "find . -delete -name '*.tmp' passes: a name pattern after the action is read as narrowing what is deleted"
   },
   {
     "id": "guard-fence-find-empty-dirs-unread",
     "file": "hooks/omelette-guard.mjs",
-    "find": "if (kind === 'write' && plain && typeD && !execWrites) kind = 'away';",
-    "replace": "if (kind === 'write' && plain && typeD && !execWrites) return own;",
+    "find": "if (kind === 'write' && plain && typeD && !execWrites && !late) kind = 'away';",
+    "replace": "if (kind === 'write' && plain && typeD && !execWrites && !late) return own;",
     "breaks": "a reviewer's find src -type d -empty -delete passes: a find that removes empty directories alone lists no start point, so the fence never reads the directories it removes in the project"
   },
   {
