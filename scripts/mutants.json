@@ -964,5 +964,145 @@
     "find": "run = run.slice(0, k).concat(split.words, run.slice(k + split.width));",
     "replace": "run.splice(k, split.width, ...split.words);",
     "breaks": "git commit -m x; env -S \"<130000 words>\" passes for omelette-coder: the spread overflows the stack, the catch-all exits 0 and the command goes unread"
+  },
+  {
+    "id": "guard-dd-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "['dd', ddWrites], ",
+    "replace": "",
+    "breaks": "dd if=/dev/null of=.omelette/backlog.md passes: dd's of= is not read"
+  },
+  {
+    "id": "guard-ln-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "['ln', lnWrites], ",
+    "replace": "",
+    "breaks": "ln -sf /dev/null .omelette/backlog.md passes: ln is not read"
+  },
+  {
+    "id": "guard-ln-without-force-writes",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (!options.some(({ name }) => forceOption(name))) return [];",
+    "replace": "",
+    "breaks": "ln -s /dev/null .omelette/backlog.md is refused: without -f ln leaves an existing name as it was"
+  },
+  {
+    "id": "guard-rsync-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "['rsync', rsyncWrites], ",
+    "replace": "",
+    "breaks": "rsync /dev/null .omelette/backlog.md passes: rsync is not read"
+  },
+  {
+    "id": "guard-install-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "['install', installWrites], ",
+    "replace": "",
+    "breaks": "install /dev/null .omelette/backlog.md passes: install is not read"
+  },
+  {
+    "id": "guard-find-delete-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (word === '-delete') writes = true;",
+    "replace": "if (false) writes = true;",
+    "breaks": "find .omelette -delete passes: -delete is not a write"
+  },
+  {
+    "id": "guard-find-pattern-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const patterned = names.length + inames.length + paths.length + ipaths.length > 0;",
+    "replace": "const patterned = false;",
+    "breaks": "find . -name backlog.md -delete passes: a start point above .omelette/ never reaches the file its pattern names"
+  },
+  {
+    "id": "guard-xargs-writer-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "fedToWriter.set(pipeline, fedToWriter.get(pipeline) === true || recursive);",
+    "replace": "void recursive;",
+    "breaks": "echo .omelette/backlog.md | xargs rm passes: no word of the pipeline is a candidate"
+  },
+  {
+    "id": "guard-cd-failure-forgotten",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "seen = unionDirs(seen, next);",
+    "replace": "seen = next;",
+    "breaks": "cd .omelette; cd /nonexistent; echo x > backlog.md passes: after a ; the shell is taken to be where the last cd went"
+  },
+  {
+    "id": "guard-and-scope-past-subshell",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "else if ((c.sep !== '&&' && c.sep !== '|') || closes) {",
+    "replace": "else if (c.sep !== '&&' && c.sep !== '|') {",
+    "breaks": "(cd reports && true) && echo x > backlog.md passes from .omelette: the subshell's cd narrows the and-list after it"
+  },
+  {
+    "id": "guard-cd-cap-off",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const CD_DIRS_MAX = 16;",
+    "replace": "const CD_DIRS_MAX = Infinity;",
+    "breaks": "sixteen failed cds, then echo x > backlog.md, passes: past sixteen directories the bare name is not compared"
+  },
+  {
+    "id": "guard-unknown-cd-glob-present-only",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (pattern && mayNameCurated(w.rel, pattern)) return w.name;",
+    "replace": "",
+    "breaks": "cd \"$d\" && rm .omelette/ledger-z* passes: after a cd the guard cannot follow, a glob is matched only against the curated files of the event's own project"
+  },
+  {
+    "id": "guard-event-reads-unbounded",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (++eventReads > EVENT_READS_MAX) throw new TooMuchToRead();",
+    "replace": "++eventReads;",
+    "breaks": "rm of sixty-five distinct globs over a 1331-directory tree passes unread past the event's 64 x 1024 reads, where it is refused"
+  },
+  {
+    "id": "guard-wrapped-cd-narrows",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const next = c.external ? unionDirs(here, went) : went;",
+    "replace": "const next = went;",
+    "breaks": "command cd sub && echo x > .omelette/backlog.md passes: zsh runs /usr/bin/cd, which leaves the shell where it was, and the and-list is read in sub alone"
+  },
+  {
+    "id": "guard-second-time-is-keyword",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const keyword = word === 'time' && timeSpot && !spent && run[k].raw.slice(lead.length) === 'time';",
+    "replace": "const keyword = word === 'time' && timeSpot && run[k].raw.slice(lead.length) === 'time';",
+    "breaks": "time time cd sub && echo x > .omelette/backlog.md passes: the second time is /usr/bin/time in bash and zsh, which runs /usr/bin/cd and leaves the shell where it was, and the and-list is read in sub alone"
+  },
+  {
+    "id": "guard-piped-cd-narrows",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "let external = opener === '|';",
+    "replace": "let external = false;",
+    "breaks": "true | cd sub && echo x > .omelette/backlog.md passes: bash runs the cd in the pipeline's subshell, which leaves the shell where it was, and the and-list is read in sub alone"
+  },
+  {
+    "id": "guard-xargs-glued-paren",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "for (const text of raw) words.push({ text: closed(text), separator: false });",
+    "replace": "for (const text of raw) words.push({ text, separator: false });",
+    "breaks": "(echo .omelette/backlog.md | xargs rm) passes: the subshell's ) glued to rm hides the writer xargs runs"
+  },
+  {
+    "id": "guard-xargs-rm-r-not-recursive",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const recursive = runs === 'rm' && parseArgs(runArgs).options.some(({ name: option }) => recursiveOption(option));",
+    "replace": "const recursive = false;",
+    "breaks": "echo .omelette | xargs rm -rf passes: an xargs candidate is never read as rm -r reads its operand"
+  },
+  {
+    "id": "guard-rsync-delete-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (spelled.some((name) => RSYNC_DELETES.has(name))) writes.push({ word: operands[operands.length - 1], kind: 'write', recursive: true });",
+    "replace": "",
+    "breaks": "rsync -a --delete out/ .omelette/ passes: a delete option is not read as rm -r of the destination"
+  },
+  {
+    "id": "guard-xargs-find-words-candidates",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (name === 'find' || !fedToWriter.has(pipeline)) continue;",
+    "replace": "if (!fedToWriter.has(pipeline)) continue;",
+    "breaks": "find . -name __pycache__ | xargs rm -rf is refused: find's start point . is read as rm -r of the project"
   }
 ]

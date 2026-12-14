@@ -3206,8 +3206,9 @@ function projectRoots(cwd) {
 }
 
 /**
- * THE PROJECT a cwd belongs to — what a refusal names its paths against (shown) and what decides whether a `cd` is
- * followed (bashWrites): the nearest of projectRoots, else the cwd itself with `omelette: false`.
+ * THE PROJECT a cwd belongs to — what a refusal names its paths against (shown): the nearest of projectRoots, else
+ * the cwd itself with `omelette: false`. (A `cd` is followed from any cwd, 1.16.0: one in no project can `cd` into
+ * one.)
  */
 function projectRoot(cwd) {
   const [root] = projectRoots(cwd);
@@ -3467,6 +3468,33 @@ const RM_SCAN_DEPTH = 3;
 const RM_SCAN_DIRS = 1024;
 
 /**
+ * ONE BUDGET FOR THE EVENT (1.16.0, the session's rulings on T5b): every walk's reads, counted where RM_SCAN_DIRS
+ * counts them, also count against sixty-four walks' worth for the whole command — one `rm -rf` of seventeen
+ * node_modules trees reads seventeen full walks, and sixty-four distinct full walks answered in 0.85 s (measured). A
+ * walk read once is not read again (expandGlob and omeletteDirsUnder keep their answers for the event), so only a
+ * command of many distinct walks gets there; past it the command is refused unread (TOO_MUCH_TO_READ), never let
+ * through: what it would have read could be a curated file.
+ */
+const EVENT_READS_MAX = 64 * RM_SCAN_DIRS;
+let eventReads = 0;
+class TooMuchToRead extends Error {}
+const spendRead = () => {
+  if (++eventReads > EVENT_READS_MAX) throw new TooMuchToRead();
+};
+/** The refusal of a command whose walks spent EVENT_READS_MAX, for every agent, the main thread included. */
+const TOO_MUCH_TO_READ = (agent) => `${agent}: too much to read — the command's globs, recursive writes and finds would read over ${EVENT_READS_MAX} directories; split it`;
+
+/** Each word's expansion from each base, once per event (expandGlob). */
+const globCache = new Map();
+
+/** The paths a writer's word names (globWalk), kept for the event: a word read from one base is read once. */
+function expandGlob(base, word) {
+  const key = `${base}\0${word}`;
+  if (!globCache.has(key)) globCache.set(key, globWalk(base, word));
+  return globCache.get(key);
+}
+
+/**
  * THE PATHS A WRITER'S WORD NAMES once the shell has expanded its globs (1.16.0), each `{ path, link }` that is there,
  * `link` when its last component is a symbolic link. `base` (the event's cwd, or where a `cd` left the shell) is a
  * directory whose own name is never a pattern; the word's components follow it, `.` dropped and `..` folding the one
@@ -3479,9 +3507,9 @@ const RM_SCAN_DIRS = 1024;
  *
  * ONE WALK, first in first out over (directory, step) states, each seen once: the shallow states are read before the
  * deep ones — a `**` spanning no directory first of all — and every read, the existence check included, counts
- * against RM_SCAN_DIRS. An empty list when the word holds no glob.
+ * against RM_SCAN_DIRS and the event's budget (spendRead). An empty list when the word holds no glob.
  */
-function expandGlob(base, word) {
+function globWalk(base, word) {
   const parts = isAbsolute(word) ? [] : base.split(sep).filter(Boolean).map((text) => ({ text, glob: null }));
   for (const text of word.split(sep)) {
     if (!text || text === '.') continue;
@@ -3516,6 +3544,7 @@ function expandGlob(base, word) {
       const p = childPath(path, text);
       if (!last) { push(p, k + 1, link); continue; }
       if (++read > RM_SCAN_DIRS) break;
+      spendRead();
       try { push(p, k + 1, lstatSync(p).isSymbolicLink()); } catch { /* not there */ }
       continue;
     }
@@ -3523,6 +3552,7 @@ function expandGlob(base, word) {
       push(path, k + 1, link); // `**` ends here: no more directories
       if (link || depth >= RM_SCAN_DEPTH) continue;
       if (++read > RM_SCAN_DIRS) break;
+      spendRead();
       for (const e of readDir(path) ?? []) {
         if (e.name[0] === '.') continue;
         if (e.dir) push(childPath(path, e.name), k, false, depth + 1);
@@ -3532,6 +3562,7 @@ function expandGlob(base, word) {
     }
     if (link) continue;
     if (++read > RM_SCAN_DIRS) break;
+    spendRead();
     for (const e of readDir(path) ?? []) {
       if ((last || e.dir || e.link) && globMatches(glob, e.name)) push(childPath(path, e.name), k + 1, e.link);
     }
@@ -3540,11 +3571,21 @@ function expandGlob(base, word) {
   return [...hits].map(([path, link]) => ({ path, link }));
 }
 
+/** Each set of roots' `.omelette/` directories, once per event (omeletteDirsUnder): 200 `rm -r` of one tree read it once. */
+const scanCache = new Map();
+
 /**
  * Every `.omelette/` directory under `roots` within the scan's bounds, breadth first over all of them at once, from the
- * cache (readDir); an entry that is a link is never followed.
+ * cache (readDir); an entry that is a link is never followed. Each read counts against the event's budget (spendRead).
  */
 function omeletteDirsUnder(roots) {
+  const key = roots.join('\0');
+  if (!scanCache.has(key)) scanCache.set(key, scanForOmelette(roots));
+  return scanCache.get(key);
+}
+
+/** …the walk itself, read once per set of roots. */
+function scanForOmelette(roots) {
   const found = [];
   let level = roots;
   let read = 0;
@@ -3552,6 +3593,7 @@ function omeletteDirsUnder(roots) {
     const next = [];
     for (const dir of level) {
       if (++read > RM_SCAN_DIRS) return found;
+      spendRead();
       for (const entry of readDir(dir) ?? []) {
         if (!entry.dir) continue;
         if (entry.name === '.omelette') found.push(childPath(dir, entry.name));
@@ -3570,19 +3612,68 @@ function omeletteDirsUnder(roots) {
  * (omeletteDirsUnder), and in each project's `.omelette/` the cwd lies in that sits under one (`rm -rf .`, `rm -rf
  * ..`); every register redirect under one. An operand that is a symbolic link is removed alone, as rm removes it —
  * unless the word ends in `/` (`follow`): `rm -r lnk/` removes what the link points to (macOS rm, run). Only files
- * that are there.
+ * that are there, and only those `keep` keeps (a `find`'s patterns, findReaches).
  */
-function curatedUnder(cwd, operands, follow) {
+function curatedUnder(cwd, operands, follow, keep = null) {
   const roots = operands.filter(({ link }) => follow || !link).map(({ path }) => path);
   const under = (p) => roots.some((abs) => p === abs || p.startsWith(abs.endsWith(sep) ? abs : abs + sep));
   const dirs = new Set([...omeletteDirsUnder(roots), ...projectRoots(cwd).map((root) => join(root, '.omelette')).filter(under)]);
   for (const abs of roots) if (basename(abs) === '.omelette') dirs.add(abs);
   const candidates = [...operands.map(({ path }) => path), ...[...registerTargets(cwd)].filter(under)];
-  for (const dir of dirs) {
-    const ledgers = (readDir(dir) ?? []).map(({ name }) => name).filter((name) => LEDGER_NAME.test(name));
-    for (const name of [...CURATED_NAMES, ...ledgers]) candidates.push(join(dir, name));
+  for (const dir of dirs) for (const path of curatedNamesIn(dir)) candidates.push(path);
+  return candidates.filter((p) => (keep === null || keep(p)) && rewritesCurated(cwd, p)).sort()[0] ?? null;
+}
+
+/** The paths a `.omelette/` may hold a curated file at: the two fixed names and each `ledger-*.md` it lists (readDir). */
+function curatedNamesIn(dir) {
+  const paths = CURATED_NAMES.map((name) => join(dir, name));
+  for (const { name } of readDir(dir) ?? []) if (LEDGER_NAME.test(name)) paths.push(join(dir, name));
+  return paths;
+}
+
+/**
+ * The first curated file (sorted) a `find` that deletes (findWrites) reaches from the start point `w.rel`, run in
+ * `base` (1.16.0), or null — only files that are there. Without a pattern: the start point itself when it is a
+ * curated file, and the curated files in it when it is a `.omelette/` (rewritesCurated passes the fleet home over);
+ * nothing deeper — a `find` from an ancestor of `.omelette/` with no pattern is out of the guard's reach (spec, Out
+ * of scope: `find . -type d -empty -delete` passes). With a pattern: whatever curatedUnder reaches under it, a file
+ * counting when one pattern matches it as find matches (globPattern with `find`): `-name` its last component,
+ * `-iname` the same case-folded, `-path`/`-wholename` the path as find prints it — the start point as written, then
+ * the rest — and the `i` forms of those case-folded. A glob start point is what it expands to (expandGlob), and a
+ * link one is not descended unless the word ends in `/`, as for rm.
+ */
+function findReaches(cwd, base, w) {
+  const fold = (text) => text.toLowerCase();
+  const compile = (list, as = (text) => text) => list.map((text) => globPattern(as(text), true));
+  const names = compile(w.find.names);
+  const inames = compile(w.find.inames, fold);
+  const paths = compile(w.find.paths);
+  const ipaths = compile(w.find.ipaths, fold);
+  const patterned = names.length + inames.length + paths.length + ipaths.length > 0;
+  const abs = resolve(base, w.rel);
+  const starts = w.glob ? expandGlob(base, w.rel) : [{ path: abs, link: isLink(abs) }];
+  let hit = null;
+  for (const start of starts) {
+    let found;
+    if (patterned) {
+      const written = !w.glob ? w.rel : isAbsolute(w.rel) ? start.path : relative(base, start.path) || '.';
+      const prefix = written.endsWith('/') ? written : `${written}/`;
+      const printed = (file) => (file === start.path ? written : prefix + relative(start.path, file));
+      const matches = (file) => {
+        const name = basename(file);
+        const path = printed(file);
+        return names.some((p) => globMatches(p, name)) || inames.some((p) => globMatches(p, fold(name)))
+          || paths.some((p) => globMatches(p, path)) || ipaths.some((p) => globMatches(p, fold(path)));
+      };
+      found = curatedUnder(cwd, [start], w.rel.endsWith(sep), matches);
+    } else {
+      const candidates = basename(start.path) === '.omelette' ? curatedNamesIn(start.path) : [];
+      candidates.push(start.path);
+      found = candidates.filter((p) => rewritesCurated(cwd, p)).sort()[0] ?? null;
+    }
+    if (found !== null && (hit === null || found < hit)) hit = found;
   }
-  return candidates.filter((p) => rewritesCurated(cwd, p)).sort()[0] ?? null;
+  return hit;
 }
 
 /**
@@ -3719,17 +3810,135 @@ function sortWrites(args) {
  * nothing curated, and is how one is replaced on purpose. Each source taken
  * under its own name carries `from` (the source) and `into` (the directory):
  * a glob source lands as the names it expands to (bashTruncates, 1.16.0).
+ *
+ * copyLikeWrites (1.16.0) is that rule for every command that writes as cp
+ * does: `short` and `long` are the options that take a value, and `target`
+ * says the command has cp's `-t`/`-T` (rsync's `-t` keeps times).
  */
-function moveWrites(args, intoDir) {
-  const { options, operands } = parseArgs(args, 'St', ['--suffix', '--target-directory']);
-  const has = (...names) => options.find(({ name }) => names.includes(name));
+function copyLikeWrites(args, intoDir, { short = 'St', long = ['--suffix', '--target-directory'], target = true } = {}) {
+  const { options, operands } = parseArgs(args, short, long);
+  const has = (...names) => target && options.find(({ name }) => names.includes(name));
   const under = (dir, sources) => sources.map((src) => ({ word: join(dir, basename(src)), kind: 'write', from: src, into: dir }));
-  const target = has('-t', '--target-directory');
-  if (target) return typeof target.value === 'string' ? under(target.value, operands) : [];
+  const toDir = has('-t', '--target-directory');
+  if (toDir) return typeof toDir.value === 'string' ? under(toDir.value, operands) : [];
   if (operands.length < 2) return [];
   const dest = operands[operands.length - 1];
   const into = !has('-T', '--no-target-directory') && intoDir(dest);
   return [...writesOf([dest]), ...(into ? under(dest, operands.slice(0, -1)) : [])];
+}
+const moveWrites = (args, intoDir) => copyLikeWrites(args, intoDir);
+
+/** `dd` writes the file each `of=<file>` operand names (1.16.0); an empty `of=` names none (dd refuses it, run). */
+const ddWrites = (args) => writesOf(args.filter((arg) => arg.startsWith('of=') && arg.length > 3).map((arg) => arg.slice(3)));
+
+/**
+ * Does an `ln` option replace what lies at the link's name: `-f`, `--force` or a prefix of it (GNU), or `-F`, which
+ * implies `-f` in macOS ln (run: `ln -sF /dev/null <file>` replaces the file)?
+ */
+const forceOption = (name) => name === '-f' || name === '-F' || (name.length > 2 && '--force'.startsWith(name));
+
+/**
+ * `ln` (1.16.0) writes only when forced (forceOption) — without it an existing name is an error, the file left as it
+ * was — and then as cp does (copyLikeWrites): the link it replaces. With one operand the link is made in the cwd
+ * under the source's last component (macOS ln, run).
+ */
+function lnWrites(args, intoDir) {
+  const { options, operands } = parseArgs(args, 'St', ['--suffix', '--target-directory']);
+  if (!options.some(({ name }) => forceOption(name))) return [];
+  const writes = copyLikeWrites(args, intoDir);
+  return writes.length || operands.length !== 1 ? writes : writesOf([basename(operands[0])]);
+}
+
+/**
+ * `rsync` (1.16.0) writes its destination as cp does, the last operand; it has no `-t`/`-T` of cp's. Its options
+ * that take a value are read as taking none: the destination is the last operand all the same. (A source that is
+ * not a regular file, `/dev/null`, is skipped by rsync — run — and refused here by its destination alone.)
+ *
+ * Two options remove files besides (the session's ruling on T5b, round 1): a delete option (RSYNC_DELETES) makes the
+ * destination a recursive operand, as `rm -r` of it — whatever curated file lies under it is refused, though rsync
+ * removes only what the sources lack; `--remove-source-files` writes each source, as `rm` of it. A long option is
+ * the one it spells among RSYNC_LONG (spelledOption).
+ */
+function rsyncWrites(args, intoDir) {
+  const writes = copyLikeWrites(args, intoDir, { short: '', long: [], target: false });
+  const { options, operands } = parseArgs(args);
+  if (operands.length < 2) return writes;
+  const spelled = options.filter(({ name }) => name.startsWith('--')).map(({ name }) => spelledOption(RSYNC_LONG, name));
+  if (spelled.some((name) => RSYNC_DELETES.has(name))) writes.push({ word: operands[operands.length - 1], kind: 'write', recursive: true });
+  if (spelled.includes('--remove-source-files')) for (const word of operands.slice(0, -1)) writes.push({ word, kind: 'write' });
+  return writes;
+}
+
+/**
+ * The rsync options that delete in the destination: macOS rsync's (openrsync, "rsync version 2.6.9 compatible";
+ * `rsync --help`, `man rsync`). Each deletes run there but `--delete-excluded`, which alone deletes nothing (run), read
+ * as one all the same (the ruling).
+ */
+const RSYNC_DELETES = new Set(['--del', '--delete', '--delete-after', '--delete-before', '--delete-delay', '--delete-during', '--delete-excluded']);
+/**
+ * Every long option of macOS rsync that opens as one of those read here does, `--del…` or `--re…`: a prefix is the
+ * one option it spells among them, as rsync reads it (run: `--delete-a` deletes and `--rem` removes the sources;
+ * `--dele`, `--delete-d` and `--re` are ambiguous, and rsync refuses them).
+ */
+const RSYNC_LONG = [...RSYNC_DELETES, '--delay-updates', '--read-batch', '--recursive', '--relative', '--remove-source-files'];
+
+/**
+ * `install` (1.16.0) writes nothing under `-d`/`--directory`, and otherwise its destination as cp does. A letter
+ * whose value differs between GNU and BSD install (`-S`, `-T`, `-B`) is read as taking none: the destination is the
+ * last operand either way. (`-t` and the long options are GNU's; macOS install refuses them, run.)
+ */
+const INSTALL_VALUES = { short: 'gmot', long: ['--group', '--mode', '--owner', '--suffix', '--target-directory', '--strip-program'] };
+function installWrites(args, intoDir) {
+  const { options } = parseArgs(args, INSTALL_VALUES.short, INSTALL_VALUES.long);
+  if (options.some(({ name }) => name === '-d' || name === '--directory')) return [];
+  return copyLikeWrites(args, intoDir, INSTALL_VALUES);
+}
+
+/**
+ * find's options before its start points: BSD's `-H -L -P -E -X -d -s -x`, clustered as getopt reads them (macOS
+ * find, run), and GNU's `-O<n>` (macOS find refuses it, run; read for GNU's, unrun).
+ */
+const FIND_LEADING = /^-(?:[HLPEXdsx]+|O\d*)$/;
+/** The primaries that run a command on what find finds, up to a `;` or a `+`. */
+const FIND_EXEC = new Set(['-exec', '-execdir', '-ok', '-okdir']);
+/** The primaries whose value is a pattern, and the field of the `find` entry that keeps it. */
+const FIND_PATTERNS = new Map([['-name', 'names'], ['-iname', 'inames'], ['-path', 'paths'], ['-wholename', 'paths'], ['-ipath', 'ipaths'], ['-iwholename', 'ipaths']]);
+
+/**
+ * `find` (1.16.0) writes under its start points when its expression holds `-delete`, or `-exec`, `-execdir`, `-ok`
+ * or `-okdir` whose command's name (its last component) is in WORD_RULES. Each start point is then one entry
+ * carrying `find`, the expression's patterns — `{ names, inames, paths, ipaths }`, the values of `-name`, `-iname`,
+ * `-path`/`-wholename` and `-ipath`/`-iwholename` — and bashTruncates reads what each one reaches (findReaches). The
+ * start points: after the leading options (FIND_LEADING; GNU's `-D <v>` with its value; BSD's `-f <path>` names one, run), every
+ * word up to the first that opens with `-`, `(`, `)`, `!` or `,` — `.` when there is none, as GNU find takes it. The
+ * words a primary of FIND_EXEC runs are its command's, never the expression's.
+ */
+function findWrites(args) {
+  const starts = [];
+  let k = 0;
+  for (; k < args.length; k++) {
+    const word = args[k];
+    if (word === '--') { k++; break; }
+    if (word === '-f' || word === '-D') {
+      const value = args[++k];
+      if (word === '-f' && value !== undefined) starts.push(value);
+      continue;
+    }
+    if (!FIND_LEADING.test(word)) break;
+  }
+  for (; k < args.length && !/^[-()!,]/.test(args[k]); k++) starts.push(args[k]);
+  const find = { names: [], inames: [], paths: [], ipaths: [] };
+  let writes = false;
+  for (; k < args.length; k++) {
+    const word = args[k];
+    if (word === '-delete') writes = true;
+    else if (FIND_EXEC.has(word)) {
+      if (k + 1 < args.length && WORD_RULES.has(basename(args[k + 1]))) writes = true;
+      for (k++; k < args.length && args[k] !== ';' && args[k] !== '+'; k++);
+    } else if (FIND_PATTERNS.has(word) && k + 1 < args.length) find[FIND_PATTERNS.get(word)].push(args[++k]);
+  }
+  if (!writes) return [];
+  return (starts.length ? starts : ['.']).map((word) => ({ word, kind: 'write', find }));
 }
 
 /** Is an `rm` option recursive: `-r`, `-R`, `--recursive`, or a prefix of it GNU rm reads as it (`--rec`, 1.16.0)? */
@@ -3746,10 +3955,15 @@ function removeWrites(args) {
 }
 const truncateWrites = (args) => writesOf(parseArgs(args, 'rs', ['--reference', '--size']).operands);
 
-/** The commands that write the files they are handed, by name. */
+/**
+ * The commands that write the files they are handed, by name — and, 1.16.0, `dd`, `ln` (forced), `rsync`,
+ * `install`, and `find` with `-delete` or a writer run by `-exec` and its kin. Each rule takes the arguments and
+ * `intoDir`, which says whether a destination word is a directory the sources go into.
+ */
 const WORD_RULES = new Map([
   ['tee', teeWrites], ['sed', sedWrites], ['perl', perlWrites], ['sort', sortWrites],
   ['mv', moveWrites], ['cp', moveWrites], ['rm', removeWrites], ['truncate', truncateWrites],
+  ['dd', ddWrites], ['ln', lnWrites], ['rsync', rsyncWrites], ['install', installWrites], ['find', findWrites],
 ]);
 
 /**
@@ -3761,6 +3975,25 @@ const WORD_RULES = new Map([
 const COMMAND_KEYWORDS = new Set(['!', '{', '(', 'if', 'then', 'elif', 'else', 'do', 'while', 'until']);
 const COMMAND_WRAPPERS = new Set(['builtin', 'command', 'env', 'exec', 'nice', 'nohup', 'stdbuf', 'sudo', 'time', 'timeout']);
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
+
+/**
+ * The wrappers after which `cd` is the shell's own in bash 3.2 and zsh 5.9 alike (run: `builtin cd x`, `builtin
+ * builtin cd x` and `FOO=1 builtin cd x` move both). After any other the name may run as a program, /usr/bin/cd,
+ * which leaves the shell where it was and succeeds (run: `command cd x` in zsh, `env`, `nohup`, `nice`, `timeout` and
+ * `stdbuf` in both): simpleCommands' `external`. `time` is the shell's own only as its keyword (TIME_KEYWORD_AFTER).
+ */
+const SHELL_OWN_WRAPPERS = new Set(['builtin']);
+
+/**
+ * `time` is the shell's keyword in bash 3.2 and zsh 5.9 alike (run: `time cd x` moves both) only written bare, before
+ * any wrapper or assignment of its command, and first in it or after one of these: `{`, `(`, `then`, `else`, `do` —
+ * not after `!`, `if`, `elif`, `while` or `until`. Anywhere else one shell at least runs /usr/bin/time, which runs
+ * /usr/bin/cd and leaves the shell where it was (run: `time time cd x`, `\time cd x`, `"time" cd x` in both;
+ * `time { time cd x; }` in zsh; `FOO=1 time cd x`, `time -p time cd x`, `if time cd x`, `! time cd x` in bash):
+ * simpleCommands reads that `time` as `external`. (After `|` bash runs /usr/bin/time as well; a pipeline's member is
+ * `external` whatever its `time`.)
+ */
+const TIME_KEYWORD_AFTER = new Set(['{', '(', 'then', 'else', 'do']);
 
 /**
  * The wrapper options that take the NEXT word as their value — `sudo -u root
@@ -3794,7 +4027,11 @@ const WRAPPER_VALUES = {
  */
 function longOption(wrapper, name) {
   const { long = [], flags = [] } = WRAPPER_VALUES[wrapper] ?? {};
-  const options = [...long, ...flags];
+  return spelledOption([...long, ...flags], name);
+}
+
+/** The option of `options` a long option `name` spells, as getopt_long reads it: its own, or the one it prefixes. */
+function spelledOption(options, name) {
   if (options.includes(name)) return name;
   const prefixed = options.filter((option) => option.startsWith(name));
   return prefixed.length === 1 ? prefixed[0] : null;
@@ -3909,19 +4146,47 @@ function envSplit(run, k, word) {
  * words spread as arguments, which a long string would overflow — and the walk
  * goes on from the first of them, still past `env` — at most QUOTE_DEPTH times in one command;
  * past that the option is stepped over with its value.
+ *
+ * ONE ENTRY PER RUN (1.16.0), a run without a command's name included (`name` null: `> f`, `X=1`), each with what the
+ * walk of bashWrites reads: `start`, the index of its first token, and `end`, of the separator that ends it (the
+ * token count at the end) — a redirection's `at` lies between them; `sep`, the separators after it (separatorOf);
+ * `negated`, a `!` before its name; `closes`, a word of it as written ends in `)` — a subshell's end, or one a
+ * substitution's leaves, read alike; `pipeline`, an index that grows at every `sep` but `|` outside a group — the
+ * commands of a `{ … }` or `( … )` share one, as they share its output (`{ a; b; } | xargs rm` hands xargs what both
+ * print): a `{` or `(` before a run's name opens a group, a run that opens on `}` and each unescaped `)` that ends a
+ * word without a `(` close one; `external`, the command may leave the shell where it was: a wrapper before its name
+ * may run it as a program rather than as the shell's own (SHELL_OWN_WRAPPERS, TIME_KEYWORD_AFTER), or a `|` before
+ * it makes it a pipeline's member, which bash runs in a subshell (run: `true | cd x` leaves bash where it was; the
+ * walk of bashWrites keeps the old directories after a `cd` a `|` follows by itself).
  */
 function simpleCommands(tokens) {
   const commands = [];
   let run = [];
-  const flush = () => {
+  let start = 0;
+  let pipeline = 0;
+  let depth = 0; // the groups open around the run being read
+  let opener = ';'; // the separator before the run being read
+  const flush = (end, sep) => {
     let wrapper = null;
     let value = false; //    the next word is a wrapper option's value
     let duration = false; // the next word that is not an option is timeout's duration
     let splices = 0; //      env -S strings spliced into this run
+    let negated = false;
+    let external = opener === '|'; // a pipeline's member: bash runs it in a subshell
+    let opens = 0;
+    let timeSpot = true; // a bare `time` here would be the shell's keyword (TIME_KEYWORD_AFTER)…
+    let spent = false; //   …unless a wrapper or an assignment came before it in this command
+    let command = { name: null, args: [], raw: [], at: start };
     for (let k = 0; k < run.length; k++) {
-      const word = run[k].word.replace(/^[({!]+/, '');
       if (value) { value = false; continue; }
-      if (!word || COMMAND_KEYWORDS.has(word) || ASSIGNMENT.test(word)) continue;
+      const lead = /^[({!]+/.exec(run[k].word)?.[0] ?? '';
+      if (lead.includes('!')) negated = true;
+      for (const c of lead) if (c !== '!') opens++;
+      if (lead) timeSpot = TIME_KEYWORD_AFTER.has(lead[lead.length - 1]);
+      const word = run[k].word.slice(lead.length);
+      if (!word) continue;
+      if (COMMAND_KEYWORDS.has(word)) { timeSpot = TIME_KEYWORD_AFTER.has(word); continue; }
+      if (ASSIGNMENT.test(word)) { spent = true; continue; }
       if (wrapper && word.startsWith('-')) {
         const split = wrapper === 'env' && splices < QUOTE_DEPTH ? envSplit(run, k, word) : null;
         if (split) { run = run.slice(0, k).concat(split.words, run.slice(k + split.width)); splices++; k--; continue; }
@@ -3929,19 +4194,67 @@ function simpleCommands(tokens) {
         continue;
       }
       if (duration) { duration = false; wrapper = null; continue; }
-      if (COMMAND_WRAPPERS.has(word)) { wrapper = word; duration = word === 'timeout'; continue; }
+      if (COMMAND_WRAPPERS.has(word)) {
+        const keyword = word === 'time' && timeSpot && !spent && run[k].raw.slice(lead.length) === 'time';
+        wrapper = word;
+        duration = word === 'timeout';
+        if (!keyword && !SHELL_OWN_WRAPPERS.has(word)) external = true;
+        spent = true;
+        continue;
+      }
       const rest = run.slice(k + 1);
-      commands.push({ name: basename(word), args: rest.map(({ word: arg }) => closed(arg)), raw: rest.map(({ raw }) => raw), at: run[k].at });
+      command = { name: basename(word), args: rest.map(({ word: arg }) => closed(arg)), raw: rest.map(({ raw }) => raw), at: run[k].at };
       break;
     }
+    const closes = run.some(({ raw }) => raw.endsWith(')'));
+    let shut = run.length > 0 && run[0].raw[0] === '}' ? 1 : 0;
+    for (const { raw } of run) {
+      if (raw.includes('(')) continue;
+      let i = raw.length;
+      while (i > 0 && raw[i - 1] === ')') i--;
+      shut += raw.length - i - (i > 0 && raw[i - 1] === '\\' && i < raw.length ? 1 : 0);
+    }
+    depth = Math.max(0, depth + opens - shut);
+    commands.push(Object.assign(command, { start, end, sep, negated, closes, pipeline, external }));
+    if (sep !== '|' && depth === 0) pipeline++;
+    opener = sep;
     run = [];
   };
+  let end = -1; //       the index of the first separator of the run of them being read, -1 when none
+  let separators = '';
   tokens.forEach((token, at) => {
-    if (token.separator) flush();
-    else run.push({ word: unquote(token.text, true), raw: token.text, at });
+    if (token.separator) {
+      if (end < 0) end = at;
+      separators += token.text;
+      return;
+    }
+    if (end >= 0) {
+      flush(end, separatorOf(separators));
+      start = at;
+      end = -1;
+      separators = '';
+    }
+    run.push({ word: unquote(token.text, true), raw: token.text, at });
   });
-  flush();
+  if (end >= 0) {
+    flush(end, separatorOf(separators));
+    start = tokens.length;
+  }
+  flush(tokens.length, '');
   return commands;
+}
+
+/**
+ * A run of separator characters as bashWrites' walk reads it (1.16.0): `&&`, `||`, `|` — zsh's `|&` too, a pipe of
+ * both streams (run; bash 3.2 refuses it) — `&`, and `;` for a `;`, a newline or anything else. Newlines after `&&`,
+ * `||` or `|` go on with the list, as both shells read them. Counted from the end, no regex: the run may be long.
+ */
+function separatorOf(text) {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '\n') end--;
+  const op = text.slice(0, end);
+  if (op === '&&' || op === '||' || op === '|' || op === '&') return op;
+  return op === '|&' ? '|' : ';';
 }
 
 /**
@@ -3995,7 +4308,10 @@ function cdTarget({ name, args }) {
  */
 const CD_PATH_MAX = 4096;
 
-/** Where `cd` leaves a shell that was in `here` — a known absolute path, or null for unknown: an absolute target is known again, a relative one only from a known `here`. */
+/**
+ * Where `cd` leaves a shell that was in `here` — a known absolute path, or null for unknown: an absolute target is
+ * known again, a relative one only from a known `here`. One directory of the set bashWrites' walk keeps (cdStep).
+ */
 function cdInto(here, cd) {
   const target = cdTarget(cd);
   if (target === null || (here === null && !isAbsolute(target))) return null;
@@ -4003,25 +4319,84 @@ function cdInto(here, cd) {
   return next.length > CD_PATH_MAX ? null : next;
 }
 
+/** The commands that move the shell: a write after one is resolved against every directory it may have left it in. */
+const CD_LIKE = new Set(['cd', 'pushd', 'popd']);
+
+/**
+ * How many directories bashWrites' walk keeps for where the shell may be (1.16.0, spec T5.6). Past it the directory
+ * is unknown, and a relative write is read as after a `cd` the guard cannot follow (bashTruncates).
+ */
+const CD_DIRS_MAX = 16;
+
+/** Two directory sets as one — null, unknown, absorbs either, and a union past CD_DIRS_MAX is unknown too. */
+function unionDirs(a, b) {
+  if (a === null || b === null) return null;
+  const all = new Set(a);
+  for (const dir of b) all.add(dir);
+  return all.size > CD_DIRS_MAX ? null : all;
+}
+
+/**
+ * Where a cd-like command leaves a shell that may be in any directory of `dirs` (a Set, or null for unknown): cdInto
+ * from each, null when any answer is. From an unknown directory an absolute target is that one directory; `popd`,
+ * `cd -` and an expansion are unknown.
+ */
+function cdStep(dirs, cd) {
+  if (cd.name === 'popd') return null;
+  if (dirs === null) {
+    const only = cdInto(null, cd);
+    return only === null ? null : new Set([only]);
+  }
+  const next = new Set();
+  for (const here of dirs) {
+    const there = cdInto(here, cd);
+    if (there === null) return null;
+    next.add(there);
+  }
+  return next.size > CD_DIRS_MAX ? null : next;
+}
+
 /**
  * EVERY PATH A BASH COMMAND WRITES, as far as its words say: each redirection
  * that writes a file (`>`, `>|`, `>!`, `<>`, `&>` rewrite it; `>>`, `&>>`
- * append), and the commands in WORD_RULES. Each entry `{ path, name, dir, rel,
- * kind, glob, recursive }` — `kind` `write` or `append` — in the order the words
- * come, `path` always resolved against `cwd`. `glob` (1.16.0): a command's word
- * or a redirection target whose token holds an unquoted `*`, `?` or `[…]`, so
- * the path is a pattern for the files it names (expandGlob); a word written
- * twice, quoted once and bare once, counts as a glob both times. `recursive`: an
- * `rm -r` operand (removeWrites). `from` and `into` (1.16.0): a glob source that
- * cp or mv puts into the directory `into` (moveWrites) — what it expands to lands
- * there. After a `cd` or `pushd` at command position, in
- * a project holding `.omelette/`, a relative path is written somewhere the event
+ * append), and the commands in WORD_RULES. Each entry `{ path, name, dirs, rel,
+ * kind, glob, recursive, from, into, find, xargs }` — `kind` `write` or `append`
+ * — in the order the words come, `path` always resolved against `cwd`, `rel` the
+ * path as written. `glob` (1.16.0): a command's word or a redirection target
+ * whose token holds an unquoted `*`, `?` or `[…]`, so the path is a pattern for
+ * the files it names (expandGlob); a word written twice, quoted once and bare
+ * once, counts as a glob both times. `recursive`: an `rm -r` operand
+ * (removeWrites), an rsync destination under `--delete` (rsyncWrites), or an
+ * xargs candidate (below) when the writer xargs runs is an `rm -r`. `from` and
+ * `into` (1.16.0): a glob source that cp or mv puts
+ * into the directory `into` (copyLikeWrites) — what it expands to lands there.
+ * `find` (1.16.0): a start point of a find that deletes, with its patterns
+ * (findWrites). `xargs` (1.16.0): an argument of a command, `find` aside, in a
+ * pipeline that feeds `xargs` a writer of WORD_RULES (xargsCommand finds its
+ * program) — a candidate, not a known write: the list xargs reads is not,
+ * whether it comes from those words, a file or a `find`. A word the guard
+ * cannot know as a path (knownPath) is left out.
+ *
+ * WHERE THE SHELL IS (1.16.0, spec T5.6). After a `cd`, `pushd` or `popd` at
+ * command position, in any cwd, a relative path is written somewhere the event
  * does not say: `name` carries its bare name (the touched record says `after
- * cd`), `rel` the path as written, and `dir` the directory the `cd`s before it
- * left the shell in (cdInto) — or null where the guard cannot follow one. ONE
- * PASS: the writes and the `cd`s are walked together in word order, one running
- * directory updated per `cd`, so a chain of thousands costs what its words cost.
- * A word the guard cannot know as a path (knownPath) is left out.
+ * cd`), and `dirs` the absolute directories the shell may be in when it is
+ * written — at most CD_DIRS_MAX, or null when the guard cannot say. A `cd` may
+ * fail: the shell is in the new directory or still in the old one. The walk
+ * goes once over the commands (simpleCommands), a redirection belonging to the
+ * command whose run holds it (it is made before that command moves the shell):
+ *   - `base` is where the shell may be at the start of an and-or list, the
+ *     cwd at first; `scope`, after `cd … &&` and not past a `||`, a `!` or a
+ *     subshell's end, where the rest of that and-list runs — the new
+ *     directories alone; `seen`, every directory the list may have been in.
+ *   - a write gets `scope` when there is one, else `base`. A cd-like command
+ *     moves from that set (cdStep) and its answer joins `seen`; unless it
+ *     narrows `scope`, `base` becomes `seen`.
+ *   - at `||` `base` is `seen` and nothing narrows past it in that list; at
+ *     `;`, a newline, `&`, the end, or a command that `closes` a subshell,
+ *     the list ends: `base` is `seen`, and `scope` is gone.
+ * A set past CD_DIRS_MAX is null, and null stays null. Sets of at most sixteen,
+ * one pass: a chain of thousands of `cd`s costs what its words cost.
  *
  * Top-level words only: what a quoted `sh -c` or a substitution runs is not
  * read here. A command whose brackets spent the scan budget is not read at all:
@@ -4031,31 +4406,175 @@ function bashWrites(command, cwd) {
   const { tokens, targets, exhausted } = tokenize(String(command));
   if (exhausted) throw new TooDeep();
   const commands = simpleCommands(tokens);
-  const cds = projectRoot(cwd).omelette ? commands.filter(({ name }) => name === 'cd' || name === 'pushd') : [];
-  const afterCd = (at) => cds.length > 0 && cds[0].at < at;
+  const firstCd = commands.find(({ name }) => CD_LIKE.has(name));
+  const afterCd = (at) => firstCd !== undefined && firstCd.at < at;
   const globWords = new Set();
   for (const { args, raw } of commands) args.forEach((arg, k) => { if (globbed(raw[k], true)) globWords.add(arg); });
   const found = [];
-  const add = ({ word, kind, recursive = false, from, into }, at, glob = globWords.has(word)) => {
+  const add = ({ word, kind, recursive = false, from, into, find, xargs = false }, at, glob = globWords.has(word)) => {
     const path = knownPath(closed(word));
     if (path === null) return;
-    const entry = { path: resolve(cwd, path), name: afterCd(at) && !isAbsolute(path) ? basename(path) : undefined, rel: path, kind, glob, recursive, at };
+    const entry = { path: resolve(cwd, path), rel: path, kind, glob, recursive, find, xargs, at };
     const source = from !== undefined && globWords.has(from) ? { from: knownPath(from), into: knownPath(into) } : null;
     if (source && source.from !== null && source.into !== null) Object.assign(entry, source, { glob: true });
     found.push(entry);
   };
   for (const { path, raw, op, at } of targets) add({ word: path, kind: APPEND_REDIRECTS.has(op) ? 'append' : 'write' }, at, globbed(raw, true));
-  for (const { name, args, at } of commands) {
+  // The pipelines whose words an xargs running a writer may be handed, each with whether that writer is a recursive
+  // `rm` (recursiveOption): its candidates are then recursive operands, as rm -r reads them.
+  const fedToWriter = new Map();
+  for (const { name, args, raw, at, pipeline } of commands) {
     const rule = WORD_RULES.get(name);
     if (rule) for (const write of rule(args, (dest) => intoDirectory(dest, cwd, afterCd(at)))) add(write, at);
+    if (name !== 'xargs') continue;
+    // A subshell's `)` glued to a word is no part of it: `(echo f | xargs rm)` runs rm.
+    const words = [{ text: 'xargs', separator: false }];
+    for (const text of raw) words.push({ text: closed(text), separator: false });
+    const { program } = xargsCommand(words, 0);
+    const runs = program < words.length ? basename(unquote(words[program].text)) : null;
+    if (!WORD_RULES.has(runs)) continue;
+    const runArgs = words.slice(program + 1).map(({ text }) => unquote(text));
+    const recursive = runs === 'rm' && parseArgs(runArgs).options.some(({ name: option }) => recursiveOption(option));
+    fedToWriter.set(pipeline, fedToWriter.get(pipeline) === true || recursive);
+  }
+  for (const { name, args, at, pipeline } of commands) {
+    // A find's words are where it looks and what it matches, not the list it prints (spec T5.5: that is not read).
+    if (name === 'find' || !fedToWriter.has(pipeline)) continue;
+    const recursive = fedToWriter.get(pipeline);
+    for (const word of args) add({ word, kind: 'write', xargs: true, recursive }, at);
   }
   found.sort((a, b) => a.at - b.at);
-  let here = cwd;
-  let k = 0;
-  return found.map(({ path, name, rel, kind, glob, recursive, from, into, at }) => {
-    for (; k < cds.length && cds[k].at < at; k++) here = cdInto(here, cds[k]);
-    return { path, name, dir: name === undefined ? undefined : here, rel, kind, glob, recursive, from, into };
-  });
+
+  const writes = [];
+  let base = new Set([resolve(cwd)]);
+  let scope; //          undefined, or the set (null: unknown) the rest of an and-list runs in after `cd … &&`
+  let seen = base;
+  let orSeen = false; // a `||` came earlier in this and-or list
+  let moved = false; //  a cd-like command came before
+  let w = 0;
+  let t = 0;
+  for (const c of commands) {
+    const here = scope !== undefined ? scope : base;
+    let dirs; // `here` as an array, made once per command
+    for (; w < found.length && found[w].at <= c.end; w++) {
+      const { path, rel, kind, glob, recursive, from, into, find, xargs } = found[w];
+      const afterMove = moved && !isAbsolute(rel);
+      if (afterMove && dirs === undefined) dirs = here === null ? null : [...here];
+      writes.push({ path, name: afterMove ? basename(rel) : undefined, dirs: afterMove ? dirs : undefined, rel, kind, glob, recursive, from, into, find, xargs });
+    }
+    let closes = c.closes;
+    for (; t < targets.length && targets[t].at <= c.end; t++) if (targets[t].raw.endsWith(')')) closes = true;
+    if (CD_LIKE.has(c.name)) {
+      const went = cdStep(here, c);
+      // Run as /usr/bin/cd or in a pipeline's subshell (`external`), it leaves the shell where it was and succeeds: the
+      // old directories stay.
+      const next = c.external ? unionDirs(here, went) : went;
+      seen = unionDirs(seen, next);
+      moved = true;
+      if (c.sep === '&&' && !orSeen && !c.negated) scope = next;
+      else { scope = undefined; base = seen; }
+    }
+    if (c.sep === '||') { scope = undefined; base = seen; orSeen = true; }
+    else if ((c.sep !== '&&' && c.sep !== '|') || closes) { scope = undefined; base = seen; orSeen = false; }
+  }
+  return writes;
+}
+
+/**
+ * After a `cd` the guard cannot follow, may the word `rel` name a file lying in a directory called `dirName`
+ * (1.16.0)? Its directory part, `..` folded as text: none, `.` or `..` — the unknown directory itself, or one above
+ * it — may be any directory; a last directory component may be `dirName` when it is that name, a glob matching it,
+ * or zsh's `**`, zero directories or more.
+ */
+function mayLieIn(rel, dirName) {
+  const last = basename(dirname(join(rel)));
+  if (last === '' || last === '.' || last === '..') return true;
+  const pattern = globPattern(last);
+  return pattern.deep || globMatches(pattern, dirName);
+}
+
+/** `ledger-*.md`, LEDGER_NAME as a pattern's tokens: what a glob's last component is intersected with (mayNameCurated). */
+const LEDGER_TOKENS = globPattern('ledger-*.md').tokens;
+
+/**
+ * Do two token lists (globReading) match one name in common? `p` any component's, `q` one of literal characters and
+ * `*`s (LEDGER_TOKENS). Decided over the pairs of their positions, filled from the ends one row of `q` per token of
+ * `p` — linear in `p`, two rows kept. A bracket expression that holds nothing is read as one character all the same,
+ * an over-reading.
+ */
+function shareAName(p, q) {
+  const m = q.length;
+  let below = new Uint8Array(m + 1); // below[j]: p from token i + 1 and q from token j match one string
+  let row = new Uint8Array(m + 1); //   …and row[j], p from token i
+  below[m] = 1;
+  for (let j = m - 1; j >= 0; j--) below[j] = q[j] === ANY_RUN && below[j + 1] ? 1 : 0;
+  for (let i = p.length - 1; i >= 0; i--) {
+    row[m] = p[i] === ANY_RUN && below[m] ? 1 : 0;
+    for (let j = m - 1; j >= 0; j--) {
+      if (p[i] === ANY_RUN) row[j] = below[j] || row[j + 1] ? 1 : 0;
+      else if (q[j] === ANY_RUN) row[j] = row[j + 1] || below[j] ? 1 : 0;
+      else row[j] = tokenMatches(p[i], q[j]) && below[j + 1] ? 1 : 0;
+    }
+    [below, row] = [row, below];
+  }
+  return below[0] === 1;
+}
+
+/**
+ * After a `cd` the guard cannot follow, could a writer's glob `rel` — its last component compiled (globPattern) —
+ * name a curated file whatever is there (1.16.0, the session's ruling on T5b)? When its directory part may be a
+ * `.omelette` (mayLieIn) and its last component matches `backlog.md` or `decisions.md`, or shares a name with
+ * `ledger-*.md` in either shell's reading (shareAName): `rm .omelette/ledger-z*`, `rm l*` and `rm *` may; `rm *.tmp`
+ * and `rm .omelette/reports/*` may not.
+ */
+function mayNameCurated(rel, pattern) {
+  if (!mayLieIn(rel, '.omelette')) return false;
+  if (CURATED_NAMES.some((name) => globMatches(pattern, name))) return true;
+  return shareAName(pattern.tokens, LEDGER_TOKENS) || (pattern.zsh !== null && shareAName(pattern.zsh.tokens, LEDGER_TOKENS));
+}
+
+/**
+ * After a `cd` the guard cannot follow, could the relative word `rel` (no glob) be a curated file, whatever is there
+ * (1.16.0, the session's ruling on T5b; spec T5.6: "a relative write whose last component is a curated name is
+ * refused")? Its last component a curated file's name (isCuratedFileName) in a directory that may be a `.omelette`
+ * (mayLieIn), or the name of a register redirect of a project the cwd lies in, in a directory that may be the one it
+ * lies in. `.omelette/backlog.md` and `ledger-q.md` may; `src/backlog.md` and `notes.md` may not.
+ */
+function mayBeCuratedFile(cwd, rel) {
+  const name = basename(rel);
+  if (isCuratedFileName(name) && mayLieIn(rel, '.omelette')) return true;
+  for (const path of registerTargets(cwd)) if (basename(path) === name && mayLieIn(rel, basename(dirname(path)))) return true;
+  return false;
+}
+
+/** A path pattern's tokens for `*<text>`: what a find `-path` pattern is intersected with (findMayReachCurated). */
+const anyThen = (...parts) => parts.reduce((tokens, part) => tokens.concat(part === ANY_RUN ? [ANY_RUN] : Array.from(part)), [ANY_RUN]);
+
+/**
+ * After a `cd` the guard cannot follow, what a `find` that deletes (findWrites) may reach, whatever is there (1.16.0,
+ * the session's ruling on T5b) — the name a refusal gives, or null. A start point whose last component is `.omelette`
+ * or a glob matching it (as `rm -r` of one), or one that may itself be a curated file (mayBeCuratedFile,
+ * mayNameCurated); else a pattern that could name a curated file under any start point, which may hold a `.omelette`:
+ * `-name` matching `backlog.md`, `decisions.md`, a register redirect's name or sharing one with `ledger-*.md`
+ * (shareAName), `-path` sharing one with `*.omelette/<that name>` or `*<directory>/<redirect>`, and the `i` forms
+ * case-folded. `find . -name '*.tmp' -delete` reaches none.
+ */
+function findMayReachCurated(cwd, w) {
+  const start = w.glob ? globPattern(w.name) : null;
+  if (start ? globMatches(start, '.omelette') : w.name === '.omelette') return w.name;
+  if (start ? mayNameCurated(w.rel, start) : mayBeCuratedFile(cwd, w.rel)) return w.name;
+  const fold = (text) => text.toLowerCase();
+  const registers = [...registerTargets(cwd)];
+  const names = [...CURATED_NAMES, ...registers.map((path) => basename(path))];
+  const paths = [anyThen('.omelette/backlog.md'), anyThen('.omelette/decisions.md'), anyThen('.omelette/ledger-', ANY_RUN, '.md')];
+  for (const path of registers) paths.push(anyThen(`${basename(dirname(path))}/${basename(path)}`));
+  const nameMay = (pattern, folded) => names.some((name) => globMatches(pattern, folded ? fold(name) : name)) || shareAName(pattern.tokens, LEDGER_TOKENS);
+  const pathMay = (pattern, folded) => paths.some((tokens) => shareAName(pattern.tokens, folded ? tokens.map((t) => (typeof t === 'string' ? fold(t) : t)) : tokens));
+  const reads = [[w.find.names, false, nameMay], [w.find.inames, true, nameMay], [w.find.paths, false, pathMay], [w.find.ipaths, true, pathMay]];
+  for (const [list, folded, may] of reads) {
+    for (const text of list) if (may(globPattern(folded ? fold(text) : text, true), folded)) return text;
+  }
+  return null;
 }
 
 /**
@@ -4064,21 +4583,29 @@ function bashWrites(command, cwd) {
  * curated file that is there (rewritesCurated); a glob, by what it expands to
  * (expandGlob, 1.16.0); a recursive operand, by what lies under it and under
  * what its glob expands to (curatedUnder, 1.16.0); a glob source of cp or mv, by
- * the names it expands to under the directory it goes into (1.16.0) — the answer
- * the file hit. After a `cd` the path is resolved against the event's cwd
- * (the `cd` may have failed, or run in a subshell) and against the directory it
- * left the shell in (`dir`), and the answer is the bare name of the file hit;
- * only where a `cd` went somewhere the guard cannot follow is the bare name
- * compared (`cd "$d" && … > backlog.md`), a glob's name is matched against
- * the names of the curated files that are there (`cd "$d" && rm *`), and a
- * recursive removal of a `.omelette`, or of a glob naming one, is refused
- * (`cd "$d" && rm -rf .omelette`, 1.16.0). `found` is bashWrites' answer, when
- * the caller has it.
+ * the names it expands to under the directory it goes into (1.16.0); a start
+ * point of a `find` that deletes, by what it reaches (findReaches, 1.16.0) — the
+ * answer the file hit. After a `cd` the path is resolved against each directory
+ * the shell may be in (`dirs`, 1.16.0) — the event's cwd only when it is one of
+ * them — and the answer is the bare name of the file hit. Where the guard
+ * cannot say where the shell is (`dirs` null: a `cd` it cannot follow, or more
+ * than CD_DIRS_MAX directories), nothing there is read (1.16.0, the session's
+ * rulings on T5b): a word that may be a curated file is refused whatever is
+ * there (mayBeCuratedFile: `cd "$d" && … > .omelette/backlog.md`, not `… >
+ * src/backlog.md`); a glob's name is matched against the names of the curated
+ * files that are there, in a directory its own directory part may be (`cd "$d"
+ * && rm *`), and then refused when it could name one whatever is there
+ * (mayNameCurated: `cd "$d" && rm .omelette/ledger-z*`); a recursive removal of
+ * a `.omelette`, or of a glob naming one, is refused (`cd "$d" && rm -rf
+ * .omelette`); a `find` that deletes, by what it may reach (findMayReachCurated).
+ * A command whose walks spend the event's budget throws TooMuchToRead (spendRead)
+ * for the caller to refuse. `found` is bashWrites' answer, when the caller has it.
  */
 function bashTruncates(command, cwd, found = bashWrites(command, cwd)) {
   const firstPresent = (paths) => paths.filter((p) => rewritesCurated(cwd, p)).sort()[0] ?? null;
   const hitAt = (base, w) => {
     const abs = resolve(base, w.rel);
+    if (w.find !== undefined) return findReaches(cwd, base, w);
     if (w.from !== undefined) {
       const into = resolve(base, w.into);
       return firstPresent(expandGlob(base, w.from).map(({ path }) => join(into, basename(path))));
@@ -4090,26 +4617,50 @@ function bashTruncates(command, cwd, found = bashWrites(command, cwd)) {
     const operands = [{ path: abs, link: isLink(abs) }, ...(w.glob ? expandGlob(base, w.rel) : [])];
     return curatedUnder(cwd, operands, w.rel.endsWith(sep));
   };
-  /** The names of the curated files that are there, sorted: each register redirect's, and the curated names in each project's `.omelette/`. */
+  // hitAt's answer for an entry read from a base, once per event (1.16.0): it depends on nothing else, and 2000 copies
+  // of one word fed to xargs, read from sixteen directories, are sixteen answers. A find's depends on its patterns too.
+  const answers = new Map();
+  const hitOnce = (base, w) => {
+    if (w.find !== undefined) return hitAt(base, w);
+    const key = [base, w.rel, w.glob, w.recursive, w.from, w.into].join('\0');
+    if (!answers.has(key)) answers.set(key, hitAt(base, w));
+    return answers.get(key);
+  };
+  /**
+   * The curated files that are there, as `{ name, dir }` — each one's name and the name of the directory it lies in —
+   * sorted by name: each register redirect, and the curated names in each project's `.omelette/`. Read once.
+   */
+  let present;
   const presentNames = () => {
-    const names = new Set([...registerTargets(cwd)].map((path) => basename(path)));
-    for (const dir of projectRoots(cwd).map((root) => join(root, '.omelette'))) for (const name of [...CURATED_NAMES, ...ledgerNames(dir)]) names.add(name);
-    return [...names].filter((name) => rewritesCurated(cwd, name)).sort();
+    if (present !== undefined) return present;
+    const paths = new Set(registerTargets(cwd));
+    for (const dir of projectRoots(cwd).map((root) => join(root, '.omelette'))) for (const name of [...CURATED_NAMES, ...ledgerNames(dir)]) paths.add(join(dir, name));
+    const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0);
+    present = [...paths].filter((path) => rewritesCurated(cwd, path)).map((path) => ({ name: basename(path), dir: basename(dirname(path)) })).sort(byName);
+    return present;
   };
   for (const w of found) {
     if (w.kind !== 'write') continue;
     if (w.name === undefined) {
-      const hit = hitAt(cwd, w);
+      const hit = hitOnce(cwd, w);
       if (hit) return hit;
-    } else if (w.dir === null) {
-      if (rewritesCurated(cwd, w.name)) return w.name;
+    } else if (w.dirs === null) {
+      if (w.find !== undefined) {
+        const reach = findMayReachCurated(cwd, w);
+        if (reach !== null) return reach;
+        continue;
+      }
+      if (!w.glob && mayBeCuratedFile(cwd, w.rel)) return w.name;
       const pattern = w.glob ? globPattern(w.name) : null;
       if (w.recursive && (pattern ? globMatches(pattern, '.omelette') : w.name === '.omelette')) return w.name;
-      const hit = pattern && presentNames().find((name) => globMatches(pattern, name));
-      if (hit) return hit;
+      const hit = pattern && presentNames().find(({ name, dir }) => globMatches(pattern, name) && mayLieIn(w.rel, dir));
+      if (hit) return hit.name;
+      if (pattern && mayNameCurated(w.rel, pattern)) return w.name;
     } else {
-      const hit = hitAt(cwd, w) ?? hitAt(w.dir, w);
-      if (hit) return basename(hit);
+      for (const dir of w.dirs) {
+        const hit = hitOnce(dir, w);
+        if (hit) return basename(hit);
+      }
     }
   }
   return null;
@@ -4153,7 +4704,8 @@ function shown(cwd, path) {
  * The curated rules' answer to one PreToolUse event: the refusal, or null. A
  * Bash command is read by bashWrites — one too deep to read is refused by
  * TOO_DEEP for every agent, the main thread included, since nothing past the
- * budget was read — and a Write by its `file_path` and writeIsAppend. The
+ * budget was read, and one whose walks spent the event's (EVENT_READS_MAX) by
+ * TOO_MUCH_TO_READ, the same way — and a Write by its `file_path` and writeIsAppend. The
  * module is loaded only for an event that may need the register's path: a
  * Bash command that rewrites something, or any Write.
  */
@@ -4167,7 +4719,11 @@ async function curatedRefusal(event, input, cwd) {
     }
     if (!found.some(({ kind }) => kind === 'write')) return null;
     await loadLedgerModule(REGISTER_UNREAD);
-    const hit = bashTruncates(command, cwd, found);
+    let hit;
+    try { hit = bashTruncates(command, cwd, found); } catch (e) {
+      if (e instanceof TooMuchToRead) return TOO_MUCH_TO_READ(str(event.agent_type, 'main thread'));
+      throw e;
+    }
     return hit ? CURATED_BASH(shown(cwd, hit)) : null;
   }
   if (event.tool_name === 'Write' && str(input.file_path)) {
@@ -5220,7 +5776,8 @@ function writeReport(dir, name, text) {
  * Bash command as writing, once each in first-seen order with the kind it was
  * first seen as, and the tool calls by name. A Bash path written after a `cd`
  * is listed as written, resolved against the cwd, its kind marked `after cd`;
- * one under `/dev/` is not listed. A tool use is counted once by its
+ * one under `/dev/` is not listed, nor a word of a pipeline that feeds `xargs`
+ * a writer (1.16.0: a candidate, not a known write). A tool use is counted once by its
  * `id`: the harness also writes `api-request-blob` records that repeat the
  * assistant's tool uses. The session opens the file beside the role's report
  * and compares it with the `## DIFF`.
@@ -5271,8 +5828,9 @@ function subagentStop(event) {
       } else if (name === 'Bash') {
         try {
           for (const w of bashWrites(str(input.command), cwd)) {
-            // After a cd the path is as written, resolved here: the record says so.
-            if (!writesNoFile(w.path)) note(w.path, `bash ${w.kind}${w.name === undefined ? '' : ', after cd'}`);
+            // After a cd the path is as written, resolved here: the record says so. An xargs candidate is no known write,
+            // and a find's start point is where it looks, not a file it writes.
+            if (!writesNoFile(w.path) && !w.xargs && w.find === undefined) note(w.path, `bash ${w.kind}${w.name === undefined ? '' : ', after cd'}`);
           }
         } catch (e) {
           if (!(e instanceof TooDeep)) throw e;
