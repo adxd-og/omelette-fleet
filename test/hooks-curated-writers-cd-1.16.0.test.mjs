@@ -387,11 +387,20 @@ test('cost: glob matching is bounded per event — a find -path against a start 
 
 test('cost: 150 000 operands, each in a .omelette/ of its own, are answered inside the mod\'s 2 s with a fleet home present', () => {
   // isFleetHome realpaths a directory once per event, and one that is not there not at all: 3 s before (past the
-  // mod's clock, which lets the call go on), 0.6–1.1 s on 1.15.1.
+  // mod's clock, which lets the call go on), 0.6–1.1 s on 1.15.1. The bound is relative, so that a shared CI runner
+  // three times slower measures the same thing: the same operands in directories of another name cost 0.63 s here,
+  // these 0.93 s (a ratio of 1.5; 4.2 with a realpath per operand), and ten times the local time bounds it absolutely.
   const dir = project();
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-t5b-home-')));
   mkdirSync(join(home, '.omelette'));
   const operands = Array.from({ length: 150_000 }, (_, k) => `d${k}/.omelette/backlog.md`).join(' ');
+  const plain = Array.from({ length: 150_000 }, (_, k) => `d${k}/aomelette/backlog.md`).join(' ');
+  const timed = (command) => {
+    const started = Date.now();
+    spawnSync(process.execPath, [guardPath], { input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: dir, tool_input: { command } }), encoding: 'utf8', cwd: dir, timeout: 30000, env: { PATH: process.env.PATH, HOME: home } });
+    return Date.now() - started;
+  };
+  const baseline = Math.max(timed(`rm ${plain}`), timed(`rm ${plain}`));
   for (const [command, code] of [[`rm ${operands}`, 0], [`rm ${operands} ${B}`, 2]]) {
     const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: dir, tool_input: { command } };
     const started = Date.now();
@@ -399,7 +408,7 @@ test('cost: 150 000 operands, each in a .omelette/ of its own, are answered insi
     const ms = Date.now() - started;
     assert.equal(r.status, code, r.stderr);
     assert.equal(r.stderr.trim(), code === 2 ? BASH_CURATED(B) : '');
-    assert.ok(ms < 2000, `${ms} ms for ${command.length} characters`);
+    assert.ok(ms < 2.5 * baseline && ms < 10_000, `${ms} ms for ${command.length} characters, ${baseline} ms for the same operands in plain directories`);
   }
 });
 

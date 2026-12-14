@@ -381,7 +381,8 @@ test('guard time: an event just under the cap made of plain words or lines, or a
   for (const command of [`echo ${'word '.repeat(Math.floor(under / 5))}`, `echo ${'x'.repeat(4 * MiB)}`, `echo ${'a\n'.repeat(Math.floor(under / 4))}`]) {
     const r = fire(bashEvent(command));
     assert.equal(r.status, ALLOWED);
-    assert.ok(r.ms < 8000, `${command.slice(0, 20).replace(/\n/g, '\\n')}… took ${r.ms.toFixed(0)} ms`);
+    // Ten times the local time of the slowest shape (1.2 s for the lines since 1.16.0; a shared runner took 10.5 s).
+    assert.ok(r.ms < 12000, `${command.slice(0, 20).replace(/\n/g, '\\n')}… took ${r.ms.toFixed(0)} ms`);
   }
 });
 

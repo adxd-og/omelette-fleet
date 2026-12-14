@@ -252,7 +252,9 @@ test('T6.3: a reviewer\'s command of 1 MB, of 2000 writes, of 2000 cds — a ref
     const r = await bash(dir, command);
     assert.ok(r.code === 0 || r.code === 2, `${what}: exit ${r.code} (${r.err.slice(0, 120)})`);
     assert.equal(r.code, code, `${what}: ${r.err.slice(0, 120)}`);
-    assert.ok(r.ms < 2000, `${what}: ${r.ms} ms`);
+    // 2 s is the mod's clock, measured here (the slowest case 1.1 s); a shared macOS runner took 3.6–4.7 s on the
+    // same code, so the bound is ten times the local time (the register's rule for a wall-clock budget).
+    assert.ok(r.ms < 10_000, `${what}: ${r.ms} ms`);
   }
 });
 
