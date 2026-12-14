@@ -2575,6 +2575,8 @@ function modInstall({ home = homedir(), env = process.env, cwd = process.cwd() }
 
 /** The guard line's note on a project guard the mod will not run (spec T7). */
 const PROJECT_GUARD_UNRECORDED = 'project guard not recorded by this install — the mod will not run it: run omelette-fleet rules --hooks';
+/** …and on the home guard (`$HOME/.claude/hooks/`, where the mod looks for it), 1.16.0. */
+const HOME_GUARD_UNRECORDED = 'home guard not recorded by this install — the mod will not run it: run omelette-fleet rules --global --hooks';
 
 /**
  * THE GUARD LINE: the two deliveries of the guard's answer. The settings hook —
@@ -2587,10 +2589,15 @@ const PROJECT_GUARD_UNRECORDED = 'project guard not recorded by this install —
  * Bash, and since 1.16.0 any of FENCE_TOOLS — is named after the last of
  * them, wired or not. The half that
  * holds is printed; with neither, no line: the hooks line already says what to
- * paste. Beside either half, a project guard that guards.json does not record
- * by its bytes (core/guards.mjs guardRecordState) is named: the mod passes it over.
+ * paste. Beside either half, each guard copy the mod looks for — the project's,
+ * then the home's (1.16.0) — that guards.json does not record by its bytes
+ * (core/guards.mjs guardRecordState) is named: the mod passes it over. The mod
+ * "answers first" only when a copy it runs is there and recorded; with none, it
+ * runs no guard (the mod's NO_SCRIPT), and the line says so (1.16.0: after an
+ * upgrade the home copy rendered before guards.json existed is unrecorded).
+ * `copies`: `{ project, home }`, each guardRecordState's answer.
  */
-function guardLine(wiring, mod, version, projectGuard = 'absent') {
+function guardLine(wiring, mod, version, copies = { project: 'absent', home: 'absent' }) {
   const entries = new Map();
   for (const g of [...wiring.project.guardMatchers, ...wiring.global.guardMatchers]) entries.set(g.matcher, g.bash);
   const bash = [...entries.values()].some(Boolean);
@@ -2608,9 +2615,11 @@ function guardLine(wiring, mod, version, projectGuard = 'absent') {
     if (!mod.enabled) halves.push(`mod omelette-fleet ${installed ? `installed ${installed}, ` : ''}not enabled — the second delivery is absent`);
     else if (!installed) halves.push('mod omelette-fleet enabled, not installed — the second delivery is absent');
     else if (compareSemver(mod.installed, version) < 0) halves.push(`mod omelette-fleet enabled, installed ${installed} (package ${version}): stale — reinstall, or the second delivery is absent`);
+    else if (copies.project !== 'recorded' && copies.home !== 'recorded') halves.push(`mod omelette-fleet enabled, installed ${installed} — no guard copy recorded by this install, the mod runs none: run omelette-fleet rules --hooks`);
     else halves.push(`mod omelette-fleet enabled, installed ${installed} — the mod answers first`);
   }
-  if (halves.length && projectGuard === 'unrecorded') halves.push(PROJECT_GUARD_UNRECORDED);
+  if (halves.length && copies.project === 'unrecorded') halves.push(PROJECT_GUARD_UNRECORDED);
+  if (halves.length && copies.home === 'unrecorded') halves.push(HOME_GUARD_UNRECORDED);
   return halves.join(' · ');
 }
 
@@ -3263,8 +3272,12 @@ async function cmdDoctor(argv) {
     if (missing.length) out(`              ${scope} SessionStart misses ${missing.join(', ')} — replace the SessionStart group with the snippet from ${refreshCommand('hooks', scope)}`);
   }
   // Both deliveries of the guard's answer: the settings hook and the mod.
-  const projectGuard = guardRecordState(join(KINDS.hooks.dir({}).dir, HOOK_FILES[0]));
-  const guard = guardLine(wiring, modInstall({ home: homedir(), env: process.env, cwd: process.cwd() }), PKG.version, projectGuard);
+  // The two copies the mod looks for, in its order: `<cwd>/.claude/hooks/` and `$HOME/.claude/hooks/` (the mod's
+  // findGuardScript reads HOME, never CLAUDE_CONFIG_DIR), one copy when they are one path.
+  const projectCopy = join(KINDS.hooks.dir({}).dir, HOOK_FILES[0]);
+  const homeCopy = join(homedir(), '.claude', 'hooks', HOOK_FILES[0]);
+  const copies = { project: guardRecordState(projectCopy), home: homeCopy === projectCopy ? 'absent' : guardRecordState(homeCopy) };
+  const guard = guardLine(wiring, modInstall({ home: homedir(), env: process.env, cwd: process.cwd() }), PKG.version, copies);
   if (guard) out(`guard         ${guard}`);
   for (const line of hookImportLines()) out(line);
   // What the installed guard will do about the handoff — read out of the script

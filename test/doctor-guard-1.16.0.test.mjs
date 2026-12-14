@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -74,4 +74,31 @@ test('doctor: the mod is read from the project\'s settings.local.json, then its 
   assert.ok(f.guardLine().endsWith(disabled), `the project's settings.json before the user's: ${f.guardLine()}`);
   f.settings(all, { enabledPlugins: { 'other@x': true } });
   assert.ok(f.guardLine().endsWith(enabled), `a project file naming another plugin falls through to the user's: ${f.guardLine()}`);
+});
+
+test('doctor: the mod answers first only when a copy it runs is recorded — after an upgrade the unrecorded home copy runs nothing', () => {
+  const f = fixture();
+  f.settings([f.group('Bash|Write|Edit|NotebookEdit')]);
+  const user = join(f.dir, '.claude');
+  mkdirSync(join(user, 'plugins'), { recursive: true });
+  writeFileSync(join(user, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'omelette-fleet@omelette-fleet': [{ scope: 'user', version: PKG_VERSION }] } }));
+  writeFileSync(join(user, 'settings.json'), JSON.stringify({ enabledPlugins: { 'omelette-fleet@omelette-fleet': true } }));
+  const mod = ` · mod omelette-fleet enabled, installed ${PKG_VERSION}`;
+  const first = `${mod} — the mod answers first`;
+  const none = `${mod} — no guard copy recorded by this install, the mod runs none: run omelette-fleet rules --hooks`;
+  const home = ' · home guard not recorded by this install — the mod will not run it: run omelette-fleet rules --global --hooks';
+  const env = { PATH: process.env.PATH, HOME: f.dir, OMELETTE_HOME: f.dir, OMELETTE_UPDATE_CHECK: '0' };
+  const rules = (...args) => assert.equal(spawnSync(process.execPath, [BIN, 'rules', ...args], { cwd: f.proj, encoding: 'utf8', env }).status, 0);
+  const projectCopy = join(f.proj, '.claude', 'hooks', 'omelette-guard.mjs');
+  const homeCopy = join(user, 'hooks', 'omelette-guard.mjs');
+
+  assert.ok(f.guardLine().endsWith(first), `the project copy recorded: ${f.guardLine()}`);
+  unlinkSync(projectCopy);
+  assert.ok(f.guardLine().endsWith(none), `no copy at all: ${f.guardLine()}`);
+  rules('--global', '--hooks');
+  assert.ok(f.guardLine().endsWith(first), `the home copy recorded: ${f.guardLine()}`);
+  appendFileSync(homeCopy, '// rendered before guards.json\n');
+  assert.ok(f.guardLine().endsWith(`${none}${home}`), `the home copy unrecorded, no project copy: ${f.guardLine()}`);
+  rules('--hooks');
+  assert.ok(f.guardLine().endsWith(`${first}${home}`), `the project copy recorded again: ${f.guardLine()}`);
 });
