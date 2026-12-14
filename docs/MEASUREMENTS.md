@@ -140,8 +140,9 @@ Every release closes its ledger with one line: findings found, accepted, rejecte
 | 1.14.7 | 30 | 11 | 19 (wrong 2 / intentional 9 / didn't matter 4; 5 more to the backlog or needs-check) | the suite's own doctor rows leaving live orphans; a draining server listed with nothing saying «do not kill»; the wait-end kill on a group id that may be reused; the re-review catching the fix round's «up to timeoutS» |
 | 1.15.0 | 19 | 7 | 12 (wrong 2 / intentional 2 / didn't matter 1; 7 more to the backlog) | the units-off line and the policy notes sending a global install to write a project rules file; the `/omelette-test` skill never asking for the second pass; the re-review's missing test tying the skill's line to the tester's trigger. Release stage only: the Opus review and re-review, Grok and two narrow Mistral runs — Gemini's quota was empty, so no Neon read; the docs-drift agent's 18 findings are not in the count |
 | 1.15.1 | 25 | 15 | 10 (wrong 2 / duplicate 1; 7 more to the backlog) | a group id signalled a second time after its kill; the image directory's check-then-recursive removal deleting a file written in between; a sweep pass spawning after the server's shutdown. Release stage only: the Opus review and re-review, two narrow Neon reads and one Mistral run (both of Mistral's own findings failed their probes); Codex is switched off, so no seat; the docs-drift agent's 5 findings are not in the count |
+| 1.16.0 | 70 | 28 | 42 (wrong 1 / intentional 4; 37 to the backlog or the open table) | `echo .omelette \| xargs stdbuf -o0 rm -rf` passing for everyone (the Opus review); a repository's `core.fsmonitor` run by the guard's own git at `PreCompact` (Mistral, confirmed by probe); three regressions of the branch found by Neon's two reads (a `cd` in a subshell closed on a redirect word, `pushd -n`, a quadratic `find -path`); the re-reviews catching one regression in each of the first two fix rounds; `find . -delete -name x` from the automated review of the push. Release stage only: the Opus review, two Neon reads, one Mistral run, four tester re-reviews, the push's automated review; Codex is switched off, so no final audit; the docs-drift agent's 9 findings are not in the count |
 
-Across the 35 releases of the table, 1 153 findings and 835 accepted (318 rejected, not changed or duplicate): the rows 0.3.4 to 1.9.0 give 669 and 560, the rows 1.10.0 to 1.15.1 give 484 and 275. Over the first 19 rows the reviewers are rarely wrong, and the rejected ones are mostly stricter readings of a brief than of the spec; from 1.10.0 the ledger lines split the rejected into wrong, intentional and didn't matter, as the 1.14.7 row shows. A docs-only release (1.0.0) still produced eight real defects.
+Across the 36 releases of the table, 1 223 findings and 863 accepted (360 rejected, not changed, duplicate or filed): the rows 0.3.4 to 1.9.0 give 669 and 560, the rows 1.10.0 to 1.16.0 give 554 and 303. Over the first 19 rows the reviewers are rarely wrong, and the rejected ones are mostly stricter readings of a brief than of the spec; from 1.10.0 the ledger lines split the rejected into wrong, intentional and didn't matter, as the 1.14.7 row shows. A docs-only release (1.0.0) still produced eight real defects.
 
 The chart shows the first eighteen rows, 0.3.4 to 1.8.0 (453 of 535 accepted); 1.9.0 and the rows after it are not drawn.
 
@@ -487,6 +488,23 @@ The window opens at the branch's first commit (`2026-12-13T13:36:40Z`), so the c
 
 The twelve sub-agents together read 83.7 M tokens from the cache, the session 22.0 M over 100 requests: the same mean context as 1.15.0 (223 k) on a release a third smaller. The largest agent was the run-sweep coder (348 k peak, 23.7 M read). Live gate on 2026-12-13: `gemini_research`, `grok_research` and `mistral_security_review` each answered on the branch's code; Codex is switched off in the fleet config and has no call.
 
+### 1.16.0
+
+The window opens at the branch's first commit (`2026-12-13T22:42:31Z`) and holds this session's transcript only: 39 sub-agents. The Fable coder of the text-end task ran before it and is outside.
+
+| Role | Agents | Mean peak context (tokens) | Mean requests | Crossed 200k |
+|---|---:|---:|---:|---:|
+| coder (Opus 5.5) | 17 | 306 108 | 103 | 13 |
+| tester (Sonnet 5.5) | 18 | 211 363 | 105 | 10 |
+| reviewer (Opus 5.5), the whole-branch review | 1 | 373 534 | 89 | 1 |
+| docs (Sonnet 5.5), the writer, the drift check and its corrections | 3 | 172 046 | 41 | 2 |
+
+| The session (Fable 5.2) | Requests | Mean context | Peak context | Cache-write tokens Σ | Cache-read tokens Σ | Output tokens Σ |
+|---|---:|---:|---:|---:|---:|---:|
+| since 2026-12-13T22:42:31Z | 316 | 248 360 | 367 359 | 1 400 224 | 77 080 672 | 330 260 |
+
+The 39 sub-agents together read 795.8 M tokens from the cache, the session 77.1 M over 316 requests: nine and a half times 1.15.1's sub-agent read on a release of eight tasks and four fix rounds in one 6 000-line file. The largest agent was the release's one fix dispatch (24 items, 745 k peak, 443 requests); 26 of 39 crossed 200 k, and the coders read `hooks/omelette-guard.mjs` 314 times between them. The full suite: 3 864 tests in 148 s on 17 processes (1 246 s summed). Live gate on 2026-12-14: `gemini_research` and `grok_research` answered from the branch's code, Neon (two reads) and `mistral_security_review` on the review panel; Codex is switched off in the fleet config and has no call. CI needed four pushes and one re-run: three wall-clock bounds measured locally at 2 s and 8 s were missed by shared runners by up to a factor of ten, and one control assumed the temp root is not `/tmp`.
+
 ## Sub-agents by role
 
 Every sub-agent the orchestrating session of releases 0.3.3 → 1.1.0 saw finish: 76 agents.
@@ -705,6 +723,7 @@ The versions the live gate ran on, from the ledgers' live-gate lines and the CHA
 | 1.14.7 (2026-12-09) | 1.5.27 | 1.0.62 | 0.166.0 | 3.2.1 |
 | 1.15.0 (2026-12-10; read 2026-12-13, when Gemini's quota was back — agy had been 1.5.28 at the tag) | 1.5.30 | 1.0.62 | 0.166.0 | 3.2.1 |
 | 1.15.1 (2026-12-13) | 1.5.30 | 1.0.62 | 0.166.0 | 3.2.1 |
+| 1.16.0 (2026-12-14) | 1.5.30 | 1.0.62 | 0.166.0 | 3.2.1 |
 
 Each release adds its row at the live gate (a step of the release procedure the ledger records; this repository's own checklist is the operator's, not a published file). From 1.14.7 the same step sets each unit's `measured` (`units/<unit>/adapter.mjs`) to the row's version, before the merge: `doctor` notes a CLI newer than it, and `test/cli-versions.test.mjs` fails until the two agree.
 
