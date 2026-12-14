@@ -12,6 +12,7 @@ One file, read fresh on every call, and it can only ever *narrow* what a unit ma
 | How do I switch the handoff hooks off? | [Handoff settings](#handoff-settings) |
 | What do the handoff hooks do to my ledger, and when? | [The handoff hooks](#the-handoff-hooks) |
 | Which settings groups does the guard need? | [The handoff hooks](#the-handoff-hooks) |
+| Which guard scripts did this install render, and what does `doctor` mean by "not recorded"? | [`guards.json`](#guards-json) |
 | What does the stragglers line say, and when is it printed? | [The stragglers line](#the-stragglers-line) |
 | What is a touched report, and what does it record, and when does the sweep remove it? | [The touched reports](#the-touched-reports) |
 | What does the sweep remove from `.omelette/reports/`, what stops it, and what does `--dry-run` show? | [Ledgers and the decisions register](#ledgers-and-the-decisions-register) |
@@ -325,9 +326,23 @@ A changed value reaches a session only through a re-render — `omelette-fleet s
 
 **The settings snippet wires four events.** `rules --hooks` prints a `hooks` object with `PreToolUse` (matcher `Bash|Write|Edit|NotebookEdit`), `PreCompact` and `SessionStart` (no matcher), and `SubagentStop` (no matcher); the snippet and how to merge it are in [ORCHESTRATION, "Layer 3: the guard"](ORCHESTRATION.md#layer-3-the-guard). A group merged with the matcher `Bash` alone does not run the `Write` rules, and without `SubagentStop` there is no touched report; `doctor` names both. The mod can deliver the same refusals ([MODS](MODS.md#the-guard-delivery)).
 
+<a id="guards-json"></a>
+
+### `guards.json`: the guards this install rendered
+
+`~/.omelette/guards.json` (the fleet home; `OMELETTE_HOME` moves it) is the record of the guard scripts `rules --hooks` rendered: one object, absolute path of a script to `{ "sha256": "<hex>", "version": "<package version>" }`. It is not part of `fleet.config.json` and nothing in it is a setting.
+
+| Question | Answer |
+|---|---|
+| Who writes it | The CLI, and only the CLI: `rules --hooks` (and `rules --global --hooks`) records each guard it writes or finds up to date, through a temporary file renamed over the record, mode 0600 |
+| Who reads it | The pane mod, which runs a copy of the guard only when its bytes hash to the value recorded under its exact path ([MODS](MODS.md#the-guard-delivery), [SECURITY](SECURITY.md#mod-runs-project-script)); and `doctor`, for its `guard` line. The settings hook reads nothing of it and runs the script your settings name |
+| Bounds | A record over 1 MiB, absent, not a regular file or not a JSON object is no record at all; an entry whose key is not an absolute path or whose hash is not 64 lowercase hex digits is dropped; a script over 4 MiB is not one we rendered |
+| What "not recorded" means | `doctor`'s guard line names a copy the mod would run (`project guard not recorded by this install — the mod will not run it: run omelette-fleet rules --hooks`; the home copy: `… run omelette-fleet rules --global --hooks`), and, with neither copy recorded, `no guard copy recorded by this install, the mod runs none`. The copy exists, but its bytes are not the ones recorded under its path: it was rendered before 1.16.0, edited by hand, or came with a cloned repository |
+| How to fix it | Render the guard again where it lies: `omelette-fleet rules --hooks` for the project's copy, `rules --global --hooks` for the user's. Until then the mod answers with no guard from that copy; a settings hook, if wired, is unaffected |
+
 ### The touched reports
 
-`.omelette/reports/touched-<role>-<id8>.md` is what a guarded role's loop wrote, recorded when it stops: `# touched — <role> <agent id>`, a `transcript:` line, a `skipped:` line when part of the transcript was not read, one `- <path> (<tool or bash write>)` line per file in first-seen order, then `tool calls: <n> (<tool>: <count>, …)`. The record lists what the loop asked to write: a call the guard or the harness refused is listed too (the `tool_result` is not read). The guard reads the agent's own transcript, `agent_transcript_path` of the event, and only from under `~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects`: it opens it read-only without following a symlink, reads at most 16 MiB in 64 KB chunks, drops a line over 1 MiB and stops at 2 s, saying what it skipped. The report is written through a temporary file renamed over the name; a symlinked `.omelette/reports` is refused, and any failure is one stderr line, never a refusal. Nothing reads it by rule: the session compares four git commands instead ([ORCHESTRATION, "What each agent is handed"](ORCHESTRATION.md#what-each-agent-is-handed)). The sweep removes a touched report once it is older than `hygiene.touchedKeepDays` (14) days, unless a ledger still in `.omelette/` or the backlog names it ([Hygiene settings](#hygiene-settings)).
+`.omelette/reports/touched-<role>-<id8>.md` is what a guarded role's loop wrote, recorded when it stops: `# touched — <role> <agent id>`, a `transcript:` line, a `skipped:` line when part of the transcript was not read, one `- <path> (<tool or bash write>)` line per file in first-seen order, since 1.16.0 one `- (<program> ran inline code: files it wrote are not listed — compare git status)` line for each interpreter (`python3`, `node`, `perl` …) that ran code given on the command line, then `tool calls: <n> (<tool>: <count>, …)`. The record lists what the loop asked to write: a call the guard or the harness refused is listed too (the `tool_result` is not read). The guard reads the agent's own transcript, `agent_transcript_path` of the event, and only from under `~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects`: it opens it read-only without following a symlink, reads at most 16 MiB in 64 KB chunks, drops a line over 1 MiB and stops at 2 s, saying what it skipped. The report is written through a temporary file renamed over the name; a symlinked `.omelette/reports` is refused, and any failure is one stderr line, never a refusal. Nothing reads it by rule: the session compares four git commands instead ([ORCHESTRATION, "What each agent is handed"](ORCHESTRATION.md#what-each-agent-is-handed)). The sweep removes a touched report once it is older than `hygiene.touchedKeepDays` (14) days, unless a ledger still in `.omelette/` or the backlog names it ([Hygiene settings](#hygiene-settings)).
 
 ## Ledgers and the decisions register
 
