@@ -378,12 +378,17 @@ test('guard stdin cap: exactly 8 MiB is read whole; one byte more is refused unr
 
 test('guard time: an event just under the cap made of plain words or lines, or a 4 MiB plain word, is read in seconds, not minutes (the cost is linear: ~0.5 s per MiB of one word)', () => {
   const under = 8 * MiB - 8192;
+  // Linear, measured against the machine it runs on (orchestrator's ruling after CI, 2026-12-14): shared runners took
+  // 10.5 s and 13.7 s for the lines where this machine takes 1.2 s, so the bound is relative — no shape more than six
+  // times the fastest one (2.5 here; a quadratic reading of 2 million lines would be thousands) — and under a minute.
+  const times = [];
   for (const command of [`echo ${'word '.repeat(Math.floor(under / 5))}`, `echo ${'x'.repeat(4 * MiB)}`, `echo ${'a\n'.repeat(Math.floor(under / 4))}`]) {
     const r = fire(bashEvent(command));
     assert.equal(r.status, ALLOWED);
-    // Ten times the local time of the slowest shape (1.2 s for the lines since 1.16.0; a shared runner took 10.5 s).
-    assert.ok(r.ms < 12000, `${command.slice(0, 20).replace(/\n/g, '\\n')}… took ${r.ms.toFixed(0)} ms`);
+    assert.ok(r.ms < 60000, `${command.slice(0, 20).replace(/\n/g, '\\n')}… took ${r.ms.toFixed(0)} ms`);
+    times.push(r.ms);
   }
+  assert.ok(Math.max(...times) < 6 * Math.min(...times), `the three shapes took ${times.map((ms) => ms.toFixed(0)).join(', ')} ms`);
 });
 
 test('guard D4: a heredoc inside a substitution inside a heredoc body that bash runs is read as a command when eval/bash -c runs what it prints, and is text when echo does', () => {

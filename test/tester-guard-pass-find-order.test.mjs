@@ -48,7 +48,10 @@ test('find: a name pattern or -type d after a writing -exec narrows nothing — 
     for (const command of refused) assert.equal(exitOf(cwd, command, agent), 2, `${command} (${agent || 'main thread'}) removes everything under the start point`);
   }
   // Controls: the pattern before the action narrows; an action that writes nothing here stays unread.
-  for (const command of ["find . -name '*.tmp' -exec rm {} +", "find . -exec cp {} /tmp/ \\; -name '*.tmp'", "find /tmp -exec rm {} + -name '*.tmp'"]) {
+  // The outside start point is a directory of its own: on Linux the project lies under /tmp, and `find /tmp …` is then
+  // rightly refused (orchestrator's ruling after CI, 2026-12-14: the spec never said the temp root is not /tmp).
+  const outside = mkdtempSync(join(tmpdir(), 'omelette-find-order-outside-'));
+  for (const command of ["find . -name '*.tmp' -exec rm {} +", "find . -exec cp {} /tmp/ \\; -name '*.tmp'", `find ${outside} -exec rm {} + -name '*.tmp'`]) {
     assert.equal(exitOf(cwd, command), 0, command);
   }
 });
