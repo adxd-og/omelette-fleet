@@ -719,5 +719,145 @@
     "find": "if (run % 2 === 1 && (after === '$' || after === '`')) {",
     "replace": "if (after === '$' || after === '`') {",
     "breaks": "a run of backslashes before $( or a backquote is not read by its parity, the last one always escapes it: bash <<EOF + echo \\\\\\\\$(git commit -m x) (four) passes, and the outer shell commits"
+  },
+  {
+    "id": "guard-tar-cpio-run-nothing",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "'paste', 'tac', 'rev', 'nl', 'expand', 'fmt', 'pr', 'gzip', 'bzip2', 'xz', 'zstd', 'echo', 'printf',",
+    "replace": "'paste', 'tac', 'rev', 'nl', 'expand', 'fmt', 'pr', 'gzip', 'bzip2', 'xz', 'zstd', 'tar', 'cpio', 'echo', 'printf',",
+    "breaks": "tar and cpio are back in the set that runs nothing: tar --use-compress-program=sh -xf - <<'EOF' + git commit -m x passes, and bsdtar hands the body to sh"
+  },
+  {
+    "id": "guard-git-word-case",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "return /git$/i.test(word) && !/[\\w\\s]/.test(word.charAt(word.length - 4));",
+    "replace": "return word.endsWith('git') && !/[\\w\\s]/.test(word.charAt(word.length - 4));",
+    "breaks": "git is git in lower case only: GIT commit -m x passes, and a case-insensitive volume runs git for it"
+  },
+  {
+    "id": "guard-blank-any-space",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (c === ' ' || c === '\\t') {",
+    "replace": "if (/\\s/.test(c)) {",
+    "breaks": "every character \\s matches is a blank: echo x<NBSP>#y; git commit -m x reads a comment and passes, where both shells read one word and commit"
+  },
+  {
+    "id": "guard-cr-separates",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const SEPARATORS = new Set([';', '&', '|', '\\n']);",
+    "replace": "const SEPARATORS = new Set([';', '&', '|', '\\n', '\\r']);",
+    "breaks": "a \\r separates commands: echo x\\r#y; git commit -m x reads a comment and passes, where both shells keep the \\r in the word and commit"
+  },
+  {
+    "id": "guard-subscript-array-assignment-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "wordShape = subscript ? 3 : 2;",
+    "replace": "wordShape = 2;",
+    "breaks": "a subscripted array assignment is no assignment: a[1]=(x)#x; git commit -m x reads a comment and passes, and bash commits"
+  },
+  {
+    "id": "guard-switch-glob-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "return read.globbed || discards(read.options, SWITCH_DISCARDS, SWITCH_DISCARDS_SHORT) ? TREE : false;",
+    "replace": "return discards(read.options, SWITCH_DISCARDS, SWITCH_DISCARDS_SHORT) ? TREE : false;",
+    "breaks": "a glob among git switch's words passes: git switch * is git switch -f main where files -f and main exist"
+  },
+  {
+    "id": "guard-tool-name-not-bash",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (!GUARDED_AGENTS.has(agent) || event.tool_name !== 'Bash') return;",
+    "replace": "if (!GUARDED_AGENTS.has(agent)) return;",
+    "breaks": "the git rule reads any tool's command: a Write event carrying tool_input.command 'git commit -m x' is refused"
+  },
+  {
+    "id": "guard-program-name-quadratic",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const name = word.slice(start, end);",
+    "replace": "const name = word.replace(/^\\(+|\\)+$/g, '');",
+    "breaks": "programName strips the parentheses with a regexp: a program word of 100 000 ) not at its end takes seconds, past the time test's budget"
+  },
+  {
+    "id": "guard-lone-trailing-backslash-kept",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (next !== '\\n' && next !== '') text += c + next;",
+    "replace": "if (next !== '\\n') text += c + next;",
+    "breaks": "the lone trailing backslash is kept: git commit\\ and sh -c 'git commit\\' read the word commit\\ and pass, where both shells drop it and commit"
+  },
+  {
+    "id": "guard-git-word-keeps-escapes",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "} else word = unquote(text, true);",
+    "replace": "} else word = unquote(text);",
+    "breaks": "the git word is compared before its escapes come off: g\\it commit -m x passes, and both shells commit"
+  },
+  {
+    "id": "guard-subcommand-keeps-escapes",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const word = closed(unquote(text, true));",
+    "replace": "const word = closed(unquote(text));",
+    "breaks": "the subcommand is compared before its escapes come off: git comm\\it -m x passes, and both shells commit"
+  },
+  {
+    "id": "guard-global-option-keeps-escapes",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const text = unquote(tokens[j].text, true);",
+    "replace": "const text = unquote(tokens[j].text);",
+    "breaks": "a global option is read before its escapes come off: git -\\C . commit -m x passes, and both shells commit"
+  },
+  {
+    "id": "guard-wrapper-glued-paren",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const name = word(j)?.replace(/^\\(+/, '').replace(/^.*\\//, '');",
+    "replace": "const name = word(j)?.replace(/^.*\\//, '');",
+    "breaks": "a ( glued to a wrapper hides the program behind it: (builtin eval \\`git commit -m x\\`) passes, and both shells commit"
+  },
+  {
+    "id": "guard-wrapper-double-dash",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (word(j) === '--') j++;",
+    "replace": "if (word(j) === '-- ') j++;",
+    "breaks": "a -- behind a wrapper is taken for the program: command -- eval \\`git commit -m x\\` passes, and bash commits"
+  },
+  {
+    "id": "guard-zsh-precommand-words",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "'nohup', 'noglob', 'nocorrect', '-']);",
+    "replace": "'nohup']);",
+    "breaks": "zsh's precommand words are no wrappers: noglob eval \\`git commit -m x\\` passes, and zsh commits"
+  },
+  {
+    "id": "guard-repeat-count-opens-nothing",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "else if (counted) { counted = false; reserved = true; }",
+    "replace": "else if (counted) { counted = false; }",
+    "breaks": "no command starts after repeat N: repeat 1 eval \\`git commit -m x\\` passes, and zsh commits"
+  },
+  {
+    "id": "guard-brace-opens-no-command",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (piece === '{') reserved = true;",
+    "replace": "if (piece === '{') reserved = reserved && true;",
+    "breaks": "a { in argument position opens no command: { true } always { eval \\`git commit -m x\\` } passes, and zsh commits"
+  },
+  {
+    "id": "guard-argument-subscript-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "else if (wordShape === 1 && c === '[') wordShape = 4;",
+    "replace": "else if (wordShape === 1 && c === '[') wordShape = 2;",
+    "breaks": "a subscripted array assignment is read at command position only: declare a[1]=(x)#x; git commit -m x reads a comment and passes, and bash 3.2 commits"
+  },
+  {
+    "id": "guard-exec-options-stop-the-walk",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "else if (name === 'exec') j = pastExecOptions(word, j + 1);",
+    "replace": "else if (name === 'exec') j++;",
+    "breaks": "exec's options end the wrapper walk: exec -a x eval \\`git commit -m x\\` passes, and zsh commits"
+  },
+  {
+    "id": "guard-reset-mode-keeps-escapes",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const token = unquote(text, true); // `-\\-hard` is `--hard`",
+    "replace": "const token = unquote(text); // `-\\-hard` is `--hard`",
+    "breaks": "a reset mode is compared before its escapes come off: git reset -\\-hard passes, and both shells hand git --hard"
   }
 ]

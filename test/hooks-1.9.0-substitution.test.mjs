@@ -438,8 +438,8 @@ test('final round (escaped quote): `\'\\\'\'` re-reads as the quote it stands fo
     ["sh -c 'sh -c '\\''git commit'\\'''", 2, REFUSAL('omelette-reviewer')],
     ["bash -c 'bash -c '\\''bash -c '\\''\\'\\'''\\''git commit'\\''\\'\\'''\\'''\\'''", 2, REFUSAL('omelette-reviewer')],
     ["sh -c 'sh -c '\\''git status'\\'''", 0, ''],
-    // Out of scope, unchanged: a backslash inside the word.
-    ['g\\it commit -m x', 0, ''],
+    // A backslash inside the word comes off, as both shells take it off (1.16.0, re-pinned: both run the commit).
+    ['g\\it commit -m x', 2, REFUSAL('omelette-reviewer')],
     // bash runs echo with the literal words `'git` and `commit'`: no quoted word holds a command. A quoted one is re-read.
     ["echo \\'git commit\\'", 0, ''],
     ["echo 'git commit'", 2, REFUSAL('omelette-reviewer')],

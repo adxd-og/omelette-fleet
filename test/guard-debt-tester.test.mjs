@@ -39,12 +39,12 @@ const doc = (head, tail = '', body = WRITE) => `${head} <<'EOF'\n${body}\nEOF\n$
 const piped = (open, close) => doc(`${open}\ncat`, `${close} | sh`);
 const after = (line) => doc(`${line}\ncat > f`);
 
-test('heredoc: `less`, `more`, `tar` and `cpio` stay in the set that runs nothing — a git-write body is text', () => {
+test('heredoc: `less` and `more` stay in the set that runs nothing — a git-write body is text; `tar` and `cpio` left it (1.16.0)', () => {
   rows([
     [doc('less'), 0],
     [doc('more'), 0],
-    [doc('tar -xf -'), 0],
-    [doc('cpio -i'), 0],
+    [doc('tar -xf -'), 2],
+    [doc('cpio -i'), 2],
     // the way round the set is a word of the line, which the guard reads
     [`tar -xf - --to-command='${WRITE}' <<'EOF'\nx\nEOF`, 2],
   ]);

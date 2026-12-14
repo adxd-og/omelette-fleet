@@ -154,8 +154,8 @@ const NONBLOCK = constants.O_NONBLOCK || 0;
  *     that xargs hands its subcommand is unread.
  *
  * NOT a security boundary: this is containment for a delegated agent that is
- * asked to behave, so an argv-array spawn, a backslash-escaped `g\it`, an alias
- * already in the config or `$(which git)` are deliberately out of scope. See docs/SECURITY.md.
+ * asked to behave, so an argv-array spawn, an alias already in the config or
+ * `$(which git)` are deliberately out of scope. See docs/SECURITY.md.
  */
 
 /**
@@ -198,8 +198,12 @@ const GLOBAL_NO_VALUE = new Set([
   '--no-replace-objects', '--noglob-pathspecs', '--paginate',
 ]);
 
-/** What ends one command and starts the next — outside quotes, and never inside them. */
-const SEPARATORS = new Set([';', '&', '|', '\n', '\r']);
+/**
+ * What ends one command and starts the next — outside quotes, and never inside them. A `\r` is none (1.16.0): bash
+ * 3.2 and zsh keep it in the word, so `echo x\r#y; git commit` commits in both, where reading it as a separator made
+ * the `#` a comment that hid the commit.
+ */
+const SEPARATORS = new Set([';', '&', '|', '\n']);
 
 /** The redirections that write their target, and the two of them that only append to it. `>!` and `&>!` are zsh's clobber, `>|` and `&>|` by another name. */
 const WRITE_REDIRECTS = new Set(['>', '>|', '>!', '>>', '<>', '&>', '&>|', '&>!', '&>>']);
@@ -712,20 +716,32 @@ function opaqueEnd(command, start, kind, budget, scan = {}) {
  *
  * `awk` and `sed` are out of the set (1.10.1): each runs what it reads — `awk -f -` and `sed -f /dev/stdin` take the
  * body as their program, and `awk 'BEGIN{system("sh")}' <<'EOF'` hands it to a shell through the stdin it inherits,
- * with no `-f` on the line, so no flag separates the forms. `less`, `more`, `tar` and `cpio` stay: none runs a text
- * body, and an option that would (`--to-command`) is a word of the line, which the guard reads.
+ * with no `-f` on the line, so no flag separates the forms. `tar` and `cpio` are out too (1.16.0): bsdtar hands the
+ * body to whatever `--use-compress-program` names, and a list of such options per flavour is not kept here.
+ *
+ * A name is compared as written, never folded: `CAT` is cat on a case-insensitive volume and anything on Linux, and
+ * outside the set it fails closed.
  */
 const NON_EXEC = new Set([
   'cat', 'tee', 'head', 'tail', 'less', 'more', 'wc', 'grep', 'egrep', 'fgrep', 'sort', 'uniq', 'cut', 'tr',
   'base64', 'xxd', 'od', 'hexdump', 'md5', 'md5sum', 'shasum', 'sha256sum', 'diff', 'cmp', 'jq', 'yq', 'column', 'fold',
-  'paste', 'tac', 'rev', 'nl', 'expand', 'fmt', 'pr', 'gzip', 'bzip2', 'xz', 'zstd', 'tar', 'cpio', 'echo', 'printf',
+  'paste', 'tac', 'rev', 'nl', 'expand', 'fmt', 'pr', 'gzip', 'bzip2', 'xz', 'zstd', 'echo', 'printf',
   'true', ':',
 ]);
 
-/** The program a word names, for NON_EXEC: its quotes, a subshell's parentheses and its path off. */
+/**
+ * The program a word names, for NON_EXEC: its quotes, a subshell's parentheses and its path off. The parentheses
+ * are counted from the ends, as closed counts them (1.16.0): a regexp over a long run of `)` that does not end the
+ * word was quadratic, 6.7 s for 100 000 of them.
+ */
 const programName = (text) => {
-  const word = unquote(text).replace(/^\(+|\)+$/g, '');
-  return word.slice(word.lastIndexOf('/') + 1);
+  const word = unquote(text);
+  let start = 0;
+  let end = word.length;
+  while (start < end && word[start] === '(') start++;
+  while (end > start && word[end - 1] === ')') end--;
+  const name = word.slice(start, end);
+  return name.slice(name.lastIndexOf('/') + 1);
 };
 
 /**
@@ -836,8 +852,16 @@ const LONGEST_RESERVED = 7;
  * runs `git commit`, and ``eval \`git commit\` `` the backquoted span its
  * joined words hold. That line is read as a quoted word is, one level down, and
  * is never longer than the words it joins. A command starts wherever either
- * shell may read a reserved word (`reserved`): after a separator, and after a
- * function's header or a `case` pattern too (`f() { eval …; }`, `x) eval …;;`).
+ * shell may read a reserved word (`reserved`; the places are listed under AN
+ * OPENER IS COUNTED, below): after a separator and a word that leads one, after
+ * a function's header or a `case` pattern (`f() { eval …; }`, `x) eval …;;`),
+ * and — as zsh reads them, 1.16.0 — after the count of `repeat N` and after a
+ * `{` that is a word of its own, wherever it stands (`repeat 1 eval …`, `{ :; }
+ * always { eval …; }`, `function f g { eval …; }`); a start counted where bash
+ * reads none (`echo { eval …`) is an over-refusal. Its program is found past
+ * the words that lead a command, the assignments and the wrappers, zsh's
+ * precommand words among them (programWord, pastWrappers: `x=1 noglob eval …`,
+ * `command -- eval …`, `(builtin eval …)`).
  *
  * A COMMAND SUBSTITUTION IS A COMMAND OF ITS OWN. An unquoted `$(…)` or
  * backquoted one is part of ONE word of the command around it — in the word it
@@ -873,9 +897,17 @@ const LONGEST_RESERVED = 7;
  * the `git tag v1` on the line below it, `git tag v1 # --list` creates a tag, and
  * the `git commit` inside `echo x # git commit` is text. Until 1.8.0 a pre-pass
  * stripped comments without knowing heredocs, and took a `<<'#'` terminator line.
+ * BLANKS ARE SPACE AND TAB (1.16.0): a word ends at one, at a newline or at an
+ * operator character, and nowhere else — a no-break space, a `\r`, a form feed,
+ * a vertical tab, U+2028 and every other character `\s` matches are characters
+ * of the word to bash 3.2 and zsh, so `echo x<NBSP>#y; git commit` is one word
+ * `x<NBSP>#y` and a commit. A comment runs to the newline, a `\r` in it included.
  * A word starts after a bare `(` or `)` too, which the shell reads as operators,
  * and after an arithmetic `((…))`: `(echo a)#c <<X` is a comment, no heredoc.
- * Not after the `)` of an array assignment, `a=(1 2)#x`: bash reads `#x` as
+ * Not after the `)` of an array assignment, `a=(1 2)#x`, `a+=(1)#x`, and a
+ * subscripted one, `a[1]=(1)#x`, `a[1]+=(1)#x` (1.16.0) — in any word, as
+ * bash 3.2 reads one behind `declare`, `local`, `export`, `readonly`, `typeset`
+ * or `eval` (`declare a[1]=(x)#x`; ANY SUBSCRIPTED WORD): bash reads `#x` as
  * part of the word and runs what follows, zsh reads a comment — the rest is
  * read as commands, and no heredoc body is skipped from there.
  *
@@ -888,8 +920,7 @@ const LONGEST_RESERVED = 7;
  * whose word is `EOF]`; after a redirection bash reads no subscript either). A
  * `<` or `<<` split by a line continuation is the operator it is joined into.
  * WHERE THE GUARD CANNOT KNOW, IT SKIPS NOTHING: from a delimiter it cannot read
- * as both shells do (heredocDelimiter's unknown), or a `<<` inside a bracket
- * after a `\r` (which bash does not separate on), no further body is skipped in
+ * as both shells do (heredocDelimiter's unknown), no further body is skipped in
  * the command — every line is read as one, an over-refusal and never a hidden
  * line, because a body boundary read differently lets a later `<<X` hide the
  * lines the shell runs.
@@ -914,22 +945,23 @@ const LONGEST_RESERVED = 7;
  *     a separator, a counted parenthesis (a subshell's `(`, a pattern's or a
  *     function header's `)`), a reserved word that leads a command
  *     (LEADS_A_COMMAND; not an assignment, after which neither shell reads
- *     one), an option (`time -p if`) or zsh's `coproc`, and past any
- *     redirection (zsh reads `>f if`). At ONE point the shells are three:
- *     after the NAME behind `function` or `coproc` bash 4 and later read a
- *     reserved word (parse.y, reserved_word_acceptable), where bash 3.2 and
- *     zsh reject the line — `function f while true` + newline + `do cat <<X`
- *     is a function whose body is the loop — so the word after that NAME is
- *     read as one too (`named`). zsh's own loops count: `repeat`, and
- *     `foreach` as UNREAD_GROUP. `{` is counted as a word wherever it stands
- *     (zsh's `always {`, `function f g {`); glued to a word where a reserved
- *     word may be it opens a group in zsh — and whatever the rest of the word
- *     opens, `{[[` — and is a command's name in bash, so it opens
- *     UNREAD_GROUP. A group counted that no shell opened is an over-refusal.
+ *     one), an option (`time -p if`) or zsh's `coproc`, after the count of
+ *     zsh's `repeat N` and a `{` that is a word of its own (1.16.0, EVAL JOINS
+ *     ITS WORDS), and past any redirection (zsh reads `>f if`). At ONE point
+ *     the shells are three: after the NAME behind `function` or `coproc` bash
+ *     4 and later read a reserved word (parse.y, reserved_word_acceptable),
+ *     where bash 3.2 and zsh reject the line — `function f while true` +
+ *     newline + `do cat <<X` is a function whose body is the loop — so the
+ *     word after that NAME is read as one too (`named`). zsh's own loops
+ *     count: `repeat`, and `foreach` as UNREAD_GROUP. `{` is counted as a word
+ *     wherever it stands (zsh's `always {`, `function f g {`); glued to a word
+ *     where a reserved word may be it opens a group in zsh — and whatever the
+ *     rest of the word opens, `{[[` — and is a command's name in bash, so it
+ *     opens UNREAD_GROUP. A group counted that no shell opened is an over-refusal.
  *   - A CLOSER IS COUNTED ONLY WHERE BOTH SHELLS READ ONE: the whole word,
  *     unquoted, the first after a `;`, a newline or an `&` with nothing but
  *     spaces and tabs between (`boundary`: not after `|`, where a `case`
- *     pattern may stand, `a|esac)`; not after a `\r`; not past a redirection,
+ *     pattern may stand, `a|esac)`; not past a redirection,
  *     where bash runs `>f fi` as a command named `fi` — the target's word is
  *     a word), ended by a blank, a separator, a
  *     redirection or a `)`, outside `[[ … ]]` (`cond`: both shells take a line
@@ -991,16 +1023,26 @@ function tokenize(command, fed = NOT_FED) {
   let ansi = false; //    the open quote is an ANSI-C `$'…'`, where a backslash escapes
   let redirect = false; // the next word is a redirection's target
   let redirectOp = ''; //  …of this operator
-  let position = 'command'; // where the word being read started: 'command', 'argument', or 'unknown' (after a `\r`)
+  let position = 'command'; // where the word being read started: 'command' or 'argument'
   let operatorEnd = false; //  the word so far ends in a bare `(` or `)` or a `((…))`: a `#` after it starts a comment
   // What the word so far is, kept per character (a regexp over a growing word is quadratic): 0 nothing
-  // or only `(`s, 1 a plain name after them (a `[` behind it may open bash's subscript), 2 anything else.
+  // or only `(`s, 1 a plain name after them (a `[` behind it may open bash's subscript), 3 that name and the
+  // subscript bash read (an `=` or `+=` behind it assigns, 1.16.0), 4 that name and a `[` read character by
+  // character, where bash reads no subscript of its own — an argument (1.16.0, ANY SUBSCRIPTED WORD) — 2 anything else.
   let wordShape = 0;
-  // An array assignment, `name=(…)` or `name+=(…)`: the index of an `=` that ends `name` or `name+`, of a `+`
-  // after `name`, and how deep the open array's parentheses are (0: none open).
+  // An array assignment, `name=(…)`, `name+=(…)`, `name[…]=(…)` or `name[…]+=(…)`: the index of an `=` that ends
+  // `name`, `name[…]` or one of them and a `+`, of a `+` after either, and how deep the open array's parentheses are
+  // (0: none open).
   let assignAt = -1;
   let plusAt = -1;
   let arrayDepth = 0;
+  // ANY SUBSCRIPTED WORD (1.16.0): behind a declaration builtin or `eval` bash 3.2 reads `name[…]=(…)` as one word
+  // (`declare a[1]=(x)#x; git commit` commits), and its subscript ends at a `]` plain or escaped (`a[1\]=(x)`); so in
+  // shape 4 an `=` or `+=` right behind any `]` of the word assigns — where bash reads none, the rest of the line is
+  // read as commands, an over-refusal. The index the character after the word's last `]` stands at (real), or -1.
+  let closeEnd = -1;
+  // The word is past its plain name: shape 2, save in shape 4, which quotes, escapes and expansions keep (`a["1"]`, `a[$(echo 1)]`).
+  const pastName = () => { if (wordShape !== 4) wordShape = 2; };
   let skipBodies = true; //   false from the first heredoc the guard cannot place as both shells do
   const pendingHeredocs = []; // `<<`/`<<-` read on this line, their bodies start at the next newline
   let lineStart = 0; //          the index of this line's first token: lineFeeds reads the line's words
@@ -1012,7 +1054,8 @@ function tokenize(command, fed = NOT_FED) {
   let cond = false; //         inside a `[[ … ]]`, as either shell may read one
   let reserved = true; //      either shell may read a reserved word where the piece being read starts
   let named = 0; //            1: the next word is the NAME behind `function` or `coproc`; 2: the word just read was it (bash 4 and later)
-  let boundary = '\n'; //      what stands before the word being read: a separator or an odd blank (a closer only after `;`, `\n`, `&`), or '' (a word)
+  let counted = false; //      the next word is the count behind zsh's `repeat`, and a command starts after it
+  let boundary = '\n'; //      what stands before the word being read: a separator (a closer only after `;`, `\n`, `&`), or '' (a word)
   // The piece being read, kept per character — `text` is never indexed for it (a rope read at every parenthesis is quadratic):
   let pieceAt = 0; //          where in `text` it starts: the word's start, or past a counted parenthesis
   let plainLength = 0; //      how many of its characters are plain ones (the last branch of the loop)
@@ -1117,18 +1160,23 @@ function tokenize(command, fed = NOT_FED) {
       // the two readings share the rest — a reserved word may follow an opener as it may follow a NAME.
       if (reserved && (piece === 'function' || piece === 'coproc')) { named = 1; reserved = piece === 'coproc'; }
       // ONE word is the NAME, and the word after it may be a reserved word (bash 4 and later; zsh takes several names,
-      // `function f g {`, and reads no reserved word after any, and its `{` is counted wherever it stands). To bash an
-      // odd blank or a `\r` ends no word: what follows one (`boundary`) is that NAME still. A header's parentheses,
-      // `function f()` or `function f ()`, need nothing: a counted one leaves `reserved` set, and no word of
-      // theirs (an empty piece) takes it back.
-      else if (named === 1 || (named === 2 && boundary)) { named = 2; reserved = true; }
+      // `function f g {`, and reads no reserved word after any, and its `{` is counted wherever it stands). A header's
+      // parentheses, `function f()` or `function f ()`, need nothing: a counted one leaves `reserved` set, and no word
+      // of theirs (an empty piece) takes it back.
+      else if (named === 1) { named = 2; reserved = true; }
+      // zsh's `repeat N`: the word after `repeat` is its count, and a command starts after the count (`repeat 1 eval …`).
+      else if (counted) { counted = false; reserved = true; }
       else {
         named = 0;
-        if (piece && piece[0] !== '-' && !LEADS_A_COMMAND.has(piece)) reserved = false;
+        // A `{` that is a word of its own opens a command wherever it stands, as zsh reads `always {` and `function f g {`.
+        if (piece === '{') reserved = true;
+        else if (reserved && piece === 'repeat') { counted = true; reserved = false; }
+        else if (piece && piece[0] !== '-' && !LEADS_A_COMMAND.has(piece)) reserved = false;
       }
     } else {
       const op = redirectOp === '>&' && !FD_DUPLICATE.test(plain) ? '&>' : redirectOp;
-      if (WRITE_REDIRECTS.has(op)) targets.push({ path: plain, op, at: tokens.length });
+      // The path the shell opens, escapes off (1.16.0): `> .omelette/backlo\g.md` truncates the backlog.
+      if (WRITE_REDIRECTS.has(op)) targets.push({ path: unquote(text, true), op, at: tokens.length });
       if (redirectOp !== '<<' && redirectOp !== '<<-') lineTargets.push(text);
     }
     // A word that held a quote or an escape, with both off as the first shell hands it on (A WORD THAT HELD AN ESCAPE).
@@ -1178,13 +1226,14 @@ function tokenize(command, fed = NOT_FED) {
       // REAL newline — after the joined line, as bash reads `cat <<EOF \` + `; x`.
       // A backslash that ends the text goes too, as both shells drop it: `sh -c 'git commit\'` commits.
       if (next !== '\n' && next !== '') text += c + next;
+      if (wordShape === 4 && next === ']') closeEnd = real(i + 2); // bash 3.2 ends a subscript at an escaped `]` too
       i++;
       operatorEnd = false;
-      wordShape = 2;
+      pastName();
       continue;
     }
-    if (c === '"' || c === "'") { quoted = quoted || !text; text += c; quote = c; quoteAt = i; operatorEnd = false; wordShape = 2; continue; }
-    if (c === '$' && next === '$') { text += '$$'; i++; operatorEnd = false; wordShape = 2; continue; }
+    if (c === '"' || c === "'") { quoted = quoted || !text; text += c; quote = c; quoteAt = i; operatorEnd = false; pastName(); continue; }
+    if (c === '$' && next === '$') { text += '$$'; i++; operatorEnd = false; pastName(); continue; }
     if (c === '$' && (next === "'" || next === '"')) {
       quoted = quoted || !text;
       text += c + next;
@@ -1193,30 +1242,29 @@ function tokenize(command, fed = NOT_FED) {
       ansi = next === "'";
       i++;
       operatorEnd = false;
-      wordShape = 2;
+      pastName();
       continue;
     }
     if (c === '#' && (!text || operatorEnd)) {
       // A comment, from a `#` that starts a word to the end of its line; the
       // newline stays, it separates the next command. Read here, where quotes
       // and heredoc bodies are known: `<<'#'` ends at a `#` line, and an
-      // apostrophe in a body opens no quote that would hide a later comment.
-      while (i + 1 < command.length && command[i + 1] !== '\n' && command[i + 1] !== '\r') i++;
+      // apostrophe in a body opens no quote that would hide a later comment. A `\r` is the comment's, as both shells read it.
+      while (i + 1 < command.length && command[i + 1] !== '\n') i++;
       continue;
     }
     let opaque = -1;
     let arithmetic = false;
+    let subscript = false;
     scan.alike = true;
     if (c === '(' && command[real(i + 1)] === '(' && (!text || text === '!')) {
       opaque = opaqueEnd(command, i, '((', budget, scan);
       arithmetic = true;
     } else if (c === '$' && command[real(i + 1)] === '{') opaque = opaqueEnd(command, real(i + 1), '{', budget, scan);
     else if (c === '$' && command[real(i + 1)] === '[') opaque = opaqueEnd(command, real(i + 1), '$[', budget, scan);
-    else if (c === '[' && position !== 'argument' && wordShape === 1) {
-      const end = opaqueEnd(command, i, '[', budget, scan);
-      if (position === 'command') opaque = end;
-      // After a `\r` bash may read a subscript or not: a `<<` inside it is no body to skip.
-      else if (end >= 0 && command.slice(i, end).includes('<<')) skipBodies = false;
+    else if (c === '[' && position === 'command' && wordShape === 1) {
+      opaque = opaqueEnd(command, i, '[', budget, scan);
+      subscript = true;
     }
     if (budget.left < 0) return { tokens, spans, targets, exhausted: true }; // no partial reading: refused whole
     if (opaque >= 0) {
@@ -1242,7 +1290,7 @@ function tokenize(command, fed = NOT_FED) {
       }
       i = opaque;
       operatorEnd = arithmetic;
-      wordShape = 2;
+      if (wordShape !== 4) wordShape = subscript ? 3 : 2;
       continue;
     }
     if (((c === '$' || c === '<' || c === '>') && next === '(') || c === '`') {
@@ -1256,7 +1304,7 @@ function tokenize(command, fed = NOT_FED) {
       text += end < command.length ? `${open}${c === '`' ? '`' : ')'}` : open;
       i = end;
       operatorEnd = false;
-      wordShape = 2;
+      pastName();
       continue;
     }
     if (c === '<' || c === '>' || (c === '&' && next === '>')) {
@@ -1307,9 +1355,10 @@ function tokenize(command, fed = NOT_FED) {
       endCommand();
       redirect = false;
       tokens.push({ text: c, quoted: false, separator: true });
-      position = c === '\r' ? 'unknown' : 'command'; // bash separates nothing on a `\r`: the word it glues on is anywhere
+      position = 'command';
       reserved = true;
-      if (c !== '\r') named = 0; // a NAME stands on its keyword's line; a `\r` ends no word of bash's
+      named = 0; // a NAME stands on its keyword's line
+      counted = false;
       boundary = c;
       if (c === '\n') {
         const shell = endLine();
@@ -1323,9 +1372,9 @@ function tokenize(command, fed = NOT_FED) {
       }
       continue;
     }
-    if (/\s/.test(c)) {
+    // A blank is a space or a tab (BLANKS ARE SPACE AND TAB): any other character `\s` matches is the word's.
+    if (c === ' ' || c === '\t') {
       push();
-      if (c !== ' ' && c !== '\t') boundary = c; // any other blank is part of the next word to bash: no closer after it
       continue;
     }
     if (text.length === pieceAt) pieceBrace = c === '{';
@@ -1342,10 +1391,13 @@ function tokenize(command, fed = NOT_FED) {
       if (operatorEnd) countParenthesis(c);
     }
     if (!operatorEnd && plainLength++ < LONGEST_RESERVED) pieceWord += c;
-    if (c === '=' && (wordShape === 1 || (plusAt >= 0 && real(plusAt + 1) === i))) assignAt = i;
-    if (c === '+' && wordShape === 1) plusAt = i;
+    const closesSubscript = wordShape === 4 && closeEnd === i; // ANY SUBSCRIPTED WORD: right behind a `]` of the word
+    if (c === '=' && (wordShape === 1 || wordShape === 3 || closesSubscript || (plusAt >= 0 && real(plusAt + 1) === i))) assignAt = i;
+    if (c === '+' && (wordShape === 1 || wordShape === 3 || closesSubscript)) plusAt = i;
+    if (c === ']' && wordShape === 4) closeEnd = real(i + 1);
     if (wordShape === 0) wordShape = c === '(' ? 0 : /[A-Za-z_]/.test(c) ? 1 : 2;
-    else if (wordShape === 1 && !/\w/.test(c)) wordShape = 2;
+    else if (wordShape === 1 && c === '[') wordShape = 4;
+    else if (wordShape === 3 || (wordShape === 1 && !/\w/.test(c))) wordShape = 2;
   }
   if (quote) unread(quoteAt);
   push(); // a quote the command never closed runs to its end, inside the last word
@@ -1433,9 +1485,10 @@ function oneWordInQuotes(text, i, end) {
  * it, as SUBSTITUTED reads the word. One that never closes is UNQUOTED_MARK: what it holds is not known.
  * `g$(echo)it` is `g` + UNQUOTED_MARK + `it`, `-C"$DIR"` is `-C` + QUOTED_MARK, `-C'$DIR'` is `-C` + LITERAL_MARK.
  *
- * Linear in the word: each expansion is skipped once it is scanned, a span once it is sliced.
+ * Linear in the word: each expansion is skipped once it is scanned, a span once it is sliced. With `escapes`, every
+ * escape outside quotes comes off too, its character kept (unquote's `escapes`): the word as the shell hands it on.
  */
-function withExpansionsMarked(text) {
+function withExpansionsMarked(text, escapes = false) {
   let out = '';
   let double = false;
   for (let i = 0; i < text.length; i++) {
@@ -1469,7 +1522,7 @@ function withExpansionsMarked(text) {
     if (c === '"') double = true;
     out += c;
   }
-  return unquote(out);
+  return unquote(out, escapes);
 }
 
 /**
@@ -1489,20 +1542,22 @@ const KNOWN_VALUED = new Set(['-C', '-c', '--git-dir', '--work-tree']);
 
 /**
  * A word that ends in `git` where a word begins — `git`, `/usr/bin/git`, `(git` — which is where an invocation can start.
- * Read with its quotes off: `"git"`, `g'it'` and `$'git'` are the word git runs as. A blank before `git` is inside
- * quotes, so the word is one argument (`"use git"`), never the program. A substitution or expansion in it is read as an
- * empty one, so `g$(echo)it`, `g${x}it` and `git$(echo)` are git words (subcommandAt refuses them unread), while a
- * word that is only one, `$(date)`, `$(which git)` or `$GIT`, ends in nothing and is none — and so is a global option
- * with its value glued on (GLUED_OPTION) that holds one, which the walk reads as an option.
+ * Read with its quotes and escapes off: `"git"`, `g'it'`, `$'git'` and `g\it` (1.16.0) are the word git runs as. And
+ * in any case (1.16.0): on a case-insensitive volume, macOS's default, `GIT`, `Git` and a path ending in one run git.
+ * A blank before `git` is inside quotes or escaped, so the word is one argument (`"use git"`), never the program. A
+ * substitution or expansion in it is read as an empty one, so `g$(echo)it`, `g${x}it` and `git$(echo)` are git words
+ * (subcommandAt refuses them unread), while a word that is only one, `$(date)`, `$(which git)` or `$GIT`, ends in
+ * nothing and is none — and so is a global option with its value glued on (GLUED_OPTION) that holds one, which the
+ * walk reads as an option.
  */
 const gitWordText = (text) => {
   let word;
   if (SUBSTITUTED.test(text)) {
-    const marked = withExpansionsMarked(text);
+    const marked = withExpansionsMarked(text, true);
     if (GLUED_OPTION.test(marked)) return false;
     word = marked.replace(MARKS, '');
-  } else word = unquote(text);
-  return word.endsWith('git') && !/[\w\s]/.test(word.charAt(word.length - 4));
+  } else word = unquote(text, true);
+  return /git$/i.test(word) && !/[\w\s]/.test(word.charAt(word.length - 4));
 };
 
 /**
@@ -1686,35 +1741,62 @@ function slotSubcommand(token) {
   if (words === BRACE_OVERFLOW) return { unread: true };
   if (!words) return globbed(token.text) ? { unread: true } : { name: subcommandOf(token) };
   const kept = words.filter((w) => unquote(w) !== '');
-  if (kept.some((w) => unquote(w).startsWith('-') || globbed(w))) return { unread: true };
+  // An option as git receives it, escapes off (1.16.0): `{\-C,.}` is `-C .`.
+  if (kept.some((w) => unquote(w, true).startsWith('-') || globbed(w))) return { unread: true };
   const names = kept.map((w) => subcommandOf({ text: w }));
   if (names[0]) return { name: names[0], lead: kept.slice(1).map((text) => ({ text, quoted: false, separator: false })) };
   return names.some(Boolean) ? { unread: true } : {};
 }
 
-/** A word that runs `xargs`, which hands the command after it arguments this command does not show. */
-const isXargsWord = ({ text, separator }) => !separator && /(?:^|\/)xargs$/.test(unquote(text));
+/** A word that runs `xargs`, which hands the command after it arguments this command does not show; `xarg\s` too (1.16.0). */
+const isXargsWord = ({ text, separator }) => !separator && /(?:^|\/)xargs$/.test(unquote(text, true));
 
 /** xargs' short options that take a value, attached or as the next word (BSD and GNU); `-I` and `-J` name a placeholder. */
 const XARGS_VALUED = new Set([...'adEIJLnPRSs']);
 /** …and its long options that may take the next word as their value (GNU). */
 const XARGS_VALUED_LONG = new Set(['--arg-file', '--delimiter', '--max-args', '--max-chars', '--max-procs', '--process-slot-var']);
 
+/** The wrappers that run the word right after them, zsh's precommand words `noglob`, `nocorrect` and `-` among them (1.16.0). */
+const RUNS_THE_NEXT_WORD = new Set(['builtin', 'command', 'sudo', 'time', 'nohup', 'noglob', 'nocorrect', '-']);
+
 /**
- * The index of the word a run of wrappers at `j` runs — `env` and its `K=V` words, `builtin`, `command`, `nice` and its
- * `-n N`, `sudo`, `exec`, `time`, `nohup`, `timeout` and its duration — or `j` itself: `xargs env git` and `nice git commit`
- * run git. Any other option of theirs (`sudo -u x`, `nice -5`, `env -i`, `timeout -s KILL 5`) is where it stops.
+ * The index of the word a run of wrappers at `j` runs — `env` and its `K=V` words, `nice` and its `-n N`, `timeout`
+ * and its duration, `exec` and its options (pastExecOptions), and RUNS_THE_NEXT_WORD — or `j` itself: `xargs env git`
+ * and `nice git commit` run git. A `(` glued to one is a subshell's, and a `--` behind one ends its options (1.16.0):
+ * `(builtin eval …)` and `command -- eval …` run eval in bash 3.2, `x=1 noglob eval …` and `exec -- eval …` in zsh.
+ * Any other option of theirs (`sudo -u x`, `nice -5`, `env -i`, `timeout -s KILL 5`) is where it stops. Each word is
+ * read with its quotes and escapes off (1.16.0), as the wrapper receives it: `ex\ec eval …` and `exec -\c eval …` run
+ * eval in zsh.
  */
 function pastWrappers(tokens, j) {
-  const word = (k) => (k < tokens.length && !tokens[k].separator ? unquote(tokens[k].text) : null);
+  const word = (k) => (k < tokens.length && !tokens[k].separator ? unquote(tokens[k].text, true) : null);
   for (;;) {
-    const name = word(j)?.replace(/^.*\//, '');
+    const name = word(j)?.replace(/^\(+/, '').replace(/^.*\//, '');
     if (name === 'env') for (j++; /^[A-Za-z_]\w*=/.test(word(j) ?? ''); j++);
     else if (name === 'nice') j += word(j + 1) === '-n' ? 3 : 1;
     else if (name === 'timeout') j += word(j + 1)?.startsWith('-') ? 1 : 2;
-    else if (name === 'builtin' || name === 'command' || name === 'sudo' || name === 'exec' || name === 'time' || name === 'nohup') j++;
+    else if (name === 'exec') j = pastExecOptions(word, j + 1);
+    else if (RUNS_THE_NEXT_WORD.has(name)) j++;
     else return Math.min(j, tokens.length);
+    if (word(j) === '--') j++;
   }
+}
+
+/**
+ * Past the options of an `exec` whose next word is at `j` (1.16.0), `word` reading a word as pastWrappers does: bash
+ * 3.2 and zsh 5.9 take `-c`, `-l` and `-a NAME`, apart or in one cluster, NAME the rest of the cluster or the next word
+ * (`-a x`, `-ax`, `-cla x`; `-al` names `l`), up to `--` or the first word that is none — zsh then runs eval
+ * (`exec -a x eval …`, `exec -cl eval …`). Any other letter is a usage error in both, which runs nothing: the walk
+ * stops at its word, and at a NAME the command lacks.
+ */
+function pastExecOptions(word, j) {
+  for (let option = word(j); option !== null && /^-[^-]/.test(option); option = word(++j)) {
+    for (let k = 1; k < option.length; k++) {
+      if (option[k] === 'a') { if (k === option.length - 1 && word(++j) === null) return j; break; }
+      if (option[k] !== 'c' && option[k] !== 'l') return j;
+    }
+  }
+  return j;
 }
 
 /**
@@ -1737,13 +1819,14 @@ function programWord(tokens, at) {
  * options and their values and the wrappers before it (pastWrappers: `xargs env git`, `xargs -n1 command git`), and
  * the placeholders xargs replaces in it (`-I {}`, `-J %`, GNU `-i` and `--replace`, `{}` by default). A wrapper with
  * an option pastWrappers does not read (`xargs sudo -u x git`, `xargs timeout -s KILL 5 git`) runs whatever comes
- * after it: the program is then the first git word after xargs, whatever precedes it.
+ * after it: the program is then the first git word after xargs, whatever precedes it. Every word is read with its
+ * quotes and escapes off (1.16.0), as xargs and the wrapper receive it: `-\-replace`, `sudo \-u x git`.
  */
 function xargsCommand(tokens, at) {
   const replace = [];
   let j = at + 1;
   for (; j < tokens.length && !tokens[j].separator; j++) {
-    const t = unquote(tokens[j].text);
+    const t = unquote(tokens[j].text, true);
     if (t === '--') { j++; break; }
     if (t === '-' || !t.startsWith('-')) break;
     if (t.startsWith('--')) {
@@ -1757,13 +1840,13 @@ function xargsCommand(tokens, at) {
       if (c === 'e' || c === 'l') break; // a value attached or none
       if (!XARGS_VALUED.has(c)) continue;
       let value = t.slice(k + 1);
-      if (!value && j + 1 < tokens.length && !tokens[j + 1].separator) value = unquote(tokens[++j].text);
+      if (!value && j + 1 < tokens.length && !tokens[j + 1].separator) value = unquote(tokens[++j].text, true);
       if (c === 'I' || c === 'J') replace.push(value);
       break;
     }
   }
   let program = pastWrappers(tokens, j);
-  if (program > j && program < tokens.length && !tokens[program].separator && unquote(tokens[program].text).startsWith('-')) {
+  if (program > j && program < tokens.length && !tokens[program].separator && unquote(tokens[program].text, true).startsWith('-')) {
     for (let k = program; k < tokens.length && !tokens[k].separator; k++) if (isGitWord(tokens[k])) { program = k; break; }
   }
   return { program, replace: replace.filter(Boolean) };
@@ -1904,8 +1987,9 @@ function subcommandAt(tokens, at, slot = {}) {
     }
     // A brace expansion before the subcommand may make several words of one: it is read in the subcommand's place.
     if (braced(j)) break;
-    // Options and their values are read with the quotes off too: `git "-C" /x commit` is `git -C /x commit`.
-    const text = unquote(tokens[j].text);
+    // Options and their values are read with the quotes and escapes off too: `git "-C" /x commit` and `git -\C /x
+    // commit` are `git -C /x commit` (1.16.0, escapes).
+    const text = unquote(tokens[j].text, true);
     if (GLOBAL_VALUED.test(text) && !GLOBAL_NO_VALUE.has(text)) {
       j++;
       if ((text === '-c' || text === '--config-env') && j < tokens.length && !tokens[j].separator) readKey(shellWord(tokens[j].text));
@@ -1933,9 +2017,10 @@ function subcommandAt(tokens, at, slot = {}) {
 }
 
 /**
- * The subcommand a word names, or null — read with its quotes off, as git
- * receives it (`git "commit"`, `git co"mm"it`, `git $'commit'`), and the closing
- * parentheses of a subshell off (`(git tag)`).
+ * The subcommand a word names, or null — read with its quotes and escapes off, as
+ * git receives it (`git "commit"`, `git co"mm"it`, `git $'commit'`, and since
+ * 1.16.0 `git comm\it`), and the closing parentheses of a subshell off (`(git
+ * tag)`). Compared as written otherwise: git refuses `COMMIT`.
  *
  * A word holding a brace is read BY PREFIX with its braces off: both shells
  * expand `commit{,}` to `commit commit` and `tag{,x}` to `tag tagx`, and git
@@ -1944,7 +2029,7 @@ function subcommandAt(tokens, at, slot = {}) {
  * word is the exact subcommand still: `commit.mjs` is none.
  */
 function subcommandOf({ text }) {
-  const word = closed(unquote(text));
+  const word = closed(unquote(text, true));
   const sub = /[{}]/.test(word) ? SUBCOMMAND_BRACED.exec(word.replace(/[{}]/g, '')) : SUBCOMMAND.exec(word);
   return sub ? sub[1] : null;
 }
@@ -1991,7 +2076,7 @@ function invocations(tokens) {
     if (slot.config) calls.push({ name: null, args: [], config: slot.config });
     // The git xargs runs, with no subcommand of its own or the placeholder in its place: xargs hands it one.
     if (!found && fed && fed.program === i && isGitWord(tokens[i], true)
-      && (slot.at < 0 || fed.replace.some((r) => unquote(tokens[slot.at].text).includes(r)))) {
+      && (slot.at < 0 || fed.replace.some((r) => unquote(tokens[slot.at].text, true).includes(r)))) {
       found = { name: UNREAD_SUBCOMMAND, from: i + 1 };
     }
     if (!found) {
@@ -2165,8 +2250,8 @@ const rebaseTakesValue = (name) => REBASE_VALUE_LONG.has(name)
  * `$'…'` comes off decoded (ansiC: `$'commit'` and `$'comm\151t'` are
  * `commit`, `$'it\'s'` is `it's`), and `$"…"` as `"…"` does. Inside `"…"` a
  * backslash before `"`, `\`, `$` or a backquote is taken off, and a
- * backslash-newline goes whole. Outside quotes an escape stays as written — a
- * backslash-escaped `g\it` is out of scope — and opens nothing: `\"` is no quote.
+ * backslash-newline goes whole. Outside quotes an escape stays as written —
+ * save with `escapes`, below — and opens nothing: `\"` is no quote.
  * But an escaped QUOTE CHARACTER comes off (1.9.0): `\'` is `'` and `\"` is `"`,
  * as the shell hands them on, so `'\''` — the standard way to put a quote in a
  * single-quoted word — re-reads as the quote it stands for: `sh -c 'sh -c
@@ -2175,7 +2260,15 @@ const rebaseTakesValue = (name) => REBASE_VALUE_LONG.has(name)
  * With `escapes` (1.16.0) every escape outside quotes comes off, its character
  * kept: the word as the first shell hands it to a second one, which is how a
  * word is read again as a command line (tokenize's spans): `git\ commit` is the
- * line `git commit`.
+ * line `git commit`; and how the git word, its global options and the
+ * subcommand are compared (gitWordText, subcommandAt, subcommandOf): `g\it
+ * comm\it` commits — and every other word that decides a refusal (1.16.0): the
+ * options the WRITES_BY_ARGUMENTS readers compare (`git reset -\-hard`), a
+ * wrapper and its options (pastWrappers), xargs' words (xargsCommand), a
+ * redirection's target and the words of simpleCommands. Where an escape
+ * changes what the shell reads, the word is read as written: an assignment
+ * or a reserved word escaped is neither (programWord: `x\=1 eval …` runs a
+ * command named `x=1`).
  */
 function unquote(text, escapes = false) {
   let out = '';
@@ -2243,9 +2336,9 @@ function rebaseWrites(args) {
   for (const { text } of args) {
     if (afterSeparator) continue; //                    a positional, however it is spelled
     if (takesValue) { takesValue = false; continue; } // the previous option's value
-    const token = unquote(text);
-    // `token === text` is exactly "this token carried no quote character",
-    // which is what an action word has to be; everything else is data.
+    const token = unquote(text, true); // escapes off too (1.16.0): `--ex\ec` takes the next word, as `--exec` does
+    // `token === text` is exactly "this token carried no quote character and no
+    // escape", which is what an action word has to be; everything else is data.
     if (token === text && REBASE_READS.has(token)) return false;
     if (token === '--') { afterSeparator = true; continue; }
     if (token === '-' || !token.startsWith('-')) continue;
@@ -2297,10 +2390,11 @@ const BRANCH_VALUE_LONG = new Set(['--contains', '--format', '--merged', '--no-c
 /**
  * Does this `git branch` write? Read the way tagWrites reads a tag — a write flag
  * always does, and otherwise a name does unless a mode took it — except that
- * the quotes come off every word first (unquote), as they do in rebaseWrites,
- * because the shell hands git `-m` for `"-m"`. A short run is a cluster (`-qm`
- * is `-q -m`), and `-u` ends it: the rest of the word is its value, and sitting
- * last it takes the next word.
+ * the quotes and escapes come off every word first (unquote), as they do in
+ * rebaseWrites, because the shell hands git `-m` for `"-m"` and `--sort` for
+ * `--sor\t` (1.16.0). A short run is a cluster (`-qm` is `-q -m`), and `-u`
+ * ends it: the rest of the word is its value, and sitting last it takes the
+ * next word.
  */
 function branchWrites(args) {
   let write = false;
@@ -2310,7 +2404,7 @@ function branchWrites(args) {
   let takesValue = false;
   for (const { text } of args) {
     if (takesValue) { takesValue = false; continue; } // the previous option's value
-    const token = unquote(text);
+    const token = unquote(text, true); // `--sor\t -l x` sorts by `-l` and creates `x`
     if (afterSeparator || token === '-' || !token.startsWith('-')) { names = true; continue; }
     if (token === '--') { afterSeparator = true; continue; }
     if (token.startsWith('--')) {
@@ -2343,10 +2437,11 @@ const SWITCH_CREATES = { short: new Set([...'cCt']), long: new Set(['--create', 
 /**
  * Does this `git checkout` / `git switch` create a branch? The flag counts
  * wherever it sits (`checkout -q -b feat`), inside a short cluster (`-qb`), with
- * the name attached (`-bfeat`), with a value after `=` (`--track=direct`) and
- * quoted (`"-b"` reaches git as `-b`) — but not behind a bare `--`, where every
- * word is a path. The letters that take a value here are the creating ones, so
- * a cluster that holds one creates, and no letter before it can hide it.
+ * the name attached (`-bfeat`), with a value after `=` (`--track=direct`), and
+ * quoted or escaped (`"-b"` and `\-b` reach git as `-b`, 1.16.0) — but not
+ * behind a bare `--`, where every word is a path. The letters that take a value
+ * here are the creating ones, so a cluster that holds one creates, and no letter
+ * before it can hide it.
  *
  * A NAME ALONE CREATES NOTHING, and that includes a residual kept on purpose:
  * where only `origin/main` exists, `git checkout main` makes a local `main` by
@@ -2356,7 +2451,7 @@ const SWITCH_CREATES = { short: new Set([...'cCt']), long: new Set(['--create', 
  */
 const createsBranch = ({ short, long }) => (args) => {
   for (const { text } of args) {
-    const token = unquote(text);
+    const token = unquote(text, true); // `--orph\an x` is `--orphan x`
     if (token === '--') return false; //                     paths from here on
     if (token === '-' || !token.startsWith('-')) continue; // a branch, a commit or `-`, the previous branch
     if (token.startsWith('--')) {
@@ -2380,10 +2475,13 @@ const createsBranch = ({ short, long }) => (args) => {
  */
 const RESET_REWRITES_TREE = new Set(['--hard', '--merge', '--keep']);
 
-/** Does this `git reset` rewrite the tree? A mode flag does, anywhere before a bare `--`; behind it every word is a path. */
+/**
+ * Does this `git reset` rewrite the tree? A mode flag does, anywhere before a bare `--`; behind it every word is a path.
+ * Each word is read with its quotes and escapes off (1.16.0), as git receives it: `-\-hard` and `--har\d` are `--hard`.
+ */
 function resetWrites(args) {
   for (const { text } of args) {
-    const token = unquote(text);
+    const token = unquote(text, true); // `-\-hard` is `--hard`
     if (token === '--') return false;
     if (RESET_REWRITES_TREE.has(token)) return true;
   }
@@ -2396,7 +2494,8 @@ function resetWrites(args) {
  * the second (`git symbolic-ref HEAD refs/heads/x` moves HEAD, and the tree does
  * not change), and `-d`/`--delete` deletes it. `-m` takes the reason as its
  * value, attached or as the next word — the last letter of a short cluster as
- * elsewhere — and a bare `--` leaves every word after it a name.
+ * elsewhere — and a bare `--` leaves every word after it a name. Each word is
+ * read with its quotes and escapes off (1.16.0): `--del\ete` is `--delete`.
  */
 function symbolicRefWrites(args) {
   let names = 0;
@@ -2404,7 +2503,7 @@ function symbolicRefWrites(args) {
   let takesValue = false;
   for (const { text } of args) {
     if (takesValue) { takesValue = false; continue; } // the previous option's value
-    const token = unquote(text);
+    const token = unquote(text, true); // `--del\ete` is `--delete`
     if (afterSeparator || token === '-' || !token.startsWith('-')) { names++; continue; }
     if (token === '--') { afterSeparator = true; continue; }
     if (token === '--delete') return true;
@@ -2484,7 +2583,7 @@ const mayVanishOrSplit = (text) => SUBSTITUTED.test(text) && withExpansionsMarke
  * CONFIG_READ_FIRST names — reads, whatever positionals follow: they are its name and value pattern, so `git config
  * --get a.b --unset` reads. Otherwise the positionals decide: none is git's usage, one is a key read, two or more set
  * one. A long option is read by its prefix (configLong); an ambiguous one counts as a write word, and so does a
- * negated read mode (configNegatedRead).
+ * negated read mode (configNegatedRead). Every word is read with its quotes and escapes off (1.16.0): `\-e` edits.
  *
  * AN ARGUMENT HOLDING A BRACE EXPANSION IS NOT READ, read mode or not: the shell may make an option of it or two
  * positionals (`git config {--unset,a.b}`, `git config user.name{,}`).
@@ -2519,7 +2618,7 @@ function configWrites(args) {
       if (mayVanishOrSplit(text)) return UNREAD_SUBCOMMAND;
       continue;
     }
-    const token = unquote(text);
+    const token = unquote(text, true); // as git receives it (1.16.0): `--un\set` is `--unset`
     if (!options || token === '-' || !token.startsWith('-')) {
       options = false;
       positionals.push({ text, token });
@@ -2754,11 +2853,16 @@ function checkoutDiscards(args) {
   return read.positionals.length === 1 && readsAsPath(read.positionals[0]) ? TREE : false;
 }
 
-/** Does this `git switch` throw work away (1.10.1)? Only by force, asked after createsBranch; braces and expansions as checkoutDiscards reads them. */
+/**
+ * Does this `git switch` throw work away (1.10.1)? By force, asked after createsBranch; braces and expansions as
+ * checkoutDiscards reads them. And by an unquoted glob before `--` (1.16.0, gitArguments' `globbed`), as checkout and
+ * restore refuse one: the shell makes its words from file names, and one named `-f` or `--discard-changes` is an
+ * option — `git switch *` is `git switch -f main` in a directory holding `-f` and `main`.
+ */
 function switchDiscards(args) {
   const read = gitArguments(args, SWITCH_ARGUMENTS);
   if (read.braced || read.expanded) return UNREAD_SUBCOMMAND;
-  return discards(read.options, SWITCH_DISCARDS, SWITCH_DISCARDS_SHORT) ? TREE : false;
+  return read.globbed || discards(read.options, SWITCH_DISCARDS, SWITCH_DISCARDS_SHORT) ? TREE : false;
 }
 
 /**
@@ -2845,12 +2949,15 @@ const SUBCOMMAND_BRACED = new RegExp(`^(${[...WRITES_HISTORY, ...WRITES_BY_ARGUM
  * names.txt` creates a tag per line. `rebase` needs no entry: its own reading
  * refuses every rebase but an undo or explain word, and git takes that word
  * only as the whole argument list, so anything xargs appends turns it into a
- * usage error. Nor does `reset`: it writes only by one of three mode flags, and
- * what xargs hands it is paths or a commit. `config` (1.10.1) writes by its
- * positionals or a flag, as `tag` does; `restore` and `clean` (1.10.1) discard
- * work in every form but one, and what xargs appends may be the flag that
- * undoes it (`--worktree` behind restore's `--staged`, `--no-dry-run -f` behind
- * clean's `-n`). Each of the eight maps to the class of its write.
+ * usage error. Nor does `reset`, BY DESIGN: it writes only by one of three mode
+ * flags, and xargs can hand it one — `echo --hard | xargs git reset` runs `git
+ * reset --hard` — so the pass is a residual kept on purpose, and pinned
+ * (`xargs git reset` passes, test/guard-debt-tester.test.mjs). `config`
+ * (1.10.1) writes by its positionals or a flag, as `tag` does; `restore` and
+ * `clean` (1.10.1) discard work in every form but one, and what xargs appends
+ * may be the flag that undoes it (`--worktree` behind restore's `--staged`,
+ * `--no-dry-run -f` behind clean's `-n`). Each of the eight maps to the class
+ * of its write.
  */
 const FED_BY_XARGS_WRITES = new Map([
   ['branch', HISTORY], ['checkout', HISTORY], ['switch', HISTORY], ['symbolic-ref', HISTORY], ['tag', HISTORY],
@@ -2884,10 +2991,10 @@ const ONLY_A_SUBSTITUTION = /^\s*(?:\$\(\)|``)\s*$/;
  * before: `"$(echo gi)t commit"` leaves the word `$()t commit`, and a shell that is handed it runs git.
  */
 const pastDepth = (span) => {
-  if (/\bgit\b/.test(span)) return HISTORY;
+  if (/\bgit\b/i.test(span)) return HISTORY; // in any case, as gitWordText reads git (1.16.0)
   if (ONLY_A_SUBSTITUTION.test(span)) return false;
   const joined = span.replace(/['"\\]/g, '');
-  return /\bgit\b/.test(joined) || SUBSTITUTED.test(joined) || /[<>]\(/.test(joined) || braceScan(joined) !== null ? UNREAD_SUBCOMMAND : false;
+  return /\bgit\b/i.test(joined) || SUBSTITUTED.test(joined) || /[<>]\(/.test(joined) || braceScan(joined) !== null ? UNREAD_SUBCOMMAND : false;
 };
 
 /** What quotes a character in a shell: a quote or a backslash — and a backslash-newline, which goes whole. In an unread text it quotes nothing and is no character of a word. */
@@ -3317,7 +3424,8 @@ function closed(word) {
  * The simple commands among the words: for each run between separators, the
  * command's name (its basename, past COMMAND_KEYWORDS, assignments, and a
  * wrapper with its options and their values), its arguments with their quotes
- * off, and the index of its name.
+ * and escapes off (1.16.0: `r\m .omelette/backlo\g.md` removes the backlog), and
+ * the index of its name.
  */
 function simpleCommands(tokens) {
   const commands = [];
@@ -3338,7 +3446,7 @@ function simpleCommands(tokens) {
   };
   tokens.forEach((token, at) => {
     if (token.separator) flush();
-    else run.push({ word: unquote(token.text), at });
+    else run.push({ word: unquote(token.text, true), at });
   });
   flush();
   return commands;
