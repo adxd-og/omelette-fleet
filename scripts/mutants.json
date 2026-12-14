@@ -656,5 +656,68 @@
     "find": "unread(i + 1);",
     "replace": "skipBodies = false;",
     "breaks": "after a heredoc delimiter the guard cannot read, an apostrophe in the body still opens a quote that hides a later sh -c"
+  },
+  {
+    "id": "guard-escaped-word-not-read",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (plain !== text || text.includes('\\\\')) {",
+    "replace": "if (plain !== text) {",
+    "breaks": "a word is read again as a command only when it held a quote: sh -c git\\ commit\\ -m\\ x passes, and both shells run the commit"
+  },
+  {
+    "id": "guard-reread-word-keeps-escapes",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "span(unquote(text, true), 'word');",
+    "replace": "span(unquote(text), 'word');",
+    "breaks": "a word read again keeps the backslashes outside its quotes and is read as itself down to the last level: sh -c echo\\ \\#\\ git\\ commit\\ -m\\ x, a comment to the inner shell, is refused"
+  },
+  {
+    "id": "guard-eval-words-not-joined",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (at + 1 >= tokens.length || !/^\\(*eval$/.test(unquote(at === start ? piece : tokens[at].text, true))) continue;",
+    "replace": "continue;",
+    "breaks": "eval's words are read one by one: eval g\\it commit -m x passes, and both shells run the commit"
+  },
+  {
+    "id": "guard-eval-start-after-separator-only",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (reserved) starts.push([tokens.length - 1, piece]);",
+    "replace": "if (reserved && !starts.length) starts.push([tokens.length - 1, piece]);",
+    "breaks": "a command starts only after a separator: f() { eval g\\it commit -m x; }; f and case x in x) eval g\\it commit -m x;; esac pass, and both shells run the commit"
+  },
+  {
+    "id": "guard-eval-words-keep-escapes",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "span(tokens.slice(at + 1).map(({ text: word }) => unquote(word, true)).join(' '), 'word');",
+    "replace": "span(tokens.slice(at + 1).map(({ text: word }) => unquote(word)).join(' '), 'word');",
+    "breaks": "eval's joined line keeps the backslashes outside quotes: eval \\`git commit -m x\\` reads as escaped backquotes and passes, and both shells run the commit"
+  },
+  {
+    "id": "guard-shell-body-read-as-written",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (spans) spans.push(quoted ? body : expandedBody(body));",
+    "replace": "if (spans) spans.push(body);",
+    "breaks": "a body fed to a shell under an unquoted delimiter is read as written: bash <<EOF + echo \\$(git commit -m x) passes, and the inner shell runs the substitution"
+  },
+  {
+    "id": "guard-shell-body-double-backslash-kept",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "out += '\\\\'.repeat((run - 1) / 2) + after;",
+    "replace": "out += body.slice(k, end - 1) + after;",
+    "breaks": "a \\\\ in a body fed to a shell keeps both backslashes: bash <<EOF + echo \\\\\\$(git commit -m x) is refused, where the inner shell receives \\$( and runs nothing"
+  },
+  {
+    "id": "guard-shell-body-outer-substitution-lost",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "out += live ? body.slice(k, end) : '\\\\'.repeat(Math.ceil(run / 2));",
+    "replace": "out += '\\\\'.repeat(Math.ceil(run / 2));",
+    "breaks": "a \\\\ before a substitution the outer shell runs is halved: bash <<EOF + echo \\\\$(git commit -m x) passes, and the outer shell commits"
+  },
+  {
+    "id": "guard-shell-body-run-parity-not-read",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (run % 2 === 1 && (after === '$' || after === '`')) {",
+    "replace": "if (after === '$' || after === '`') {",
+    "breaks": "a run of backslashes before $( or a backquote is not read by its parity, the last one always escapes it: bash <<EOF + echo \\\\\\\\$(git commit -m x) (four) passes, and the outer shell commits"
   }
 ]

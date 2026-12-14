@@ -339,8 +339,8 @@ function substitutionEnd(command, start, scan = {}) {
     }
     if (c === '\n') {
       if (kind !== ')' || !top.heredocs || !top.heredocs.length) continue;
-      // The bodies start here, as at the top level; `shell` hands each back whole, so no substitution in one is scanned.
-      const after = skipHeredocBodies(command, j + 1, top.heredocs.splice(0), [], true);
+      // The bodies start here, as at the top level; `shell` with no spans steps over each, so no substitution in one is scanned.
+      const after = skipHeredocBodies(command, j + 1, top.heredocs.splice(0), null, true);
       if (COUNTED.test(command.slice(j + 1, after))) scan.alike = false;
       j = after - 1;
       continue;
@@ -389,6 +389,47 @@ const backquoted = (inside) => inside.replace(/\\([\\$`])/g, (_, escaped) => esc
  * as `echo "a b"`.
  */
 const backquotedInString = (inside) => inside.replace(/\\(["\\$`\n])/g, (_, escaped) => (escaped === '\n' ? '' : escaped));
+
+/**
+ * A heredoc body under an unquoted delimiter as the shell it feeds receives it (1.16.0): the outer shell takes the
+ * backslash off `\$`, `` \` `` and `\\` — and joins the lines a backslash-newline continues, which skipHeredocBodies
+ * has done — so `bash <<EOF` + `echo \$(git commit)` hands bash a substitution it runs. What the outer shell runs in
+ * the body itself, a `$(…)` or a backquoted span no backslash escapes, stays as written and is read where it stands:
+ * the inner shell receives its output, which the guard does not know.
+ *
+ * A RUN OF BACKSLASHES IS READ BY ITS PARITY, as the outer shell reads it: its pairs are one backslash each, and an
+ * odd one left over escapes a `$` or a backquote after it (it comes off, the character stays) or stays before any
+ * other character. An even run before a substitution leaves it live in the outer shell, and stays as written — pairs
+ * to the inner reading too — so the span is read as the command it is: `\\$(git commit)` and `\\\\$(git commit)`
+ * commit in the outer shell, `\\\$(git commit)` hands the inner shell `\$(`, which runs nothing. One pass: each run
+ * and each substitution is stepped over once (substitutionEnd), and the text never grows.
+ */
+function expandedBody(body) {
+  let out = '';
+  for (let k = 0; k < body.length; k++) {
+    const c = body[k];
+    const next = body[k + 1];
+    if (c === '\\') {
+      let end = k + 1;
+      while (body[end] === '\\') end++;
+      const run = end - k;
+      const after = body[end];
+      if (run % 2 === 1 && (after === '$' || after === '`')) {
+        out += '\\'.repeat((run - 1) / 2) + after;
+        k = end;
+        continue;
+      }
+      const live = run % 2 === 0 && (after === '`' || (after === '$' && body[end + 1] === '('));
+      out += live ? body.slice(k, end) : '\\'.repeat(Math.ceil(run / 2));
+      k = end - 1;
+    } else if ((c === '$' && next === '(') || c === '`') {
+      const end = substitutionEnd(body, k);
+      out += body.slice(k, end + 1);
+      k = end;
+    } else out += c;
+  }
+  return out;
+}
 
 /**
  * The ANSI-C escapes `$'…'` decodes to one character, alike in bash 3.2 and
@@ -536,7 +577,9 @@ function heredocDelimiter(command, from) {
  * output runs (tokenize's `fed`), or stands inside a group still open at its
  * end (1.10.1, tokenize), the body is a script — `bash <<'EOF'` + `git
  * commit` commits, quoted delimiter or not — and is handed back whole, to be
- * read as a command of its own.
+ * read as a command of its own: under a quoted delimiter as written, under an
+ * unquoted one as the shell it feeds receives it (expandedBody, 1.16.0). With
+ * no `spans` (substitutionEnd) a body is only stepped over.
  *
  * @returns {number} the index just past the last terminator line
  */
@@ -569,7 +612,10 @@ function skipHeredocBodies(command, pos, heredocs, spans, shell = false) {
       if ((stripTabs ? line.replace(/^\t+/, '') : line) === word) break;
       if (!quoted || shell) body += `${line}\n`;
     }
-    if (shell) { spans.push(body); continue; }
+    if (shell) {
+      if (spans) spans.push(quoted ? body : expandedBody(body));
+      continue;
+    }
     if (quoted) continue;
     for (let k = 0; k < body.length; k++) {
       if (body[k] === '\\') { k++; continue; } // `\$(` and `` \` `` are literal in a body
@@ -775,6 +821,24 @@ const LONGEST_RESERVED = 7;
  * one word); `$"…"` is a double quote. `$$` is one parameter, so the `$` after
  * it opens nothing.
  *
+ * A WORD THAT HELD AN ESCAPE IS HANDED BACK TOO (1.16.0), as the shell passes
+ * it on: every escape outside quotes off, its character kept (unquote's
+ * `escapes`), because `sh -c git\ commit\ -m\ x` runs the line `git commit -m
+ * x` as `sh -c 'git commit -m x'` does. It is read wherever a word that held a
+ * quote is, with the same quote removal: `echo git\ commit | sh` runs what
+ * `echo 'git commit' | sh` runs, and both are refused alike. A backslash that
+ * ends the text is no escape: both shells drop it, and `git commit\` commits.
+ *
+ * EVAL JOINS ITS WORDS (1.16.0). A command whose program, past the words that
+ * lead one and the wrappers (programWord), is `eval` hands back its words as
+ * ONE command line, in place of each word's own span: each with its quotes and
+ * escapes off, joined by one space, as `eval` joins them. `eval g\it commit`
+ * runs `git commit`, and ``eval \`git commit\` `` the backquoted span its
+ * joined words hold. That line is read as a quoted word is, one level down, and
+ * is never longer than the words it joins. A command starts wherever either
+ * shell may read a reserved word (`reserved`): after a separator, and after a
+ * function's header or a `case` pattern too (`f() { eval …; }`, `x) eval …;;`).
+ *
  * A COMMAND SUBSTITUTION IS A COMMAND OF ITS OWN. An unquoted `$(…)` or
  * backquoted one is part of ONE word of the command around it — in the word it
  * stands as its bare delimiters, `$()` — and what it runs is handed back to be
@@ -916,7 +980,9 @@ const LONGEST_RESERVED = 7;
 function tokenize(command, fed = NOT_FED) {
   const tokens = [];
   const spans = [];
-  const kinds = []; // per span pushed here: 'word' (a quoted word) or 'sub' (what a substitution runs); a body has none
+  // Per span pushed here: 'word' (a word that held a quote or an escape, or eval's joined words) or 'sub' (what a
+  // substitution runs); a body has none.
+  const kinds = [];
   const feeds = []; // per span: how forbidden reads it (endLine), NOT_FED when unset
   const targets = [];
   let text = '';
@@ -954,8 +1020,28 @@ function tokenize(command, fed = NOT_FED) {
   let pieceBrace = false; //   its first character is a plain `{`
   let quoteAt = -1; //         the index of the open quote's first character
   let unreadFrom = -1; //      where the first text starts whose end the guard does not know (WHERE A TEXT'S END IS NOT KNOWN)
+  const starts = []; //        `[token, piece]` for each word of the command being read where `reserved` held at its last piece
+  const wordSpans = []; //     `[token, span]` for each of its words handed back as a span (push)
   let i = 0; //                the scan: a piece ends at `command[i]`
   const span = (text, kind) => { spans.push(text); kinds.push(kind); };
+  // The command just read, before its separator: where it runs `eval`, the words after it are one command line (EVAL
+  // JOINS ITS WORDS) — once: a later `eval` stands in that line and is joined when it is read. Each start is walked
+  // from where the last walk stopped at the earliest, so a run of `(` or `{` is walked once. A start that is its own
+  // program word names it by its last piece: `x)eval` is a pattern, then `eval`.
+  const endCommand = () => {
+    let reached = -1;
+    for (const [start, piece] of starts) {
+      if (start <= reached) continue;
+      const at = programWord(tokens, start);
+      reached = at;
+      if (at + 1 >= tokens.length || !/^\(*eval$/.test(unquote(at === start ? piece : tokens[at].text, true))) continue;
+      for (const [token, k] of wordSpans) if (token > at) spans[k] = '';
+      span(tokens.slice(at + 1).map(({ text: word }) => unquote(word, true)).join(' '), 'word');
+      break;
+    }
+    starts.length = 0;
+    wordSpans.length = 0;
+  };
   const scan = { alike: true }; // what the last nested text read answered: do both shells end it where the guard did?
   // The text that starts at `at` may end elsewhere for a shell: from this line on every line stands in a group nothing closes.
   const unread = (at) => { groups.push(UNREAD_GROUP); if (unreadFrom < 0) unreadFrom = at; };
@@ -1024,6 +1110,7 @@ function tokenize(command, fed = NOT_FED) {
       if (position !== 'argument' && lead && !LEADS_A_COMMAND.has(lead) && !ASSIGNMENT_WORD.test(lead)) position = 'argument';
       // A reserved word may still follow one that leads a command, an option (`time -p if`) or zsh's `coproc`.
       const piece = text.slice(pieceAt);
+      if (reserved) starts.push([tokens.length - 1, piece]);
       // `function` and `coproc` are the keyword only where a reserved word may stand, unquoted and the whole piece:
       // `echo function while` is three plain words. The word behind either is read as a NAME whatever it spells
       // (`-x`, `if`); behind `coproc` it may be an opener instead (`coproc while`, no NAME: `reserved` stays set), and
@@ -1044,7 +1131,11 @@ function tokenize(command, fed = NOT_FED) {
       if (WRITE_REDIRECTS.has(op)) targets.push({ path: plain, op, at: tokens.length });
       if (redirectOp !== '<<' && redirectOp !== '<<-') lineTargets.push(text);
     }
-    if (plain !== text) span(plain, 'word');
+    // A word that held a quote or an escape, with both off as the first shell hands it on (A WORD THAT HELD AN ESCAPE).
+    if (plain !== text || text.includes('\\')) {
+      if (!redirect) wordSpans.push([tokens.length - 1, spans.length]);
+      span(unquote(text, true), 'word');
+    }
     text = '';
     quoted = false;
     redirect = false;
@@ -1085,7 +1176,8 @@ function tokenize(command, fed = NOT_FED) {
       // operator, quote, comment or separator. A backslash-newline continues the
       // line: both go, no separator, and pending heredoc bodies start at the next
       // REAL newline — after the joined line, as bash reads `cat <<EOF \` + `; x`.
-      if (next !== '\n') text += c + next;
+      // A backslash that ends the text goes too, as both shells drop it: `sh -c 'git commit\'` commits.
+      if (next !== '\n' && next !== '') text += c + next;
       i++;
       operatorEnd = false;
       wordShape = 2;
@@ -1212,6 +1304,7 @@ function tokenize(command, fed = NOT_FED) {
     }
     if (SEPARATORS.has(c)) {
       push();
+      endCommand();
       redirect = false;
       tokens.push({ text: c, quoted: false, separator: true });
       position = c === '\r' ? 'unknown' : 'command'; // bash separates nothing on a `\r`: the word it glues on is anywhere
@@ -1256,6 +1349,7 @@ function tokenize(command, fed = NOT_FED) {
   }
   if (quote) unread(quoteAt);
   push(); // a quote the command never closed runs to its end, inside the last word
+  endCommand();
   endLine();
   return { tokens, spans, feeds, targets, unread: unreadFrom };
 }
@@ -1607,8 +1701,8 @@ const XARGS_VALUED = new Set([...'adEIJLnPRSs']);
 const XARGS_VALUED_LONG = new Set(['--arg-file', '--delimiter', '--max-args', '--max-chars', '--max-procs', '--process-slot-var']);
 
 /**
- * The index of the word a run of wrappers at `j` runs — `env` and its `K=V` words, `command`, `nice` and its `-n N`,
- * `sudo`, `exec`, `time`, `nohup`, `timeout` and its duration — or `j` itself: `xargs env git` and `nice git commit`
+ * The index of the word a run of wrappers at `j` runs — `env` and its `K=V` words, `builtin`, `command`, `nice` and its
+ * `-n N`, `sudo`, `exec`, `time`, `nohup`, `timeout` and its duration — or `j` itself: `xargs env git` and `nice git commit`
  * run git. Any other option of theirs (`sudo -u x`, `nice -5`, `env -i`, `timeout -s KILL 5`) is where it stops.
  */
 function pastWrappers(tokens, j) {
@@ -1618,7 +1712,7 @@ function pastWrappers(tokens, j) {
     if (name === 'env') for (j++; /^[A-Za-z_]\w*=/.test(word(j) ?? ''); j++);
     else if (name === 'nice') j += word(j + 1) === '-n' ? 3 : 1;
     else if (name === 'timeout') j += word(j + 1)?.startsWith('-') ? 1 : 2;
-    else if (name === 'command' || name === 'sudo' || name === 'exec' || name === 'time' || name === 'nohup') j++;
+    else if (name === 'builtin' || name === 'command' || name === 'sudo' || name === 'exec' || name === 'time' || name === 'nohup') j++;
     else return Math.min(j, tokens.length);
   }
 }
@@ -2077,12 +2171,22 @@ const rebaseTakesValue = (name) => REBASE_VALUE_LONG.has(name)
  * as the shell hands them on, so `'\''` — the standard way to put a quote in a
  * single-quoted word — re-reads as the quote it stands for: `sh -c 'sh -c
  * '\''git commit'\'''` runs `sh -c 'git commit'`.
+ *
+ * With `escapes` (1.16.0) every escape outside quotes comes off, its character
+ * kept: the word as the first shell hands it to a second one, which is how a
+ * word is read again as a command line (tokenize's spans): `git\ commit` is the
+ * line `git commit`.
  */
-function unquote(text) {
+function unquote(text, escapes = false) {
   let out = '';
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
-    if (c === '\\') { out += text[i + 1] === "'" || text[i + 1] === '"' ? text[i + 1] : text.slice(i, i + 2); i++; continue; }
+    if (c === '\\') {
+      const e = text[i + 1];
+      out += e === undefined ? c : escapes || e === "'" || e === '"' ? e : c + e;
+      i++;
+      continue;
+    }
     if (c === '$' && text[i + 1] === '$') { out += '$$'; i++; continue; }
     if (c === '$' && text[i + 1] === "'") {
       const a = ansiC(text, i + 2);
@@ -2815,9 +2919,10 @@ class TooWide extends TooDeep {}
  * Everything a guarded role may not run, in one question: the command is
  * tokenized once, its comments with it, and each invocation is answered — a history
  * writer always, one fed by xargs when FED_BY_XARGS_WRITES names it, the others
- * by their arguments (WRITES_BY_ARGUMENTS). Then every quoted word and every
+ * by their arguments (WRITES_BY_ARGUMENTS). Then every quoted word, every
+ * escaped word, `eval`'s joined words, and every
  * command or process substitution is asked the same question, because `sh -c
- * 'git commit'`, `$(git commit)` and `>(git commit)` run it. Each step is a single pass and there are at most QUOTE_DEPTH + 1
+ * 'git commit'`, `sh -c git\ commit`, `$(git commit)` and `>(git commit)` run it. Each step is a single pass and there are at most QUOTE_DEPTH + 1
  * levels, so a 10 KB command costs milliseconds and is never tiled. Where tokenize could not tell where a text of this
  * level ends (`unread`, 1.16.0), the git writes the rest of the level spells out are answered with its own (namedWrites).
  *
