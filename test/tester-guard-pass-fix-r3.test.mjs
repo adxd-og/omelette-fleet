@@ -1,0 +1,99 @@
+/**
+ * omelette-fleet :: test/tester-guard-pass-fix-r3.test.mjs
+ * 1.16.0 fix round 3, tester's re-review. Rows that kill the mutants of round 3's two caches and of its per-comparison
+ * charge that nothing else killed (run 2026-12-14 with scripts/mutants.mjs over every guard test file), driven through
+ * the rendered guard as a child process (the bracket-cost row that pins a finding is in tester-guard-pass-fix-r3-brackets.test.mjs):
+ *   - the walk cache is keyed by the compiled form of a word (walkKey): two words that compile alike in all but one
+ *     part of it are two walks, so a command holding both is refused whichever comes first. Each pair below has one
+ *     word that names a curated file and one that does not, and the part the key must carry: zsh's reading of a
+ *     component, a `**` that is not a `*`, a negated bracket, a class, a range's end, a `?` that is not a `*`;
+ *   - the refusal of the 65 536 spellings comes inside 3 s (the mutant that charges a sixteenth of a step per comparison
+ *     is caught by this row alone);
+ *   - the `chars` cache (an entry's code points) has no row here: every mutant of it was caught by eight or more files.
+ * No pair here is a spelling of one pattern: where two spellings compile to one walk the answer is the same either way
+ * (the guard's own tests pin that), so none is asserted.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+
+const guardPath = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'omelette-guard-fixr3-'));
+  const path = join(dir, 'omelette-guard.mjs');
+  writeFileSync(path, renderHookFile(HOOK_FILES[0], '1.2.3'));
+  return path;
+})();
+
+/** A project: `.omelette/` with backlog.md, decisions.md, ledger-x.md and a ledger named by an astral character; src/a.js. */
+function project() {
+  const parent = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-fixr3-')));
+  const dir = join(parent, 'proj');
+  for (const d of ['.omelette/reports', 'src', 'out']) mkdirSync(join(dir, d), { recursive: true });
+  for (const f of ['.omelette/backlog.md', '.omelette/decisions.md', '.omelette/ledger-x.md', '.omelette/ledger-\u{1F600}.md', 'src/a.js']) writeFileSync(join(dir, f), 'x\n');
+  return dir;
+}
+
+function fire(cwd, command, agent) {
+  const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) };
+  const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd, timeout: 10000 });
+  return { code: r.status, err: (r.stderr || '').trim() };
+}
+
+// `hit` names a curated file in bash 3.2 or zsh 5.9 (run 2026-12-14), `miss` names none, and both compile to one
+// bash reading or to one walk but for the part named.
+const PAIRS = [
+  ['zsh reading', ".omelette/b'[!]'c*klog.md", '.omelette/b[!]c*klog.md'],
+  ['deep `**` against `*`', '*/.omelette/ledger-x.md', '**/.omelette/ledger-x.md'],
+  ['negated bracket', '.omelette/ledger-[!x\u{1F600}].md', '.omelette/ledger-[x\u{1F600}].md'],
+  ['class', '.omelette/ledger-[[:digit:]].md', '.omelette/ledger-[[:alpha:]].md'],
+  ['range end', '.omelette/ledger-[a-c].md', '.omelette/ledger-[a-z].md'],
+  ['bracket members', '.omelette/ledger-[y].md', '.omelette/ledger-[x].md'],
+  ['`?` against `*`', '.omelette/?ledger-x.md', '.omelette/*ledger-x.md'],
+];
+
+test('the walk cache keeps apart words that compile alike but name different files: the pair is refused in either order', () => {
+  const dir = project();
+  for (const agent of [undefined, 'omelette-coder']) {
+    for (const [part, miss, hit] of PAIRS) {
+      const who = agent ?? 'main thread';
+      assert.equal(fire(dir, `rm ${miss}`, agent).code, 0, `${who}, ${part}: ${miss} alone names no curated file`);
+      assert.equal(fire(dir, `rm ${hit}`, agent).code, 2, `${who}, ${part}: ${hit} alone names a curated file`);
+      for (const command of [`rm ${miss} ${hit}`, `rm ${hit} ${miss}`, `rm -rf ${miss} ${hit}`, `echo x > ${miss} > ${hit}`]) {
+        const r = fire(dir, command, agent);
+        assert.equal(r.code, 2, `${who}, ${part}: ${command} should be refused: ${r.err}`);
+      }
+    }
+  }
+});
+
+// The shape of round 3's finding: 65 536 spellings of one pattern whose reading is longer than every name it meets. Run
+// 2026-12-14, the round-2 guard passed it after 26.7 s; the round-3 guard refuses it in about 0.5 s. The refusal itself
+// has to come inside the hook's clock, or the command runs unguarded: a budget sixteen times larger answers the same
+// refusal after about eight seconds, which a test asking only for exit 2 does not see.
+test('65 536 spellings of one glob over 20 000 names are refused as too much to match, in under 3 s, for every caller', () => {
+  const dir = project();
+  mkdirSync(join(dir, 'big'));
+  for (let i = 0; i < 20000; i++) writeFileSync(join(dir, 'big', `f${i}.txt`), 'x');
+  const base = 'big/f**0**1**2**3**4**5**6**7.txt';
+  const at = [...base].map((c, i) => (c === '*' ? i : -1)).filter((i) => i >= 0);
+  const words = [];
+  for (let m = 0; m < 1 << at.length; m++) {
+    let s = '';
+    for (let i = 0; i < base.length; i++) { const b = at.indexOf(i); s += b >= 0 && ((m >> b) & 1) ? `'*'` : base[i]; }
+    words.push(s);
+  }
+  for (const agent of [undefined, 'omelette-reviewer']) {
+    for (const command of [`rm ${words.join(' ')}`, `mv ${words.join(' ')} out/`]) {
+      const t = Date.now();
+      const r = fire(dir, command, agent);
+      const ms = Date.now() - t;
+      assert.equal(r.code, 2, `${agent ?? 'main thread'}: ${command.slice(0, 20)}… exit ${r.code}: ${r.err}`);
+      assert.match(r.err, /too much to match/, `${agent ?? 'main thread'}: the refusal names the budget`);
+      assert.ok(ms < 3000, `${agent ?? 'main thread'}: refused after ${ms} ms, past the clock a hook is given`);
+    }
+  }
+});
