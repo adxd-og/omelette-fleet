@@ -469,7 +469,7 @@ test('guard: a brace expansion in the program word is refused unread when any al
     ['git pu{s..s..1}h', REFUSED],
     [`git -C {.,${C}} -m x`, REFUSED],
     [`git {--no-pager,-p} ${C} -m x`, REFUSED],
-    [`git {log,${C}}`, REFUSED],
+    [`git {log,${C}}`, ALLOWED], // 1.16.0: the shells run `git log commit`, a read (the session's ruling on the fix dispatch)
     ['git {log,status}', ALLOWED],
     ['git {st,sta}tus', ALLOWED],
     // BRACE_CAP is 256 words: 2^8 are read, 2^9 are read as anything at all.

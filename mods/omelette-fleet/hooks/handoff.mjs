@@ -85,6 +85,20 @@ const READ_MAX = 4 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 2000;
 
 /**
+ * What every git the mod runs in a project carries (1.16.0), against the programs the repository's own config may name
+ * for a read: the list points `core.hooksPath` at /dev/null, sets `core.fsmonitor` false, blanks `filter.lfs.smudge`
+ * and `filter.lfs.process` and sets `filter.lfs.required` false. It blanks no clean filter: any `filter.<name>.clean`,
+ * `filter.lfs.clean` included, given a path by `.gitattributes`, may still run where a git reads the work tree (the
+ * guard's stamp, `git status`). The entries of core/clone.mjs's CLONE_CONFIG that apply to a
+ * read, repeated (the mod imports nothing from the package); its twin in the guard: hooks/omelette-guard.mjs's
+ * GIT_READ_CONFIG.
+ */
+const GIT_READ_CONFIG = [
+  '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
+  '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.process=', '-c', 'filter.lfs.required=false',
+];
+
+/**
  * The branch a ledger's header names: `null` with no `branch:` line in its
  * first HEADER_LINES lines (headerless), else the name the line carries ('' for
  * a line that does not hold one name).
@@ -100,7 +114,8 @@ function headerBranch(text) {
 /**
  * Whether a ledger naming `branch` is open: headerless or standing, yes;
  * a name git could not be handed, no; else `git show-ref --verify --quiet
- * refs/heads/<branch>` exits 0 (one run, 2 s; a run that fails is not open).
+ * refs/heads/<branch>` exits 0 (one run, 2 s, GIT_READ_CONFIG before the
+ * subcommand; a run that fails is not open).
  * @param {any} $ the engine interface
  * @param {string} cwd
  * @param {string | null} branch
@@ -110,7 +125,7 @@ async function isOpen($, cwd, branch) {
   if (branch === null || STANDING.has(branch)) return true;
   if (!BRANCH.test(branch)) return false;
   try {
-    const ran = await $.process.run(['git', 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { cwd, timeoutMs: GIT_TIMEOUT_MS });
+    const ran = await $.process.run(['git', ...GIT_READ_CONFIG, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { cwd, timeoutMs: GIT_TIMEOUT_MS });
     return ran.exitCode === 0;
   } catch {
     return false;

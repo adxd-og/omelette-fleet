@@ -115,7 +115,6 @@ test('curated: appends, reads, moving away, copying from, names that merely cont
     `cat > ${B}.bak`, `cat > ${L}.bak`, 'cat > .omelette/notes.md', 'cat > .omelette/ledger-a/b.md', 'cat > .omelette/sub/ledger-a.md', 'cat > .omelette/archive/ledger-a.md',
     'cat > backlog.md', 'cat > sub/.omelette/backlog.md', 'cat > docs/notes.md', 'echo x 2>/dev/null', 'echo x >&2', 'echo x 2>&1',
     // An expansion the guard does not perform is not a known path.
-    'cd docs && cat > ~root/DECISIONS.md', 'cd .omelette && cat > ~nobody/backlog.md',
     'cat > .omelette/ledger-$X.md', 'cd docs && cat > "$D/DECISIONS.md"', 'cat > `pwd`/.omelette/backlog.md',
     'cat > $PWD/.omelette/backlog.md', 'cat > "$PWD/.omelette/ledger-x.md"', 'cat > $(pwd)/.omelette/backlog.md',
     // A quoted body is text: `sh -c` and the like are out of its reach, said in the script.
@@ -127,6 +126,14 @@ test('curated: appends, reads, moving away, copying from, names that merely cont
       const r = fire(g, bashEvent(dir, command, agent), dir);
       assert.equal(r.code, 0, `${JSON.stringify(command)} (${agent || 'main thread'}) should pass: ${r.out}${r.err}`);
       assert.equal(r.err, '', `${JSON.stringify(command)} (${agent || 'main thread'})`);
+    }
+  }
+  // `~user` may be the operator's own home: a write under it that could name a curated file is read as one in an unknown directory (1.16.0).
+  for (const [command, file] of [['cd docs && cat > ~root/DECISIONS.md', 'DECISIONS.md'], ['cd .omelette && cat > ~nobody/backlog.md', 'backlog.md']]) {
+    for (const agent of EVERY_AGENT) {
+      const r = fire(g, bashEvent(dir, command, agent), dir);
+      assert.equal(r.code, 2, `${JSON.stringify(command)} (${agent || 'main thread'}) should be refused: ${r.out}${r.err}`);
+      assert.equal(r.err, `${BASH_CURATED(file)}\n`, `${JSON.stringify(command)} (${agent || 'main thread'})`);
     }
   }
 });

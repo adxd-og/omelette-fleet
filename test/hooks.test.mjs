@@ -395,7 +395,8 @@ test('PreCompact (1.8.0): a branch name outside ^[\\w./-]{1,64}$ is `unknown`; a
   // git itself refuses `we ird` as a branch name, so a git on PATH says it.
   const { proj: weird } = stampRepo(g, 'weird', 'main');
   const fake = mkdtempSync(join(tmpdir(), 'omelette-fakegit-'));
-  writeFileSync(join(fake, 'git'), '#!/bin/sh\nif [ "$2" = "--abbrev-ref" ]; then echo "we ird"; else echo "abc1234"; fi\n');
+  // `--abbrev-ref` wherever it stands among the arguments: the guard puts its `-c` options before the subcommand (1.16.0).
+  writeFileSync(join(fake, 'git'), '#!/bin/sh\ncase " $* " in *" --abbrev-ref "*) echo "we ird";; *) echo "abc1234";; esac\n');
   chmodSync(join(fake, 'git'), 0o755);
   r = fire(g.path, { hook_event_name: 'PreCompact', trigger: 'manual', cwd: weird }, weird, { ...process.env, PATH: fake });
   assert.equal(r.code, 0, r.err);
@@ -1693,15 +1694,16 @@ test('curated (round 2): `~/` is the home directory, quoted or not; `~user/` is 
   mkdirSync(join(proj, '.omelette'), { recursive: true });
   writeFileSync(join(proj, '.omelette', 'backlog.md'), '# backlog\n');
   const env = { PATH: process.env.PATH, HOME: home };
-  for (const [command, code] of [
+  for (const [command, code, file = '.omelette/backlog.md'] of [
     ['cat > ~/proj/.omelette/backlog.md', 2],
     ['cat > "~/proj/.omelette/backlog.md"', 2],
     ['tee ~/proj/.omelette/backlog.md', 2],
-    ['cat > ~someone/proj/.omelette/backlog.md', 0],
+    // `~user` may be the operator's own home: a write under it that could name a curated file is read as one in an unknown directory (1.16.0).
+    ['cat > ~someone/proj/.omelette/backlog.md', 2, 'backlog.md'],
   ]) {
     const r = fireIn(g.path, preToolUse({ agent_type: undefined, cwd: proj, tool_input: { command } }), proj, env);
     assert.equal(r.code, code, `${command}: ${r.err}`);
-    assert.equal(r.err.trim(), code === 2 ? BASH_CURATED('.omelette/backlog.md') : '');
+    assert.equal(r.err.trim(), code === 2 ? BASH_CURATED(file) : '');
   }
 });
 

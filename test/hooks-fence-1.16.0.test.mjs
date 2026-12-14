@@ -206,6 +206,25 @@ test('fence: a write through a case alias of the project path or a link above it
   fenceRows(dir, rows);
 });
 
+// Fix round 2 (run on macOS find: `find src -type d -empty -delete` removes src/empty and leaves the files): a find
+// that removes empty directories alone writes no file the curated rule reads, and removes directories in the project:
+// the reviewer's write. Outside the project it passes, and for the main thread and the coder it passes.
+test('fence: the reviewer\'s find that removes empty directories in the project is refused; outside it, and for anyone else, it passes', () => {
+  const { dir, outside } = project();
+  mkdirSync(join(dir, 'out'));
+  fenceRows(dir, [
+    ['find src -type d -empty -delete', 2], ['find . -type d -empty -delete', 2], ['find out -type d -delete', 2],
+    ['find .omelette -type d -delete', 2],
+    [`find ${outside} -type d -empty -delete`, 0], ['find src -type f -exec cp {} /tmp/ \\;', 0],
+  ]);
+  for (const agent of [null, 'omelette-coder']) {
+    for (const command of ['find src -type d -empty -delete', 'find .omelette -type d -delete']) {
+      const r = bash(dir, command, agent);
+      assert.equal(r.code, 0, `${agent ?? 'main thread'}: ${command}: ${r.err}`);
+    }
+  }
+});
+
 // F3, the session's ruling on T6: an mv whose source lies in the project takes the file out of it, as rm does — refused
 // for the reviewer when something is there to move; its own report moves as the report check reads either end. The
 // curated rule reads mv's destination alone: moving a curated file away stays the way to replace it, for everyone else.

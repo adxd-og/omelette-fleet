@@ -67,6 +67,12 @@ test('new writers: dd of=, ln -f, rsync and install write their destination', ()
     ['rsync -a .omelette/ /tmp/omelette-t5b-backup/', 0],
     ['install -d .omelette/x', 0],
     [`install ${B} /tmp/omelette-t5b-b`, 0],
+    // git's --output (run on 2.38.1: each writes its file, relative to -C's directory).
+    [`git log --output=${B}`, 2, B],
+    ['git -C .omelette log --output=backlog.md', 2, B],
+    [`git diff --output ${L} HEAD`, 2, L],
+    ['git log --oneline > out.txt', 0],
+    [`git log -- ${B}`, 0],
   ]);
 });
 
@@ -84,6 +90,11 @@ test('rsync: a delete option removes under its destination as rm -r does; --remo
     ['rsync -a src/ .', 0],
     ['rsync -a --dele src/ .omelette', 0],
     ['rsync -a --remove-source-files src/x out/', 0],
+    // An option that takes a value takes it after the operands too (run, macOS rsync: each writes the backlog).
+    ['rsync -a sub/backlog.md .omelette/ -e ssh', 2, B],
+    [`rsync sub/backlog.md ${B} --log-file l`, 2, B],
+    [`rsync sub/backlog.md ${B} --exclude x`, 2, B],
+    ['rsync -a sub/ out/ -e ssh', 0],
   ]);
 });
 
@@ -102,6 +113,32 @@ test('find: -delete, or -exec running a writer, from a .omelette/ or with a patt
     ['find .omelette/reports -delete', 0],
     ['find . -type d -empty -delete', 0],
     ["find .omelette -name '*.tmp' -delete", 0],
+    // The command -exec runs decides by its own rule what it writes of the names found: mv away and cp out write none,
+    // sed writes them under -i alone, cp writes the one it is handed as its destination (run, bash 3.2 and zsh 5.9).
+    ["find .omelette -name 'ledger-*' -exec mv {} .omelette/archive/ \\;", 0],
+    ['find .omelette -name backlog.md -exec cp {} /tmp/ \\;', 0],
+    ["find . -name '*.mjs' -exec sed -n 1p {} \\;", 0],
+    ['find .omelette -name backlog.md -exec sed -i.bak s/a/b/ {} \\;', 2, B],
+    ['find .omelette -name backlog.md -exec cp src/x {} \\;', 2, B],
+  ]);
+});
+
+test('find: an expression that is no plain conjunction of name patterns is rm -r of its start points; a recursive writer, a wrapper, its own operands', () => {
+  // Run (bash 3.2 and zsh 5.9, macOS find): each refused row removes the backlog; the controls remove nothing curated.
+  rows(project(), [
+    ['find . -delete', 2, B],
+    ['find . -type f -delete', 2, B],
+    ['find . ! -name x -delete', 2, B],
+    ["find . -name '*.tmp' -o -name x -delete", 2, B],
+    ["find . -regex '.*backlog.*' -delete", 2, B],
+    ['find . -name .omelette -exec rm -rf {} +', 2, B],
+    ['find . -name backlog.md -exec env rm {} +', 2, B],
+    [`find /dev/null -exec rm ${B} \\;`, 2, B],
+    ['find . -type d -delete', 0],
+    ['find . -type d -empty -delete', 0],
+    ['find . -name __pycache__ -exec rm -rf {} +', 0],
+    ['find src -type f -delete', 0],
+    ['find . -name .omelette -exec ls {} +', 0],
   ]);
 });
 
@@ -136,6 +173,12 @@ test('xargs: a writer fed by a pipeline that names a curated file is refused; a 
     ['echo .omelette/notes.md | xargs rm', 0],
     [`echo ${B}; ls | xargs rm`, 0],
     ['find .omelette -name x | xargs rm', 0],
+    // The writer's own rule decides what it writes of the names xargs hands it (run, bash 3.2 and zsh 5.9).
+    ['ls .omelette/ledger-*.md | xargs -I{} mv {} .omelette/archive/', 0],
+    ['ls src | xargs sed -n 1p', 0],
+    [`echo ${B} | xargs sed -i.bak s/a/b/`, 2, B],
+    [`echo src/x ${B} | xargs mv`, 2, B], // the last name is mv's destination
+    ['echo /tmp/backlog.md | xargs -I{} mv {} .omelette/', 2, B],
   ]);
 });
 
@@ -148,6 +191,23 @@ test('cd: the shell may still be where it was — both are kept, at most sixteen
     [`${away(16)}echo x > backlog.md`, 2, 'backlog.md'],
     ['cd sub && echo x > backlog.md', 0],
     ['cd docs && cat > DECISIONS.md', 2, 'DECISIONS.md'],
+    // A subshell's `)` on a redirection's word, a target or not, ends it (run, bash 3.2 and zsh 5.9: both write the backlog).
+    [`(cd sub 2>&1) && echo x > ${B}`, 2, 'backlog.md'],
+    [`(cd sub </dev/null) && echo x > ${B}`, 2, 'backlog.md'],
+    ['(cd sub 2>&1 && echo x > backlog.md)', 0],
+    // An option cdTarget does not know leaves the shell where it may be (run: bash's `pushd -n` and zsh's `pushd -q`
+    // swap the stack and stay; each writes the backlog).
+    [`pushd . && pushd -n && echo x > ${B}`, 2, 'backlog.md'],
+    [`pushd . && pushd -q && echo x > ${B}`, 2, 'backlog.md'],
+    [`cd -P sub && echo x > ${B}`, 0],
+    // After a cd a relative destination may be a directory where the shell is (run: each replaces the backlog).
+    ['cd . && cp /tmp/backlog.md .omelette', 2, 'backlog.md'],
+    ['cd . && mv /tmp/backlog.md .omelette', 2, 'backlog.md'],
+    ['cd . && ln -sf /tmp/backlog.md .omelette', 2, 'backlog.md'],
+    ['cd . && install /tmp/backlog.md .omelette', 2, 'backlog.md'],
+    ['cd . && rsync /tmp/backlog.md .omelette', 2, 'backlog.md'],
+    ['cd . && cp /tmp/backlog.md src', 0],
+    ['cd sub && cp /tmp/backlog.md .', 0],
   ]);
   rows(join(dir, '.omelette'), [
     ['cd reports && echo x > backlog.md', 0],
@@ -241,6 +301,20 @@ test('after a cd the guard cannot follow, a write whose last component is a cura
   ]);
 });
 
+test('`~+` is the directory the shell is in; after any other `~word` the directory is one the guard cannot name', () => {
+  // Run, bash 3.2 and zsh 5.9: `~+` expands to $PWD, `~-` to $OLDPWD; each refused row rewrites the backlog.
+  rows(project(), [
+    [`echo x > ~+/${B}`, 2, B],
+    [`rm ~+/${B}`, 2, B],
+    [`cd .omelette && echo x > ~-/${B}`, 2, 'backlog.md'],
+    [`echo x > ~someone/${B}`, 2, 'backlog.md'],
+    ['echo x > ~+/notes.md', 0],
+    ['cd sub && echo x > ~+/backlog.md', 0],
+    ['echo x > ~someone/notes.md', 0],
+    [`echo x >> ~+/${B}`, 0],
+  ]);
+});
+
 test('after a cd the guard cannot follow, a find that deletes is refused when it may reach a curated file', () => {
   rows(realpathSync(mkdtempSync(join(tmpdir(), 'omelette-t5b-bare-'))), [
     ['cd "$d" && find .omelette -delete', 2, '.omelette'],
@@ -289,6 +363,70 @@ test('cost: a walk is read once per event, and a command of many distinct walks 
     assert.equal(r.code, 2, r.err);
     assert.equal(r.err, `${name}: too much to read — the command's globs, recursive writes and finds would read over 65536 directories; split it`);
   }
+});
+
+test('cost: glob matching is bounded per event — a find -path against a start point of 1 MB is refused inside 2 s, never let through', () => {
+  // The matcher is O(pattern × path): `find ./×50000.omelette -path '*./×25000X' -delete` took 19 s before the bound.
+  const dir = project();
+  const shape = (n) => `find ${'./'.repeat(n)}.omelette -path '*${'./'.repeat(n / 2)}X' -delete`;
+  for (const [agent, name] of [[undefined, 'main thread'], ['omelette-coder', 'omelette-coder']]) {
+    const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: dir, tool_input: { command: shape(333_000) }, ...(agent ? { agent_type: agent } : {}) };
+    const started = Date.now();
+    const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd: dir, timeout: 30000 });
+    const ms = Date.now() - started;
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(r.stderr.trim(), `${name}: too much to match — the command's patterns would take over 67108864 steps against its paths; split it`);
+    assert.ok(ms < 2000, `${ms} ms`);
+  }
+  rows(dir, [[shape(3000), 0], ["find ./src -path '*.tmp' -delete", 0]]);
+});
+
+test('cost: 150 000 operands, each in a .omelette/ of its own, are answered inside the mod\'s 2 s with a fleet home present', () => {
+  // isFleetHome realpaths a directory once per event, and one that is not there not at all: 3 s before (past the
+  // mod's clock, which lets the call go on), 0.6–1.1 s on 1.15.1.
+  const dir = project();
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-t5b-home-')));
+  mkdirSync(join(home, '.omelette'));
+  const operands = Array.from({ length: 150_000 }, (_, k) => `d${k}/.omelette/backlog.md`).join(' ');
+  for (const [command, code] of [[`rm ${operands}`, 0], [`rm ${operands} ${B}`, 2]]) {
+    const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: dir, tool_input: { command } };
+    const started = Date.now();
+    const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd: dir, timeout: 30000, env: { PATH: process.env.PATH, HOME: home } });
+    const ms = Date.now() - started;
+    assert.equal(r.status, code, r.stderr);
+    assert.equal(r.stderr.trim(), code === 2 ? BASH_CURATED(B) : '');
+    assert.ok(ms < 2000, `${ms} ms for ${command.length} characters`);
+  }
+});
+
+test('cost: an input-sized list of words is never spread into a call — 150 000 operands refuse the write behind them inside 2 s', () => {
+  // A spread of over about 120 000 arguments throws, and a throw lets the call go on (the guard's catch-all exits 0).
+  const dir = project();
+  const words = Array.from({ length: 150_000 }, (_, k) => `x${k}`).join(' ');
+  const timed = (command, agent) => {
+    const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: dir, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) };
+    const started = Date.now();
+    const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd: dir, timeout: 30000 });
+    return { code: r.status, err: (r.stderr || '').trim(), ms: Date.now() - started };
+  };
+  for (const command of [
+    `rm -- ${words} ${B}`,
+    `sed -i '' s/a/b/ -- ${words} ${B}`,
+    `perl -pi -e s/a/b/ -- ${words} ${B}`,
+    `find /dev/null -exec rm ${words} ${B} \\;`,
+    `echo ${B} ${'| xargs rm '.repeat(60_000)}`,
+  ]) {
+    const r = timed(command);
+    assert.equal(r.code, 2, `${command.slice(0, 40)}…: ${r.err}`);
+    assert.equal(r.err, BASH_CURATED(B));
+    assert.ok(r.ms < 2000, `${r.ms} ms for ${command.slice(0, 40)}…`);
+  }
+  assert.equal(timed(`rm -- ${words}`).code, 0);
+  // The git rule's reading of an unread text: 130 000 writes it names behind a quote that never closes (1.04 MB; exit 0
+  // before).
+  const unread = timed(`echo '${'; git am'.repeat(130_000)}`, 'omelette-coder');
+  assert.equal(unread.code, 2, unread.err);
+  assert.ok(unread.ms < 2000, `${unread.ms} ms`);
 });
 
 // F1 (probed in bash 3.2.57 and zsh 5.9, 2026-12-14): zsh reads `>&|` and `>&!` as clobbering both streams into a file,

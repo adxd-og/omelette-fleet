@@ -26,6 +26,18 @@ const CONTROLS = [
   'timeout 5 npm test',
   'cd sub && echo x > backlog.md',
   'echo x >> .omelette/backlog.md',
+  // The fix dispatch's controls (.omelette/reports/guard-pass-fix-dispatch.md, "Controls that must stay exit 0").
+  'time npm test',
+  'git log | head',
+  'git status 2>&1',
+  'find . -name __pycache__ | xargs rm -rf',
+  'rm -rf node_modules',
+  'cd sub && echo x > notes.md',
+  '(cd sub && npm test) && echo ok',
+  'pushd sub && ls && popd',
+  'mv .omelette/ledger-x.md .omelette/archive/',
+  'rsync -a src/ out/',
+  'env FOO=1 node x.js',
 ];
 
 test('the over-refusal budget: every control passes, as the main thread and as omelette-coder', () => {

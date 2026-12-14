@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
@@ -293,5 +293,155 @@ test('fix round 1 controls: the words beside F1–F3 pass as the main thread and
     ['export PATH=/x:$PATH', ''],
     ['exec node server.js', ''],
     ['exec -a name node x.js', ''],
+  ]);
+});
+
+test('the `!` redirections are read both ways: bash\'s word `!` and zsh\'s target behind it', () => {
+  // Run with a fake git: `git >>! y commit -m x` and `git >&! y commit -m x` commit in zsh (y is the target), and
+  // `git >! commit -m x`, `git &>! commit -m x` commit in bash (`!` is the target, commit the subcommand).
+  said([
+    ['git >>! y commit -m x', REFUSAL],
+    ['git >&! y commit -m x', REFUSAL],
+    ['git >! commit -m x', REFUSAL],
+    ['git &>! commit -m x', REFUSAL],
+    ['git 2>! commit -m x', REFUSAL],
+    ['git >! y status', ''],
+    ['git >>! y log', ''],
+    ['git log >! out.txt', ''],
+  ]);
+});
+
+test('a global long option with an empty value is stepped over: git commits behind it', () => {
+  // Run on git 2.38.1 in a throwaway repository: both commit.
+  said([
+    ['git --namespace= commit -m x', REFUSAL],
+    ['git --exec-path= commit -m x', REFUSAL],
+    ['git --namespace= status', ''],
+  ]);
+});
+
+test('a subshell\'s `)` on the last word is no part of it: every reader reads the option git is handed', () => {
+  // Run with a fake git: bash 3.2 and zsh 5.9 hand git `reset --hard`, `clean -n -f --no-dry-run`, … without the `)`.
+  const CONFIG = 'omelette-coder never writes git config (a git config write, or an alias or include set with -c or --config-env); report instead';
+  said([
+    ['(git reset --hard)', REFUSAL],
+    ['(git clean -n -f --no-dry-run)', TREE],
+    ['(git switch main --discard-changes)', TREE],
+    ['(git checkout main --force)', TREE],
+    ['(git config --edit)', CONFIG],
+    ['(git symbolic-ref HEAD --delete)', REFUSAL],
+    ['(git reset)', ''],
+    ['(git clean -n)', ''],
+    ['(git checkout main)', ''],
+  ]);
+});
+
+test('env -S runs its string split as env splits it: the git in it is read as a command line', () => {
+  // Run with a fake git (/usr/bin/env, bash 3.2 and zsh 5.9): each hands git the write.
+  said([
+    ["env -S'git commit -m x'", REFUSAL],
+    ['env -S"git push"', REFUSAL],
+    ["env -iS'git commit -m x'", REFUSAL],
+    ['env -Sgit\\ commit', REFUSAL],
+    ["env -S 'git\\_commit\\_-m\\_x'", REFUSAL],
+    ["env -S'git status'", ''],
+    ['env FOO=1 node x.js', ''],
+  ]);
+});
+
+test('a tag option with an escape is the option git reads; a group glued inside a word keeps the `#` behind it', () => {
+  // Run: git 2.38.1 tags v1 for `git tag --format -l v1` (`--format` takes `-l`); with a fake git, bash 3.2 and zsh 5.9
+  // commit for `a=x=(y)#z; git commit -m x`, zsh for `ls a(x)#x; git commit -m x` (a glob group, then no comment).
+  said([
+    ['git tag --for\\mat -l v1', REFUSAL],
+    ['a=x=(y)#z; git commit -m x', REFUSAL],
+    ['ls a(x)#x; git commit -m x', REFUSAL],
+    ['git tag -l v1', ''],
+    ['(cd x)#y; git commit -m x', ''],
+    ['echo a(x) #git commit -m x', ''],
+  ]);
+});
+
+test('a log-family reader that writes a file through --output is refused to a guarded role', () => {
+  // Run on git 2.38.1 in a throwaway repository: each writes o; after `--` the option is a path and nothing is written.
+  said([
+    ['git log --output=o', REFUSAL],
+    ['git diff --output o HEAD', REFUSAL],
+    ['git show HEAD --output=o', REFUSAL],
+    ['git diff-tree -p HEAD --output=o', REFUSAL],
+    ['git log --oneline', ''],
+    ['git log -- f --output=o', ''],
+    ['git diff HEAD', ''],
+  ]);
+});
+
+test('a braced subcommand is what the shells make of it: `git {log,commit}` is a log, the forms beside it write', () => {
+  // Run with a fake git (bash 3.2 and zsh 5.9): `git commit log`, `git log commit -m x`, `git commit`, `git log --output=f`;
+  // `{git,} commit` is `git commit` in bash. A braced option in the subcommand's place is refused unread.
+  const UNREAD = `${REFUSAL} — a command substitution where git or its subcommand goes is not read`;
+  said([
+    ['git {log,commit}', ''],
+    ['git {log,commit} -m x', ''],
+    ['git {commit,log}', REFUSAL],
+    ['git {commit,}', REFUSAL],
+    ['{git,} commit', UNREAD],
+    ['git {log,--output=f}', UNREAD],
+  ]);
+});
+
+test('the git the guard runs in a project runs no program its config names: core.fsmonitor never runs on PreCompact or SessionStart', () => {
+  // Run on git 2.38.1: `git status` runs core.fsmonitor, and the PreCompact stamp runs `git status --porcelain` in the
+  // project. The repository is made by hand here (HEAD, config, refs): the only git that runs is the guard's own.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-guard-pass-t3-fsmonitor-')));
+  const home = join(root, 'home');
+  mkdirSync(home);
+  const marker = join(root, 'marker');
+  const script = join(root, 'fsmonitor.sh');
+  writeFileSync(script, `#!/bin/sh\necho ran >> '${marker}'\nexit 1\n`);
+  chmodSync(script, 0o755);
+  const path = join(root, 'omelette-guard.mjs');
+  writeFileSync(path, renderHookFile(HOOK_FILES[0], '1.2.3', { enabled: true }));
+  const repo = (name, fsmonitor) => {
+    const proj = join(root, name);
+    for (const d of ['.git/objects', '.git/refs/heads', '.omelette']) mkdirSync(join(proj, d), { recursive: true });
+    writeFileSync(join(proj, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+    writeFileSync(join(proj, '.git', 'config'), `[core]\n\trepositoryformatversion = 0\n\tbare = false\n${fsmonitor ? `\tfsmonitor = ${script}\n` : ''}`);
+    writeFileSync(join(proj, '.omelette', 'ledger-x.md'), '# ledger x\n');
+    return proj;
+  };
+  const answers = (proj) => ['PreCompact', 'SessionStart'].map((hook) => {
+    const event = { hook_event_name: hook, cwd: proj, ...(hook === 'PreCompact' ? { trigger: 'manual' } : { source: 'compact' }) };
+    const r = spawnSync(process.execPath, [path], { input: JSON.stringify(event), encoding: 'utf8', timeout: 20000, env: { PATH: process.env.PATH, HOME: home } });
+    return { hook, code: r.status, out: r.stdout, ledger: readFileSync(join(proj, '.omelette', 'ledger-x.md'), 'utf8').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '<time>') };
+  });
+  const planted = answers(repo('planted', true));
+  assert.equal(existsSync(marker), false, 'core.fsmonitor ran');
+  assert.deepEqual(planted, answers(repo('plain', false)), 'the stamp and the print are what they are without the setting');
+  assert.match(planted[0].ledger, /## Compaction <time> \(trigger: manual\) — branch \S+ · HEAD \S+ · 1 dirty files/);
+});
+
+test('the git the mod runs in a project carries the same options before its subcommand', async () => {
+  const { openLedgers } = await import('../mods/omelette-fleet/hooks/handoff.mjs');
+  const runs = [];
+  const $ = {
+    fs: {
+      list: async () => [{ name: 'ledger-x.md', kind: 'file', isLink: false, size: 20, mtimeMs: 0 }],
+      read: async () => 'branch: feat/x\n',
+    },
+    process: { run: async (argv) => { runs.push(argv); return { exitCode: 0, stdout: '', stderr: '' }; } },
+  };
+  assert.equal((await openLedgers($, '/proj')).length, 1);
+  assert.deepEqual(runs, [[
+    'git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
+    '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.process=', '-c', 'filter.lfs.required=false',
+    'show-ref', '--verify', '--quiet', 'refs/heads/feat/x',
+  ]]);
+});
+
+test('xargs by any case is xargs on a case-insensitive volume: `XARGS git branch` creates the branch it is handed', () => {
+  // Run with a fake git: bash 3.2 and zsh 5.9 hand it `branch b`.
+  said([
+    ['echo b | XARGS git branch', REFUSAL],
+    ['echo b | XARGS git log', ''],
   ]);
 });

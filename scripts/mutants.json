@@ -471,7 +471,7 @@
   {
     "id": "bin-doctor-unrecorded-silent",
     "file": "bin/omelette-fleet.mjs",
-    "find": "if (halves.length && projectGuard === 'unrecorded') halves.push(PROJECT_GUARD_UNRECORDED);",
+    "find": "if (halves.length && copies.project === 'unrecorded') halves.push(PROJECT_GUARD_UNRECORDED);",
     "replace": "",
     "breaks": "doctor's guard line does not say that the mod will not run an unrecorded project guard (spec T7)"
   },
@@ -501,7 +501,7 @@
     "file": "mods/omelette-fleet/hooks/guard.mjs",
     "find": "if (sha256 === undefined) {",
     "replace": "if (false) {",
-    "breaks": "a project guard guards.json does not record stays a candidate and node runs it (spec T7)"
+    "breaks": "a guard copy guards.json does not record stays a candidate with no hash: the mod spawns the loader naming it, a run whose hash never matches, where the copy should be passed over unread (spec T7)"
   },
   {
     "id": "mod-guard-no-fallback",
@@ -618,8 +618,8 @@
   {
     "id": "guard-unread-text-not-read",
     "file": "hooks/omelette-guard.mjs",
-    "find": "if (unreadFrom >= 0) writes.push(...namedWrites(raw.slice(unreadFrom)));",
-    "replace": "if (false) writes.push(...namedWrites(raw.slice(unreadFrom)));",
+    "find": "if (unreadFrom >= 0) for (const write of namedWrites(raw.slice(unreadFrom))) writes.push(write);",
+    "replace": "if (false) for (const write of namedWrites(raw.slice(unreadFrom))) writes.push(write);",
     "breaks": "the text after an end the guard does not know is still read with its quotes and bodies: a git write behind them passes"
   },
   {
@@ -807,8 +807,8 @@
   {
     "id": "guard-wrapper-glued-paren",
     "file": "hooks/omelette-guard.mjs",
-    "find": "const name = word(j)?.replace(/^\\(+/, '').replace(/^.*\\//, '');",
-    "replace": "const name = word(j)?.replace(/^.*\\//, '');",
+    "find": "const name = word(j)?.replace(/^\\(+/, '').replace(/^.*\\//, '').toLowerCase();",
+    "replace": "const name = word(j)?.replace(/^.*\\//, '').toLowerCase();",
     "breaks": "a ( glued to a wrapper hides the program behind it: (builtin eval \\`git commit -m x\\`) passes, and both shells commit"
   },
   {
@@ -884,8 +884,8 @@
   {
     "id": "guard-fleet-home-text-only",
     "file": "hooks/omelette-guard.mjs",
-    "find": "try { return fleetHomes.real.has(realpathSync.native(dir)); } catch { return false; }",
-    "replace": "return false;",
+    "find": "homeAnswers.set(dir, home);",
+    "replace": "homeAnswers.set(dir, false);",
     "breaks": "a symlinked fleet home is taken for a project and its backlog curated"
   },
   {
@@ -926,7 +926,7 @@
   {
     "id": "guard-glob-operand-literal",
     "file": "hooks/omelette-guard.mjs",
-    "find": "return w.glob ? firstPresent(expandGlob(base, w.rel).map(({ path }) => path)) : null;",
+    "find": "return w.glob ? firstPresent(expandGlob(base, globText(w)).map(({ path }) => path)) : null;",
     "replace": "return null;",
     "breaks": "rm .omelette/* passes: a glob operand is read as the literal name"
   },
@@ -954,8 +954,8 @@
   {
     "id": "guard-glob-directory-component-literal",
     "file": "hooks/omelette-guard.mjs",
-    "find": "if ((last || e.dir || e.link) && globMatches(glob, e.name))",
-    "replace": "if (last && globMatches(glob, e.name))",
+    "find": "if ((last || e.dir || e.link) && globMatches(glob, e.name,",
+    "replace": "if (last && globMatches(glob, e.name,",
     "breaks": "rm */.omelette/backlog.md passes: a glob in a directory component expands to nothing"
   },
   {
@@ -1003,8 +1003,8 @@
   {
     "id": "guard-find-delete-unread",
     "file": "hooks/omelette-guard.mjs",
-    "find": "if (word === '-delete') writes = true;",
-    "replace": "if (false) writes = true;",
+    "find": "if (word === '-delete') kind = 'write';",
+    "replace": "if (false) kind = 'write';",
     "breaks": "find .omelette -delete passes: -delete is not a write"
   },
   {
@@ -1017,8 +1017,8 @@
   {
     "id": "guard-xargs-writer-unread",
     "file": "hooks/omelette-guard.mjs",
-    "find": "fedToWriter.set(pipeline, fedToWriter.get(pipeline) === true || recursive);",
-    "replace": "void recursive;",
+    "find": "for (const w of fed) fedBy.get(pipeline).set([w.word, w.kind, w.recursive === true, w.from, w.into].join('\\0'), w);",
+    "replace": "void fed;",
     "breaks": "echo .omelette/backlog.md | xargs rm passes: no word of the pipeline is a candidate"
   },
   {
@@ -1045,7 +1045,7 @@
   {
     "id": "guard-unknown-cd-glob-present-only",
     "file": "hooks/omelette-guard.mjs",
-    "find": "if (pattern && mayNameCurated(w.rel, pattern)) return w.name;",
+    "find": "if (pattern && mayNameCurated(globText(w), pattern)) return w.name;",
     "replace": "",
     "breaks": "cd \"$d\" && rm .omelette/ledger-z* passes: after a cd the guard cannot follow, a glob is matched only against the curated files of the event's own project"
   },
@@ -1087,8 +1087,8 @@
   {
     "id": "guard-xargs-rm-r-not-recursive",
     "file": "hooks/omelette-guard.mjs",
-    "find": "const recursive = runs === 'rm' && parseArgs(runArgs).options.some(({ name: option }) => recursiveOption(option));",
-    "replace": "const recursive = false;",
+    "find": "add({ word: as(word), kind: w.kind, xargs: true, recursive: w.recursive === true }, at, globWords.get(word), as);",
+    "replace": "add({ word: as(word), kind: w.kind, xargs: true, recursive: false }, at, globWords.get(word), as);",
     "breaks": "echo .omelette | xargs rm -rf passes: an xargs candidate is never read as rm -r reads its operand"
   },
   {
@@ -1101,8 +1101,8 @@
   {
     "id": "guard-xargs-find-words-candidates",
     "file": "hooks/omelette-guard.mjs",
-    "find": "if (name === 'find' || !fedToWriter.has(pipeline)) continue;",
-    "replace": "if (!fedToWriter.has(pipeline)) continue;",
+    "find": "if (folded === 'find' || !fedBy.has(pipeline)) continue;",
+    "replace": "if (!fedBy.has(pipeline)) continue;",
     "breaks": "find . -name __pycache__ | xargs rm -rf is refused: find's start point . is read as rm -r of the project"
   },
   {
@@ -1136,7 +1136,7 @@
   {
     "id": "guard-fence-bash-glob-unread",
     "file": "hooks/omelette-guard.mjs",
-    "find": "if (w.glob && expandGlob(base, w.rel).some(({ path }) => lands(path))) return true;",
+    "find": "if (w.glob && expandGlob(base, globText(w)).some(({ path }) => lands(path))) return true;",
     "replace": "",
     "breaks": "a reviewer's echo x > <parent>/pro?/src/a.js writes the project's file from outside it"
   },
@@ -1164,8 +1164,8 @@
   {
     "id": "guard-fence-bash-budget-passes",
     "file": "hooks/omelette-guard.mjs",
-    "find": "if (e instanceof TooMuchToRead) reason = TOO_MUCH_TO_READ(agent);",
-    "replace": "if (false) reason = TOO_MUCH_TO_READ(agent);",
+    "find": "if (e instanceof TooMuchToRead) reason = tooMuch(e, agent);",
+    "replace": "if (false) reason = tooMuch(e, agent);",
     "breaks": "a reviewer's Bash write whose globs spend the event's read budget crashes the fence, and the guard exits 0"
   },
   {
@@ -1251,5 +1251,222 @@
     "find": "if (args.length > 0 && stashOutputWrites(closed(args[0].text), args.slice(1))) return true;",
     "replace": "void stashOutputWrites;",
     "breaks": "git stash list --output=f and git stash show --output=f pass as reads, and write the file"
+  },
+  {
+    "id": "guard-redirect-closer-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (text.endsWith(')')) closers.push({ raw: text, at: tokens.length });",
+    "replace": "void closers;",
+    "breaks": "(cd sub 2>&1) && echo x > .omelette/backlog.md passes: a subshell's ) on a redirection's word that is no target closes nothing, and the write is read from sub"
+  },
+  {
+    "id": "guard-cd-unknown-option-operand",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (options && word.length > 1 && word[0] === '-') return null;",
+    "replace": "if (false) return null;",
+    "breaks": "pushd . && pushd -n && echo x > .omelette/backlog.md passes: an option cd and pushd do not know is read as the directory they go to"
+  },
+  {
+    "id": "guard-match-unbounded",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (++matchSteps > MATCH_STEPS_MAX) throw new TooMuchToMatch();\n    if (t[p] === ANY_RUN)",
+    "replace": "void matchSteps;\n    if (t[p] === ANY_RUN)",
+    "breaks": "a find -path matched against a 1 MB start point runs for minutes: the matcher's quadratic work has no bound"
+  },
+  {
+    "id": "guard-fed-any-writer-writes",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (rule) for (const write of rule(words, intoDir)) (write.word.includes(FED) || (write.from ?? '').includes(FED) ? fed : literal).push(write);",
+    "replace": "if (rule) fed.push({ word: FED, kind: 'write' });",
+    "breaks": "ls .omelette/ledger-*.md | xargs -I{} mv {} .omelette/archive/ and find . -name '*.mjs' -exec sed -n 1p {} \\; are refused: any writer xargs or find runs is read as writing the names it is handed"
+  },
+  {
+    "id": "guard-xargs-program-git-walker",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const [{ folded: runs, args: runArgs }] = simpleCommands(words.slice(start));",
+    "replace": "const program = xargsCommand(words, 0).program; const runs = program < words.length ? basename(unquote(words[program].text)) : null; const runArgs = words.slice(program + 1).map(({ text }) => unquote(text));",
+    "breaks": "echo .omelette/backlog.md | xargs timeout -k 1 5 rm passes: the command xargs runs is read by the git rule's wrapper walker, escapes on"
+  },
+  {
+    "id": "doctor-mod-answers-first-unrecorded",
+    "file": "bin/omelette-fleet.mjs",
+    "find": "else if (copies.project !== 'recorded' && copies.home !== 'recorded') halves.push(",
+    "replace": "else if (false) halves.push(",
+    "breaks": "doctor says the mod answers first when no guard copy it would run is recorded, and the mod runs none"
+  },
+  {
+    "id": "guard-fleet-home-realpaths-absent",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "try { home = lstatSync(dir, { throwIfNoEntry: false }) !== undefined && fleetHomes.real.has(realpathSync.native(dir)); }",
+    "replace": "try { home = fleetHomes.real.has(realpathSync.native(dir)); }",
+    "breaks": "150 000 operands in .omelette/ directories that are not there take 3 s with a fleet home present, past the mod's 2 s clock: each one is realpath'd"
+  },
+  {
+    "id": "guard-zsh-bare-bracket-literal",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (end < 0 && zsh && chars[start] === ']') {",
+    "replace": "if (false) {",
+    "breaks": "rm .omelette/backlo[!].md passes: zsh's bare [!], the negated empty set, is read as the characters themselves, where zsh expands it to backlog.md"
+  },
+  {
+    "id": "guard-bracket-range-end-collating-symbol",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const symbol = !zsh && chars[e] === '[' && chars[e + 1] === '.' ? symbolAt(chars, e) : null;",
+    "replace": "const symbol = null;",
+    "breaks": "rm .omelette/b[]-[.a.]]cklog.md passes: a range that ends at a collating symbol ends at its [, where bash 3.2 reads ] to a and expands the word to backlog.md"
+  },
+  {
+    "id": "guard-bang-target-read-as-word",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (zshTargets.length) {",
+    "replace": "if (false) {",
+    "breaks": "git >>! y commit -m x passes: y is read as git's subcommand, as bash reads it, where zsh writes y and commits"
+  },
+  {
+    "id": "guard-fence-dotdot-after-link-folded",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (spelled.split(sep).includes('..')) {",
+    "replace": "if (false) {",
+    "breaks": "a reviewer's echo x > <outside>/lnk/../b.js passes, lnk a link to the project's src: the .. is folded as text, where the kernel goes up from the link's target and writes into the project"
+  },
+  {
+    "id": "guard-xargs-substitution-words-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "for (const token of inner.tokens) if (!token.separator) literal.push(unquote(token.text, true));",
+    "replace": "void inner;",
+    "breaks": "echo $(echo .omelette/backlog.md) | xargs rm passes: the words a substitution of the pipeline holds are no candidates"
+  },
+  {
+    "id": "guard-compound-opens-no-group",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (COMPOUND_OPENERS.has(word) && run[k].raw.slice(lead.length) === word) groups.push('compound');",
+    "replace": "void COMPOUND_OPENERS;",
+    "breaks": "if true; then echo .omelette/backlog.md; fi | xargs rm passes: the commands inside an if are another pipeline than the xargs after its fi"
+  },
+  {
+    "id": "guard-find-exec-words-spread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "for (const write of literal) own.push(write);",
+    "replace": "own.push(...literal);",
+    "breaks": "find /dev/null -exec rm <150 000 words> .omelette/backlog.md \\; passes: the spread of an input-sized list throws, and the guard's catch-all exits 0"
+  },
+  {
+    "id": "guard-find-unpatterned-not-rm-r",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (!plain || !patterned) {",
+    "replace": "if (false) {",
+    "breaks": "find . -delete, find . -type f -delete and find . ! -name x -delete pass: an expression that is no plain conjunction of name patterns is not read as rm -r of its start points"
+  },
+  {
+    "id": "guard-fence-find-empty-dirs-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (kind === 'write' && plain && typeD && !execWrites) kind = 'away';",
+    "replace": "if (kind === 'write' && plain && typeD && !execWrites) return own;",
+    "breaks": "a reviewer's find src -type d -empty -delete passes: a find that removes empty directories alone lists no start point, so the fence never reads the directories it removes in the project"
+  },
+  {
+    "id": "guard-rsync-values-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const writes = copyLikeWrites(args, intoDir, { ...RSYNC_VALUES, target: false });",
+    "replace": "const writes = copyLikeWrites(args, intoDir, { short: '', long: [], target: false });",
+    "breaks": "rsync -a sub/backlog.md .omelette/ -e ssh passes: the value of an option after the operands is read as the destination"
+  },
+  {
+    "id": "guard-wrapper-path-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const bare = basename(word);",
+    "replace": "const bare = word;",
+    "breaks": "/usr/bin/env rm .omelette/backlog.md passes: a wrapper written with its path is read as the command, env"
+  },
+  {
+    "id": "guard-program-case-unfolded",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "folded: basename(word).toLowerCase(), args:",
+    "replace": "folded: basename(word), args:",
+    "breaks": "RM .omelette/backlog.md and echo .omelette/backlog.md | XARGS rm pass: a program name in another case is not the writer it runs on a case-insensitive volume"
+  },
+  {
+    "id": "guard-tilde-plus-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (word === '~+' || word.startsWith('~+/')) return `.${word.slice(2)}`;",
+    "replace": "if (false) return '.';",
+    "breaks": "echo x > ~+/.omelette/backlog.md passes: ~+ is not read as the directory the shell is in"
+  },
+  {
+    "id": "guard-relative-dest-after-cd-a-file",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (afterCd && !isAbsolute(path)) return true;",
+    "replace": "if (afterCd && !isAbsolute(path)) return false;",
+    "breaks": "cd . && cp /tmp/backlog.md .omelette passes: after a cd a relative destination is read as a file, never as the directory it is there"
+  },
+  {
+    "id": "guard-global-empty-value-ends-walk",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const GLOBAL_FLAG = /^(?:--|-[A-Za-z]|-[cC].+|--[\\w-]+=.*)$/s;",
+    "replace": "const GLOBAL_FLAG = /^(?:--|-[A-Za-z]|-[cC].+|--[\\w-]+=.+)$/s;",
+    "breaks": "git --namespace= commit -m x passes: a global long option with an empty value is read as the subcommand's place"
+  },
+  {
+    "id": "guard-readers-keep-subshell-paren",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const verdict = WRITES_BY_ARGUMENTS.get(name)(args.map((token) => (token.text.endsWith(')') ? { ...token, text: closed(token.text) } : token)));",
+    "replace": "const verdict = WRITES_BY_ARGUMENTS.get(name)(args);",
+    "breaks": "(git reset --hard) and (git checkout main --force) pass: the reader sees --hard) and --force), no option it knows"
+  },
+  {
+    "id": "guard-env-split-not-git-line",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (/env/i.test(raw)) for (const c of simpleCommands(tokens)) if (c.line !== undefined) spans.push(c.line);",
+    "replace": "",
+    "breaks": "env -S'git commit -m x' passes for a guarded role: the string env splits is not read as a command line by the git rule"
+  },
+  {
+    "id": "guard-glued-group-hash-comment",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (c === '#' && (!text || (operatorEnd && gluedCloseAt !== i - 1))) {",
+    "replace": "if (c === '#' && (!text || operatorEnd)) {",
+    "breaks": "a=x=(y)#z; git commit -m x and ls a(x)#x; git commit -m x pass: the # behind a group glued inside a word is read as a comment that hides the commit"
+  },
+  {
+    "id": "guard-tag-option-escape-kept",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const text = unquote(written, true); // as git receives it",
+    "replace": "const text = written; // as git receives it",
+    "breaks": "git tag --for\\mat -l v1 passes: the escaped option is no option tagWrites knows, and -l reads as a listing, where git tags v1"
+  },
+  {
+    "id": "guard-log-output-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "  ...OUTPUT_READERS.map((name) => [name, outputWrites]),\n",
+    "replace": "",
+    "breaks": "git log --output=o passes for a guarded role: a log-family reader is no subcommand the guard answers for, and it writes o"
+  },
+  {
+    "id": "guard-git-output-not-curated",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "  ['git', gitOutputWrites],\n",
+    "replace": "",
+    "breaks": "git log --output=.omelette/backlog.md passes for the main thread: git's --output is no write the curated rule reads"
+  },
+  {
+    "id": "guard-git-runs-repo-fsmonitor",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "return execFileSync('git', [...GIT_READ_CONFIG, ...args], {",
+    "replace": "return execFileSync('git', args, {",
+    "breaks": "the PreCompact stamp's git status runs the core.fsmonitor a project's own .git/config names"
+  },
+  {
+    "id": "mod-git-runs-repo-config",
+    "file": "mods/omelette-fleet/hooks/handoff.mjs",
+    "find": "$.process.run(['git', ...GIT_READ_CONFIG, 'show-ref',",
+    "replace": "$.process.run(['git', 'show-ref',",
+    "breaks": "the mod's git show-ref in a project carries none of the options that keep the repository's config from running a program"
+  },
+  {
+    "id": "guard-glob-walk-per-spelling",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const walk = walkKey(steps);",
+    "replace": "const walk = key;",
+    "breaks": "rm of 65 536 spellings of one pattern (each - quoted or not) over 20 000 names is refused as too much to match: each spelling is walked, where they compile to one walk"
   }
 ]

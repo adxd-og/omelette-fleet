@@ -73,6 +73,41 @@ test('wrappers: timeout, stdbuf, sudo -h and env -S run the writer behind them',
   ]);
 });
 
+test('wrappers behind xargs: the command xargs runs is read as any command is — wrappers, their options and values, escapes off', () => {
+  // Run (bash 3.2 and zsh 5.9; sudo not run): each removes what echo feeds it.
+  rows(project(), [
+    ['echo .omelette | xargs stdbuf -o0 rm -rf', 2, B],
+    [`echo ${B} | xargs timeout -k 1 5 rm`, 2, B],
+    [`echo ${B} | xargs sudo -u x rm`, 2, B],
+    [`echo ${B} | xargs nice -5 rm`, 2, B],
+    [`echo ${B} | xargs env -i rm`, 2, B],
+    [`echo ${B} | xargs r\\m`, 2, B],
+    ['echo .omelette | xargs stdbuf -o0 rm -f', 0],
+    [`echo ${B} | xargs timeout -k 1 5 cat`, 0],
+  ]);
+});
+
+test('a wrapper written with its path is that wrapper (run, bash 3.2 and zsh 5.9: each removes the backlog)', () => {
+  rows(project(), [
+    [`/usr/bin/env rm ${B}`, 2, B],
+    [`/usr/bin/nice rm ${B}`, 2, B],
+    [`/usr/bin/env -i rm ${B}`, 2, B],
+    [`/usr/bin/env cat ${B}`, 0],
+  ]);
+});
+
+test('a program name in another case is that program on a case-insensitive volume (run, macOS: each removes or rewrites the backlog)', () => {
+  rows(project(), [
+    [`RM ${B}`, 2, B],
+    [`echo x | TEE ${B}`, 2, B],
+    [`ENV rm ${B}`, 2, B],
+    [`/BIN/RM ${B}`, 2, B],
+    [`echo ${B} | XARGS rm`, 2, B],
+    [`CAT ${B}`, 0],
+    [`echo x | TEE -a ${B}`, 0],
+  ]);
+});
+
 test('globs: a writer\'s operand holding an unquoted glob names the curated files it matches', () => {
   rows(project(), [
     ['rm .omelette/*', 2, B],
@@ -170,6 +205,46 @@ test('a glob is read as the shells expand it: zsh\'s **, bash 3.2\'s collated ra
     ['echo x >> .omelette/b*', 0],
   ]);
   rows(join(dir, 'sub'), [['rm .?/.omelette/backlog.md', 2, B], ['rm .[!.]/.omelette/backlog.md', 0]]);
+});
+
+// Run 2026-12-14 (printf '%s\n' <pattern> in /bin/bash 3.2.57 and zsh 5.9 on these names): bash 3.2 reads a collating
+// symbol at either end of a range (`[]-[.a.]]` is `]` to `a`, `[a-[.z.]]` and `[[.a.]-z]` are `a` to `z`) and zsh
+// leaves each word; zsh alone reads `[[.a.]` as `[`, `.` and `a` and expands `b[[.a.]cklog.md`; both read an escaped or
+// quoted `]` as a member and an escaped `-` as itself. `[=a=]` starts no range in bash (`[[=a=]-z]` holds `a`, `-`, `z`).
+test('a bracket\'s range may end or start at a collating symbol, and an escaped or quoted character is a member, as the shells read them', () => {
+  rows(project(), [
+    ['rm .omelette/b[]-[.a.]]cklog.md', 2, B],
+    ['rm .omelette/b[a-[.z.]]cklog.md', 2, B],
+    ['rm .omelette/ledger-[a-[.z.]].md', 2, '.omelette/ledger-x.md'],
+    ['rm .omelette/dec[[.a.]-z]sions.md', 2, '.omelette/decisions.md'],
+    ['rm .omelette/b[a\\]]cklog.md', 2, B],
+    ["rm .omelette/b[a']']cklog.md", 2, B],
+    ['rm .omelette/b[[.a.]cklog.md', 2, B],
+    ['rm .omelette/dec[a\\-z]sions.?d', 0],
+    ['rm .omelette/dec[[=a=]-z]sions.md', 0],
+    ['rm .omelette/b[a-[=z=]]cklog.md', 0],
+  ]);
+});
+
+test('a glob word in 20 000 spellings (its `?`s quoted or not) is read once per spelling, never once per spelling per time it is written', () => {
+  const spelling = (n) => `.omelette/b${Array.from({ length: 15 }, (_, bit) => ((n >> bit) & 1 ? "'?'" : '?')).join('')}*`;
+  rows(project(), [[`rm ${Array.from({ length: 20000 }, (_, n) => spelling(n)).join(' ')} ${B}`, 2, B]]);
+});
+
+// Run 2026-12-14: a quoted `-` outside a bracket is the character a bare one is, so the 65 536 spellings below compile
+// to one pattern and are walked once — 0.7 s here; walked once each, 27 s, or refused once each walk is counted.
+test('cost: a glob word in 65 536 spellings that compile to one pattern is walked once — over 20 000 names it passes in seconds', () => {
+  const dir = project();
+  mkdirSync(join(dir, 'big'));
+  for (let i = 0; i < 20000; i++) writeFileSync(join(dir, 'big', `f${i}.txt`), 'x');
+  const spelling = (n) => `big/f${Array.from({ length: 16 }, (_, bit) => ((n >> bit) & 1 ? "'-'" : '-') + bit.toString(16)).join('')}*`;
+  const command = `rm ${Array.from({ length: 1 << 16 }, (_, n) => spelling(n)).join(' ')}`;
+  const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: dir, tool_input: { command } };
+  const started = Date.now();
+  const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd: dir, timeout: 30000, maxBuffer: 1 << 26 });
+  const ms = Date.now() - started;
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(ms < 6000, `${ms} ms`);
 });
 
 test('rm reads a prefix of --recursive as it (GNU rm); env -S expands no glob in its string', () => {
