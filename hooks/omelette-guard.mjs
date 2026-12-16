@@ -227,19 +227,52 @@ const FD_DUPLICATE = /^(?:\d+|-)\)*$/;
 const COUNTED = /[()'"`\\]|\$[{[]/;
 
 /**
+ * A LINE CONTINUATION IS GONE BEFORE ANYTHING ELSE IS READ (1.17.0): the index of the first character at or after `j`
+ * that is no backslash-newline. Outside `'…'`, `$'…'`, a comment and a heredoc body under a quoted delimiter, bash 3.2
+ * takes the pair out before it reads what stands on either side, so `$\` + newline + `(` is `$(` and `<<\` + newline +
+ * ` EOF` is `<< EOF` (run 2026-12-16, with the pairs zsh 5.9 joins too: `$(`, `${` and `$'` outside quotes, and a
+ * heredoc's word). The readers look behind a `$`, a `<`, a `>` or an `&` through this, never at the next character
+ * alone. Where zsh joins nothing, the text is read as bash joins it: inside `"…"`, where it is then one whose end the
+ * shells do not share (substitutionEnd's `alike`; tokenize), and between the characters of a redirection operator,
+ * where zsh runs nothing or the two readings are both taken (tokenize, AN OPERATOR IS READ AS BASH JOINS IT).
+ */
+const pastContinuations = (command, j) => {
+  while (command[j] === '\\' && command[j + 1] === '\n') j += 2;
+  return j;
+};
+
+/**
  * The index of the `}` or `]` that closes the `${` or `$[` whose bracket stands at `at`, where nothing before it can
  * hide that close or show another — a quote, a parenthesis, a backslash, a backquote, a bracket that opens the same
  * kind — and -1 anywhere else: `${x:-a}`, `${a[1]}` and `$[1+2]` end there in both shells, and of `${x:-")"}`,
- * `${x:-$(pwd)}` or `${x//\//-}` the guard does not say.
+ * `${x:-$(pwd)}` or `${x//\//-}` the guard does not say. A `(` at `at` is the one behind `$$` inside a string
+ * (1.17.0, substitutionEnd): its `)` is answered where nothing before it is a `$` either.
  */
 function plainExpansionEnd(command, at) {
-  const [open, close] = command[at] === '{' ? '{}' : '[]';
+  const [open, close] = command[at] === '{' ? '{}' : command[at] === '(' ? '()' : '[]';
   for (let j = at + 1; j < command.length; j++) {
     const c = command[j];
     if (c === close) return j;
-    if (c === open || '"\'()`\\'.includes(c)) return -1;
+    if (c === open || '"\'()`\\'.includes(c) || (c === '$' && open === '(')) return -1;
   }
   return -1;
+}
+
+/** The two letters a line continuation may stand between inside the word `case` (continuationJoins). */
+const CASE_SPLITS = new Set(['ca', 'as', 'se']);
+
+/**
+ * Does the line continuation at `j`, in a command a substitution holds, join two characters substitutionEnd reads
+ * apart? A `<` before it (`<\` + newline + `<` is bash's `<<`, and zsh's parse error); two parentheses (bash 3.2 reads
+ * `(\` + newline + `(` as `((`, zsh as two subshells); the letters of `case`; a `#` behind it that no blank, separator
+ * or operator stands before (`a\` + newline + `#b` is the word `a#b`, no comment — run 2026-12-16). What a `$` opens
+ * past one is read where the `$` stands.
+ */
+function continuationJoins(command, j) {
+  const before = command[j - 1] ?? '';
+  const after = command[pastContinuations(command, j)] ?? '';
+  return before === '<' || (before === '(' && after === '(') || CASE_SPLITS.has(before + after)
+    || (after === '#' && !/[\s;&|(){}<>]/.test(before));
 }
 
 /**
@@ -260,9 +293,13 @@ function plainExpansionEnd(command, at) {
  * parentheses and quotes (COUNTED), or zsh itself may end the text elsewhere:
  *   - it never closes;
  *   - a comment or a heredoc body holds something a count acts on, a comment holds a `<<`, or a heredoc's delimiter is
- *     not read (heredocDelimiter's unknown), or its `<<` is split by a line continuation;
+ *     not read (heredocDelimiter's unknown);
+ *   - in a command, a line continuation joins what is read apart here: a `<<`, a `((`, the word `case`, a `#` into
+ *     the word before it (continuationJoins);
  *   - the word `case`, whose patterns close with a `)` zsh does not count;
  *   - a `${` or `$[` that is not plain (plainExpansionEnd);
+ *   - inside a string (1.17.0), a `$$` with a bracket behind it that is not plain, which bash 3.2 pairs and zsh does
+ *     not, or a `$(` joined over a line continuation, which zsh does not join;
  *   - an arithmetic text holding a quote or a backslash (zsh runs `((echo RAN ")"))` as a command), or a text that
  *     looked arithmetic, was read as one — its `<<`, `#` or `case` not followed — and closed as a command
  *     (`$((echo a # b); c)`).
@@ -286,16 +323,17 @@ function substitutionEnd(command, start, scan = {}) {
   let j = start + 1;
   if (command[start] === '"') open('"', j);
   else {
-    open(')', ++j);
+    // The `(` stands right behind `start`, or past the line continuations it is joined over (tokenize found it there).
+    j = pastContinuations(command, j) + 1;
+    open(')', j);
     if (command[start] === '$' && command[j] === '(') open('((', ++j);
   }
   for (; j < command.length; j++) {
     const c = command[j];
-    const next = command[j + 1];
     const { kind } = top;
     if (c === '\\' && j + 1 < command.length) {
       if (kind === '((') top.quoted = true;
-      else if (kind === ')' && next === '\n' && command[j - 1] === '<') scan.alike = false;
+      else if (kind === ')' && command[j + 1] === '\n' && continuationJoins(command, j)) scan.alike = false;
       j++;
       continue;
     }
@@ -304,14 +342,31 @@ function substitutionEnd(command, start, scan = {}) {
       if (kind === '((') top.quoted = true;
       continue;
     }
-    if (c === '$' && next === '(') {
-      open(')', j + 2);
+    // What a `$` opens stands right behind it, or past the line continuations bash takes out first (pastContinuations).
+    const behind = c === '$' ? pastContinuations(command, j + 1) : j + 1;
+    const next = command[behind];
+    const joined = behind !== j + 1;
+    if (c === '$' && next === '$' && !joined && kind === '"') {
+      // `$$` is the process id, and the bracket behind it opens nothing when the string is expanded (1.17.0): to zsh
+      // the string goes on to its next `"`, where bash 3.2 pairs that bracket first — `echo "$$(" ; x ; echo ")"` runs
+      // x in zsh and is one string in bash, and `"$${"` and `"}"` the same (run 2026-12-16). Read on as zsh reads it.
       j++;
+      const bracket = pastContinuations(command, j + 1);
+      if ('({['.includes(command[bracket] ?? ' ') && plainExpansionEnd(command, bracket) < 0) scan.alike = false;
+      continue;
+    }
+    if (c === '$' && next === '(') {
+      // Inside a string zsh joins nothing: `"$\` + newline + `(x)"` runs x in bash and is text in zsh (run 2026-12-16),
+      // which ends that string elsewhere unless nothing up to the `)` is a quote or opens anything.
+      if (joined && kind === '"' && plainExpansionEnd(command, behind) < 0) scan.alike = false;
+      if (joined && kind === '((') top.quoted = true;
+      open(')', behind + 1);
+      j = behind;
       if (command[j + 1] === '(') { open('((', j + 2); j++; }
       continue;
     }
     if (c === '$' && (next === '{' || next === '[')) {
-      const end = plainExpansionEnd(command, j + 1);
+      const end = plainExpansionEnd(command, behind);
       if (end < 0) scan.alike = false;
       else j = end;
       continue;
@@ -323,7 +378,7 @@ function substitutionEnd(command, start, scan = {}) {
       continue;
     }
     if (c === "'" || (c === '$' && next === "'")) {
-      const end = c === '$' ? ansiC(command, j + 2).end : command.indexOf("'", j + 1);
+      const end = c === '$' ? ansiC(command, behind + 1).end : command.indexOf("'", j + 1);
       if (end < 0) break;
       if (kind === '((') top.quoted = true;
       j = end;
@@ -432,6 +487,10 @@ function expandedBody(body) {
       const live = run % 2 === 0 && (after === '`' || (after === '$' && body[end + 1] === '('));
       out += live ? body.slice(k, end) : '\\'.repeat(Math.ceil(run / 2));
       k = end - 1;
+    } else if (c === '$' && next === '$') {
+      // `$$` is the process id: a `(` behind it opens nothing, and what follows is still the body's text (1.17.0).
+      out += '$$';
+      k++;
     } else if ((c === '$' && next === '(') || c === '`') {
       const end = substitutionEnd(body, k);
       out += body.slice(k, end + 1);
@@ -472,16 +531,72 @@ const ANSI_C_NUMERIC = { x: [/^[0-9A-Fa-f]{1,2}/, 16], u: [/^[0-9A-Fa-f]{1,4}/, 
  * `exact` is false for every one of these, for a character past 0x7f (a byte
  * the shell compares where the guard compares a character), and for an unclosed
  * span: a heredoc delimiter is read only where it is true (heredocDelimiter).
+ *
+ * THE OTHER READINGS (1.17.0). That `value` is the word a program is handed: a
+ * NUL ends an argument, in both shells. A text a shell reads again goes on past
+ * one, two ways (run 2026-12-16), and `reading` asks for either — `end` is the
+ * same closing quote in all three:
+ *   - AS_WRITTEN, bash 3.2's: `\u`, `\U` and an `\x` no hex digit follows are no
+ *     escapes to it and stay, backslash and all, and the text goes on — `sh -c
+ *     $'echo \x; git commit'` commits, `sh -c $'git p\ush'` pushes and `sh -c
+ *     $'git -c incl\ude.path=f status'` hands git `-c include.path=f`. So does
+ *     any escape it does not know, which zsh reads without its backslash: the
+ *     `sh` handed `$'echo \# x; git commit'` reads `\#` as a word and commits,
+ *     and the one handed `g\` + newline + `it commit` joins the line into git.
+ *     A real NUL (`\0`, `\x00`) still ends its string there.
+ *   - NUL_ENDS_A_WORD, zsh's: its NUL — `\0`, `\x00`, a digitless `\x`, `\u` or
+ *     `\U` — is a character of the text zsh itself reads again: `eval $'echo
+ *     \x00; git commit'` commits, and so does the same word behind `.
+ *     /dev/stdin <<<`, in `echo … | sh` and as the argument of a function. The
+ *     NUL ends only the word it stands in, when that word reaches a program:
+ *     `eval $'git tag\x00-l v1'` runs `git tag v1`. So the NUL and the rest of
+ *     its word are dropped and the text goes on; a word ends at a blank, a
+ *     newline or one of `;&|<>()`, as an unquoted one does, and a quote
+ *     character in the dropped part stays, so the quotes around it still pair.
+ *     A character behind a backslash of the dropped part ends no word and
+ *     opens no quote: `eval $'echo \x00\\" " #"; git commit'` commits, the
+ *     `" #"` a string of its own. The pair is dropped whole; an escaped quote
+ *     character stays behind its backslash, which closes a `'…'` the NUL
+ *     stands in and is no quote anywhere else.
+ *     zsh reads the number of an `\x` over the two characters behind it as its
+ *     strtol does (ZSH_HEX): blanks first — a space, a tab, a newline — then a
+ *     sign, then the digits. So a digitless `\x` takes the blanks behind it
+ *     into its NUL, and the `#` of `eval $'echo \x # note; git commit'` is
+ *     glued to that NUL, starts no comment, and the commit runs; `\x a` is a
+ *     newline and `\x 4` the character 4 (each run in zsh 5.9, 2026-12-16).
  */
-function ansiC(command, from) {
+const NUL_ENDS = 0;
+const AS_WRITTEN = 1;
+const NUL_ENDS_A_WORD = 2;
+/** Where the word a NUL stands in ends, for NUL_ENDS_A_WORD. */
+const ENDS_A_WORD = ' \t\n;&|<>()';
+/** What zsh's `\x` takes of the two characters behind it: blanks, a sign, hex digits — any of them, in that order. */
+const ZSH_HEX = /^[ \t\n]*([-+]?)([0-9A-Fa-f]*)/;
+
+function ansiC(command, from, reading = NUL_ENDS) {
   let value = '';
   let exact = true;
+  let dropping = false; // NUL_ENDS_A_WORD: past a NUL, up to the end of its word
+  let escaped = false; //  …and behind a backslash of that dropped part
+  const add = (text) => {
+    if (dropping && escaped) {
+      escaped = false;
+      if (text === "'" || text === '"') value += `\\${text}`;
+      return;
+    }
+    if (dropping) {
+      if (text === '\\') { escaped = true; return; }
+      if (ENDS_A_WORD.includes(text)) dropping = false;
+      else if (text !== "'" && text !== '"') return;
+    }
+    value += text;
+  };
   for (let j = from; j < command.length; j++) {
     const c = command[j];
     if (c === "'") return { value, end: j, exact };
-    if (c !== '\\' || j + 1 >= command.length) { value += c; continue; }
+    if (c !== '\\' || j + 1 >= command.length) { add(c); continue; }
     const e = command[++j];
-    if (Object.hasOwn(ANSI_C_SIMPLE, e)) { value += ANSI_C_SIMPLE[e]; continue; }
+    if (Object.hasOwn(ANSI_C_SIMPLE, e)) { add(ANSI_C_SIMPLE[e]); continue; }
     let code = 0;
     if (e >= '0' && e <= '7') {
       const digits = /^[0-7]{1,3}/.exec(command.slice(j, j + 3))[0];
@@ -490,21 +605,35 @@ function ansiC(command, from) {
     } else if (Object.hasOwn(ANSI_C_NUMERIC, e)) {
       const [pattern, base] = ANSI_C_NUMERIC[e];
       const digits = pattern.exec(command.slice(j + 1, j + 9));
-      if (digits) { code = parseInt(digits[0], base); j += digits[0].length; }
+      if (reading === AS_WRITTEN && (e !== 'x' || !digits)) {
+        // No escape to bash 3.2: the backslash and the letter stay, and any digits are read on as the text they are.
+        value += `\\${e}`;
+        exact = false;
+        continue;
+      }
+      if (reading === NUL_ENDS_A_WORD && e === 'x') {
+        const [taken, sign, hex] = ZSH_HEX.exec(command.slice(j + 1, j + 3));
+        code = (hex ? parseInt(hex, 16) : 0) * (sign === '-' ? -1 : 1) & 0xff;
+        j += taken.length;
+      } else if (digits) { code = parseInt(digits[0], base); j += digits[0].length; }
       if (e !== 'x') exact = false;
     } else {
-      // `\cX` is zsh's `cX`, an unknown `\q` zsh's `q`: the backslash goes, the character is read on.
-      value += e;
+      // `\cX` is zsh's `cX`, an unknown `\q` zsh's `q`: the backslash goes, the character is read on. bash 3.2 keeps
+      // the backslash of the unknown one (AS_WRITTEN).
+      if (reading === AS_WRITTEN && e !== 'c') value += '\\';
+      add(e);
       exact = false;
       continue;
     }
     if (code === 0) {
+      exact = false;
+      if (reading === NUL_ENDS_A_WORD) { dropping = true; escaped = false; continue; }
       // A NUL ends bash's string: the rest of the span, to its closing quote, is dropped.
       for (j++; j < command.length && command[j] !== "'"; j++) if (command[j] === '\\') j++;
       return { value, end: Math.min(j, command.length), exact: false };
     }
     if (code > 0x7f) exact = false;
-    value += String.fromCodePoint(code <= 0x10ffff ? code : 0xfffd);
+    add(String.fromCodePoint(code <= 0x10ffff ? code : 0xfffd));
   }
   return { value, end: command.length, exact: false };
 }
@@ -523,9 +652,12 @@ const DELIMITER_UNREAD = /`|\$[({[]|\\(?:[$`"\\\n]|$)/;
  * The word ends where the shell ends a word: a space, a tab, a newline or one
  * of `;&|<>()`. A `\r`, a form feed or a vertical tab is part of it, as both
  * shells keep it: `<<EOF` on a CRLF line is the word `EOF\r`. A backslash-newline
- * is a continuation (both go, the word goes on); any other backslash quotes the
+ * is a continuation (both go, the word goes on) — before the word too (1.17.0):
+ * `<<\` + newline + ` EOF` is `<< EOF`, the word `EOF` unquoted, and the lines
+ * under its `EOF` line run (both shells, 2026-12-16); any other backslash quotes the
  * character after it. `'…'` is taken as it stands, `"…"` too unless it holds an
- * expansion or a backslash the shells take off, and `$'…'` decoded (ansiC).
+ * expansion or a backslash the shells take off, and `$'…'` decoded (ansiC) —
+ * what a `$` opens is read past the continuations behind it.
  * Inside `"…"` a backslash before anything but `$`, a backquote, `"`, `\` or a
  * newline stays, with its character (1.16.0): `<<"\EOF"` ends at the line
  * `\EOF` in both shells.
@@ -541,7 +673,12 @@ const DELIMITER_UNREAD = /`|\$[({[]|\\(?:[$`"\\\n]|$)/;
  */
 function heredocDelimiter(command, from) {
   let i = from;
-  while (command[i] === ' ' || command[i] === '\t') i++;
+  // Blanks and line continuations before the word are neither its start nor its quoting (1.17.0).
+  for (;;) {
+    const past = pastContinuations(command, i);
+    if (past === i && command[i] !== ' ' && command[i] !== '\t') break;
+    i = past === i ? i + 1 : past;
+  }
   const start = i;
   let word = '';
   let quoted = false;
@@ -551,9 +688,14 @@ function heredocDelimiter(command, from) {
     const next = command[i + 1];
     if (c === '\\' && next === '\n') { i += 2; continue; }
     if (c === '\\' && i + 1 < command.length) { quoted = true; word += next; i += 2; continue; }
-    if (c === '`' || (c === '$' && '({["$'.includes(next ?? ' '))) return unknown;
-    if (c === '$' && next === "'") {
-      const a = ansiC(command, i + 2);
+    // What a `$` opens stands right behind it or past the line continuations between (1.17.0, pastContinuations):
+    // `<<$\` + newline + `'EOF'` is `<<$'EOF'` in both shells, and `<<$\` + newline + `"EOF"` is `<<$"EOF"`, which
+    // bash 3.2 ends at `EOF` and zsh at `$EOF` (run 2026-12-16).
+    const behind = c === '$' ? pastContinuations(command, i + 1) : i + 1;
+    const opens = command[behind];
+    if (c === '`' || (c === '$' && '({["$'.includes(opens ?? ' '))) return unknown;
+    if (c === '$' && opens === "'") {
+      const a = ansiC(command, behind + 1);
       if (!a.exact) return unknown;
       word += a.value;
       quoted = true;
@@ -588,8 +730,10 @@ function heredocDelimiter(command, from) {
  * end (1.10.1, tokenize), the body is a script — `bash <<'EOF'` + `git
  * commit` commits, quoted delimiter or not — and is handed back whole, to be
  * read as a command of its own: under a quoted delimiter as written, under an
- * unquoted one as the shell it feeds receives it (expandedBody, 1.16.0). With
- * no `spans` (substitutionEnd) a body is only stepped over.
+ * unquoted one as the shell it feeds receives it (expandedBody, 1.16.0), and
+ * what the outer shell expands in that one is handed back besides (1.17.0): a
+ * `#` or a `$$(` of the script hides none of it. With no `spans`
+ * (substitutionEnd) a body is only stepped over.
  *
  * @returns {number} the index just past the last terminator line
  */
@@ -622,13 +766,15 @@ function skipHeredocBodies(command, pos, heredocs, spans, shell = false) {
       if ((stripTabs ? line.replace(/^\t+/, '') : line) === word) break;
       if (!quoted || shell) body += `${line}\n`;
     }
-    if (shell) {
-      if (spans) spans.push(quoted ? body : expandedBody(body));
-      continue;
-    }
-    if (quoted) continue;
+    if (shell && spans) spans.push(quoted ? body : expandedBody(body));
+    if (quoted || !spans) continue;
+    // What the outer shell runs in an unquoted body, whatever reads the body afterwards (1.17.0 for a script's):
+    // `sh <<EOF` + `# $(git commit)` commits in both shells, the `#` a comment to that `sh` alone (run 2026-12-16).
     for (let k = 0; k < body.length; k++) {
       if (body[k] === '\\') { k++; continue; } // `\$(` and `` \` `` are literal in a body
+      // `$$` is the process id (1.17.0): the `(` behind it opens nothing, and what follows is still the body's text,
+      // where a `#` starts no comment and a `$(…)` is live — `$$( # $(x)` runs x in both shells (2026-12-16).
+      if (body[k] === '$' && body[k + 1] === '$') { k++; continue; }
       if (!((body[k] === '$' && body[k + 1] === '(') || body[k] === '`')) continue;
       const end = substitutionEnd(body, k);
       const inside = body.slice(k + (body[k] === '`' ? 1 : 2), end);
@@ -648,7 +794,8 @@ function skipHeredocBodies(command, pos, heredocs, spans, shell = false) {
  * each to its matching `]`, blanks, separators and newlines included, as bash
  * reads them. A region that never closes is not one, so the rest of the
  * command is read as before. Quotes, backslashes and substitutions are skipped,
- * so a `)`, `}` or `]` inside them closes nothing.
+ * so a `)`, `}` or `]` inside them closes nothing — an ANSI-C `$'…'` to its own
+ * closing quote (1.17.0, ansiC), where `\'` closes nothing.
  *
  * DO BOTH SHELLS END IT THERE? `scan.alike` is set to false where bash 3.2 or
  * zsh may end the region elsewhere (probes of 2026-12-13), and the caller reads
@@ -679,10 +826,21 @@ function opaqueEnd(command, start, kind, budget, scan = {}) {
   for (let j = start; j < command.length; j++) {
     if (--budget.left < 0) return -1;
     const c = command[j];
-    const next = command[j + 1];
+    // What a `$` opens stands right behind it, or past the line continuations the shells take out first (pastContinuations).
+    const behind = c === '$' ? pastContinuations(command, j + 1) : j + 1;
+    const next = command[behind];
     if (c === '\\') {
       if (kind !== '{') scan.alike = false;
       j++;
+      continue;
+    }
+    if (c === '$' && next === "'") {
+      // An ANSI-C span, to its own closing quote (1.17.0, ansiC): `\'` closes nothing in it and `\x7d` is no `}` —
+      // `${x:-$'a\'} # '}; x # '}` ends at the `}` before the `;` and runs x in both shells (2026-12-16).
+      if (kind === '((') scan.alike = false;
+      const end = ansiC(command, behind + 1).end;
+      budget.left -= end - j;
+      j = end;
       continue;
     }
     if (c === "'" || c === '"' || c === '`' || (c === '$' && next === '(')) {
@@ -696,7 +854,7 @@ function opaqueEnd(command, start, kind, budget, scan = {}) {
       continue;
     }
     if (c === '$' && (next === '[' || (next === '{' && kind !== '{'))) {
-      const end = plainExpansionEnd(command, j + 1);
+      const end = plainExpansionEnd(command, behind);
       if (end < 0) scan.alike = false;
       else { budget.left -= end - j; j = end; }
       continue;
@@ -1011,19 +1169,29 @@ const LONGEST_RESERVED = 7;
  * 2>&1)`, `(cd x </dev/null)`), is handed back in `closers` as `{ raw, at }`:
  * the subshell ends there all the same (simpleCommands, bashWrites). `zshTargets`: the index of each token that
  * is zsh's target and a word to bash — the word after a lone `!` behind `>`, `&>`, `>>` or `>&` (`git >>! y commit`
- * commits in zsh, which writes y) — for the git rule to read the command without it too (forbidden). `subs`: each
+ * commits in zsh, which writes y) — for the git rule to read the command without it too (forbidden). `bashJoins`
+ * (1.17.0): the index of each `&` token that is zsh's separator and no token to bash 3.2, which joins it into `&>`
+ * over a line continuation — read without it too. `subs`: each
  * command or process substitution's text with `at`, the index of the token it stands in (or of the next one, for a
  * redirection's word): its literal words are candidates for an xargs its pipeline feeds (bashWrites).
  *
- * @returns {object} `{ tokens, spans, targets, closers, zshTargets, subs, unread }`: each token `{ text,
- *   quoted, separator }`, each span a text to read again as a command — a quoted
+ * A LINE IS READ AS A PROGRAM IS HANDED IT, AND AS A SHELL READS IT ON (1.17.0). A word handed back as a line (a
+ * quoted or escaped word, eval's joined words) whose ANSI-C span the shells decode apart is handed back once per
+ * reading (otherLines): cut at its NUL, then as bash 3.2 keeps it and as zsh reads it on. `others` holds the index
+ * of each span that is such another reading. So is the rest of the command from the first string in which a `$` is
+ * joined to its `(` over a line continuation, as zsh, which joins nothing there, reads it (`unjoined`, its index):
+ * that span and every span under it are read with `asZsh`, where such a `$` opens nothing — one reading more, however
+ * many such strings the command holds.
+ *
+ * @returns {object} `{ tokens, spans, feeds, others, unjoined, targets, closers, zshTargets, bashJoins, subs, unread }`: each
+ *   token `{ text, quoted, separator }`, each span a text to read again as a command — a quoted
  *   word with its quotes off, or what a command or process substitution runs —
  *   each target `{ path, raw, op, at }` with `op` one of WRITE_REDIRECTS, and `unread`
  *   the index from which the command is unread, -1 when all of it is read; plus
  *   `exhausted: true`, and nothing read past that point, when the brackets spent
  *   OPAQUE_SCAN_BUDGET
  */
-function tokenize(command, fed = NOT_FED) {
+function tokenize(command, fed = NOT_FED, asZsh = false) {
   const tokens = [];
   const spans = [];
   // Per span pushed here: 'word' (a word that held a quote or an escape, or eval's joined words) or 'sub' (what a
@@ -1033,6 +1201,7 @@ function tokenize(command, fed = NOT_FED) {
   const targets = [];
   const closers = []; // each redirection's word, write or not, that ends in `)`: `{ raw, at }` (A WORD THAT ENDS A SUBSHELL)
   const zshTargets = []; // the index of each token that is a word to bash and zsh's target: the word after `>! `, `>>! `, …
+  const bashJoins = []; // the index of each `&` that is zsh's separator and, to bash, the start of an `&>` a line continuation splits
   let text = '';
   let quoted = false;
   let quote = '';
@@ -1095,6 +1264,17 @@ function tokenize(command, fed = NOT_FED) {
     kinds.push(kind);
     if (kind === 'sub') subs.push({ text, at: tokens.length });
   };
+  const others = []; // the index of each span that is another reading of a text read here: of the line in the span before it (otherLines), of a string zsh does not join
+  let unjoined = -1; // …the index of the second of them, handed back once
+  // The words of one line handed back as it: read as a program is handed them, then as a shell reads them on (otherLines).
+  const lineSpan = (words) => {
+    const line = words.map((word) => unquote(word, true)).join(' ');
+    span(line, 'word');
+    for (const other of otherLines(words, line)) {
+      others.push(spans.length);
+      span(other, 'word');
+    }
+  };
   // The command just read, before its separator: where it runs `eval`, the words after it are one command line (EVAL
   // JOINS ITS WORDS) — once: a later `eval` stands in that line and is joined when it is read. Each start is walked
   // from where the last walk stopped at the earliest, so a run of `(` or `{` is walked once. A start that is its own
@@ -1107,7 +1287,7 @@ function tokenize(command, fed = NOT_FED) {
       reached = at;
       if (at + 1 >= tokens.length || !/^\(*eval$/.test(unquote(at === start ? piece : tokens[at].text, true))) continue;
       for (const [token, k] of wordSpans) if (token > at) spans[k] = '';
-      span(tokens.slice(at + 1).map(({ text: word }) => unquote(word, true)).join(' '), 'word');
+      lineSpan(tokens.slice(at + 1).map(({ text: word }) => word));
       break;
     }
     starts.length = 0;
@@ -1169,8 +1349,9 @@ function tokenize(command, fed = NOT_FED) {
     return fed.bodies || line.bodies;
   };
   const budget = { left: OPAQUE_SCAN_BUDGET }; // shared by every opaqueEnd this command makes
-  // The index of the next character that is not a line continuation: both shells join `<\` + newline + `<` into `<<`.
-  const real = (j) => { while (command[j] === '\\' && command[j + 1] === '\n') j += 2; return j; };
+  // The index of the next character that is not a line continuation: bash 3.2 joins `<\` + newline + `<` into `<<`
+  // (zsh 5.9 calls it a parse error, run 2026-12-16).
+  const real = (j) => pastContinuations(command, j);
   const push = () => {
     if (!text) return;
     const plain = unquote(text); // only a word that held a quote loses a character here
@@ -1218,8 +1399,9 @@ function tokenize(command, fed = NOT_FED) {
     }
     // A word that held a quote or an escape, with both off as the first shell hands it on (A WORD THAT HELD AN ESCAPE).
     if (plain !== text || text.includes('\\')) {
-      if (!redirect) wordSpans.push([tokens.length - 1, spans.length]);
-      span(unquote(text, true), 'word');
+      const first = spans.length;
+      lineSpan([text]);
+      if (!redirect) for (let k = first; k < spans.length; k++) wordSpans.push([tokens.length - 1, k]);
     }
     text = '';
     quoted = false;
@@ -1235,22 +1417,51 @@ function tokenize(command, fed = NOT_FED) {
     const c = command[i];
     if (quote) {
       if (c === '\\' && (quote === '"' || ansi) && i + 1 < command.length) { text += c + command[++i]; continue; }
+      // What a `$` opens inside "…" stands right behind it or, to bash 3.2, past the line continuations it takes out
+      // first: `echo "$\` + newline + `(x)"` runs x in bash and prints `$(x)` in zsh, which joins nothing in a string
+      // (run 2026-12-16). Read as bash joins it, and the string is one whose end the shells do not share (`joined`);
+      // read as zsh (`asZsh`), a `$` so joined to a `(` opens nothing.
+      const behind = quote === '"' && c === '$' ? real(i + 1) : i + 1;
+      const opens = command[behind];
+      const joined = behind !== i + 1;
       if (c === quote) {
         quote = '';
         ansi = false;
-      } else if (quote === '"' && (c === '`' || (c === '$' && command[i + 1] === '('))) {
+      } else if (quote === '"' && c === '$' && opens === '$' && !joined) {
+        // `$$` is the process id, and the bracket behind it opens nothing when the string is expanded (1.17.0): what
+        // follows is still the string's text, where a `$(…)` is live and a `"` closes. So zsh reads it, and the scan
+        // goes on that way; bash 3.2 pairs that bracket on its way to the closing `"` — `echo "$$(" ; x ; echo ")"`
+        // runs x in zsh and is one string in bash — so where the bracket is not plain the string's end is not known.
+        text += '$$';
+        i++;
+        const bracket = real(i + 1);
+        if ('({['.includes(command[bracket] ?? ' ') && plainExpansionEnd(command, bracket) < 0) unread(quoteAt);
+        continue;
+      } else if (quote === '"' && (c === '`' || (c === '$' && opens === '(' && !(joined && asZsh)))) {
         // A substitution inside "…" is a text of its own (1.16.0): it ends where its own rules end it, whatever
         // quotes it holds, stands in the word as its bare delimiters and is handed back as the command it runs.
+        if (joined && plainExpansionEnd(command, behind) < 0) {
+          // Not plain: zsh may close the string inside what bash reads as the substitution.
+          unread(quoteAt);
+          // zsh's reading, from the first such string on: the `(` opens nothing and the string goes on from it to its
+          // next `"`, the rest of the command behind that. Handed back whole, as another reading (`others`).
+          if (unjoined < 0) {
+            unjoined = spans.length;
+            others.push(unjoined);
+            spans.push(`"${command.slice(behind)}`);
+            kinds.push('sub');
+          }
+        }
         const end = substitutionEndAt(i, quoteAt);
-        const inside = command.slice(i + (c === '`' ? 1 : 2), end);
+        const inside = command.slice(behind + (c === '`' ? 0 : 1), end);
         span(c === '`' ? backquotedInString(inside) : inside, 'sub');
         const closed = end < command.length;
         text += c === '`' ? (closed ? '``' : '`') : (closed ? '$()' : '$(');
         i = end;
         continue;
-      } else if (quote === '"' && c === '$' && (command[i + 1] === '{' || command[i + 1] === '[')) {
+      } else if (quote === '"' && c === '$' && (opens === '{' || opens === '[')) {
         // A `${…}` or `$[…]` the string holds is the string's text; one that is not plain may end the string elsewhere.
-        const end = plainExpansionEnd(command, i + 1);
+        const end = plainExpansionEnd(command, behind);
         if (end < 0) unread(quoteAt);
         else { text += command.slice(i, end); i = end; }
       }
@@ -1272,14 +1483,19 @@ function tokenize(command, fed = NOT_FED) {
       continue;
     }
     if (c === '"' || c === "'") { quoted = quoted || !text; text += c; quote = c; quoteAt = i; operatorEnd = false; pastName(); continue; }
-    if (c === '$' && next === '$') { text += '$$'; i++; operatorEnd = false; pastName(); continue; }
-    if (c === '$' && (next === "'" || next === '"')) {
+    // A LINE CONTINUATION IS GONE BEFORE ANYTHING ELSE IS READ (1.17.0, pastContinuations): what this character opens
+    // or joins is `ahead`, at `behind` — right behind it, or past the continuations between. `echo $\` + newline +
+    // `(x)` runs x in both shells, and `$\` + newline + `'…'` is their ANSI-C quote (2026-12-16).
+    const behind = real(i + 1);
+    const ahead = command[behind] ?? '';
+    if (c === '$' && ahead === '$') { text += '$$'; i = behind; operatorEnd = false; pastName(); continue; }
+    if (c === '$' && (ahead === "'" || ahead === '"')) {
       quoted = quoted || !text;
-      text += c + next;
-      quote = next;
-      quoteAt = i + 1;
-      ansi = next === "'";
-      i++;
+      text += c + ahead;
+      quote = ahead;
+      quoteAt = behind;
+      ansi = ahead === "'";
+      i = behind;
       operatorEnd = false;
       pastName();
       continue;
@@ -1296,11 +1512,11 @@ function tokenize(command, fed = NOT_FED) {
     let arithmetic = false;
     let subscript = false;
     scan.alike = true;
-    if (c === '(' && command[real(i + 1)] === '(' && (!text || text === '!')) {
+    if (c === '(' && ahead === '(' && (!text || text === '!')) {
       opaque = opaqueEnd(command, i, '((', budget, scan);
       arithmetic = true;
-    } else if (c === '$' && command[real(i + 1)] === '{') opaque = opaqueEnd(command, real(i + 1), '{', budget, scan);
-    else if (c === '$' && command[real(i + 1)] === '[') opaque = opaqueEnd(command, real(i + 1), '$[', budget, scan);
+    } else if (c === '$' && ahead === '{') opaque = opaqueEnd(command, behind, '{', budget, scan);
+    else if (c === '$' && ahead === '[') opaque = opaqueEnd(command, behind, '$[', budget, scan);
     else if (c === '[' && position === 'command' && wordShape === 1) {
       opaque = opaqueEnd(command, i, '[', budget, scan);
       subscript = true;
@@ -1315,11 +1531,20 @@ function tokenize(command, fed = NOT_FED) {
         const ch = command[k];
         if (inner === "'") { if (ch === "'") inner = ''; text += ch; continue; }
         if (ch === '\\') { text += command.slice(k, k + 2); k++; continue; }
-        if ((ch === '$' && command[k + 1] === '(') || ch === '`') {
+        if (ch === '$' && command[k + 1] === '$' && inner) { text += '$$'; k++; continue; } // the process id: its `(` opens nothing
+        const opens = ch === '$' ? real(k + 1) : k + 1; // where what a `$` opens stands, as opaqueEnd found it
+        if ((ch === '$' && command[opens] === '(') || ch === '`') {
           const end = substitutionEnd(command, k);
-          const inside = command.slice(k + (ch === '`' ? 1 : 2), end);
+          const inside = command.slice(ch === '`' ? k + 1 : opens + 1, end);
           span(ch !== '`' ? inside : inner ? backquotedInString(inside) : backquoted(inside), 'sub');
           text += ch === '`' ? '``' : '$()';
+          k = end;
+          continue;
+        }
+        if (ch === '$' && command[opens] === "'" && !inner) {
+          // An ANSI-C span is the word's text, to the closing quote opaqueEnd stepped to: no `'` in it opens or closes.
+          const end = ansiC(command, opens + 1).end;
+          text += `$'${command.slice(opens + 1, end + 1)}`;
           k = end;
           continue;
         }
@@ -1332,10 +1557,10 @@ function tokenize(command, fed = NOT_FED) {
       if (wordShape !== 4) wordShape = subscript ? 3 : 2;
       continue;
     }
-    if (((c === '$' || c === '<' || c === '>') && next === '(') || c === '`') {
+    if (((c === '$' || c === '<' || c === '>') && ahead === '(') || c === '`') {
       const end = substitutionEndAt(i);
       const open = c === '`' ? '`' : `${c}(`;
-      const inside = command.slice(i + open.length, end);
+      const inside = command.slice(c === '`' ? i + 1 : behind + 1, end);
       span(c === '`' ? backquoted(inside) : inside, 'sub');
       if (c !== '$' && c !== '`') lineProcSub = true;
       // Its bare delimiters, never longer than what they stand for, so a word
@@ -1352,8 +1577,15 @@ function tokenize(command, fed = NOT_FED) {
       if (position === 'command') position = 'argument'; // bash reads no subscript after a redirection
       const opAt = i;
       if (c === '&') i++; //                             `&>`, `&>>`: the `>` comes next
-      const follows = (chars) => i + 1 < command.length && chars.includes(command[i + 1]);
+      // AN OPERATOR IS READ AS BASH JOINS IT (1.17.0): its characters stand side by side or past a line continuation,
+      // which bash 3.2 takes out first — `git >\` + newline + `| x commit` and `git >\` + newline + `& x commit`
+      // commit there, x the target (run 2026-12-16). zsh joins none of these: each is its parse error, or a pattern
+      // it cannot read (`<\` + newline + `(…)`), and nothing runs. An `&` ahead of `\` + newline + `>` is read as
+      // both shells read it, where the separators are (`bashJoins`).
+      const follows = (chars) => chars.includes(command[real(i + 1)] ?? '\n');
+      const take = () => { i = real(i + 1); };
       let heredoc = false;
+      let splitDash = false;
       if (command[i] === '>') {
         // Read whole as zsh reads them (1.16.0; bash 3.2 calls the longer ones syntax errors, run): a second `>`
         // appends, then — behind `>` alone — an `&` sends both streams, then a `|` or `!` clobbers: `>>`, `>&`, `>|`,
@@ -1361,21 +1593,24 @@ function tokenize(command, fed = NOT_FED) {
         // Save `>!`, `&>!`, `>>!` and `>&!`, which bash runs as `>`, `&>`, `>>` or `>&` and a word that opens with
         // `!` (run: `echo x >>! f` appends `x f` to a file `!`, `echo x >! f` writes it; `git >! commit -m x` commits
         // in bash): read as bash reads them, zsh's target handed back besides (`bang`, 1.16.0 for `>!` and `&>!`).
-        if (follows('>')) i++;
-        if (c !== '&' && follows('&')) i++;
-        const short = command.slice(opAt, i + 1);
+        if (follows('>')) take();
+        if (c !== '&' && follows('&')) take();
+        const short = command.slice(opAt, i + 1).replace(/\\\n/g, '');
         if (follows('!') && (short === '>' || short === '&>' || short === '>>' || short === '>&')) bang = `${short}!`;
-        else if (follows('|!')) i++;
-      } else if (command[i] === '<' && command[real(i + 1)] === '<') { // `<<`, `<<<`, `<<-`, across a continuation
-        i = real(i + 1);
+        else if (follows('|!')) take();
+      } else if (command[i] === '<' && follows('<')) { // `<<`, `<<<`, `<<-`, across a continuation
+        take();
         const after = real(i + 1);
         heredoc = command[after] !== '<' && command[after] !== '(';
-        if (command[after] === '<' || command[after] === '-') i = after;
-      } else if (command[i] === '<' && follows('>&')) i++; //               `<>`, `<&`
+        // `<<\` + newline + `-EOF` is bash's `<<-` and the word `EOF`, and zsh's `<<` and the word `-EOF` (run
+        // 2026-12-16: under a line `-EOF` zsh runs the next one, bash prints it): a delimiter the two read apart.
+        splitDash = command[after] === '-' && after !== i + 1;
+        if (command[after] === '<' || (command[after] === '-' && !splitDash)) i = after;
+      } else if (command[i] === '<' && follows('>&')) take(); //               `<>`, `<&`
       redirect = true;
       redirectOp = command.slice(opAt, i + 1).replace(/\\\n/g, '');
       if (heredoc) {
-        const delimiter = heredocDelimiter(command, i + 1);
+        const delimiter = splitDash ? { unknown: true } : heredocDelimiter(command, i + 1);
         if (delimiter && !delimiter.unknown) {
           if (skipBodies) pendingHeredocs.push({ word: delimiter.word, quoted: delimiter.quoted, stripTabs: command[i] === '-' });
           text = delimiter.raw;
@@ -1394,7 +1629,7 @@ function tokenize(command, fed = NOT_FED) {
         // inside it. Read as `>(…)` is above: the target word goes (its bare
         // `()`), what it runs is handed back.
         const end = substitutionEndAt(i);
-        span(command.slice(i + 2, end), 'sub');
+        span(command.slice(real(i + 1) + 1, end), 'sub');
         lineProcSub = true;
         text += end < command.length ? '()' : '(';
         i = end;
@@ -1407,6 +1642,10 @@ function tokenize(command, fed = NOT_FED) {
       redirect = false;
       bangNext = '';
       tokens.push({ text: c, quoted: false, separator: true });
+      // `&\` + newline + `>` is bash 3.2's `&>`, one command and its redirection, and zsh's `&` and a redirection of
+      // the next command: `git &\` + newline + `> x commit` commits in bash, `echo &\` + newline + `> x git commit`
+      // in zsh (run 2026-12-16). Read as zsh reads it, and bash's command is the same words without this separator.
+      if (c === '&' && ahead === '>' && behind !== i + 1) bashJoins.push(tokens.length - 1);
       position = 'command';
       reserved = true;
       named = 0; // a NAME stands on its keyword's line
@@ -1456,7 +1695,7 @@ function tokenize(command, fed = NOT_FED) {
   push(); // a quote the command never closed runs to its end, inside the last word
   endCommand();
   endLine();
-  return { tokens, spans, feeds, targets, closers, zshTargets, subs, unread: unreadFrom };
+  return { tokens, spans, feeds, others, unjoined, targets, closers, zshTargets, bashJoins, subs, unread: unreadFrom };
 }
 
 /**
@@ -2341,8 +2580,11 @@ function literalInPattern(text) {
  * quoted or escaped stays behind a backslash, literal — `b[a\]]cklog.md` and
  * `b[a']']cklog.md` hold the set `a` and `]` (run, bash 3.2 and zsh 5.9),
  * where the word itself reads `b[a]]cklog.md`.
+ *
+ * `reading` (1.17.0) is how its ANSI-C spans are decoded where the shells part
+ * (ansiC): cut at a NUL unless a caller asks for another (otherLines).
  */
-function unquote(text, escapes = false, pattern = false) {
+function unquote(text, escapes = false, pattern = false, reading = NUL_ENDS) {
   const lit = pattern ? literalInPattern : asWritten;
   let out = '';
   for (let i = 0; i < text.length; i++) {
@@ -2355,7 +2597,7 @@ function unquote(text, escapes = false, pattern = false) {
     }
     if (c === '$' && text[i + 1] === '$') { out += '$$'; i++; continue; }
     if (c === '$' && text[i + 1] === "'") {
-      const a = ansiC(text, i + 2);
+      const a = ansiC(text, i + 2, reading);
       out += lit(a.value);
       i = a.end;
       continue;
@@ -2381,6 +2623,28 @@ function unquote(text, escapes = false, pattern = false) {
     out += c;
   }
   return out;
+}
+
+/**
+ * THE OTHER READINGS OF A LINE (1.17.0). `line` is `words` as a program is handed them, quotes and escapes off and
+ * joined by one space: an ANSI-C NUL ends its word there, so `sh -c $'echo \0; x'` runs `echo` alone. The same words
+ * are a longer line where a shell reads them on (ansiC, THE OTHER READINGS): as bash 3.2 keeps a `\u`, a `\U`, a
+ * digitless `\x` or an escape it does not know (AS_WRITTEN), and as zsh reads a text its NUL stands in
+ * (NUL_ENDS_A_WORD). Each such line that differs from `line` is handed back, once, to be read as `line` is (tokenize's
+ * `others`). Words holding no `$'` have none, and no span is decoded twice for them.
+ *
+ * `sh -c $'echo \x00; git commit -m x'` runs nothing in either shell and is refused for its second line: the guard
+ * does not know that `sh` is a program. `sh() { eval "$2"; }` ahead of it makes the same word a text zsh reads on,
+ * and commits (run 2026-12-16).
+ */
+function otherLines(words, line) {
+  const lines = [];
+  if (!words.some((word) => word.includes("$'"))) return lines;
+  for (const reading of [AS_WRITTEN, NUL_ENDS_A_WORD]) {
+    const other = words.map((word) => unquote(word, true, false, reading)).join(' ');
+    if (other !== line && !lines.includes(other)) lines.push(other);
+  }
+  return lines;
 }
 
 /**
@@ -3155,8 +3419,13 @@ const ONLY_A_SUBSTITUTION = /^\s*(?:\$\(\)|``)\s*$/;
  * word holds no text a deeper level could read and none of its own to make a git word with, so it passes here and
  * the level is paid by what the substitution runs. A word with text around its substitution is refused unread as
  * before: `"$(echo gi)t commit"` leaves the word `$()t commit`, and a shell that is handed it runs git.
+ *
+ * A LINE CONTINUATION IS GONE HERE TOO (1.17.0): six `$(…)` down, `gi\` + newline + `t commit` is git, and `$\` +
+ * newline + `(printf gi)t commit` makes it, in both shells (run 2026-12-16). The pair is taken out wherever it
+ * stands, inside `'…'` too, where it joins nothing: an over-refusal, past the depth only.
  */
-const pastDepth = (span) => {
+const pastDepth = (text) => {
+  const span = text.replace(/\\\n/g, '');
   if (/\bgit\b/i.test(span)) return HISTORY; // in any case, as gitWordText reads git (1.16.0)
   if (ONLY_A_SUBSTITUTION.test(span)) return false;
   const joined = span.replace(/['"\\]/g, '');
@@ -3183,8 +3452,15 @@ const namedWrites = (text) => {
   return invocations(tokens).map(writeOf).filter((write) => typeof write === 'string');
 };
 
-/** A command whose brackets spent OPAQUE_SCAN_BUDGET, at any level: refused unread, by TOO_DEEP. */
+/** A command whose brackets spent OPAQUE_SCAN_BUDGET, at any level, or whose second readings spent OTHER_READINGS_BUDGET: refused unread, by TOO_DEEP. */
 class TooDeep extends Error {}
+/**
+ * The characters of second readings one command may hand back (forbidden, A TEXT THE SHELLS READ TWO WAYS): 256 KiB,
+ * each read through at most the four levels below it. Measured 2026-12-16 on the nesting that spends it (four levels,
+ * three full-length readings a level): 0.10 s for 20 KB and 0.23 s for 195 KB, against 0.04 s and 0.17 s for the same
+ * texts with no second reading — and 2.8 s for the 195 KB with every second reading read.
+ */
+const OTHER_READINGS_BUDGET = 1 << 18;
 /** A command past the brace budget (BRACE_COMMAND_GROUPS, BRACE_COMMAND_WORDS): refused whole and unread, by TOO_WIDE. */
 class TooWide extends TooDeep {}
 
@@ -3198,6 +3474,14 @@ class TooWide extends TooDeep {}
  * 'git commit'`, `sh -c git\ commit`, `$(git commit)` and `>(git commit)` run it. Each step is a single pass and there are at most QUOTE_DEPTH + 1
  * levels, so a 10 KB command costs milliseconds and is never tiled. Where tokenize could not tell where a text of this
  * level ends (`unread`, 1.16.0), the git writes the rest of the level spells out are answered with its own (namedWrites).
+ *
+ * A TEXT THE SHELLS READ TWO WAYS IS READ BOTH WAYS (1.17.0). tokenize hands back the second reading as a span of its
+ * own (`others`): a line as a shell reads it on past an ANSI-C NUL (otherLines), a string zsh does not join (`asZsh`
+ * goes down with that one, tokenize's `unjoined`). It is read as any span is, a level down, its own second readings
+ * with it — and three readings of a line at each of four levels are 81 readings of the text. So all the second
+ * readings of one command share OTHER_READINGS_BUDGET characters (`later`'s `others`), and a command past it is
+ * refused whole (TooDeep), as one past the bracket budget is: what was not read could be the write. A real command,
+ * whose ANSI-C words are short, never spends it.
  *
  * A CLASS ADDED AFTER 1.10.0 LETS THROUGH NO WRITE 1.10.0 REFUSED (1.10.1). A history write and an invocation read as
  * unread are answered as they always were, level by level; the first write of a later class — CONFIG, TREE, and the
@@ -3216,14 +3500,15 @@ class TooWide extends TooDeep {}
  *   sentence REFUSALS holds; UNREAD_SUBCOMMAND when none does but one has a substitution where git or its subcommand
  *   goes (subcommandAt), or a `git config` positional or `-c` key it cannot read — its refusal says so
  */
-const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false }) => {
+const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false, others: OTHER_READINGS_BUDGET }, asZsh = false) => {
   if (depth === 0) braceSpent = { groups: 0, words: 0 };
-  const { tokens, spans, feeds, exhausted, unread: unreadFrom, zshTargets } = tokenize(raw, fed);
+  const { tokens, spans, feeds, others, unjoined, exhausted, unread: unreadFrom, zshTargets, bashJoins } = tokenize(raw, fed, asZsh);
   if (exhausted) throw new TooDeep();
   const calls = invocations(tokens);
-  // zsh's reading of `>! y`, `>>! y`, `>&! y`: y is the redirection's target, no word of the command (tokenize).
-  if (zshTargets.length) {
-    const skipped = new Set(zshTargets);
+  // zsh's reading of `>! y`, `>>! y`, `>&! y`: y is the redirection's target, no word of the command (tokenize) —
+  // and bash's of `&\` + newline + `>`: no separator stands there (`bashJoins`, 1.17.0).
+  if (zshTargets.length || bashJoins.length) {
+    const skipped = new Set([...zshTargets, ...bashJoins]);
     for (const call of invocations(tokens.filter((_, k) => !skipped.has(k)))) calls.push(call);
   }
   // The command an `env -S` string runs, split as env splits it and read as a line of its own, a level deeper
@@ -3234,8 +3519,10 @@ const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false }) =>
   if (writes.includes(HISTORY)) return HISTORY;
   if (calls.some(({ name, unread }) => unread || name === UNREAD_SUBCOMMAND)) return UNREAD_SUBCOMMAND;
   later.verdict ||= writes.find(Boolean) ?? false;
+  const otherAt = new Set(others);
   for (let k = 0; k < spans.length; k++) {
-    const verdict = depth < QUOTE_DEPTH ? forbidden(spans[k], depth + 1, feeds[k], later) : pastDepth(spans[k]);
+    if (otherAt.has(k) && (later.others -= spans[k].length) < 0) throw new TooDeep(); // no partial reading: refused whole
+    const verdict = depth < QUOTE_DEPTH ? forbidden(spans[k], depth + 1, feeds[k], later, asZsh || k === unjoined) : pastDepth(spans[k]);
     if (verdict) return verdict;
   }
   return depth === 0 && later.verdict;
