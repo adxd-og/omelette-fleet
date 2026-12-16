@@ -520,7 +520,7 @@
   {
     "id": "guard-quoted-span-skipped",
     "file": "hooks/omelette-guard.mjs",
-    "find": "const verdict = depth < QUOTE_DEPTH ? forbidden(spans[k], depth + 1, feeds[k], later) : pastDepth(spans[k]);",
+    "find": "const verdict = depth < QUOTE_DEPTH ? forbidden(spans[k], depth + 1, feeds[k], later, asZsh || k === unjoined) : pastDepth(spans[k]);",
     "replace": "const verdict = false;",
     "breaks": "git inside bash -c \"...\", $(...) or backticks passes the guard"
   },
@@ -555,7 +555,7 @@
   {
     "id": "guard-substitution-in-string-not-own-text",
     "file": "hooks/omelette-guard.mjs",
-    "find": "else if (quote === '\"' && (c === '`' || (c === '$' && command[i + 1] === '('))) {",
+    "find": "else if (quote === '\"' && (c === '`' || (c === '$' && opens === '(' && !(joined && asZsh)))) {",
     "replace": "else if (quote === '\"' && c === '`') {",
     "breaks": "a `\"` inside a `$(…)` that a string holds closes the string: a body handed to awk -f - inside \"$(…)\" is read as words"
   },
@@ -667,8 +667,8 @@
   {
     "id": "guard-reread-word-keeps-escapes",
     "file": "hooks/omelette-guard.mjs",
-    "find": "span(unquote(text, true), 'word');",
-    "replace": "span(unquote(text), 'word');",
+    "find": "lineSpan([text]);",
+    "replace": "span(unquote(text), 'word'); for (const other of otherLines([text], unquote(text, true))) { others.push(spans.length); span(other, 'word'); }",
     "breaks": "a word read again keeps the backslashes outside its quotes and is read as itself down to the last level: sh -c echo\\ \\#\\ git\\ commit\\ -m\\ x, a comment to the inner shell, is refused"
   },
   {
@@ -688,15 +688,15 @@
   {
     "id": "guard-eval-words-keep-escapes",
     "file": "hooks/omelette-guard.mjs",
-    "find": "span(tokens.slice(at + 1).map(({ text: word }) => unquote(word, true)).join(' '), 'word');",
-    "replace": "span(tokens.slice(at + 1).map(({ text: word }) => unquote(word)).join(' '), 'word');",
+    "find": "lineSpan(tokens.slice(at + 1).map(({ text: word }) => word));",
+    "replace": "{ const words = tokens.slice(at + 1).map(({ text: word }) => word); span(words.map((word) => unquote(word)).join(' '), 'word'); for (const other of otherLines(words, words.map((word) => unquote(word, true)).join(' '))) { others.push(spans.length); span(other, 'word'); } }",
     "breaks": "eval's joined line keeps the backslashes outside quotes: eval \\`git commit -m x\\` reads as escaped backquotes and passes, and both shells run the commit"
   },
   {
     "id": "guard-shell-body-read-as-written",
     "file": "hooks/omelette-guard.mjs",
-    "find": "if (spans) spans.push(quoted ? body : expandedBody(body));",
-    "replace": "if (spans) spans.push(body);",
+    "find": "if (shell && spans) spans.push(quoted ? body : expandedBody(body));",
+    "replace": "if (shell && spans) spans.push(body);",
     "breaks": "a body fed to a shell under an unquoted delimiter is read as written: bash <<EOF + echo \\$(git commit -m x) passes, and the inner shell runs the substitution"
   },
   {
@@ -1318,8 +1318,8 @@
   {
     "id": "guard-bang-target-read-as-word",
     "file": "hooks/omelette-guard.mjs",
-    "find": "if (zshTargets.length) {",
-    "replace": "if (false) {",
+    "find": "const skipped = new Set([...zshTargets, ...bashJoins]);",
+    "replace": "const skipped = new Set(bashJoins);",
     "breaks": "git >>! y commit -m x passes: y is read as git's subcommand, as bash reads it, where zsh writes y and commits"
   },
   {
@@ -1510,5 +1510,40 @@
     "find": "const walk = walkKey(steps);",
     "replace": "const walk = key;",
     "breaks": "rm of 65 536 spellings of one pattern (each - quoted or not) over 20 000 names is refused as too much to match: each spelling is walked, where they compile to one walk"
+  },
+  {
+    "id": "guard-dollar-paren-continuation-kept",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (((c === '$' || c === '<' || c === '>') && ahead === '(') || c === '`') {",
+    "replace": "if (((c === '$' || c === '<' || c === '>') && next === '(') || c === '`') {",
+    "breaks": "echo $\\ + newline + (git commit -m x) passes: the line continuation between $ and ( is kept and no substitution is read, where both shells take it out first and commit"
+  },
+  {
+    "id": "guard-heredoc-pid-paren-opens",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (body[k] === '$' && body[k + 1] === '$') { k++; continue; }",
+    "replace": "if (false) { k++; continue; }",
+    "breaks": "cat <<EOF + $$( # $(git commit -m x) + ) + EOF passes: the ( behind $$ in an unquoted body opens a substitution whose # hides the $(…), where both shells expand the pid, read the rest as text and commit"
+  },
+  {
+    "id": "guard-unjoined-string-zsh-reading-lost",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (unjoined < 0) {",
+    "replace": "if (false) {",
+    "breaks": "a $\\ + newline + ( inside \"…\" is read as bash 3.2 joins it alone: echo \"$\\ + newline + (echo # \" ; git {commit,-m} x ; echo \" + newline + )\" passes, where zsh joins nothing in a string, ends it at the next \" and commits"
+  },
+  {
+    "id": "guard-ansi-c-in-brace-read-as-quote",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (c === '$' && next === \"'\") {",
+    "replace": "if (false) {",
+    "breaks": "echo ${x:-$'a\\'} # '}; git commit -m x # '} passes: the $'…' inside ${…} is read as a '…' that \\' closes, where both shells end the expansion at the } before the ; and commit"
+  },
+  {
+    "id": "guard-ansi-c-other-readings-lost",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "for (const reading of [AS_WRITTEN, NUL_ENDS_A_WORD]) {",
+    "replace": "for (const reading of []) {",
+    "breaks": "sh -c $'echo \\x; git commit -m x' and eval $'echo \\x00; git commit -m x' pass: a line handed back is read cut at its NUL alone, where bash 3.2 keeps a digitless \\x and goes on, zsh's eval reads past the NUL, and each commits"
   }
 ]
