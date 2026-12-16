@@ -67,6 +67,13 @@
  *   spawn — but the catalog no longer described the CLI. That is why
  *   `omelette-fleet doctor` prints the codex CLI's bundled default beside the
  *   model the fleet pins (`codex debug models --bundled`).
+ * LISTED 2026-12-16 (codex-cli 0.178.0's bundled catalog,
+ * `codex-rs/models-manager/models.json` at tag `rust-v0.178.0`, priority 1):
+ *   gpt-6.3-astra — efforts low, medium, high, xhigh, max, ultra, persistent;
+ *   Codex's own default reasoning low; context window inside Codex 272000.
+ *   `persistent` is not added to EFFORTS below: a run of hours does not fit a
+ *   unit with a timeout.
+ *   NOT PROBED: no live run.
  *
  * WHAT IS IN / OUT: the catalog lists what EXISTS in the current generation,
  * not what one account happens to accept — an account that is refused an id
@@ -150,6 +157,29 @@ export const CODEX_MODELS = [
       'because it lacked the model\'s metadata, not because of the plan — update Codex. Codex\'s own default reasoning for it is low; the fleet pins the ' +
       'model explicitly and runs it at xhigh. Do not raise above xhigh by default: max and ultra are manual escalation. The "Ultrafast" speed tier is ' +
       'announced, not probed.',
+  },
+  {
+    id: 'gpt-6.3-astra',
+    label: 'GPT-6.3 Astra',
+    family: 'gpt',
+    effort: 'xhigh',
+    tier: 'heavy',
+    useFor:
+      'A NAMED CALL for a heavy review, beside gpt-6-astra — no role in the fleet until an eval gives it one. ' +
+      'Released 2026-12-11 (vendor system card). API $8 input / $0.40 cached / $40 output per 1M tokens; above 272 000 input tokens ' +
+      '$16 / $0.80 / $60; 1 050 000 window, 128 000 max output (vendor) — API figures: inside Codex the window is 272000. ' +
+      'AA Intelligence Index v5.0.2 at Max: 64, $6.13 and 12.3 min per Index task, 61 tok/s — gpt-6-astra 57, $7.09, 58 tok/s; ' +
+      'gpt-6.1-sol 55, $1.46, 39 tok/s; its other efforts Xhigh 62, High 61, Medium 57, Low 43 (AA, read 2026-12-16). ' +
+      'Vendor table, effort not stated: AA Intelligence Index v5.0.2 64.0, Terminal-Bench 4.1 67.3 %, Terminal-Bench-Science 0.1 78.9 %, ' +
+      'FrontierCode-AA 2.0 48.4 %, Vals Index v2.3 71.7 % (vendor). ' +
+      'LISTED, NOT PROBED: in codex-cli 0.178.0\'s bundled catalog; no live run.',
+    avoid:
+      'Everything short of a heavy review: four times gpt-6.1-sol\'s price — $6.13 against $1.46 per AA Index task (AA, Index v5.0.2 at Max). ' +
+      'The figures of the other entries were read on earlier AA Index versions and are not comparable with this entry\'s. ' +
+      'The vendor\'s system card says it "meets the Critical threshold for Cybersecurity capabilities" under the Preparedness Framework: ' +
+      'keep it read-only and supervised, as this fleet runs it. Persistent mode ("can work independently for hours, sometimes for more ' +
+      'than a day", vendor) is not an effort this unit accepts. Do not raise above xhigh by default: max and ultra are manual escalation. ' +
+      'An older CLI lacks its metadata — update Codex.',
   },
   {
     id: 'gpt-6-astra',
@@ -291,7 +321,8 @@ export const GUIDE =
   'AA Intelligence Index 52 against astra\'s 53 at max effort, at $0.72 per Index task against astra\'s $3.26 ' +
   '(AA, read 2026-09-30), kernel-enforced ' +
   'read-only sandbox; gpt-6-astra (xhigh)=heavy reviews only — the pre-release security audit, root-cause hunts, ' +
-  'the reviews the session names — strongest on security and exploit research; gpt-6-sol (high)=the regression ' +
+  'the reviews the session names — strongest on security and exploit research; gpt-6.3-astra (xhigh)=the newest Astra, listed and not yet probed or ' +
+  'evaluated here: a named call only; gpt-6-sol (high)=the regression ' +
   'fallback when 6.1-sol regresses on a task; gpt-6-luna (medium)=the cheap fast tier for single-file questions, ' +
   'lookups, routing and short summaries — NOT for multi-file work, long inputs or prohibition-heavy briefs (inherited ' +
   'from gpt-5.6-luna until measured). gpt-5.6-terra, gpt-5.6-luna and gpt-5.6-sol are superseded by the GPT-6 tiers ' +

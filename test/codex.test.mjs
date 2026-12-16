@@ -444,9 +444,9 @@ test('runtime with a fake codex: a run whose final message the cap ate is refuse
 // --- catalog ----------------------------------------------------------------
 
 // Re-pinned in 1.6.1: the operator moved the fleet default from gpt-6-astra
-// (high) to gpt-6.1-sol (xhigh) on 2026-09-30; astra stays, second, for heavy
-// reviews only (test/codex-catalog-1.6.1.test.mjs pins the rest).
-test('catalog: gpt-6.1-sol is the catalog head (= the fleet default) at effort xhigh, astra second at xhigh', () => {
+// (high) to gpt-6.1-sol (xhigh) on 2026-09-30; astra stays, for heavy reviews
+// only — third since gpt-6.3-astra was listed second on 2026-12-16 (test/codex-catalog-1.6.1.test.mjs pins the rest).
+test('catalog: gpt-6.1-sol is the catalog head (= the fleet default) at effort xhigh, astra third at xhigh', () => {
   const head = CODEX_MODELS.find((m) => m.id === 'gpt-6.1-sol');
   assert.ok(head, 'gpt-6.1-sol missing');
   assert.equal(head.effort, 'xhigh');
@@ -454,8 +454,8 @@ test('catalog: gpt-6.1-sol is the catalog head (= the fleet default) at effort x
   assert.ok(ALLOWLIST.includes('gpt-6-astra'));
   assert.equal(DEFAULT_MODEL, '');
   assert.equal(CODEX_MODELS[0].id, 'gpt-6.1-sol', 'the catalog head is what the adapter pins when no model is configured');
-  assert.equal(CODEX_MODELS[1].id, 'gpt-6-astra');
-  assert.equal(CODEX_MODELS[1].effort, 'xhigh');
+  assert.equal(CODEX_MODELS[2].id, 'gpt-6-astra');
+  assert.equal(CODEX_MODELS[2].effort, 'xhigh');
 });
 
 // --- the model a spooled codex result is filed under (P3 · spec 3a) ----------

@@ -199,7 +199,7 @@ test('a model outside the catalog is refused before any spawn — gpt-6, gpt-6-p
     const r = await rt.callTool('codex_research', { prompt: 'x', model: id });
     assert.equal(r.isError, true, id);
     assert.match(r.text, new RegExp(`unknown model "${id}"`), r.text);
-    assert.match(r.text, /Allowed: gpt-6\.1-sol, gpt-6-astra, gpt-6-sol, gpt-6-luna, gpt-5\.6-terra, gpt-5\.6-luna, gpt-5\.6-sol\./, r.text);
+    assert.match(r.text, /Allowed: gpt-6\.1-sol, gpt-6\.3-astra, gpt-6-astra, gpt-6-sol, gpt-6-luna, gpt-5\.6-terra, gpt-5\.6-luna, gpt-5\.6-sol\./, r.text);
   }
   assert.deepEqual(st.calls(), []);
 });
@@ -225,7 +225,7 @@ test('codex_image: no effort flag at all (built-in xhigh must not ride along), a
   assert.equal(argAfter(c.argv, '-m'), HEAD);
 });
 
-test('the codex_image schema: no effort property, and its model enum is the seven-id allowlist in order', () => {
+test('the codex_image schema: no effort property, and its model enum is the catalog allowlist in order', () => {
   const rt = createUnitRuntime(unit, { env: { PATH: process.env.PATH, OMELETTE_HOME: mkdtempSync(join(tmpdir(), 'omelette-t161-schema-')), CODEX_BIN: process.execPath } });
   const image = rt.tools.find((x) => x.name === 'codex_image').inputSchema.properties;
   assert.equal(image.effort, undefined);
@@ -236,12 +236,12 @@ test('the codex_image schema: no effort property, and its model enum is the seve
 // 2. codex_models: the cheat-sheet the session reads
 // =============================================================================
 
-test('codex_models: the seven ids in the guide\'s order, each with its effort pairing and tier; the effort line is the six levels; no "none"', async () => {
+test('codex_models: the catalog ids in the guide\'s order, each with its effort pairing and tier; the effort line is the six levels; no "none"', async () => {
   const st = station();
   const r = await runtimeOn(st).callTool('codex_models', {});
   assert.ok(!r.isError, r.text);
   const t = r.text;
-  const order = ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.6-sol'].map((id) => t.indexOf(`• ${id}  [`));
+  const order = ['gpt-6.1-sol', 'gpt-6.3-astra', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.6-sol'].map((id) => t.indexOf(`• ${id}  [`));
   assert.ok(order.every((i) => i >= 0), `every id listed: ${order}`);
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'listed in the guide\'s order');
   assert.match(t, /^• gpt-6\.1-sol {2}\[gpt · xhigh effort · balanced\]$/m);
@@ -414,7 +414,7 @@ test('doctor: when `codex login status` hangs past 20 s the models probe never r
 // 4. doctor --probe-models: the catalog's ids, in the catalog's order
 // =============================================================================
 
-test('doctor --probe-models probes the seven ids in the new order at effort low, goes on past a rejected head, and prints them in that order', () => {
+test('doctor --probe-models probes the catalog ids in the catalog order at effort low, goes on past a rejected head, and prints them in that order', () => {
   const st = station({ rejectModels: [HEAD] }, JSON.stringify({ models: fixtureModels() }));
   const d = doctor(st, { args: ['--probe-models'] });
   assert.equal(d.status, 0, d.out + d.err);

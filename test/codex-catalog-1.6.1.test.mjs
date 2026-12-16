@@ -32,7 +32,7 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const BIN = join(ROOT, 'bin', 'omelette-fleet.mjs');
 const FIXTURE = join(ROOT, 'test', 'fixtures', 'codex-debug-models.json');
 const HEAD = 'gpt-6.1-sol';
-const KNOWN = 'gpt-6.1-sol, gpt-6-astra, gpt-6-sol, gpt-6-luna, gpt-5.6-terra, gpt-5.6-luna, gpt-5.6-sol';
+const KNOWN = 'gpt-6.1-sol, gpt-6.3-astra, gpt-6-astra, gpt-6-sol, gpt-6-luna, gpt-5.6-terra, gpt-5.6-luna, gpt-5.6-sol';
 
 const find = (id) => CODEX_MODELS.find((m) => m.id === id);
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -65,6 +65,11 @@ test('per-model effort pairing and tiers: 6.1-sol and astra xhigh, 6-sol high, 6
   assert.match(astra.useFor, /older index version/);
   assert.match(find('gpt-6-sol').useFor, /REGRESSION FALLBACK for gpt-6\.1-sol/);
   assert.match(find('gpt-6-luna').avoid, /INHERITED from gpt-5\.6-luna/);
+});
+
+test('gpt-6.3-astra is an allowed model, paired with effort xhigh', () => {
+  assert.equal(isAllowedModel('gpt-6.3-astra'), true);
+  assert.equal(find('gpt-6.3-astra').effort, 'xhigh');
 });
 
 test('the 5.6 tiers are superseded, not deprecated, and no longer plan-gated', () => {
@@ -297,7 +302,7 @@ test('1b rule 1: a named model with nothing configured brings its catalog pairin
   // The pairings the ruling names, spelled out so a catalog edit cannot move them silently.
   assert.deepEqual(
     Object.fromEntries(CODEX_MODELS.map((m) => [m.id, m.effort])),
-    { 'gpt-6.1-sol': 'xhigh', 'gpt-6-astra': 'xhigh', 'gpt-6-sol': 'high', 'gpt-6-luna': 'medium', 'gpt-5.6-terra': 'high', 'gpt-5.6-luna': 'medium', 'gpt-5.6-sol': 'high' },
+    { 'gpt-6.1-sol': 'xhigh', 'gpt-6.3-astra': 'xhigh', 'gpt-6-astra': 'xhigh', 'gpt-6-sol': 'high', 'gpt-6-luna': 'medium', 'gpt-5.6-terra': 'high', 'gpt-5.6-luna': 'medium', 'gpt-5.6-sol': 'high' },
   );
 });
 
