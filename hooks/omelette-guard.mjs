@@ -3294,12 +3294,14 @@ function stashOutputWrites(verb, args) {
 /**
  * The log-family readers that take git's diff option `--output` (1.16.0; run on 2.38.1: `git log --output=o`, `git
  * diff --output o HEAD`, `git show HEAD --output=o`, `git whatchanged --output=o` and `git diff-tree -p HEAD
- * --output=o` each write o, relative to `-C`'s directory when one is given).
+ * --output=o` each write o, relative to `-C`'s directory when one is given). The git rule refuses a guarded role
+ * their `--output`, whatever the file; the curated rule reads `--output` on every subcommand (gitWrites, 1.17.0).
  */
 const OUTPUT_READERS = ['log', 'show', 'diff', 'whatchanged', 'diff-tree'];
 
 /**
- * The files git's `--output` names among a log-family reader's words (1.16.0), each word as git receives it: before
+ * The files git's `--output` names among a subcommand's words (1.16.0; every subcommand's since 1.17.0, gitWrites),
+ * each word as git receives it: before
  * the first `--` (run: `git log -- f --output=o` writes nothing), attached (`--output=f`) or the next word (`--output
  * f`), wherever it stands among the revisions (`git log HEAD --output=o` writes o). A bare `--output` with no word
  * after it names none (git refuses it, run). `--end-of-options` stops nothing here: 2.38.1 refuses the option behind it
@@ -4582,11 +4584,12 @@ function findWrites(args, intoDir) {
   let plain = true; // no word of FIND_NOT_PLAIN in the expression
   let typeD = false; // a `-type d`
   let execWrites = false; // a command -exec and its kin run writes the names found
+  let shown = false; // `-delete`, or a write of a found name that is not curatedOnly (gitWrites): the fence reads this find
   let acted = false; // an action stood before this word
   let late = false; // a test after an action narrows nothing: `find . -delete -name x` deletes all (run, macOS find)
   for (; k < args.length; k++) {
     const word = args[k];
-    if (word === '-delete') { kind = 'write'; acted = true; }
+    if (word === '-delete') { kind = 'write'; acted = true; shown = true; }
     else if (FIND_EXEC.has(word)) {
       let end = k + 1;
       while (end < args.length && args[end] !== ';' && args[end] !== '+') end++;
@@ -4600,6 +4603,7 @@ function findWrites(args, intoDir) {
       for (const write of literal) own.push(write);
       for (const write of fed) {
         if (write.word !== FED) continue;
+        shown ||= write.curatedOnly !== true;
         if (write.kind === 'write') { kind = 'write'; execWrites = true; find.deep ||= write.recursive === true; }
         else if (write.kind === 'away' && kind === null) kind = 'away';
       }
@@ -4616,7 +4620,7 @@ function findWrites(args, intoDir) {
     if (kind === 'write' && plain && typeD && !execWrites && !late) kind = 'away';
     else find.all = true;
   }
-  return [...own, ...(starts.length ? starts : ['.']).map((word) => ({ word, kind, find }))];
+  return [...own, ...(starts.length ? starts : ['.']).map((word) => ({ word, kind, find, ...(shown ? {} : { curatedOnly: true }) }))];
 }
 
 /** Is an `rm` option recursive: `-r`, `-R`, `--recursive`, or a prefix of it GNU rm reads as it (`--rec`, 1.16.0)? */
@@ -4634,12 +4638,162 @@ function removeWrites(args) {
 const truncateWrites = (args) => writesOf(parseArgs(args, 'rs', ['--reference', '--size']).operands);
 
 /**
- * `git` writes the file a log-family reader's `--output` names (OUTPUT_READERS, outputFiles; 1.16.0), for every agent,
- * the main thread included: `git log --output=.omelette/backlog.md` truncates the backlog. Past git's global options
- * (GLOBAL_VALUED with its value, GLOBAL_FLAG, GLOBAL_NO_VALUE), each `-C <dir>` taken in turn, the file lies relative
- * to the last directory they name (run: `git -C sub log --output=o` writes sub/o).
+ * The pathspecs through which a `git clean` removes a project's `.omelette/` (1.17.0, spec T2.1), each read as `rm -r`
+ * of it is (bashTruncates, curatedUnder: only a curated file that is there refuses), or none. Each form below run on
+ * git 2.38.1 and 2.54, in a repository of its own with `.omelette/` gitignored:
+ *   - only under `-x` or `-X`: without either the ignored `.omelette/` stays (`git clean -fd`; one a project has not
+ *     gitignored is the operator's residual, spec T2's ruling 2);
+ *   - not under `-n`/`--dry-run`, unless a `--no-dry-run` stands anywhere too (fail-closed: `-n --no-dry-run -fdx`
+ *     removes it). `-f` is not asked for: `git -c clean.requireForce=false clean -dx` removes it;
+ *   - with no pathspec, `.` under `-d` and nothing without it: `git clean -fx` leaves the directory, and in a
+ *     subdirectory `git clean -fdx` leaves the root's (`git clean -fdx ..` and `git -C .. clean -fdx` remove it). With
+ *     a pathspec `-d` changes nothing: `git clean -xf .omelette` and `git clean -xf .` remove it;
+ *   - under `-x`, `-e .omelette` or `-e .omelette/` (`--exclude`, by `=` or the next word; `-e.omelette`) keeps it.
+ *     Under `-X` it does not: the pattern makes the directory ignored, and `-X` removes what is ignored, gitignored or
+ *     not (`git clean -fdX -e .omelette` removes it). Nor does it beside a pattern that opens with `!`, which
+ *     re-includes what an earlier one excluded (`git clean -fdx -e .omelette -e '!.omelette'` removes it, and so does
+ *     the pair with trailing slashes): any one voids it, in either order (fail-closed, the ruling of 2026-12-16;
+ *     `-e '!.omelette' -e .omelette` keeps the directory and is refused all the same).
+ * Options are read anywhere up to a bare `--` or `--end-of-options` (`git clean .omelette -xf` removes it); a short run
+ * is a cluster, and `e` takes the rest of it or the next word (`git clean -fdex` excludes `x`: the directory stays). A
+ * long option is read by its whole name: an abbreviation (`--dry`) is not read.
+ * A pathspec the guard cannot place (UNPLACED_PATHSPEC) is read as the top of the repository, `top` (bashTruncates):
+ * git matches a glob itself, `*` across a `/` (`git clean -fdx '*.md'` and `git clean -xf '*backlog.md'` remove the
+ * backlog), and `?`, `[` and `\` are glob characters to it too (`git clean -xf '.omelett\e/backlog.md'` removes it);
+ * a magic one may name the top (`git clean -fdx ':/'` from a subdirectory removes it) or everything but a path
+ * (`git clean -fdx ':!src'` removes it). Read wider than git reads it, fail-closed: `git clean -fdx '*.md'` run in a
+ * subdirectory and `git clean -xf 'src/*.js'` leave the backlog, and are refused.
  */
-function gitOutputWrites(args) {
+function cleanRemovals(args) {
+  let ignored = false; //     `-x` or `-X`
+  let onlyIgnored = false; // `-X`
+  let dirs = false; //        `-d`
+  let dry = false; //         `-n`, `--dry-run`
+  let undone = false; //      `--no-dry-run`
+  const excludes = [];
+  const pathspecs = [];
+  for (let k = 0; k < args.length; k++) {
+    const word = args[k];
+    if (word === '--' || word === '--end-of-options') { pathspecs.push(...args.slice(k + 1)); break; }
+    if (word === '-' || !word.startsWith('-')) { pathspecs.push(word); continue; }
+    if (word.startsWith('--')) {
+      const eq = word.indexOf('=');
+      const name = eq < 0 ? word : word.slice(0, eq);
+      if (name === '--dry-run') dry = true;
+      else if (name === '--no-dry-run') undone = true;
+      else if (name === '--exclude') excludes.push(eq < 0 ? args[++k] : word.slice(eq + 1));
+      continue;
+    }
+    for (let j = 1; j < word.length; j++) {
+      const letter = word[j];
+      if (letter === 'e') { excludes.push(j < word.length - 1 ? word.slice(j + 1) : args[++k]); break; }
+      if (letter === 'x' || letter === 'X') { ignored = true; onlyIgnored ||= letter === 'X'; }
+      else if (letter === 'd') dirs = true;
+      else if (letter === 'n') dry = true;
+    }
+  }
+  if (!ignored || (dry && !undone)) return [];
+  const reincluded = excludes.some((pattern) => pattern !== undefined && pattern.startsWith('!'));
+  if (!onlyIgnored && !reincluded && excludes.some((pattern) => pattern === '.omelette' || pattern === '.omelette/')) return [];
+  return (pathspecs.length ? pathspecs : dirs ? ['.'] : []).map((word) => (UNPLACED_PATHSPEC.test(word)
+    ? { word: '.', kind: 'write', recursive: true, top: true }
+    : { word, kind: 'write', recursive: true }));
+}
+
+/** A `git clean` pathspec the guard cannot place (cleanRemovals): a magic one, which opens with `:`, or a glob, which holds one of git's glob characters `*`, `?`, `[`, `\`. */
+const UNPLACED_PATHSPEC = /^:|[*?[\\]/;
+
+/**
+ * The file `git archive -o <file>` or `-o<file>` writes (1.17.0, spec T2.2), read before the first `--`, wherever it
+ * stands among the tree-ish and the paths; `--output` is outputFiles'. Run on 2.38.1 and 2.54: `git archive -o <file>
+ * HEAD`, `git archive -o<file> HEAD` and `git archive HEAD -o <file>` write <file>; `git archive HEAD -- -o <file>`
+ * and `git archive -vo <file> HEAD` are errors that write nothing.
+ */
+function archiveFiles(words) {
+  const cut = words.indexOf('--');
+  const options = cut < 0 ? words : words.slice(0, cut);
+  const files = [];
+  for (let k = 0; k < options.length; k++) {
+    if (options[k] === '-o') { if (k < options.length - 1) files.push(options[++k]); }
+    else if (options[k].startsWith('-o')) files.push(options[k].slice(2));
+  }
+  return files;
+}
+
+/**
+ * The file `git bundle create` writes (1.17.0, spec T2.3): the first word past `create` that is no option, its options
+ * stepped over (`--version` with its value when that is the next word), or the word after a bare `--`. Run on 2.38.1
+ * and 2.54: `git bundle create <file> HEAD` overwrites <file>, and so do `create -q <file> HEAD`, `create --version=2
+ * <file> HEAD`, `create --version 2 <file> HEAD` and `create -- <file> HEAD`.
+ */
+function bundleFile(words) {
+  if (words[0] !== 'create') return [];
+  for (let k = 1; k < words.length; k++) {
+    const word = words[k];
+    if (word === '--') return words.slice(k + 1, k + 2);
+    if (word === '--version') { k++; continue; }
+    if (word === '-' || !word.startsWith('-')) return [word];
+  }
+  return [];
+}
+
+/**
+ * The file `git config -f|--file <file>` writes, when the command writes (1.17.0, spec T2.3): configWrites says so for
+ * a value to set, `--unset`, `--add`, `--replace-all`, `--rename-section`, `--remove-section` and `-e`/`--edit`, and
+ * not for `--get`, `--list`, `-l` or a bare key, which read (an expansion it cannot read counts as a write). The
+ * option is read where configWrites reads options, up to the first positional or a bare `--` (run: `git config a.b c
+ * -f <file>` is a usage error on 2.38.1 and 2.54), and past a first positional that is one of git 2.46's subcommands
+ * (CONFIG_WRITE_FIRST, CONFIG_READ_FIRST), up to the next: on 2.54 `git config set --file <file> a.b c`, `unset`,
+ * `rename-section` and `remove-section` write <file>, and `git config set a.b c --file <file>` is a usage error.
+ * Written `--file <file>`, `--file=<file>`, `-f <file>` or `-f<file>`, or `f` in a cluster, which takes the rest of it
+ * or the next word (`-zf <file>`), past the other options that take a value (CONFIG_VALUE_LONG, CONFIG_VALUE_SHORT:
+ * `--type bool -f <file> a.b true` writes it). A long option is read by its whole name.
+ */
+function configFile(words) {
+  const files = [];
+  let subcommand = false; // past a first positional that is a subcommand of git 2.46
+  for (let k = 0; k < words.length; k++) {
+    const word = words[k];
+    if (word === '--') break;
+    if (word === '-' || !word.startsWith('-')) {
+      if (subcommand || !(CONFIG_WRITE_FIRST.has(word) || CONFIG_READ_FIRST.has(word))) break;
+      subcommand = true;
+      continue;
+    }
+    if (word.startsWith('--')) {
+      const eq = word.indexOf('=');
+      const name = eq < 0 ? word : word.slice(0, eq);
+      if (name === '--file') files.push(eq < 0 ? words[++k] : word.slice(eq + 1));
+      else if (eq < 0 && CONFIG_VALUE_LONG.has(name)) k++;
+      continue;
+    }
+    for (let j = 1; j < word.length; j++) {
+      if (!CONFIG_VALUE_SHORT.has(word[j])) continue;
+      const value = j < word.length - 1 ? word.slice(j + 1) : words[++k];
+      if (word[j] === 'f') files.push(value);
+      break;
+    }
+  }
+  const named = files.filter((file) => file !== undefined);
+  if (!named.length) return [];
+  const writes = configWrites(words.map((w) => ({ text: `'${w.replaceAll("'", "'\\''")}'`, separator: false })));
+  return writes === false ? [] : named;
+}
+
+/**
+ * The files `git` writes that its words name, and what a `git clean` removes (1.16.0; 1.17.0, spec T2), for every
+ * agent, the main thread included — the curated rule's reading of git. `--output` on any subcommand (outputFiles: `git
+ * rev-list HEAD --output=.omelette/backlog.md` truncates the backlog), one that only prints or rejects the option
+ * included (`rev-parse`, `status`: nothing real is lost), and `git stash list`'s past the first `--`, which list drops
+ * before it hands the rest to `git log` (run on 2.38.1 and 2.54: `git stash list -- --output=f` writes f); `git
+ * archive -o` (archiveFiles); the file of `git bundle create` (bundleFile) and of a `git config -f` that writes
+ * (configFile); the pathspecs of a `git clean` that reaches `.omelette/` (cleanRemovals). Past git's global options
+ * (GLOBAL_VALUED with its value, GLOBAL_FLAG, GLOBAL_NO_VALUE), each `-C <dir>` taken in turn, a file or a pathspec
+ * lies relative to the last directory they name (run: `git -C sub log --output=o` writes sub/o).
+ * Every write but a log-family reader's `--output` (OUTPUT_READERS) is `curatedOnly`: the reviewer's fence and the
+ * touched record read what they read before 1.17.0, and a guarded role keeps the git rule's refusal (spec T2).
+ */
+function gitWrites(args) {
   let dir = '';
   const into = (next) => (dir && !isAbsolute(next) ? join(dir, next) : next);
   let k = 0;
@@ -4651,22 +4805,35 @@ function gitOutputWrites(args) {
     if (GLOBAL_FLAG.test(word) || GLOBAL_NO_VALUE.has(word)) continue;
     break;
   }
-  if (!OUTPUT_READERS.includes(args[k])) return [];
-  return writesOf(outputFiles(args.slice(k + 1)).map((file) => into(file)));
+  const subcommand = args[k];
+  if (subcommand === undefined) return [];
+  let words = args.slice(k + 1);
+  if (subcommand === 'stash' && words[0] === 'list') {
+    const dropped = words.indexOf('--');
+    if (dropped >= 0) words = words.filter((_, n) => n !== dropped);
+  }
+  const files = outputFiles(words);
+  if (subcommand === 'archive') files.push(...archiveFiles(words));
+  else if (subcommand === 'bundle') files.push(...bundleFile(words));
+  else if (subcommand === 'config') files.push(...configFile(words));
+  const writes = writesOf(files.map((file) => into(file)));
+  if (subcommand === 'clean') for (const removal of cleanRemovals(words)) writes.push({ ...removal, word: into(removal.word) });
+  if (!OUTPUT_READERS.includes(subcommand)) for (const write of writes) write.curatedOnly = true;
+  return writes;
 }
 
 /**
  * The commands that write the files they are handed, by name — and, 1.16.0, `dd`, `ln` (forced), `rsync`,
- * `install`, `find` with `-delete` or a writer run by `-exec` and its kin, and `git` with a log-family reader's
- * `--output`. A name is looked up in lower case (simpleCommands' `folded`, 1.16.0): `RM` and `/BIN/RM` run rm on a
- * case-insensitive volume. Each rule takes the arguments and `intoDir`, which says whether a destination word is a
- * directory the sources go into.
+ * `install`, `find` with `-delete` or a writer run by `-exec` and its kin, and `git` with the files its words name
+ * (gitWrites; 1.17.0 also `git clean`). A name is looked up in lower case (simpleCommands' `folded`, 1.16.0): `RM` and
+ * `/BIN/RM` run rm on a case-insensitive volume. Each rule takes the arguments and `intoDir`, which says whether a
+ * destination word is a directory the sources go into.
  */
 const WORD_RULES = new Map([
   ['tee', teeWrites], ['sed', sedWrites], ['perl', perlWrites], ['sort', sortWrites],
   ['mv', moveWrites], ['cp', copyWrites], ['rm', removeWrites], ['truncate', truncateWrites],
   ['dd', ddWrites], ['ln', lnWrites], ['rsync', rsyncWrites], ['install', installWrites], ['find', findWrites],
-  ['git', gitOutputWrites],
+  ['git', gitWrites],
 ]);
 
 /** What stands, among a command's words, for the names xargs or a find hands it (1.16.0): NULs, which no argv holds. */
@@ -5138,7 +5305,7 @@ function cdStep(dirs, cd) {
  * that writes a file (`>`, `>|`, `>!`, `<>`, `&>`, zsh's `>&|` rewrite it; `>>`,
  * `&>>`, zsh's `>>&` append — WRITE_REDIRECTS), and the commands in WORD_RULES.
  * Each entry `{ path, name, dirs, rel, pattern, kind, glob, recursive, from,
- * into, find, xargs }` — `kind` `write`, `append`, or `away` for a source `mv`
+ * into, find, xargs, curatedOnly, top }` — `kind` `write`, `append`, or `away` for a source `mv`
  * takes away (moveWrites) or a find that removes empty directories alone
  * (findWrites) — in the order the words come, `path` always resolved against `cwd`, `rel` the
  * path as written. `glob` (1.16.0): a command's word or a redirection target
@@ -5162,6 +5329,10 @@ function cdStep(dirs, cd) {
  * `find`. What that rule writes of its own words is a write. A word the guard
  * cannot know as a path (knownPath) is left out; one past a `~word/` the guard
  * does not expand is read in a directory it cannot name (tildeRest).
+ * `curatedOnly` (1.17.0): a git write the curated rule alone reads (gitWrites),
+ * and an xargs candidate or a find's start point that only such a write makes.
+ * `top` (1.17.0): a `git clean` pathspec the guard cannot place (cleanRemovals),
+ * `rel` the directory git runs in — it reaches the top of the repository.
  *
  * WHERE THE SHELL IS (1.16.0, spec T5.6). After a `cd`, `pushd` or `popd` at
  * command position, in any cwd, a relative path is written somewhere the event
@@ -5218,10 +5389,10 @@ function bashWrites(command, cwd, interpreters = null) {
   // pattern of `word` (an xargs candidate's template), read as a path as the word is (knownPath, tildeRest). A word
   // with several spellings, or a source with several, is read once per command: written many times, it is still one
   // entry per spelling, never one per spelling per time it is written.
-  const add = ({ word, kind, recursive = false, from, into, find, xargs = false }, at, patterns = globWords.get(word), spell = asWritten) => {
+  const add = ({ word, kind, recursive = false, from, into, find, xargs = false, curatedOnly = false, top = false }, at, patterns = globWords.get(word), spell = asWritten) => {
     const sourceSpellings = from === undefined ? undefined : globWords.get(from);
     if ((patterns?.size ?? 0) > 1 || (sourceSpellings?.size ?? 0) > 1) {
-      const key = [at, word, kind, recursive, from, into, xargs].join('\0');
+      const key = [at, word, kind, recursive, from, into, xargs, curatedOnly, top].join('\0');
       if (once.has(key)) return;
       once.add(key);
     }
@@ -5230,7 +5401,7 @@ function bashWrites(command, cwd, interpreters = null) {
     const elsewhere = path === null ? tildeRest(closed(word)) : null;
     if (elsewhere !== null) path = elsewhere;
     if (path === null) return;
-    const entry = { path: resolve(cwd, path), rel: path, kind, glob: patterns !== undefined, recursive, find, xargs, at, elsewhere: elsewhere !== null };
+    const entry = { path: resolve(cwd, path), rel: path, kind, glob: patterns !== undefined, recursive, find, xargs, curatedOnly, top, at, elsewhere: elsewhere !== null };
     const intoPath = sourceSpellings === undefined ? null : knownPath(into);
     const sources = intoPath === null ? [] : [...sourceSpellings].map(knownPath).filter((source) => source !== null);
     for (const spelled of patterns ?? [null]) {
@@ -5266,7 +5437,7 @@ function bashWrites(command, cwd, interpreters = null) {
     for (const write of literal) add(write, at);
     // Each write of a fed name once per pipeline (`rm` writes FED twice), kept in place: a chain of xargs adds to it.
     if (fed.length && !fedBy.has(pipeline)) fedBy.set(pipeline, new Map());
-    for (const w of fed) fedBy.get(pipeline).set([w.word, w.kind, w.recursive === true, w.from, w.into].join('\0'), w);
+    for (const w of fed) fedBy.get(pipeline).set([w.word, w.kind, w.recursive === true, w.from, w.into, w.curatedOnly === true, w.top === true].join('\0'), w);
   }
   let nextSub = 0; // the first of tokenize's `subs` not yet given to a command
   for (const { folded, args, at, start, end, pipeline } of commands) {
@@ -5286,7 +5457,7 @@ function bashWrites(command, cwd, interpreters = null) {
         // A name a FED source lands as in a directory is that name's last component there (copyLikeWrites); a glob
         // word's patterns land as the word does.
         const as = (text) => (w.from !== undefined && w.from.includes(FED) ? join(w.into, basename(w.from.split(FED).join(text))) : w.word.split(FED).join(text));
-        add({ word: as(word), kind: w.kind, xargs: true, recursive: w.recursive === true }, at, globWords.get(word), as);
+        add({ word: as(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: w.curatedOnly === true, top: w.top === true }, at, globWords.get(word), as);
       }
     }
   }
@@ -5303,11 +5474,11 @@ function bashWrites(command, cwd, interpreters = null) {
     const here = scope !== undefined ? scope : base;
     let dirs; // `here` as an array, made once per command
     for (; w < found.length && found[w].at <= c.end; w++) {
-      const { path, rel, pattern, kind, glob, recursive, from, into, find, xargs, elsewhere } = found[w];
+      const { path, rel, pattern, kind, glob, recursive, from, into, find, xargs, curatedOnly, top, elsewhere } = found[w];
       const afterMove = moved && !isAbsolute(rel);
       if (afterMove && dirs === undefined) dirs = here === null ? null : [...here];
-      if (elsewhere) { writes.push({ path, name: basename(rel), dirs: null, rel, pattern, kind, glob, recursive, from, into, find, xargs }); continue; }
-      writes.push({ path, name: afterMove ? basename(rel) : undefined, dirs: afterMove ? dirs : undefined, rel, pattern, kind, glob, recursive, from, into, find, xargs });
+      if (elsewhere) { writes.push({ path, name: basename(rel), dirs: null, rel, pattern, kind, glob, recursive, from, into, find, xargs, curatedOnly, top }); continue; }
+      writes.push({ path, name: afterMove ? basename(rel) : undefined, dirs: afterMove ? dirs : undefined, rel, pattern, kind, glob, recursive, from, into, find, xargs, curatedOnly, top });
     }
     const { closes } = c; // a redirection's word that ends in `)` included (simpleCommands)
     if (CD_LIKE.has(c.name)) {
@@ -5437,8 +5608,10 @@ function findMayReachCurated(cwd, w) {
  * (expandGlob, 1.16.0); a recursive operand, by what lies under it and under
  * what its glob expands to (curatedUnder, 1.16.0); a glob source of cp or mv, by
  * the names it expands to under the directory it goes into (1.16.0); a start
- * point of a `find` that deletes, by what it reaches (findReaches, 1.16.0) — the
- * answer the file hit. After a `cd` the path is resolved against each directory
+ * point of a `find` that deletes, by what it reaches (findReaches, 1.16.0); a
+ * `git clean` pathspec the guard cannot place (`top`, 1.17.0), as a recursive
+ * operand that is the directory git runs in and each project it lies in
+ * (projectRoots) — the answer the file hit. After a `cd` the path is resolved against each directory
  * the shell may be in (`dirs`, 1.16.0) — the event's cwd only when it is one of
  * them — and the answer is the bare name of the file hit. Where the guard
  * cannot say where the shell is (`dirs` null: a `cd` it cannot follow, or more
@@ -5459,6 +5632,7 @@ function bashTruncates(command, cwd, found = bashWrites(command, cwd)) {
   const hitAt = (base, w) => {
     const abs = resolve(base, w.rel);
     if (w.find !== undefined) return findReaches(cwd, base, w);
+    if (w.top) return curatedUnder(cwd, [abs, ...projectRoots(abs)].map((path) => ({ path, link: false })), true);
     if (w.from !== undefined) {
       const into = resolve(base, w.into);
       return firstPresent(expandGlob(base, w.from).map(({ path }) => join(into, basename(path))));
@@ -5475,7 +5649,7 @@ function bashTruncates(command, cwd, found = bashWrites(command, cwd)) {
   const answers = new Map();
   const hitOnce = (base, w) => {
     if (w.find !== undefined) return hitAt(base, w);
-    const key = [base, w.rel, w.pattern, w.glob, w.recursive, w.from, w.into].join('\0');
+    const key = [base, w.rel, w.pattern, w.glob, w.recursive, w.from, w.into, w.top].join('\0');
     if (!answers.has(key)) answers.set(key, hitAt(base, w));
     return answers.get(key);
   };
@@ -5561,23 +5735,36 @@ function shown(cwd, path) {
  * TOO_MUCH_TO_READ, the same way — and a Write by its `file_path` and writeIsAppend. The
  * module is loaded only for an event that may need the register's path: a
  * Bash command that rewrites something, or any Write.
+ * For a guarded role (GUARDED_AGENTS) the writes the rule read before 1.17.0
+ * answer first, and a refusal that only a `curatedOnly` git write makes
+ * (gitWrites) is held, `{ held: <refusal> }`: preToolUse gives it when the
+ * reviewer's fence and the git rule pass, so a git command the git rule refuses
+ * keeps that rule's sentence, as before 1.17.0 (spec T2.1, the ruling of
+ * 2026-12-16).
  */
 async function curatedRefusal(event, input, cwd) {
   if (event.tool_name === 'Bash') {
     const command = str(input.command);
+    const agent = str(event.agent_type, 'main thread');
     let found;
     try { found = bashWrites(command, cwd); } catch (e) {
-      if (e instanceof TooDeep) return TOO_DEEP(str(event.agent_type, 'main thread'));
+      if (e instanceof TooDeep) return TOO_DEEP(agent);
       throw e;
     }
     if (!found.some(({ kind }) => kind === 'write')) return null;
     await loadLedgerModule(REGISTER_UNREAD);
+    const holds = GUARDED_AGENTS.has(str(event.agent_type)) && found.some((w) => w.curatedOnly);
     let hit;
-    try { hit = bashTruncates(command, cwd, found); } catch (e) {
-      if (e instanceof TooMuchToRead) return tooMuch(e, str(event.agent_type, 'main thread'));
+    try { hit = bashTruncates(command, cwd, holds ? found.filter((w) => !w.curatedOnly) : found); } catch (e) {
+      if (e instanceof TooMuchToRead) return tooMuch(e, agent);
       throw e;
     }
-    return hit ? CURATED_BASH(shown(cwd, hit)) : null;
+    if (hit || !holds) return hit ? CURATED_BASH(shown(cwd, hit)) : null;
+    try { hit = bashTruncates(command, cwd, found.filter((w) => w.curatedOnly)); } catch (e) {
+      if (e instanceof TooMuchToRead) return { held: tooMuch(e, agent) };
+      throw e;
+    }
+    return hit ? { held: CURATED_BASH(shown(cwd, hit)) } : null;
   }
   if (event.tool_name === 'Write' && str(input.file_path)) {
     await loadLedgerModule(REGISTER_UNREAD);
@@ -5845,6 +6032,7 @@ function reviewerBashWrite(cwd, found) {
     return rel === '' || (!isAbsolute(rel) && rel.split(sep)[0] !== '..');
   };
   for (const w of found) {
+    if (w.curatedOnly) continue; // a git write the curated rule alone reads (gitWrites, 1.17.0)
     const bases = w.name === undefined ? [cwd] : w.dirs;
     if (bases === null) return true;
     const deep = w.recursive || w.find !== undefined;
@@ -5871,12 +6059,15 @@ function reviewerBashWrite(cwd, found) {
  * Exit 2 = "do not run this", with the reason on stderr for the agent to read.
  * The curated rules first, for every agent and the main thread; then the
  * reviewer's write fence — its Write, Edit and NotebookEdit paths, and since
- * 1.16.0 its Bash writes; then the git rule, for the guarded roles' Bash calls.
+ * 1.16.0 its Bash writes; then the git rule, for the guarded roles' Bash calls;
+ * then a curated refusal held for a guarded role (curatedRefusal, 1.17.0).
  */
 async function preToolUse(event) {
   const input = event.tool_input && typeof event.tool_input === 'object' ? event.tool_input : {};
   const cwd = resolve(str(event.cwd, process.cwd()));
   let reason = await curatedRefusal(event, input, cwd);
+  let held = null;
+  if (isObject(reason)) { held = reason.held; reason = null; }
   const agent = str(event.agent_type);
   if (!reason && agent === 'omelette-reviewer' && FENCED_TOOLS.has(event.tool_name)) {
     const path = str(event.tool_name === 'NotebookEdit' ? input.notebook_path : input.file_path);
@@ -5899,9 +6090,9 @@ async function preToolUse(event) {
     reason = REFUSAL(agent);
     try {
       const verdict = forbidden(str(input.command));
-      if (!verdict) return;
+      if (!verdict && held === null) return;
       // A verdict REFUSALS does not name refuses all the same, with the history sentence: the guard fails closed.
-      reason = (REFUSALS.get(verdict) ?? REFUSAL)(agent);
+      reason = verdict ? (REFUSALS.get(verdict) ?? REFUSAL)(agent) : held;
     } catch (e) {
       if (!(e instanceof TooDeep)) throw e;
       reason = e instanceof TooWide ? TOO_WIDE(agent) : TOO_DEEP(agent);
@@ -6849,8 +7040,9 @@ function subagentStop(event) {
         try {
           for (const w of bashWrites(str(input.command), cwd, inline)) {
             // After a cd the path is as written, resolved here: the record says so. An xargs candidate is no known write,
-            // a find's start point is where it looks, not a file it writes, and an mv's source is the fence's alone.
-            if (!writesNoFile(w.path) && !w.xargs && w.find === undefined && w.kind !== 'away') note(w.path, `bash ${w.kind}${w.name === undefined ? '' : ', after cd'}`);
+            // a find's start point is where it looks, not a file it writes, an mv's source is the fence's alone, and a
+            // curatedOnly git write the curated rule's alone (gitWrites, 1.17.0).
+            if (!writesNoFile(w.path) && !w.xargs && w.find === undefined && w.kind !== 'away' && !w.curatedOnly) note(w.path, `bash ${w.kind}${w.name === undefined ? '' : ', after cd'}`);
           }
         } catch (e) {
           if (!(e instanceof TooDeep)) throw e;

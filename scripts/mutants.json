@@ -1003,8 +1003,8 @@
   {
     "id": "guard-find-delete-unread",
     "file": "hooks/omelette-guard.mjs",
-    "find": "if (word === '-delete') { kind = 'write'; acted = true; }",
-    "replace": "if (false) { kind = 'write'; acted = true; }",
+    "find": "if (word === '-delete') { kind = 'write'; acted = true; shown = true; }",
+    "replace": "if (false) { kind = 'write'; acted = true; shown = true; }",
     "breaks": "find .omelette -delete passes: -delete is not a write"
   },
   {
@@ -1017,7 +1017,7 @@
   {
     "id": "guard-xargs-writer-unread",
     "file": "hooks/omelette-guard.mjs",
-    "find": "for (const w of fed) fedBy.get(pipeline).set([w.word, w.kind, w.recursive === true, w.from, w.into].join('\\0'), w);",
+    "find": "for (const w of fed) fedBy.get(pipeline).set([w.word, w.kind, w.recursive === true, w.from, w.into, w.curatedOnly === true, w.top === true].join('\\0'), w);",
     "replace": "void fed;",
     "breaks": "echo .omelette/backlog.md | xargs rm passes: no word of the pipeline is a candidate"
   },
@@ -1087,8 +1087,8 @@
   {
     "id": "guard-xargs-rm-r-not-recursive",
     "file": "hooks/omelette-guard.mjs",
-    "find": "add({ word: as(word), kind: w.kind, xargs: true, recursive: w.recursive === true }, at, globWords.get(word), as);",
-    "replace": "add({ word: as(word), kind: w.kind, xargs: true, recursive: false }, at, globWords.get(word), as);",
+    "find": "add({ word: as(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: w.curatedOnly === true, top: w.top === true }, at, globWords.get(word), as);",
+    "replace": "add({ word: as(word), kind: w.kind, xargs: true, recursive: false, curatedOnly: w.curatedOnly === true, top: w.top === true }, at, globWords.get(word), as);",
     "breaks": "echo .omelette | xargs rm -rf passes: an xargs candidate is never read as rm -r reads its operand"
   },
   {
@@ -1451,9 +1451,44 @@
   {
     "id": "guard-git-output-not-curated",
     "file": "hooks/omelette-guard.mjs",
-    "find": "  ['git', gitOutputWrites],\n",
+    "find": "  ['git', gitWrites],\n",
     "replace": "",
     "breaks": "git log --output=.omelette/backlog.md passes for the main thread: git's --output is no write the curated rule reads"
+  },
+  {
+    "id": "guard-git-clean-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (subcommand === 'clean') for (const removal of cleanRemovals(words)) writes.push({ ...removal, word: into(removal.word) });",
+    "replace": "void cleanRemovals;",
+    "breaks": "git clean -fdx passes for the main thread: no git clean is a write the curated rule reads, and it removes an ignored .omelette/"
+  },
+  {
+    "id": "guard-git-output-old-five-only",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const files = outputFiles(words);",
+    "replace": "const files = OUTPUT_READERS.includes(subcommand) ? outputFiles(words) : [];",
+    "breaks": "git rev-list HEAD --output=.omelette/backlog.md passes for the main thread: --output is read on the five log-family readers alone, and rev-list truncates the backlog"
+  },
+  {
+    "id": "guard-git-archive-o-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (subcommand === 'archive') files.push(...archiveFiles(words));",
+    "replace": "if (false) files.push(...archiveFiles(words));",
+    "breaks": "git archive -o .omelette/backlog.md HEAD passes for the main thread: archive's -o is no file the curated rule reads, and it overwrites the backlog"
+  },
+  {
+    "id": "guard-git-bundle-create-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "else if (subcommand === 'bundle') files.push(...bundleFile(words));",
+    "replace": "else if (false) files.push(...bundleFile(words));",
+    "breaks": "git bundle create .omelette/backlog.md HEAD passes for the main thread: the file a bundle is written to is no write the curated rule reads"
+  },
+  {
+    "id": "guard-git-config-file-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "else if (subcommand === 'config') files.push(...configFile(words));",
+    "replace": "else if (false) files.push(...configFile(words));",
+    "breaks": "git config -f .omelette/backlog.md a.b c passes for the main thread: the file of a config write is no write the curated rule reads"
   },
   {
     "id": "guard-git-runs-repo-fsmonitor",
