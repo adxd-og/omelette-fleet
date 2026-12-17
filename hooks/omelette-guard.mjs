@@ -535,7 +535,7 @@ const ANSI_C_NUMERIC = { x: [/^[0-9A-Fa-f]{1,2}/, 16], u: [/^[0-9A-Fa-f]{1,4}/, 
  * THE OTHER READINGS (1.17.0). That `value` is the word a program is handed: a
  * NUL ends an argument, in both shells. A text a shell reads again goes on past
  * one, two ways (run 2026-12-16), and `reading` asks for either — `end` is the
- * same closing quote in all three:
+ * same closing quote in every reading:
  *   - AS_WRITTEN, bash 3.2's: `\u`, `\U` and an `\x` no hex digit follows are no
  *     escapes to it and stay, backslash and all, and the text goes on — `sh -c
  *     $'echo \x; git commit'` commits, `sh -c $'git p\ush'` pushes and `sh -c
@@ -564,21 +564,56 @@ const ANSI_C_NUMERIC = { x: [/^[0-9A-Fa-f]{1,2}/, 16], u: [/^[0-9A-Fa-f]{1,4}/, 
  *     into its NUL, and the `#` of `eval $'echo \x # note; git commit'` is
  *     glued to that NUL, starts no comment, and the commit runs; `\x a` is a
  *     newline and `\x 4` the character 4 (each run in zsh 5.9, 2026-12-16).
+ *
+ * THE CONTROL ESCAPES, two readings more (run 2026-12-17, bash 3.2.57 and zsh
+ * 5.9). `value` and the two above read `\cX` as zsh's `cX` and know no `\C` or
+ * `\M`; each shell makes a character of one that ends a comment, a word or the
+ * string, and these two follow it:
+ *   - AS_BASH: AS_WRITTEN with bash's `\cX` decoded — the first byte of X as
+ *     UTF-8, its low five bits. `\cj`, `\cJ` and `\c*` are a newline and `\ci` a
+ *     tab: `sh -c $'echo # \cjgit commit'` ends its comment and commits. X is
+ *     taken as written, a backslash too: `\c\` is 0x1c and the character behind
+ *     it is read on its own. `\c@`, `\c` before a space or a backquote are a
+ *     NUL, which ends the string as `\0` does. The bytes left of an X past 0x7f
+ *     stand as NO_ASCII, and a `\c` at the end of the span is a backslash.
+ *   - AS_ZSH: zsh's whole decoding, its NUL standing in `value` as the
+ *     character it is. `\C` and `\M`, with a `-` or without, are read behind
+ *     the next character the span makes, plain or decoded: `\Cj`, `\C-j`,
+ *     `\C-\x6a` and `\C-\152` are a newline, `\C?` is 0x7f, `\C@` a NUL, and an
+ *     `\M` makes a byte past 0x7f (NO_ASCII). A `\u` or `\U` in between stands
+ *     as its own character and they wait for the next. One left waiting at the
+ *     end of the span is dropped. What the NUL ends is the caller's to say
+ *     (otherLines; forbidden): nothing in a text zsh reads on, where a
+ *     backquote, a `$(` and a quote behind it are live, and the word, quotes
+ *     and the text behind the span included, where a program is handed it.
+ * Neither is read for a curated path or a heredoc delimiter: only the git rule
+ * asks for them.
  */
 const NUL_ENDS = 0;
 const AS_WRITTEN = 1;
 const NUL_ENDS_A_WORD = 2;
+const AS_BASH = 3;
+const AS_ZSH = 4;
 /** Where the word a NUL stands in ends, for NUL_ENDS_A_WORD. */
 const ENDS_A_WORD = ' \t\n;&|<>()';
 /** What zsh's `\x` takes of the two characters behind it: blanks, a sign, hex digits — any of them, in that order. */
 const ZSH_HEX = /^[ \t\n]*([-+]?)([0-9A-Fa-f]*)/;
+/** What stands for the bytes past 0x7f a control or meta escape makes (AS_BASH, AS_ZSH): a character that ends no word and names nothing. */
+const NO_ASCII = '\ufffd';
 
 function ansiC(command, from, reading = NUL_ENDS) {
   let value = '';
   let exact = true;
   let dropping = false; // NUL_ENDS_A_WORD: past a NUL, up to the end of its word
   let escaped = false; //  …and behind a backslash of that dropped part
+  let awaited = 0; //      AS_ZSH: the `\C` (1) and the `\M` (2) the next character is read behind
+  const kept = reading === AS_WRITTEN || reading === AS_BASH; // bash 3.2 keeps what is no escape to it
   const add = (text) => {
+    if (awaited) {
+      const unit = text.charCodeAt(0);
+      text = awaited > 1 || unit > 0x7f ? NO_ASCII : unit === 0x3f ? '\x7f' : String.fromCharCode(unit & 0x1f);
+      awaited = 0;
+    }
     if (dropping && escaped) {
       escaped = false;
       if (text === "'" || text === '"') value += `\\${text}`;
@@ -591,10 +626,14 @@ function ansiC(command, from, reading = NUL_ENDS) {
     }
     value += text;
   };
-  for (let j = from; j < command.length; j++) {
+  // The closing quote, the same one in every reading: a backslash takes the character behind it, whatever the two decode to.
+  let end = from;
+  while (end < command.length && command[end] !== "'") end += command[end] === '\\' ? 2 : 1;
+  const closed = end < command.length;
+  if (!closed) end = command.length;
+  for (let j = from; j < end; j++) {
     const c = command[j];
-    if (c === "'") return { value, end: j, exact };
-    if (c !== '\\' || j + 1 >= command.length) { add(c); continue; }
+    if (c !== '\\' || j + 1 >= end) { add(c); continue; }
     const e = command[++j];
     if (Object.hasOwn(ANSI_C_SIMPLE, e)) { add(ANSI_C_SIMPLE[e]); continue; }
     let code = 0;
@@ -605,22 +644,40 @@ function ansiC(command, from, reading = NUL_ENDS) {
     } else if (Object.hasOwn(ANSI_C_NUMERIC, e)) {
       const [pattern, base] = ANSI_C_NUMERIC[e];
       const digits = pattern.exec(command.slice(j + 1, j + 9));
-      if (reading === AS_WRITTEN && (e !== 'x' || !digits)) {
+      if (kept && (e !== 'x' || !digits)) {
         // No escape to bash 3.2: the backslash and the letter stay, and any digits are read on as the text they are.
         value += `\\${e}`;
         exact = false;
         continue;
       }
-      if (reading === NUL_ENDS_A_WORD && e === 'x') {
+      if ((reading === NUL_ENDS_A_WORD || reading === AS_ZSH) && e === 'x') {
         const [taken, sign, hex] = ZSH_HEX.exec(command.slice(j + 1, j + 3));
         code = (hex ? parseInt(hex, 16) : 0) * (sign === '-' ? -1 : 1) & 0xff;
         j += taken.length;
       } else if (digits) { code = parseInt(digits[0], base); j += digits[0].length; }
       if (e !== 'x') exact = false;
+      // zsh reads no `\u` or `\U` behind a `\C` or `\M`: its character stands, and the next one is read behind them.
+      if (reading === AS_ZSH && e !== 'x') { value += String.fromCodePoint(code <= 0x10ffff ? code : 0xfffd); continue; }
+    } else if (reading === AS_BASH && e === 'c') {
+      exact = false;
+      if (j + 1 >= end) { value += '\\'; continue; } // nothing to take: the backslash stays, alone
+      const taken = command.codePointAt(++j);
+      if (taken > 0xffff) j++;
+      const lead = taken < 0x80 ? taken : taken < 0x800 ? 0xc0 | taken >> 6 : taken < 0x10000 ? 0xe0 | taken >> 12 : 0xf0 | taken >> 18;
+      if (!(lead & 0x1f)) return { value, end, exact: false }; // its NUL ends the string, as `\0` does
+      // bash's own reader puts an `\x01` before an `\x01` or an `\x7f`, and `\c` takes that one.
+      value += taken === 0x01 || taken === 0x7f ? `\x01${command[j]}` : String.fromCharCode(lead & 0x1f);
+      if (taken > 0x7f) value += NO_ASCII;
+      continue;
+    } else if (reading === AS_ZSH && (e === 'C' || e === 'M')) {
+      awaited |= e === 'C' ? 1 : 2;
+      if (command[j + 1] === '-') j++;
+      exact = false;
+      continue;
     } else {
       // `\cX` is zsh's `cX`, an unknown `\q` zsh's `q`: the backslash goes, the character is read on. bash 3.2 keeps
-      // the backslash of the unknown one (AS_WRITTEN).
-      if (reading === AS_WRITTEN && e !== 'c') value += '\\';
+      // the backslash of the unknown one (AS_WRITTEN, AS_BASH).
+      if (kept && e !== 'c') value += '\\';
       add(e);
       exact = false;
       continue;
@@ -628,14 +685,13 @@ function ansiC(command, from, reading = NUL_ENDS) {
     if (code === 0) {
       exact = false;
       if (reading === NUL_ENDS_A_WORD) { dropping = true; escaped = false; continue; }
-      // A NUL ends bash's string: the rest of the span, to its closing quote, is dropped.
-      for (j++; j < command.length && command[j] !== "'"; j++) if (command[j] === '\\') j++;
-      return { value, end: Math.min(j, command.length), exact: false };
+      // A NUL ends bash's string: the rest of the span, to its closing quote, is dropped. zsh's stays (AS_ZSH).
+      if (reading !== AS_ZSH) return { value, end, exact: false };
     }
     if (code > 0x7f) exact = false;
     add(String.fromCodePoint(code <= 0x10ffff ? code : 0xfffd));
   }
-  return { value, end: command.length, exact: false };
+  return { value, end, exact: closed && exact };
 }
 
 /** What a double-quoted heredoc delimiter holds when the guard does not read it: a backquote, a `$(`, `${` or `$[`, or a backslash the shells take off — one before `$`, a backquote, `"`, `\` or a newline, the string's last character included. */
@@ -1185,7 +1241,8 @@ const LONGEST_RESERVED = 7;
  * of each span that is such another reading. So is the rest of the command from the first string in which a `$` is
  * joined to its `(` over a line continuation, as zsh, which joins nothing there, reads it (`unjoined`, its index):
  * that span and every span under it are read with `asZsh`, where such a `$` opens nothing — one reading more, however
- * many such strings the command holds.
+ * many such strings the command holds. `piped` says that a pipe or a redirection stands in the command or in a text
+ * around it: what an `echo` among eval's words writes may then reach another shell (otherLines).
  *
  * @returns {object} `{ tokens, spans, feeds, others, unjoined, targets, closers, zshTargets, bashJoins, subs, inputs, unread }`: each
  *   token `{ text, quoted, separator }`, each span a text to read again as a command — a quoted
@@ -1195,7 +1252,7 @@ const LONGEST_RESERVED = 7;
  *   `exhausted: true`, and nothing read past that point, when the brackets spent
  *   OPAQUE_SCAN_BUDGET
  */
-function tokenize(command, fed = NOT_FED, asZsh = false) {
+function tokenize(command, fed = NOT_FED, asZsh = false, piped = false) {
   const tokens = [];
   const spans = [];
   // Per span pushed here: 'word' (a word that held a quote or an escape, or eval's joined words) or 'sub' (what a
@@ -1272,10 +1329,10 @@ function tokenize(command, fed = NOT_FED, asZsh = false) {
   const others = []; // the index of each span that is another reading of a text read here: of the line in the span before it (otherLines), of a string zsh does not join
   let unjoined = -1; // …the index of the second of them, handed back once
   // The words of one line handed back as it: read as a program is handed them, then as a shell reads them on (otherLines).
-  const lineSpan = (words) => {
+  const lineSpan = (words, evaled = false) => {
     const line = words.map((word) => unquote(word, true)).join(' ');
     span(line, 'word');
-    for (const other of otherLines(words, line)) {
+    for (const other of otherLines(words, line, evaled)) {
       others.push(spans.length);
       span(other, 'word');
     }
@@ -1292,7 +1349,7 @@ function tokenize(command, fed = NOT_FED, asZsh = false) {
       reached = at;
       if (at + 1 >= tokens.length || !/^\(*eval$/.test(unquote(at === start ? piece : tokens[at].text, true))) continue;
       for (const [token, k] of wordSpans) if (token > at) spans[k] = '';
-      lineSpan(tokens.slice(at + 1).map(({ text: word }) => word));
+      lineSpan(tokens.slice(at + 1).map(({ text: word }) => word), !piped);
       break;
     }
     starts.length = 0;
@@ -2646,13 +2703,60 @@ function unquote(text, escapes = false, pattern = false, reading = NUL_ENDS) {
  * `sh -c $'echo \x00; git commit -m x'` runs nothing in either shell and is refused for its second line: the guard
  * does not know that `sh` is a program. `sh() { eval "$2"; }` ahead of it makes the same word a text zsh reads on,
  * and commits (run 2026-12-16).
+ *
+ * AS EACH SHELL DECODES ITS CONTROL ESCAPES, three lines more (run 2026-12-17, bash 3.2.57 and zsh 5.9; ansiC,
+ * AS_BASH and AS_ZSH), each handed back where it differs from the ones before it:
+ *   - bash 3.2's, AS_WRITTEN with its `\c` decoded: `sh -c $'echo # \cjgit commit -m x'` commits on the line behind
+ *     the comment, and `sh -c $'git\cicommit -m x'` behind the tab.
+ *   - zsh's as it hands the words to a program, its `\C` and `\M` decoded: each word ends at its first NUL, the text
+ *     behind the span that made it included — `sh -c $'git stash\C@ list'` and `sh -c $'git stash\0'" list"` stash.
+ *   - zsh's as it reads the words on. Its NUL is a character of the text and ends nothing: behind one a quote opens,
+ *     a backquote and a `$(` run (`` eval $'echo \0`git commit -m x`' `` commits), and the word that holds it reaches
+ *     a program cut there, wherever the word's quotes end it (`eval $'echo \0; git "stash\0 list"'` stashes). So the
+ *     line is handed back with its NULs standing, and the reading of that line ends each word at its NUL (forbidden).
+ *     Where nothing from the character before the first NUL on is a quote, a backslash, a `$`, a backquote, a brace
+ *     or a bracket (NUL_WORD_IS_READ), each NUL's word is plain to its end and is dropped here instead (NUL_WORD):
+ *     the same line NUL_ENDS_A_WORD makes of a plain word, handed back once.
+ * A word that holds a NUL of its own — a line zsh reads on, read a level down — has the last two as well.
+ *
+ * AND AS BASH READS WHAT ZSH WROTE, one line more (same run): a bash that reads its commands from a pipe or a
+ * here-string drops each NUL and reads the two sides as one text — in zsh, `echo $'git sta\0sh' | sh` and `sh
+ * <<<$'git comm\0it -m x'` stash and commit. So zsh's line with its NULs taken out is handed back as well, where one
+ * stands inside a word. Under a plain NUL (above) that line is the dropped one up to the word the first NUL stands
+ * in, and only its end is handed back: from the `;` or the newline before that word, when nothing between the two is
+ * a character of NUL_WORD_IS_READ and no backslash stands before it — a command of its own to the shell, whatever
+ * came before it. The cost, accepted: such an end is read outside a comment or a heredoc body it stood in.
+ * `eval`'s words (`evaled`) have that line only where a pipe or a redirection stands in them, in the command or in a
+ * text around it (PIPES_OR_REDIRECTS): the shell that decoded them reads them itself — `eval $'gi\x00t commit -m x'`
+ * runs `gi` in both — and only what an `echo` among them writes can reach a bash: in zsh, `eval $'echo git sta\0sh
+ * | sh'` and `eval $'echo git sta\0sh' | sh` stash.
  */
-function otherLines(words, line) {
+const NUL_WORD_IS_READ = /['"`$\\{}[\]]/;
+const NUL_WORD = /\0[^ \t\n;&|<>()]*/g;
+/** Where a command ends and the next begins, for the end of a line that is handed back alone (otherLines). */
+const ENDS_A_COMMAND = ';\n';
+/** What takes a builtin's output to another reader: a pipe, a redirection, a here-string, a process substitution. */
+const PIPES_OR_REDIRECTS = /[|<>]/;
+
+function otherLines(words, line, evaled = false) {
   const lines = [];
-  if (!words.some((word) => word.includes("$'"))) return lines;
-  for (const reading of [AS_WRITTEN, NUL_ENDS_A_WORD]) {
-    const other = words.map((word) => unquote(word, true, false, reading)).join(' ');
-    if (other !== line && !lines.includes(other)) lines.push(other);
+  if (!words.some((word) => word.includes("$'") || word.includes('\0'))) return lines;
+  const hand = (other) => { if (other !== line && !lines.includes(other)) lines.push(other); };
+  for (const reading of [AS_WRITTEN, NUL_ENDS_A_WORD, AS_BASH]) hand(words.map((word) => unquote(word, true, false, reading)).join(' '));
+  const asZsh = words.map((word) => unquote(word, true, false, AS_ZSH));
+  hand(asZsh.map((word) => word.split('\0', 1)[0]).join(' '));
+  const text = asZsh.join(' ');
+  const nul = text.indexOf('\0');
+  const read = nul < 0 || NUL_WORD_IS_READ.test(text.slice(Math.max(nul - 1, 0)));
+  const dropped = read ? text : text.replace(NUL_WORD, '');
+  hand(dropped);
+  if (nul < 0 || (evaled && !PIPES_OR_REDIRECTS.test(text))) return lines;
+  const glued = text.replaceAll('\0', '');
+  if (read) hand(glued);
+  else if (glued !== dropped) {
+    let from = nul;
+    while (from > 0 && !ENDS_A_COMMAND.includes(text[from - 1]) && !NUL_WORD_IS_READ.test(text[from - 1])) from--;
+    hand(from > 0 && ENDS_A_COMMAND.includes(text[from - 1]) && text[from - 2] !== '\\' ? text.slice(from).replaceAll('\0', '') : glued);
   }
   return lines;
 }
@@ -3513,9 +3617,16 @@ class TooWide extends TooDeep {}
  *   goes (subcommandAt), or a `git config` positional or `-c` key it cannot read — its refusal says so
  */
 const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false, others: OTHER_READINGS_BUDGET }, asZsh = false) => {
-  if (depth === 0) braceSpent = { groups: 0, words: 0 };
-  const { tokens, spans, feeds, others, unjoined, exhausted, unread: unreadFrom, zshTargets, bashJoins } = tokenize(raw, fed, asZsh);
+  if (depth === 0) { braceSpent = { groups: 0, words: 0 }; later.ownNul = raw.includes('\0'); }
+  // A pipe or a redirection, here or in a text read before this one — the texts around it are: what zsh's `echo`
+  // writes can reach a bash, which drops the NULs zsh kept (otherLines).
+  later.piped ||= PIPES_OR_REDIRECTS.test(raw);
+  const { tokens: asRead, spans, feeds, others, unjoined, exhausted, unread: unreadFrom, zshTargets, bashJoins } = tokenize(raw, fed, asZsh, later.piped);
   if (exhausted) throw new TooDeep();
+  // A word a program is handed ends at its NUL: zsh's, standing in a line it reads on (otherLines). A command that
+  // holds a NUL of its own, which no shell is handed, is read first with them standing, as 1.16.0 read it.
+  const ended = raw.includes('\0') ? asRead.map((token) => (token.text.includes('\0') ? { ...token, text: token.text.split('\0', 1)[0] } : token)) : asRead;
+  const tokens = later.ownNul ? asRead : ended;
   const calls = invocations(tokens);
   // zsh's reading of `>! y`, `>>! y`, `>&! y`: y is the redirection's target, no word of the command (tokenize) —
   // and bash's of `&\` + newline + `>`: no separator stands there (`bashJoins`, 1.17.0).
@@ -3528,9 +3639,37 @@ const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false, othe
   if (/env/i.test(raw)) for (const c of simpleCommands(tokens)) if (c.line !== undefined) spans.push(c.line);
   const writes = calls.map(writeOf);
   if (unreadFrom >= 0) for (const write of namedWrites(raw.slice(unreadFrom))) writes.push(write);
+  const unreadCall = ({ name, unread }) => unread || name === UNREAD_SUBCOMMAND;
   if (writes.includes(HISTORY)) return HISTORY;
-  if (calls.some(({ name, unread }) => unread || name === UNREAD_SUBCOMMAND)) return UNREAD_SUBCOMMAND;
+  if (calls.some(unreadCall)) return UNREAD_SUBCOMMAND;
   later.verdict ||= writes.find(Boolean) ?? false;
+  // THE WORDS AS EACH SHELL HANDS THEM TO GIT (1.17.0), asked the same once the words as read above answered nothing.
+  // A word with a `$'…'` is another word where a shell decodes a control escape or ends the word at a NUL (ansiC,
+  // AS_BASH and AS_ZSH): bash 3.2 ends `$'commit\c@x'` at the NUL its `\c@` is, and zsh ends `commit$'\0'x` and
+  // `$'stash\C@x'` at theirs, the text behind the span included (run 2026-12-17: each commits or stashes in the shell
+  // named). And, where a pipe or a redirection stands (`later.piped`), zsh's word with its NULs taken out, which is
+  // what a bash that reads zsh's `echo` from a pipe makes of it (otherLines): `echo git $'comm\0it' -m x | sh`
+  // commits. Only a word such an escape changes is read again —
+  // against AS_WRITTEN for bash, whose other escapes name nothing — and it goes back whole, in `'…'`, so nothing in
+  // it is decoded twice.
+  const parted = ended === tokens ? [] : invocations(ended);
+  for (const [reading, without, joined] of [[AS_BASH, AS_WRITTEN], [AS_ZSH, NUL_ENDS], [AS_ZSH, NUL_ENDS, true]]) {
+    if (joined && !later.piped) continue;
+    let differs = false;
+    const handed = ended.map((token) => {
+      if (!token.text.includes("$'")) return token;
+      const decoded = unquote(token.text, true, false, reading);
+      const word = joined ? decoded.replaceAll('\0', '') : decoded.split('\0', 1)[0];
+      if (word === unquote(token.text, true, false, without)) return token;
+      differs = true;
+      return { ...token, text: `'${word.replace(/'/g, "'\\''")}'` };
+    });
+    if (differs) for (const call of invocations(handed)) parted.push(call);
+  }
+  const partedWrites = parted.map(writeOf);
+  if (partedWrites.includes(HISTORY)) return HISTORY;
+  if (parted.some(unreadCall)) return UNREAD_SUBCOMMAND;
+  later.verdict ||= partedWrites.find(Boolean) ?? false;
   const otherAt = new Set(others);
   for (let k = 0; k < spans.length; k++) {
     if (otherAt.has(k) && (later.others -= spans[k].length) < 0) throw new TooDeep(); // no partial reading: refused whole

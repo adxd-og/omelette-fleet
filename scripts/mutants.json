@@ -688,8 +688,8 @@
   {
     "id": "guard-eval-words-keep-escapes",
     "file": "hooks/omelette-guard.mjs",
-    "find": "lineSpan(tokens.slice(at + 1).map(({ text: word }) => word));",
-    "replace": "{ const words = tokens.slice(at + 1).map(({ text: word }) => word); span(words.map((word) => unquote(word)).join(' '), 'word'); for (const other of otherLines(words, words.map((word) => unquote(word, true)).join(' '))) { others.push(spans.length); span(other, 'word'); } }",
+    "find": "lineSpan(tokens.slice(at + 1).map(({ text: word }) => word), !piped);",
+    "replace": "{ const words = tokens.slice(at + 1).map(({ text: word }) => word); span(words.map((word) => unquote(word)).join(' '), 'word'); for (const other of otherLines(words, words.map((word) => unquote(word, true)).join(' '), !piped)) { others.push(spans.length); span(other, 'word'); } }",
     "breaks": "eval's joined line keeps the backslashes outside quotes: eval \\`git commit -m x\\` reads as escaped backquotes and passes, and both shells run the commit"
   },
   {
@@ -1556,9 +1556,72 @@
   {
     "id": "guard-ansi-c-other-readings-lost",
     "file": "hooks/omelette-guard.mjs",
-    "find": "for (const reading of [AS_WRITTEN, NUL_ENDS_A_WORD]) {",
-    "replace": "for (const reading of []) {",
+    "find": "const hand = (other) => { if (other !== line && !lines.includes(other)) lines.push(other); };",
+    "replace": "const hand = () => {};",
     "breaks": "sh -c $'echo \\x; git commit -m x' and eval $'echo \\x00; git commit -m x' pass: a line handed back is read cut at its NUL alone, where bash 3.2 keeps a digitless \\x and goes on, zsh's eval reads past the NUL, and each commits"
+  },
+  {
+    "id": "guard-ansi-c-bash-control-undecoded",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "} else if (reading === AS_BASH && e === 'c') {",
+    "replace": "} else if (false) {",
+    "breaks": "sh -c $'echo # \\cjgit commit -m x' passes: no reading makes bash 3.2's newline of \\cj, which ends the comment there, and bash commits (T1c, C1)"
+  },
+  {
+    "id": "guard-ansi-c-zsh-control-undecoded",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "} else if (reading === AS_ZSH && (e === 'C' || e === 'M')) {",
+    "replace": "} else if (false) {",
+    "breaks": "eval $'echo # \\C-jgit commit -m x' passes: no reading makes zsh's newline of \\C-j, and zsh commits on the line behind the comment (T1c)"
+  },
+  {
+    "id": "guard-ansi-c-zsh-nul-line-dropped",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const dropped = read ? text : text.replace(NUL_WORD, '');",
+    "replace": "const dropped = text.replace(NUL_WORD, '');",
+    "breaks": "eval $'echo \\0`git commit -m x`' passes: the line zsh reads on is never handed back with its NUL standing, so the backquote behind it goes with the NUL's word, and zsh commits (T1c, C2)"
+  },
+  {
+    "id": "guard-nul-word-not-ended",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const ended = raw.includes('\\0') ? asRead.map(",
+    "replace": "const ended = false ? asRead.map(",
+    "breaks": "eval $'echo \\0; git \"stash\\0 list\"' passes: the word git is handed is not ended at its NUL, and zsh stashes (T1c, C2)"
+  },
+  {
+    "id": "guard-ansi-c-word-readings-lost",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (differs) for (const call of invocations(handed)) parted.push(call);",
+    "replace": "void differs;",
+    "breaks": "git $'commit\\c@x' -m x, git commit$'\\0'zz -m x and git $'stash\\C@zz' pass: a word of the command is not read as each shell hands it to git, and bash 3.2 commits on the first, zsh on the second and stashes on the third (T1c)"
+  },
+  {
+    "id": "guard-nul-joined-line-lost",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const glued = text.replaceAll('\\0', '');",
+    "replace": "const glued = dropped;",
+    "breaks": "echo $'git sta\\0sh' | sh passes: zsh's line is not read with its NULs taken out, as the bash on the pipe reads it, and that bash stashes (T1c)"
+  },
+  {
+    "id": "guard-nul-joined-line-cut-at-continuation",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "&& text[from - 2] !== '\\\\' ?",
+    "replace": "?",
+    "breaks": "echo $'git \\\\\\nsta\\0sh' | sh passes: the line handed back starts behind a newline a backslash continues, so its git word is left out, and the bash on the pipe stashes (T1c)"
+  },
+  {
+    "id": "guard-eval-nul-joined-line-never",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (nul < 0 || (evaled && !PIPES_OR_REDIRECTS.test(text))) return lines;",
+    "replace": "if (nul < 0 || evaled) return lines;",
+    "breaks": "eval $'echo git sta\\0sh \\x7c sh' passes: eval's words are read with their NULs taken out only where a pipe is written around them, not where the words decode to one themselves, and the bash on that pipe stashes (T1c)"
+  },
+  {
+    "id": "guard-nul-joined-word-read-unpiped",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (joined && !later.piped) continue;",
+    "replace": "if (false) continue;",
+    "breaks": "git $'sta\\0sh' is refused: a word is read with its NUL taken out where no pipe or redirection can take it to another shell, and git is handed `sta` in both (T1c, a control)"
   },
   {
     "id": "guard-xargs-heredoc-names-unread",

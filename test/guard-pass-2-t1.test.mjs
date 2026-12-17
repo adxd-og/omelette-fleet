@@ -7,7 +7,8 @@
  * in zsh 5.9 on 2026-12-16, the shell named in its comment (none: both), unless
  * the comment says it is the rule's accepted cost; a control ran in both and
  * neither reached git, except the two whose comment names the read-only git
- * they run.
+ * they run. T1c's rows — the control escapes `\cX`, `\C-x`, `\M-x`, and what
+ * stands behind zsh's NUL — ran the same way on 2026-12-17.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -246,6 +247,89 @@ test('rule 5, its accepted cost: `sh -c $\'echo \\x00; git commit -m x\'` runs t
     [`sh -c $'echo \\0; ${WRITE}'`, 2],
     [`sh() { eval "$2"; }; sh -c $'echo \\x00; ${WRITE}'`, 2], // zsh
     ["sh -c $'echo \\x00; echo done'", 0],
+  ]);
+});
+
+// T1c, the control escapes: each row ran on 2026-12-17 through a fake `git` that records its arguments one by one.
+test('T1c, C1: bash 3.2 makes a control character of `\\cX`, the low five bits of X — `\\cj` is the newline that ends a comment', () => {
+  rows([
+    ["sh -c $'echo # \\cjgit commit -m x'", 2], //                 C1: bash
+    ["sh -c $'echo # \\cJgit commit -m x'", 2], //                 bash: `J` is `j` to it
+    ["sh -c $'echo # \\c*git commit -m x'", 2], //                 bash: and so is `*`
+    ["bash -c $'echo # \\cjgit commit -m x'", 2], //               bash
+    ["eval $'echo # \\cjgit commit -m x'", 2], //                  bash
+    ["echo $'echo # \\cjgit commit -m x' | sh", 2], //             bash
+    ["sh -c $'sh -c $\\'echo # \\\\cjgit commit -m x\\''", 2], //   both: the inner `sh` decodes it
+    ["sh -c $'echo # \\c\u0280; git commit -m x'", 2], //          bash: the first byte of U+0280 is 0xCA, a newline too
+    ["sh -c $'git\\cicommit -m x'", 2], //                         bash: `\ci` is a tab, and the two words are git's
+    ["sh -c $'git stash\\c@ list'", 2], //                         bash: `\c@` is a NUL and ends the string — `git stash`
+    ["git $'commit\\c@x' -m x", 2], //                             bash: git is handed `commit`
+    ["git $'comm\\c@x'it -m x", 2], //                             bash: the NUL ends the span, and the word goes on behind it
+    ["sh -c $'echo hi \\\\cj'", 0], //                             an escaped backslash, then `cj`
+    ["echo $'a\\cjb'", 0],
+    ["sh -c $'echo # git commit -m x'", 0], //                     a comment to its end
+    ["sh -c $'echo # \\cmgit commit -m x'", 0], //                 a carriage return ends no comment
+    ["sh -c $'echo # \\cagit commit -m x'", 0], //                 nor does 0x01
+    ["sh -c $'echo # x\\c'", 0], //                                a `\c` with nothing behind it
+    ["git log $'--format=%h\\ci'", 0], //                          git log, with a tab (bash) or `ci` (zsh) in its format
+  ]);
+});
+
+test('T1c, C1 in zsh: `\\C-x`, `\\Cx` and `\\M-x` are read behind the next character the span makes', () => {
+  rows([
+    ["eval $'echo # \\C-jgit commit -m x'", 2], //          zsh: a newline
+    ["eval $'echo # \\Cjgit commit -m x'", 2], //           zsh: without the `-`
+    ["eval $'echo # \\C-\\x6agit commit -m x'", 2], //      zsh: behind a decoded `j`
+    ["eval $'echo # \\C-\\u0041jgit commit -m x'", 2], //   zsh: `\u0041` stands as `A`, and the control is the `j`'s
+    ["eval $'echo \\M #; git commit -m x'", 2], //          zsh: the blank becomes a byte past 0x7f, and the `#` is glued to it
+    ["sh -c $'git stash\\C@ list'", 2], //                  zsh: `\C@` is a NUL, and `sh` is handed `git stash`
+    ["git $'stash\\C@zz'", 2], //                           zsh: git is handed `stash`
+    ["eval $'echo # \\C-mgit commit -m x'", 0], //          a carriage return ends no comment
+    ["eval $'echo \\C-j # git commit -m x'", 0], //         the newline first, then the comment
+    ["git log $'--format=%h\\C-i'", 0], //                  git log, with a tab in its format (zsh)
+  ]);
+});
+
+test('T1c, C2: in a text zsh reads on, its NUL ends nothing — a backquote, a `$(` and a quote behind it are live — and the word a program is handed ends there', () => {
+  rows([
+    ["eval $'echo \\0`git commit -m x`'", 2], //            C2: zsh
+    ["eval $'echo \\0$(git commit -m x)'", 2], //           zsh
+    ["eval $'echo \\0${x:-`git commit -m x`}'", 2], //      zsh
+    ["eval $'echo \\0\"`git commit -m x`\"'", 2], //        zsh
+    ["echo $'echo \\0`git commit -m x`' | sh", 2], //       zsh
+    ["eval $'echo \\0; git \"stash\\0 list\"'", 2], //      zsh: git is handed `stash`, the string cut at its NUL
+    ["sh -c $'git stash\\0'\" list\"", 2], //               zsh: `sh` is handed `git stash`, the text behind the span cut off too
+    ["git commit$'\\0'zz -m x", 2], //                      zsh: git is handed `commit`
+    ["git stash$'\\0'\" list\"", 2], //                     zsh: and `stash`
+    ["eval $'echo \\0`date`'", 0],
+    ["eval $'git tag -l\\0`true`'", 0], //                  `git tag -l` in both
+  ]);
+});
+
+test('T1c, C2 through a pipe: the bash that reads what zsh wrote drops the NUL, and the two sides are one word', () => {
+  rows([
+    ["echo $'git sta\\0sh' | sh", 2], //                zsh
+    ["sh <<<$'git comm\\0it -m x'", 2], //              zsh
+    ["echo $'echo hi; git sta\\0sh' | sh", 2], //       zsh: read from the `;` before the word on
+    ["echo $'git \\\\\nsta\\0sh' | sh", 2], //          zsh: a newline behind a backslash starts no command, and the line is read whole
+    ["echo git $'comm\\0it' -m x | sh", 2], //          zsh: a word of `echo`
+    ["eval $'echo git sta\\0sh | sh'", 2], //           zsh: the pipe among eval's words
+    ["eval $'echo git sta\\0sh' | sh", 2], //           zsh: and around them
+    ["eval $'echo git sta\\0sh \\x7c sh'", 2], //        zsh: the pipe is the span's own `\x7c`
+    ["eval $'echo g\\0it' commit -m x \\| sh", 2], //    zsh: eval's words joined, then the two sides of the NUL
+    ["eval $'echo g\\0it' commit -m x", 0], //          the same words and no pipe: `echo` writes to no reader
+    ["git $'sta\\0sh'", 0], //                          git is handed `sta` in both
+    ["echo git $'sta\\0sh'", 0], //                     no pipe, no reader
+    ["eval $'git sta\\0sh'", 0], //                     `git sta` in both
+    ["echo $'git log\\0x --oneline' | sh", 0], //       `git logx --oneline` (zsh), `git log` (bash)
+  ]);
+});
+
+test('T1c, its accepted cost: a word is read as each reader would read it, so three commands that commit or stash in neither shell are refused', () => {
+  rows([
+    ["sh -c $'echo \\0`git commit -m x`'", 2], //       `sh` is handed `echo `: the guard does not know that `sh` is a program
+    ["eval $'echo \\0\\'`git commit -m x`\\''", 2], //  the backquotes stand in '…', and a quoted word is read as a line of its own
+    ["echo $'git sta\\0sh'", 2], //                     nothing reads what this `echo` writes
   ]);
 });
 
