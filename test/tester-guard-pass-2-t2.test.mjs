@@ -424,3 +424,18 @@ test('what must not change, held refusal: a plain curated write beside a curated
     ['find src -exec git bundle create {} HEAD \\;', ''],
   ]);
 });
+
+test('rule 1, amendment of 2026-12-16, through xargs: a pathspec fed to git clean that the guard cannot place is read as `.`', () => {
+  const s = sandbox();
+  // Run with the real xargs by argv, git 2.38.1 and 2.54, 2026-12-16: `*.md` and `:/` fed to `git clean -fdx` / `-xf`
+  // each remove .omelette/backlog.md, as the same words typed on the command line do.
+  rows(s, 'proj', undefined, [
+    ["xargs git clean -fdx '*.md'", CURATED(B)], //                 typed: refused today
+    ["echo '*.md' | xargs git clean -fdx", CURATED(B)],
+    ["echo ':/' | xargs git clean -xf", CURATED(B)],
+    ["printf '%s\\n' '*.md' | xargs -n1 git clean -fdx", CURATED(B)],
+    ["echo '*.md' | xargs git clean -n -fdx", ''], //                a dry run
+    ["echo '*.md' | xargs git clean -fd", ''], //                    no x
+    ['echo src | xargs git clean -fdx', ''],
+  ]);
+});

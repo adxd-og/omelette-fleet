@@ -733,12 +733,13 @@ function heredocDelimiter(command, from) {
  * unquoted one as the shell it feeds receives it (expandedBody, 1.16.0), and
  * what the outer shell expands in that one is handed back besides (1.17.0): a
  * `#` or a `$$(` of the script hides none of it. With no `spans`
- * (substitutionEnd) a body is only stepped over.
+ * (substitutionEnd) a body is only stepped over. A heredoc that carries `lines`
+ * (tokenize's `inputs`, 1.17.0) gets each of its body's lines, as read here.
  *
  * @returns {number} the index just past the last terminator line
  */
 function skipHeredocBodies(command, pos, heredocs, spans, shell = false) {
-  for (const { word, quoted, stripTabs } of heredocs) {
+  for (const { word, quoted, stripTabs, lines } of heredocs) {
     let body = '';
     while (pos < command.length) {
       // In an unquoted body, a line ending in an odd run of backslashes goes on
@@ -764,6 +765,7 @@ function skipHeredocBodies(command, pos, heredocs, spans, shell = false) {
       // shell is no safer than closing later, since a `<<` read in the shell's
       // body would open one the shell never does.
       if ((stripTabs ? line.replace(/^\t+/, '') : line) === word) break;
+      if (lines) lines.push(line);
       if (!quoted || shell) body += `${line}\n`;
     }
     if (shell && spans) spans.push(quoted ? body : expandedBody(body));
@@ -1173,7 +1175,9 @@ const LONGEST_RESERVED = 7;
  * (1.17.0): the index of each `&` token that is zsh's separator and no token to bash 3.2, which joins it into `&>`
  * over a line continuation — read without it too. `subs`: each
  * command or process substitution's text with `at`, the index of the token it stands in (or of the next one, for a
- * redirection's word): its literal words are candidates for an xargs its pipeline feeds (bashWrites).
+ * redirection's word): its literal words are candidates for an xargs its pipeline feeds (bashWrites). `inputs`
+ * (1.17.0): each here-string's word, quotes off, and each heredoc's body lines, `{ lines, at }`, `at` as for a target:
+ * on an xargs, the names it reads (bashWrites, spec T3.1).
  *
  * A LINE IS READ AS A PROGRAM IS HANDED IT, AND AS A SHELL READS IT ON (1.17.0). A word handed back as a line (a
  * quoted or escaped word, eval's joined words) whose ANSI-C span the shells decode apart is handed back once per
@@ -1183,7 +1187,7 @@ const LONGEST_RESERVED = 7;
  * that span and every span under it are read with `asZsh`, where such a `$` opens nothing — one reading more, however
  * many such strings the command holds.
  *
- * @returns {object} `{ tokens, spans, feeds, others, unjoined, targets, closers, zshTargets, bashJoins, subs, unread }`: each
+ * @returns {object} `{ tokens, spans, feeds, others, unjoined, targets, closers, zshTargets, bashJoins, subs, inputs, unread }`: each
  *   token `{ text, quoted, separator }`, each span a text to read again as a command — a quoted
  *   word with its quotes off, or what a command or process substitution runs —
  *   each target `{ path, raw, op, at }` with `op` one of WRITE_REDIRECTS, and `unread`
@@ -1259,6 +1263,7 @@ function tokenize(command, fed = NOT_FED, asZsh = false) {
   const wordSpans = []; //     `[token, span]` for each of its words handed back as a span (push)
   let i = 0; //                the scan: a piece ends at `command[i]`
   const subs = []; // each command or process substitution's text, `{ text, at }`, `at` the token it stands in (bashWrites)
+  const inputs = []; // each here-string's word and heredoc's body lines, `{ lines, at }` as for a target (bashWrites, 1.17.0)
   const span = (text, kind) => {
     spans.push(text);
     kinds.push(kind);
@@ -1394,6 +1399,7 @@ function tokenize(command, fed = NOT_FED, asZsh = false) {
       if (WRITE_REDIRECTS.has(op)) targets.push({ path: unquote(text, true), raw: text, op, at: tokens.length });
       if (text.endsWith(')')) closers.push({ raw: text, at: tokens.length });
       if (redirectOp !== '<<' && redirectOp !== '<<-') lineTargets.push(text);
+      if (redirectOp === '<<<') inputs.push({ lines: [unquote(text, true)], at: tokens.length });
       if (bang && text.length > 1) targets.push({ path: unquote(text.slice(1), true), raw: text.slice(1), op: bang, at: tokens.length });
       else if (bang) bangNext = bang;
     }
@@ -1612,7 +1618,11 @@ function tokenize(command, fed = NOT_FED, asZsh = false) {
       if (heredoc) {
         const delimiter = splitDash ? { unknown: true } : heredocDelimiter(command, i + 1);
         if (delimiter && !delimiter.unknown) {
-          if (skipBodies) pendingHeredocs.push({ word: delimiter.word, quoted: delimiter.quoted, stripTabs: command[i] === '-' });
+          if (skipBodies) {
+            const lines = []; // the body's lines, filled where it is skipped (skipHeredocBodies)
+            pendingHeredocs.push({ word: delimiter.word, quoted: delimiter.quoted, stripTabs: command[i] === '-', lines });
+            inputs.push({ lines, at: tokens.length });
+          }
           text = delimiter.raw;
           push();
           i = delimiter.end - 1;
@@ -1695,7 +1705,7 @@ function tokenize(command, fed = NOT_FED, asZsh = false) {
   push(); // a quote the command never closed runs to its end, inside the last word
   endCommand();
   endLine();
-  return { tokens, spans, feeds, others, unjoined, targets, closers, zshTargets, bashJoins, subs, unread: unreadFrom };
+  return { tokens, spans, feeds, others, unjoined, targets, closers, zshTargets, bashJoins, subs, inputs, unread: unreadFrom };
 }
 
 /**
@@ -4534,6 +4544,108 @@ const FIND_PATTERNS = new Map([['-name', 'names'], ['-iname', 'inames'], ['-path
  * group, and a pattern the guard does not match (`-regex`, `-iregex`). An expression holding one may select any file.
  */
 const FIND_NOT_PLAIN = new Set(['!', '-not', '-o', '-or', ',', '(', ')', '-regex', '-iregex']);
+/**
+ * The primaries that print the names find reaches (1.17.0, findWrites' `printed`), each with the number of words it
+ * takes: `-print`, `-print0`, `-ls` (its last field the name; run, macOS find) and GNU's `-printf <format>` (macOS find
+ * refuses it, run; read for GNU's, unrun).
+ */
+const FIND_PRINTS = new Map([['-print', 0], ['-print0', 0], ['-ls', 0], ['-printf', 1]]);
+
+/**
+ * The shells whose `-c` runs a script an `-exec` of find hands the names it finds (1.17.0, scriptWrites): `ksh` too
+ * (the session's ruling R6; run 2026-12-17, /bin/ksh: `ksh -c 'rm "$1"' _ f` removes f).
+ */
+const SCRIPT_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
+/**
+ * A positional parameter in a script's word, quoted or not as unquote leaves it: `$0`–`$9`, `$@`, `$*`, and each in
+ * braces, `${1}`, `${@}` (the session's ruling R4; run 2026-12-17: `sh -c 'rm "${1}"' _ f` removes f).
+ */
+const POSITIONAL = /\$(?:[0-9@*]|\{[0-9@*]\})/g;
+/** A positional under an operator, `${1%.bak}`, `${#1}` (run 2026-12-17: `sh -c 'rm "${1%.bak}"' _ f` removes f). */
+const OPERATED_POSITIONAL = /\$\{(?:[#!][0-9@*]|[0-9@*][^}])/;
+/**
+ * A word that is one expansion the guard does not perform, whole (the session's ruling R7): `$name`, `${…}`, `$(…)` or
+ * a backquoted command — not `$1.bak`, which holds more.
+ */
+const EXPANSION_WORD = /^(?:\$[A-Za-z_]\w*|\$\{.*\}|\$\(.*\)|`.*`)$/s;
+/** A leading run of `./` (the session's ruling R2): `./{}` and `"././$1"` name what `{}` and `$1` name (run 2026-12-17). */
+const DOT_SLASHES = /^(?:\.\/+)+/;
+/** A word that is FED behind a run of `./` as FED (DOT_SLASHES), any other as it is. */
+const fedName = (word) => (word.replace(DOT_SLASHES, '') === FED ? FED : word);
+
+/**
+ * The script of `sh -c <script> [name [args…]]` and its kin, or null: the first word that is no option, once an option
+ * cluster before it holds `c` — `-ec`, `-c -e` — past `-o <option>` and `+o <option>` (bash's `-O` and `+O` too), a
+ * long option (`--norc`), and a `--` or a lone `-`, either of which ends the options (run, /bin/sh, /bin/bash,
+ * /bin/zsh, /bin/dash, /bin/ksh: each form runs its script; `-c - '<script>'` in all five, 2026-12-17). Where that walk
+ * places no script — a word that is no option stood before any `c`, as a long option's value does (`bash --rcfile
+ * /dev/null -c '<script>'` and `--init-file` run theirs, 2026-12-17) — it fails closed (the session's ruling R5): the
+ * walk starts again at the first cluster that holds `c`, wherever it stands among the shell's words.
+ */
+function inlineScript(args) {
+  const placed = scriptFrom(args, 0);
+  if (placed !== null) return placed;
+  const at = args.findIndex((word) => /^-[A-Za-z]*c[A-Za-z]*$/.test(word));
+  return at < 0 ? null : scriptFrom(args, at);
+}
+
+/** inlineScript's walk over the shell's words from `from`. */
+function scriptFrom(args, from) {
+  let c = false;
+  for (let k = from; k < args.length; k++) {
+    const word = args[k];
+    if (word === '--' || word === '-') return c && k + 1 < args.length ? args[k + 1] : null;
+    if (word.startsWith('--')) continue;
+    if (/^[-+][A-Za-z]+$/.test(word)) {
+      if (word[0] === '-' && word.includes('c')) c = true;
+      if (/[oO]/.test(word)) k++;
+      continue;
+    }
+    return c ? word : null;
+  }
+  return null;
+}
+
+/**
+ * What a shell's `-c` script writes of the names an `-exec` of find hands it (1.17.0, spec T3.4), the script read as a
+ * command line (tokenize, simpleCommands): each positional (POSITIONAL) stands as FED — `sh -c 'rm "$1"' _ {}` and
+ * `bash -c 'rm "$0"' {}` remove what the find reaches (run 2026-12-16), whichever positional holds the name — and a
+ * writer of WORD_RULES (fedWrites) or a write redirection whose operand is FED writes it: `sh -c ': > "$1"' _ {}`
+ * truncates it (run, macOS find). So does one behind a run of `./` (fedName: `rm "./$1"`). A script whose brackets
+ * spent the scan budget is read as writing every name it is handed.
+ *
+ * A SCRIPT THAT READS THE NAMES (the session's ruling R7): one that names a positional in any spelling (POSITIONAL,
+ * OPERATED_POSITIONAL) or holds `for <name>; do` / `for <name> do`, which walks them. In it an operand that is an
+ * expansion the guard does not perform (EXPANSION_WORD) stands as FED too, and so does what an `xargs <writer>` writes
+ * of the names it is handed. Run 2026-12-17, each removes or empties the file it is handed: `for f; do rm "$f"; done`,
+ * `for f do rm "$f"; done`, `x=$1; rm "$x"`, `x=$1; : > "$x"`, `rm "$(echo $1)"`, a backquoted `echo $1`, `echo "$1"
+ * | xargs rm`; `rm -f "$1.bak"` leaves it.
+ */
+function scriptWrites(name, args, intoDir) {
+  if (!SCRIPT_SHELLS.has(name)) return [];
+  const script = inlineScript(args);
+  if (script === null) return [];
+  const { tokens, targets, closers, exhausted } = tokenize(script);
+  if (exhausted) return [{ word: FED, kind: 'write' }];
+  // `for <name> do <command>` on one line is one run named `for` (simpleCommands): its command is read as one of its own.
+  const commands = simpleCommands(tokens, closers).flatMap((c) => (c.folded === 'for' && c.args[1] === 'do'
+    ? [c, ...simpleCommands(c.raw.slice(2).map((text) => ({ text, separator: false })))] : [c]));
+  const reads = script.replace(POSITIONAL, FED) !== script || OPERATED_POSITIONAL.test(script)
+    || commands.some(({ folded, args: words }) => folded === 'for' && (words.length === 1 || words[1] === 'do'));
+  const fedWord = (word) => (reads && EXPANSION_WORD.test(word.replace(DOT_SLASHES, '')) ? FED : fedName(word.replace(POSITIONAL, FED)));
+  const writes = targets.map(({ path, op }) => ({ word: fedWord(path), kind: APPEND_REDIRECTS.has(op) ? 'append' : 'write' }));
+  for (const { folded, args: words, raw } of commands) {
+    writes.push(...fedWrites(folded, words.map(fedWord), intoDir).fed);
+    if (!reads || folded !== 'xargs') continue;
+    // The command the xargs runs, past its own options, each placeholder (or, with none, a word after its words) FED.
+    const xargsWords = [{ text: 'xargs', separator: false }, ...raw.map((text) => ({ text: closed(text), separator: false }))];
+    const { start, replace } = xargsCommand(xargsWords, 0);
+    const [{ folded: runs, args: runArgs }] = simpleCommands(xargsWords.slice(start));
+    const handed = replace.length ? runArgs.map((arg) => fedName(replace.reduce((text, r) => text.split(r).join(FED), arg))) : [...runArgs, FED];
+    writes.push(...fedWrites(runs, handed, intoDir).fed);
+  }
+  return writes.filter(({ word }) => word === FED);
+}
 
 /**
  * `find` (1.16.0) writes under its start points when its expression holds `-delete`, or `-exec`, `-execdir`, `-ok`
@@ -4559,12 +4671,25 @@ const FIND_NOT_PLAIN = new Set(['!', '-not', '-o', '-or', ',', '(', ')', '-regex
  * `find . -delete -type d` delete everything under the start point (run, macOS find), and are read as `all` — also
  * where the earlier action only reads (`-exec echo {} \; -name x -delete`), an accepted over-refusal.
  *
+ * A SHELL'S SCRIPT (1.17.0, spec T3.4): an `-exec sh -c '<script>' …` (bash, zsh, dash, ksh; `-execdir`, `-ok`) writes
+ * the names found where a writer in the script writes a positional (scriptWrites). That makes a second reading of the
+ * find, as one whose command writes them, each of its entries `curatedOnly`; the reading above stays as it was, and
+ * the second is left out where the first already writes as much. A find the script runs on a name writes beneath it,
+ * `deep`, as `rm -r` of it does (the session's ruling R3; run 2026-12-17: `find . -name d -exec sh -c 'find "$1"
+ * -delete' _ {} \;` removes d/f).
+ *
+ * WHAT IT PRINTS (1.17.0, spec T3.2): with `printed` — `{ deep }`, the writer an xargs runs on this find's output
+ * (bashWrites) — the names it prints are written, as `-delete` writes them: each primary of FIND_PRINTS is an action
+ * where it stands, and with none the implicit `-print` stands after every test (run: `find src -print -name a.js`
+ * prints all of src). `deep`: the writer removes recursively (`| xargs rm -rf`); a `-type d` takes nothing away alone
+ * then (run: `find . -type d -name .omelette | xargs rm -rf` removes the backlog).
+ *
  * The start points: after the leading options (FIND_LEADING; GNU's `-D <v>`
  * with its value; BSD's `-f <path>` names one, run), every word up to the first that opens with `-`, `(`, `)`, `!` or
  * `,` — `.` when there is none, as GNU find takes it. The words a primary of FIND_EXEC runs are its command's, never
  * the expression's.
  */
-function findWrites(args, intoDir) {
+function findWrites(args, intoDir, printed = null) {
   const starts = [];
   let k = 0;
   for (; k < args.length; k++) {
@@ -4578,15 +4703,16 @@ function findWrites(args, intoDir) {
     if (!FIND_LEADING.test(word)) break;
   }
   for (; k < args.length && !/^[-()!,]/.test(args[k]); k++) starts.push(args[k]);
-  const find = { names: [], inames: [], paths: [], ipaths: [], all: false, deep: false };
+  const find = { names: [], inames: [], paths: [], ipaths: [], all: false, deep: printed !== null && printed.deep };
   const own = []; // what the commands -exec and its kin run write of their own words
   let kind = null; // 'write' when the found names are written, 'away' when they are only taken away
   let plain = true; // no word of FIND_NOT_PLAIN in the expression
   let typeD = false; // a `-type d`
-  let execWrites = false; // a command -exec and its kin run writes the names found
+  let execWrites = printed !== null; // a command -exec and its kin run, or the one xargs runs (`printed`), writes the names found
   let shown = false; // `-delete`, or a write of a found name that is not curatedOnly (gitWrites): the fence reads this find
   let acted = false; // an action stood before this word
   let late = false; // a test after an action narrows nothing: `find . -delete -name x` deletes all (run, macOS find)
+  let scripted = null; // a shell's `-c` script writes the names found (scriptWrites): `{ deep }`, its own reading
   for (; k < args.length; k++) {
     const word = args[k];
     if (word === '-delete') { kind = 'write'; acted = true; shown = true; }
@@ -4607,20 +4733,28 @@ function findWrites(args, intoDir) {
         if (write.kind === 'write') { kind = 'write'; execWrites = true; find.deep ||= write.recursive === true; }
         else if (write.kind === 'away' && kind === null) kind = 'away';
       }
+      for (const write of scriptWrites(folded, runArgs, intoDir)) if (write.kind === 'write') scripted = { deep: scripted?.deep || write.recursive === true || write.find !== undefined };
       k = end;
       acted = true;
-    } else if (FIND_PATTERNS.has(word) && k + 1 < args.length) { find[FIND_PATTERNS.get(word)].push(args[++k]); late ||= acted; }
+    } else if (printed !== null && FIND_PRINTS.has(word)) { acted = true; k += FIND_PRINTS.get(word); }
+    else if (FIND_PATTERNS.has(word) && k + 1 < args.length) { find[FIND_PATTERNS.get(word)].push(args[++k]); late ||= acted; }
     else if (FIND_NOT_PLAIN.has(word)) plain = false;
     else if (word === '-type' && args[k + 1] === 'd') { typeD = true; late ||= acted; k++; }
   }
-  if (kind === null) return own;
+  if (printed !== null) kind = 'write'; // what it prints, at an action or at the implicit `-print` after every test
+  const points = starts.length ? starts : ['.'];
   const patterned = find.names.length + find.inames.length + find.paths.length + find.ipaths.length > 0;
+  // The reading in which a shell's script writes the names found, the curated rule's alone: the other is as before.
+  const byScript = scripted === null ? null : { ...find, deep: find.deep || scripted.deep, all: !plain || !patterned || late };
+  const scriptEntries = () => (byScript === null ? [] : points.map((word) => ({ word, kind: 'write', find: byScript, curatedOnly: true })));
+  if (kind === null) return [...own, ...scriptEntries()];
   if (!plain || !patterned || late) {
     // `-delete` of empty directories alone: no file goes, directories are taken away — the reviewer's fence reads it.
     if (kind === 'write' && plain && typeD && !execWrites && !late) kind = 'away';
     else find.all = true;
   }
-  return [...own, ...(starts.length ? starts : ['.']).map((word) => ({ word, kind, find, ...(shown ? {} : { curatedOnly: true }) }))];
+  const covered = byScript === null || (kind === 'write' && find.all === byScript.all && find.deep === byScript.deep);
+  return [...own, ...points.map((word) => ({ word, kind, find, ...(shown ? {} : { curatedOnly: true }) })), ...(covered ? [] : scriptEntries())];
 }
 
 /** Is an `rm` option recursive: `-r`, `-R`, `--recursive`, or a prefix of it GNU rm reads as it (`--rec`, 1.16.0)? */
@@ -4662,7 +4796,8 @@ const truncateWrites = (args) => writesOf(parseArgs(args, 'rs', ['--reference', 
  * backlog), and `?`, `[` and `\` are glob characters to it too (`git clean -xf '.omelett\e/backlog.md'` removes it);
  * a magic one may name the top (`git clean -fdx ':/'` from a subdirectory removes it) or everything but a path
  * (`git clean -fdx ':!src'` removes it). Read wider than git reads it, fail-closed: `git clean -fdx '*.md'` run in a
- * subdirectory and `git clean -xf 'src/*.js'` leave the backlog, and are refused.
+ * subdirectory and `git clean -xf 'src/*.js'` leave the backlog, and are refused. Every other pathspec is marked
+ * `pathspec` (1.17.0): where it is a name xargs hands git, the name is placed or not as the word typed is (bashWrites).
  */
 function cleanRemovals(args) {
   let ignored = false; //     `-x` or `-X`
@@ -4697,7 +4832,7 @@ function cleanRemovals(args) {
   if (!onlyIgnored && !reincluded && excludes.some((pattern) => pattern === '.omelette' || pattern === '.omelette/')) return [];
   return (pathspecs.length ? pathspecs : dirs ? ['.'] : []).map((word) => (UNPLACED_PATHSPEC.test(word)
     ? { word: '.', kind: 'write', recursive: true, top: true }
-    : { word, kind: 'write', recursive: true }));
+    : { word, kind: 'write', recursive: true, pathspec: pathspecs.length > 0 }));
 }
 
 /** A `git clean` pathspec the guard cannot place (cleanRemovals): a magic one, which opens with `:`, or a glob, which holds one of git's glob characters `*`, `?`, `[`, `\`. */
@@ -4852,6 +4987,23 @@ function fedWrites(name, words, intoDir) {
   const rule = WORD_RULES.get(name);
   if (rule) for (const write of rule(words, intoDir)) (write.word.includes(FED) || (write.from ?? '').includes(FED) ? fed : literal).push(write);
   return { literal, fed };
+}
+
+/**
+ * The names xargs reads from the lines of a here-string's word or a heredoc's body (1.17.0, spec T3.1), each with its
+ * quotes off: each line with its blanks off at both ends, as `-I` takes it, and each of its blank-separated words, as
+ * xargs splits them by default (run, macOS xargs, bash 3.2 and zsh 5.9: `xargs printf '[%s]' <<< 'a b'` prints
+ * `[a][b]`; the input `'a b' "c"` prints `[a b][c]`; `-I{}` on the line `  a b` hands `a b`, on `'a b'` too).
+ */
+function xargsNames(lines) {
+  const names = [];
+  for (const line of lines.flatMap((text) => text.split('\n'))) {
+    const trimmed = line.replace(/^[ \t]+|[ \t]+$/g, '');
+    if (!trimmed) continue;
+    names.push(unquote(trimmed, true));
+    for (const word of trimmed.split(/[ \t]+/)) names.push(unquote(word, true));
+  }
+  return names;
 }
 
 /**
@@ -5330,7 +5482,12 @@ function cdStep(dirs, cd) {
  * cannot know as a path (knownPath) is left out; one past a `~word/` the guard
  * does not expand is read in a directory it cannot name (tildeRest).
  * `curatedOnly` (1.17.0): a git write the curated rule alone reads (gitWrites),
- * and an xargs candidate or a find's start point that only such a write makes.
+ * and an xargs candidate or a find's start point that only such a write makes;
+ * and each write the readings of xargs and find added in 1.17.0 make (spec T3):
+ * a name a here-string or a heredoc hands xargs, the names a find prints into
+ * xargs, a find xargs runs, a placeholder read as one word, a `git clean`
+ * pathspec xargs hands that the guard cannot place, and a shell's script an
+ * `-exec` of find runs (findWrites).
  * `top` (1.17.0): a `git clean` pathspec the guard cannot place (cleanRemovals),
  * `rel` the directory git runs in — it reaches the top of the repository.
  *
@@ -5356,14 +5513,16 @@ function cdStep(dirs, cd) {
  * one pass: a chain of thousands of `cd`s costs what its words cost.
  *
  * Top-level words only: what a quoted `sh -c` or a substitution runs is not
- * read here. A command whose brackets spent the scan budget is not read at all:
- * TooDeep is thrown, as `forbidden` throws it, and the caller refuses it.
+ * read here — save the script of a shell an `-exec` of find runs, for what it
+ * writes of the names found (findWrites, scriptWrites; 1.17.0). A command
+ * whose brackets spent the scan budget is not read at all: TooDeep is thrown,
+ * as `forbidden` throws it, and the caller refuses it.
  *
  * `interpreters`, when given, collects the name of each interpreter the command runs inline code with
  * (runsInlineCode), for the touched record (1.16.0).
  */
 function bashWrites(command, cwd, interpreters = null) {
-  const { tokens, targets, closers, subs, exhausted } = tokenize(String(command));
+  const { tokens, targets, closers, subs, inputs, exhausted } = tokenize(String(command));
   if (exhausted) throw new TooDeep();
   const commands = simpleCommands(tokens, closers);
   if (interpreters) for (const c of commands) {
@@ -5392,7 +5551,7 @@ function bashWrites(command, cwd, interpreters = null) {
   const add = ({ word, kind, recursive = false, from, into, find, xargs = false, curatedOnly = false, top = false }, at, patterns = globWords.get(word), spell = asWritten) => {
     const sourceSpellings = from === undefined ? undefined : globWords.get(from);
     if ((patterns?.size ?? 0) > 1 || (sourceSpellings?.size ?? 0) > 1) {
-      const key = [at, word, kind, recursive, from, into, xargs, curatedOnly, top].join('\0');
+      const key = [at, word, kind, recursive, from, into, xargs, curatedOnly, top, find !== undefined].join('\0');
       if (once.has(key)) return;
       once.add(key);
     }
@@ -5431,15 +5590,41 @@ function bashWrites(command, cwd, interpreters = null) {
     const { start, replace } = xargsCommand(words, 0);
     const [{ folded: runs, args: runArgs }] = simpleCommands(words.slice(start));
     if (!WORD_RULES.has(runs)) continue;
-    const fedArgs = !replace.length ? [...runArgs, FED, FED]
-      : runArgs.flatMap((arg) => (replace.includes(arg) ? [FED, FED] : [replace.reduce((text, r) => text.split(r).join(FED), arg)]));
-    const { literal, fed } = fedWrites(runs, fedArgs, intoDir);
+    // `width`: how many words stand for a placeholder written as a word of its own.
+    const fedArgs = (width) => (!replace.length ? [...runArgs, FED, FED]
+      : runArgs.flatMap((arg) => (replace.includes(arg) ? Array(width).fill(FED) : [replace.reduce((text, r) => text.split(r).join(FED), arg)])));
+    const { literal, fed } = fedWrites(runs, fedArgs(2), intoDir);
+    // …and read once more with such a placeholder as one word (1.17.0): `-I` hands one line as one argument, and `-J`
+    // one word read (run, macOS xargs: on the line `a b`, `-I{} printf '[%s]' {}` prints `[a b]`; on `.omelette`, `-I{}`
+    // and `-J %` both run `printf '[%s]' -C .omelette clean` as three words). What that reading writes beside the first
+    // is the curated rule's alone (`curatedOnly`): `xargs -I{} git -C {} clean -fdx` runs git in the directory handed.
+    if (replace.length) {
+      const shape = (w) => [w.word, w.kind, w.recursive === true, w.from, w.into, w.top === true].join('\0');
+      const known = new Set(literal.concat(fed).map(shape));
+      const oneWord = fedWrites(runs, fedArgs(1), intoDir);
+      for (const write of oneWord.literal) if (!known.has(shape(write))) literal.push({ ...write, curatedOnly: true });
+      for (const write of oneWord.fed) if (!known.has(shape(write))) fed.push({ ...write, curatedOnly: true });
+    }
     for (const write of literal) add(write, at);
     // Each write of a fed name once per pipeline (`rm` writes FED twice), kept in place: a chain of xargs adds to it.
     if (fed.length && !fedBy.has(pipeline)) fedBy.set(pipeline, new Map());
     for (const w of fed) fedBy.get(pipeline).set([w.word, w.kind, w.recursive === true, w.from, w.into, w.curatedOnly === true, w.top === true].join('\0'), w);
   }
+  // A name a FED source lands as in a directory is that name's last component there (copyLikeWrites); a glob word's
+  // patterns land as the word does.
+  const landing = (w) => (text) => (w.from !== undefined && w.from.includes(FED) ? join(w.into, basename(w.from.split(FED).join(text))) : w.word.split(FED).join(text));
+  // What a fed write makes of a candidate besides the plain write (1.17.0, spec T3), each the curated rule's alone
+  // (`curatedOnly`): a find xargs runs takes the candidate as its start point, read as any find that writes is (`echo
+  // .omelette | xargs -I{} find {} -delete`, T3.3); a `git clean` pathspec the guard cannot place (UNPLACED_PATHSPEC)
+  // is read at the top of the repository, as the same word typed is (`echo '*.md' | xargs git clean -fdx`) — unless
+  // the word is one of the xargs command's own (`own`), which xargs does not hand on.
+  const fedFurther = (word, w, at, own) => {
+    const as = landing(w);
+    if (w.find !== undefined && w.kind === 'write') add({ word: as(word), kind: 'write', find: w.find, xargs: true, curatedOnly: true }, at, globWords.get(word), as);
+    if (w.pathspec === true && !own && UNPLACED_PATHSPEC.test(word)) add({ word: as('.'), kind: w.kind, recursive: true, xargs: true, curatedOnly: true, top: true }, at);
+  };
   let nextSub = 0; // the first of tokenize's `subs` not yet given to a command
+  let nextInput = 0; // …and of its `inputs`
   for (const { folded, args, at, start, end, pipeline } of commands) {
     const literal = []; // the words of the substitutions this command's words hold, as written (1.16.0)
     for (; nextSub < subs.length && subs[nextSub].at <= end; nextSub++) {
@@ -5448,16 +5633,39 @@ function bashWrites(command, cwd, interpreters = null) {
       if (inner.exhausted) throw new TooDeep();
       for (const token of inner.tokens) if (!token.separator) literal.push(unquote(token.text, true));
     }
+    // The names a here-string or a heredoc hands xargs (1.17.0, spec T3.1): one on the xargs (`xargs rm <<<
+    // .omelette/backlog.md`), on any other member of its pipeline (`cat <<< … | xargs rm`), or on the group that holds
+    // it (`{ xargs rm; } <<< …`, whose `}` is of its pipeline) — the session's ruling R1, run 2026-12-17.
+    const handed = [];
+    for (; nextInput < inputs.length && inputs[nextInput].at <= end; nextInput++) {
+      if (inputs[nextInput].at >= start && fedBy.has(pipeline)) handed.push(...xargsNames(inputs[nextInput].lines));
+    }
+    // NAMES THAT FIND PRINTS (1.17.0, spec T3.2): a find in a pipeline whose xargs hands its input to a writer of the
+    // names themselves is read as `find … -delete` is, its start points with its patterns (findWrites' `printed`) — the
+    // writer's recursion its `deep` (`find . -name '*.md' | xargs rm`, `find . -name .omelette | xargs rm -rf`). A name
+    // behind a run of `./` is the name (fedName: `| xargs -I{} rm ./{}`, ruling R2), and a find the xargs runs on it
+    // writes beneath it, as `rm -rf` does (`| xargs -I% find % -delete`, ruling R3; both run 2026-12-17).
+    if (folded === 'find' && fedBy.has(pipeline)) {
+      const writers = [...fedBy.get(pipeline).values()].filter((w) => fedName(w.word) === FED && w.kind === 'write');
+      const intoDir = (dest) => intoDirectory(dest, cwd, afterCd(at));
+      const deep = writers.some((x) => x.recursive === true || x.find !== undefined);
+      if (writers.length) for (const w of findWrites(args, intoDir, { deep })) if (w.find) add({ ...w, curatedOnly: true }, at);
+    }
     // A find's words are where it looks and what it matches, not the list it prints (spec T5.5: that is not read).
     if (folded === 'find' || !fedBy.has(pipeline)) continue;
     // Each word of the pipeline is a candidate for each write of a fed name. So is each word a substitution of it
     // holds (`echo $(echo .omelette/backlog.md) | xargs rm`): what it prints is not read.
     for (const word of literal.length ? args.concat(literal) : args) {
       for (const w of fedBy.get(pipeline).values()) {
-        // A name a FED source lands as in a directory is that name's last component there (copyLikeWrites); a glob
-        // word's patterns land as the word does.
-        const as = (text) => (w.from !== undefined && w.from.includes(FED) ? join(w.into, basename(w.from.split(FED).join(text))) : w.word.split(FED).join(text));
+        const as = landing(w);
         add({ word: as(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: w.curatedOnly === true, top: w.top === true }, at, globWords.get(word), as);
+        fedFurther(word, w, at, folded === 'xargs');
+      }
+    }
+    for (const word of handed) {
+      for (const w of fedBy.get(pipeline).values()) {
+        add({ word: landing(w)(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: true, top: w.top === true }, at);
+        fedFurther(word, w, at, false);
       }
     }
   }

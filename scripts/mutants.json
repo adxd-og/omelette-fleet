@@ -1545,5 +1545,61 @@
     "find": "for (const reading of [AS_WRITTEN, NUL_ENDS_A_WORD]) {",
     "replace": "for (const reading of []) {",
     "breaks": "sh -c $'echo \\x; git commit -m x' and eval $'echo \\x00; git commit -m x' pass: a line handed back is read cut at its NUL alone, where bash 3.2 keeps a digitless \\x and goes on, zsh's eval reads past the NUL, and each commits"
+  },
+  {
+    "id": "guard-xargs-heredoc-names-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "handed.push(...xargsNames(inputs[nextInput].lines));",
+    "replace": "void handed;",
+    "breaks": "xargs rm <<< .omelette/backlog.md and the same name from a heredoc pass: the names a here-string or a heredoc hands xargs are no candidates"
+  },
+  {
+    "id": "guard-find-printed-names-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (writers.length) for (const w of findWrites(args, intoDir, { deep })) if (w.find) add({ ...w, curatedOnly: true }, at);",
+    "replace": "void writers;",
+    "breaks": "find .omelette -name backlog.md | xargs rm and find . -name '*.md' | xargs rm pass: the names a find prints into xargs <writer> are not read"
+  },
+  {
+    "id": "guard-xargs-find-start-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (w.find !== undefined && w.kind === 'write') add(",
+    "replace": "if (false) add(",
+    "breaks": "echo .omelette | xargs -I{} find {} -delete passes: a word of the pipeline is no start point of a find xargs runs"
+  },
+  {
+    "id": "guard-find-exec-script-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (write.kind === 'write') scripted = {",
+    "replace": "if (false) scripted = {",
+    "breaks": "find .omelette -name backlog.md -exec sh -c 'rm \"$1\"' _ {} \\; passes: a writer of a positional in a shell's -c script run by -exec writes nothing"
+  },
+  {
+    "id": "guard-xargs-input-on-member-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (inputs[nextInput].at >= start && fedBy.has(pipeline)) handed.push(",
+    "replace": "if (inputs[nextInput].at >= start && folded === 'xargs' && fedBy.has(pipeline)) handed.push(",
+    "breaks": "cat <<< .omelette/backlog.md | xargs rm and { xargs rm; } <<< .omelette/backlog.md pass: a here-string or a heredoc on another member of the pipeline, or on the group that holds the xargs, hands xargs nothing"
+  },
+  {
+    "id": "guard-xargs-find-on-name-shallow",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "writers.some((x) => x.recursive === true || x.find !== undefined)",
+    "replace": "writers.some((x) => x.recursive === true)",
+    "breaks": "find . -name .omelette | xargs -I% find % -delete passes: a find xargs runs on a printed name does not write beneath it"
+  },
+  {
+    "id": "guard-braced-positional-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const POSITIONAL = /\\$(?:[0-9@*]|\\{[0-9@*]\\})/g;",
+    "replace": "const POSITIONAL = /\\$[0-9@*]/g;",
+    "breaks": "find .omelette -name backlog.md -exec sh -c 'rm \"${1}\"' _ {} \\; passes: a positional spelled with braces is no positional"
+  },
+  {
+    "id": "guard-script-expansion-operand-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "reads && EXPANSION_WORD.test(word.replace(DOT_SLASHES, ''))",
+    "replace": "false",
+    "breaks": "find .omelette -name backlog.md -exec sh -c 'for f; do rm \"$f\"; done' _ {} + and 'x=$1; rm \"$x\"' pass: in a script that reads the names found, an operand that is an expansion the guard does not perform writes nothing"
   }
 ]
