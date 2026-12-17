@@ -143,6 +143,7 @@ A registration counts as ours by **where it points**, not by what it is called: 
 
 | `doctor` line | What it reports | Fault? |
 |---|---|---|
+| `node` | Only on a Node with CVE-2026-143945 (26.x before 26.15.1, the 27 alphas before 27.0.0-alpha.0.4.0): the version, the fixed release, and that the sessions running the units need a restart ([SECURITY](SECURITY.md#node-advisory)) | No: the exit code does not change |
 | `version` | The fleet's own version and the latest release (`version … · latest …`), with `[run: omelette-fleet update]` when you are behind, or `latest check disabled` | No: an unreachable GitHub is never a finding |
 | `fleet home`, `fleet config` | Where the fleet keeps its files, and the config file it read; `(absent — built-in defaults in force)` when there is none | No |
 | `claude CLI`, `claude config` | The `claude` binary it found, or `not found in PATH`; the `.claude.json` it read, with `[via CLAUDE_CONFIG_DIR]` when that variable sent it there | No |
