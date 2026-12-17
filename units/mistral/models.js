@@ -91,7 +91,7 @@ const FLASH_AVOID =
 /** What a priced row's run draws on, and what its `cost_usd` and `maxPrice` are. */
 const ON_ALLOWANCE =
   'Its runs draw on the plan\'s monthly Vibe allowance (docs.mistral.ai, subscriptions, read 2026-12-18); `cost_usd` is Vibe\'s estimate at these prices, ' +
-  'and `maxPrice` is a stop for a runaway run, not a bill.';
+  'and `maxPrice` is a stop for a runaway run, not a bill; past the allowance, with pay-as-you-go on, a run is billed.';
 /** A routing word in an entry is advice: the unit runs any catalog id a call or `mistral.model` names. */
 const NOT_ENFORCED = 'a routing rule the code does not enforce: the unit runs it when `model` or `mistral.model` names it';
 
@@ -325,11 +325,11 @@ export const GUIDE =
   'Measured on our task (the 2026-10-20 audit replayed on the 1.7.1 snapshot, read-only tools, one run): 9 findings, 3 of 6 keys, ' +
   '0 wrong claims, 0 drifted pointers, 12.6 min, $0 on the plan. zai-glm-5-3-flash = a free sweep and second opinion whose pointers ' +
   'drift — verify them. mistral-5-0-flash = a cheap second security review and sweeps over a large tree; mistral-5-0-nano = ' +
-  'extraction, classification and triage of many small files, a first security sweep, not a review on its own; both previews, on the same replay: Flash 7 findings, 3 of 6 keys, 3.6 min, est. $0.18; ' +
+  'extraction, classification and triage of many small files, a first security sweep, not a review on its own; both previews, on the same replay at thinking high: Flash 7 findings, 3 of 6 keys, 3.6 min, est. $0.18; ' +
   'Nano 5 findings, 2 of 6 keys, 2 pointers a line off, 1.8 min, est. $0.08 (Artificial Analysis Index v5.0.2 at max, the vendor\'s post: Flash 40.4, Nano 35.6). glm-5-3 and mistral-medium-3.5 are named ' +
   'routes; mistral-medium-3.5 is deprecated (retires 2027-04-30) and Vibe\'s silent fallback target. Billing: Large 4 and GLM-5.3 ' +
-  'Flash are $0 in Vibe\'s catalog; GLM-5.3, Medium 3.5 and the Mistral 5 rows draw on the plan\'s monthly Vibe allowance ' +
+  'Flash were $0 in Vibe\'s catalog (read 2026-11-06); GLM-5.3, Medium 3.5 and the Mistral 5 rows draw on the plan\'s monthly Vibe allowance ' +
   '(docs.mistral.ai, read 2026-12-18), priced as each entry says, cached input at its own rate where one is published. `cost_usd` is Vibe\'s estimate at ' +
-  'those prices and `maxPrice` a stop for a runaway run, not a bill; the console\'s Usage page is the bill. Effort is baked into the ' +
+  'those prices and `maxPrice` a stop for a runaway run, not a bill; past the allowance, with pay-as-you-go on, a run is billed; the console\'s Usage page is the bill. Effort is baked into the ' +
   'alias: `effort` moves within the model\'s family to the levels it offers (Large 4 low | medium | high; the GLMs and Mistral 5 ' +
   'low | high | max); a level the family lacks keeps the alias. Omit `model` to keep the unit default.';

@@ -56,6 +56,7 @@ Beside the three layers:
 | `stragglers.mjs` | The `ps` scan behind doctor's `stragglers` row and the guard's startup line: unit servers with no parent and old node processes under a fleet scratch. Kills nothing. `SERVER_UNITS` is a hand-kept unit list. |
 | `guards.mjs` | The record of the guard scripts `rules --hooks` rendered (`guards.json`: path to sha256), read by `doctor`'s guard line; the mod reads the same file by its own rules. [CONFIG](CONFIG.md#guards-json) |
 | `check.mjs` | The mechanical half of `omelette-fleet check`: reads a report and says, for every `path:line · fragment · claim` pointer, whether the fragment is still on that line. |
+| `node-advisory.mjs` | `nodeAdvisory(version)`: the one Node vulnerability `doctor` warns about, CVE-2026-143945, and the release that fixes it. Pure. [SECURITY](SECURITY.md#node-advisory) |
 | `ledger.mjs` | The ledger lifecycle behind `omelette-fleet ledger`: a ledger's `branch:` header and its state (open, closed, standing, untracked) read through `git show-ref`. Also the hygiene step: pruning `.omelette/reports/`, cutting an oversized standing ledger, and `omeletteStats` behind doctor's `.omelette` row. Writes only under the project's `.omelette/` and to the decisions register. |
 | `log.mjs` | stderr-only logging. stdout belongs to JSON-RPC; one stray byte there and the client shows the server as offline. |
 
