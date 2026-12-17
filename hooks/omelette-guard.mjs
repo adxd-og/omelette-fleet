@@ -3669,20 +3669,26 @@ const PROJECT_ROOTS_MAX = 8;
 /**
  * THE PROJECTS a cwd lies in, nearest first: each directory from the cwd upward, cwd included, holding a `.omelette/`
  * directory that is not the fleet home — at most PROJECT_ROOTS_MAX of them. A session in `<proj>/sub` with a
- * `sub/.omelette/` of its own lies in both (1.16.0: before, the nearest alone answered).
+ * `sub/.omelette/` of its own lies in both (1.16.0: before, the nearest alone answered). Kept under the cwd as given
+ * too (1.17.0, spec T5): the answer depends on its resolved path alone, and a glob's every hit asks it again.
  */
 function projectRoots(cwd) {
+  const given = rootCache.get(cwd);
+  if (given !== undefined) return given;
   const start = resolve(cwd);
-  if (rootCache.has(start)) return rootCache.get(start);
-  const roots = [];
-  for (let dir = start; roots.length < PROJECT_ROOTS_MAX; dir = dirname(dir)) {
-    const candidate = join(dir, '.omelette');
-    try {
-      if (statSync(candidate).isDirectory() && !isFleetHome(candidate)) roots.push(dir);
-    } catch { /* not here */ }
-    if (dirname(dir) === dir) break;
+  let roots = rootCache.get(start);
+  if (roots === undefined) {
+    roots = [];
+    for (let dir = start; roots.length < PROJECT_ROOTS_MAX; dir = dirname(dir)) {
+      const candidate = join(dir, '.omelette');
+      try {
+        if (statSync(candidate).isDirectory() && !isFleetHome(candidate)) roots.push(dir);
+      } catch { /* not here */ }
+      if (dirname(dir) === dir) break;
+    }
+    rootCache.set(start, roots);
   }
-  rootCache.set(start, roots);
+  rootCache.set(cwd, roots);
   return roots;
 }
 
@@ -3817,7 +3823,8 @@ function rangeEnd(chars, e, zsh, escapes) {
 
 /**
  * ONE COMPONENT OF A PATHNAME PATTERN, compiled (1.16.0), by code point: `tokens` — a character, ANY_ONE for `?`,
- * ANY_RUN for `*` (a run of `*` and `?` is its `?`s and one `*`), or a bracket expression `{ negated, items, ranged }`;
+ * ANY_RUN for `*` (a run of `*` and `?` is its `?`s and one `*`), or a bracket expression `{ negated, items, ranged,
+ * cost }` (`cost`, what a step that tests it is charged: bracketCost);
  * `min`, the fewest characters it matches; `literal`, no wildcard in it; `deep`, a component that is `**` alone. A
  * bracket expression is `[` and `!` or `^` to negate it, then its members to the first `]` that is not the first of
  * them (`[]x]`, `[!]x]`) (bracketItem); a `[` that no `]` closes is itself. Compiling never throws: a reversed range
@@ -3939,7 +3946,7 @@ function globReading(chars, closeFrom, zsh, escapes) {
         if (first.range && chars[start] === ']') parted = true;
         const end = closeFrom[first.next];
         if (end < 0 && zsh && chars[start] === ']') {
-          tokens.push({ negated, items: [], ranged: false }); // zsh's `[]` or `[!]` with no `]` after it: an empty set
+          tokens.push({ negated, items: [], ranged: false, cost: BRACKET_STEP_COST }); // zsh's `[]` or `[!]` with no `]` after it: an empty set
           min++;
           i = start;
           continue;
@@ -3952,6 +3959,7 @@ function globReading(chars, closeFrom, zsh, escapes) {
             if (member.range && !zsh) set.ranged = true;
             j = member.next;
           }
+          set.cost = bracketCost(set);
           tokens.push(set);
           min++;
           i = end;
@@ -3986,14 +3994,33 @@ function inBracket(items, c, collate) {
   return false;
 }
 
-/** Does one character match one token? A bracket expression matches where either shell's reading of its ranges does. */
-function tokenMatches(token, c) {
+/**
+ * Does one character match one token? A bracket expression matches where either shell's reading of its ranges does.
+ * `charged` (readingMatches' step, which has charged one already): a bracket's test charges the rest of its `cost`
+ * (STEP COSTS, 1.17.0, spec T5) — here, so that a step that tests a letter or `?` takes no more time than it did.
+ */
+function tokenMatches(token, c, charged = false) {
   if (typeof token === 'string') return token === c;
   if (token === ANY_ONE) return true;
   if (token === ANY_RUN) return false;
+  if (charged && !((matchSteps += token.cost - 1) <= MATCH_STEPS_MAX)) throw new TooMuchToMatch(); // as spendMatch: a charge that is not a number refuses
   const byCode = inBracket(token.items, c, false);
   const byCollation = token.ranged ? inBracket(token.items, c, true) : byCode;
   return token.negated ? !byCode || !byCollation : byCode || byCollation;
+}
+
+/**
+ * What a step that tests the bracket `set` is charged (STEP COSTS, 1.17.0, spec T5), as tokenMatches tests it: the
+ * step itself, then each member — twice in a set bash reads in the locale's order (`ranged`), a range the second time
+ * by collation. Every member is counted, whichever one the character turns out to match.
+ */
+function bracketCost({ items, ranged }) {
+  let cost = BRACKET_STEP_COST;
+  for (const item of items) {
+    const byCode = item.lo !== undefined ? RANGE_COST : item.cls ? CLASS_COST : MEMBER_COST;
+    cost += !ranged ? byCode : byCode + (item.lo !== undefined ? COLLATED_RANGE_COST : byCode);
+  }
+  return cost;
 }
 
 /**
@@ -4003,7 +4030,8 @@ function tokenMatches(token, c) {
  * reading's fewest characters. Every step counts against the event's MATCH_STEPS_MAX (spendMatch, 1.16.0): a find
  * `-path` against a start point of 100 KB is quadratic, and past the bound the command is refused, never let through.
  * Each reading compared is a step too, a name shorter than it included: 65 536 patterns against 20 000 names shorter
- * than any of them took 28 s when it was not.
+ * than any of them took 28 s when it was not. A step that tests a bracket is charged its `cost` (1.17.0, spec T5:
+ * STEP COSTS, tokenMatches), every other step one.
  */
 function globMatches(pattern, name, s = Array.from(name)) {
   return readingMatches(pattern, s, pattern.find) || (pattern.zsh !== null && readingMatches(pattern.zsh, s, pattern.find));
@@ -4021,7 +4049,7 @@ function readingMatches({ tokens: t, min }, s, find) {
   while (i < s.length) {
     if (++matchSteps > MATCH_STEPS_MAX) throw new TooMuchToMatch();
     if (t[p] === ANY_RUN) { star = ++p; mark = i; continue; }
-    if (p < t.length && tokenMatches(t[p], s[i])) { p++; i++; continue; }
+    if (p < t.length && tokenMatches(t[p], s[i], true)) { p++; i++; continue; }
     if (star < 0) return false;
     p = star;
     i = ++mark;
@@ -4089,10 +4117,70 @@ const TOO_MUCH_TO_READ = (agent) => `${agent}: too much to read — the command'
 const MATCH_STEPS_MAX = 1 << 26;
 let matchSteps = 0;
 class TooMuchToMatch extends TooMuchToRead {}
+/** Charges `cost` steps against MATCH_STEPS_MAX (1.17.0, spec T5: HIT COSTS); a charge that is not a number refuses too. */
+const spendMatch = (cost) => {
+  matchSteps += cost;
+  if (!(matchSteps <= MATCH_STEPS_MAX)) throw new TooMuchToMatch();
+};
 /** The refusal of a command whose glob matches spent MATCH_STEPS_MAX, for every agent, the main thread included. */
 const TOO_MUCH_TO_MATCH = (agent) => `${agent}: too much to match — the command's patterns would take over ${MATCH_STEPS_MAX} steps against its paths; split it`;
 /** The refusal for a TooMuchToRead `e`: its own sentence for a TooMuchToMatch. */
 const tooMuch = (e, agent) => (e instanceof TooMuchToMatch ? TOO_MUCH_TO_MATCH : TOO_MUCH_TO_READ)(agent);
+
+/**
+ * STEP COSTS (1.17.0, spec T5): a step is charged what it costs, in steps that test a letter, so the budget is spent
+ * in about the same time whatever the patterns hold — no clock is read, and a command is refused alike on every
+ * machine. Charged as one, a step that tests `[0-9]` cost about seventeen: 1 024 words of it over 20 000 names took
+ * 6.5 s to reach the budget. A letter, `?` or `*` step is 1; a bracket's (bracketCost) is BRACKET_STEP_COST and each
+ * member: a character (or a class no name falls in) MEMBER_COST, a range RANGE_COST, a class CLASS_COST, and in a set
+ * bash reads by collation each member again, a range then COLLATED_RANGE_COST. Measured 2026-12-17 (node 20.19.5,
+ * macOS, 18 cores at a load average of 1.1–1.8): the matcher alone, a 40-token pattern of one kind against a name each
+ * token matches, 7 interleaved rounds in each of three processes; the median's ratio to a letter step (2.3–2.8 ns),
+ * low–high across the processes:
+ *   `?` 0.9–1.0, `*` 0.7–0.8, an -iname letter 1.0 (the name is lowercased before it is matched: no step of its own);
+ *   `[abc]` 3.1–3.3, `[!abc]` 3.3–3.6, `[abcdefghij]` 6.4–6.8; `[[:alpha:]]` 4.8–5.1, `[[:digit:]]` 4.8–5.0;
+ *   `[0-9]` 15.8–17.1, `[a-z]` 15.9–17.1, `[!0-9]` 16.6–17.8, `[a-z0-9_]` 18.2–19.6, five ranges 68–73;
+ *   zsh's reading of `[0-9]` (by code point, as T4's zshAlone reads) 2.7–2.8.
+ * Fitted over sets of 1, 5 and 20 members of one sort: a bracket's step 1.7–1.8, a character 0.6, a range by code point
+ * 1.3–1.5, a range by collation 16.4–17.0 with its code point pass, a class up to 3.9 (`alpha`); rounded up. A name
+ * outside ASCII collates slower than its charge: a collated range step on `é` measured 25–27, on Hangul, a ligature or
+ * an Arabic-Indic digit 33–36, on U+FDFA about 60; `[[:alpha:]]` on a CJK character 7.5–8.0.
+ */
+const BRACKET_STEP_COST = 2;
+const MEMBER_COST = 1;
+const RANGE_COST = 2;
+const CLASS_COST = 4;
+const COLLATED_RANGE_COST = 16;
+
+/**
+ * HIT COSTS (1.17.0, spec T5, the session's ruling 2): a path a glob reaches is charged what it costs, against the
+ * same MATCH_STEPS_MAX and in the same letter steps — no budget counted it before, and 1 024 words of `[[:digit:]]`
+ * over 20 000 names, each matching most of them, took 2.5 s after the match steps were charged, 0.15 s of it matching.
+ * Each push of a walk (globWalk: a hit, a directory it goes on from, or a path already seen) is WALK_PUSH_COST, once
+ * per walk; each path expandGlob hands a reader is that reader's cost, every time it reads them: rm's (RM_HIT_COST:
+ * rewritesCurated), a recursive one's (RECURSIVE_HIT_COST: curatedUnder), a glob source copied or moved into a
+ * directory (COPY_HIT_COST), a find's start point (FIND_HIT_COST: findReaches), the reviewer's fence
+ * (FENCE_HIT_COST). Measured 2026-12-17 (node 20.19.5, macOS, 18 cores at a load average of 1.1–1.9), in letter steps
+ * of 2.0 ns — the time a step takes when letter steps spend the budget (1 024 words `*` and four letters over 20 000
+ * names, no hit: 177–178 ms against 42–43 ms for one word, three processes). A walk's part, in process, expandGlob
+ * of a word matching all 20 000 names against one taking the same steps and matching none, 7 rounds in each of three
+ * processes: 346–362 ns a hit in bash's walk, 430–443 in the zsh-alone walk with its merge (T4), a seen push less
+ * than a new one. A reader's part, the guard as a process, 16 such words against 16 that match nothing, 5 rounds in
+ * each of three processes, less the walk's 350 ns: rm 295–311 steps, rm -r 398–405, cp into a directory 555–568, a
+ * find's start points 713–894 (-name included), the reviewer's fence outside its project 1 789–1 835. Rounded up.
+ * The fixtures' paths were about 60–75 characters and the figures are steady-state (16 words over the same 20 000
+ * names): a reader's cost grows with the path's length and a first, cold read costs more — a tester's cold run, one
+ * word, 20 000 hits: find's start points about 2.4 times their charge and the fence 2.5 times at 75 characters, the
+ * fence 9 times at 470 and 17 times at 864; a reviewer's rm of 26 000 paths 864 characters deep passes after 2.4 s,
+ * 13.6 times the letter-only shape. Charged as measured on the short paths; SECURITY says so.
+ * Taken first, projectRoots keeps its answer under the cwd as given too: rm's whole hit went from about 650 to 475.
+ */
+const WALK_PUSH_COST = 225;
+const RM_HIT_COST = 315;
+const RECURSIVE_HIT_COST = 410;
+const COPY_HIT_COST = 575;
+const FIND_HIT_COST = 900;
+const FENCE_HIT_COST = 1850;
 
 /** Each word's expansion from each base, once per event (expandGlob); and each walk, once per compiled form (walkKey). */
 const globCache = new Map();
@@ -4102,9 +4190,10 @@ const walkCache = new Map();
  * The paths a writer's word names (globWalk), kept for the event: a word read from one base is read once, and so are
  * two spellings that compile to one walk (1.16.0) — `ledger'-'*` and `ledger-*` are two texts and one pattern, where
  * `ba'*'*` and `ba**` are two patterns (a quoted `*` is a character). A word whose bracket holds a `/` names what
- * either shell's reading reaches (1.17.0, spec T4): bash's and zsh's (zshComponents), each walked.
+ * either shell's reading reaches (1.17.0, spec T4): bash's and zsh's (zshComponents), each walked. Each call charges
+ * each path `readerCost`, what the caller does with one (HIT COSTS).
  */
-function expandGlob(base, word) {
+function expandGlob(base, word, readerCost) {
   const key = `${base}\0${word}`;
   if (!globCache.has(key)) {
     const walked = (steps) => {
@@ -4126,7 +4215,9 @@ function expandGlob(base, word) {
       globCache.set(key, hits.concat(zshHits));
     }
   }
-  return globCache.get(key);
+  const hits = globCache.get(key);
+  spendMatch(hits.length * readerCost);
+  return hits;
 }
 
 /**
@@ -4157,8 +4248,9 @@ function walkKey(steps) {
  *
  * ONE WALK, first in first out over (directory, step) states, each seen once: the shallow states are read before the
  * deep ones — a `**` spanning no directory first of all — and every read, the existence check included, counts
- * against RM_SCAN_DIRS and the event's budget (spendRead). An empty list when the word holds no glob. `steps` are the
- * word's from `base` (globSteps).
+ * against RM_SCAN_DIRS and the event's budget (spendRead). Every push, a state already seen included, charges
+ * WALK_PUSH_COST against the match budget (spendMatch, HIT COSTS). An empty list when the word holds no glob. `steps`
+ * are the word's from `base` (globSteps).
  */
 function globWalk(steps) {
   if (steps.every(({ glob }) => !glob)) return [];
@@ -4166,6 +4258,7 @@ function globWalk(steps) {
   const seen = new Set();
   const queue = [];
   const push = (path, k, link, depth = 0) => {
+    spendMatch(WALK_PUSH_COST);
     const key = `${k} ${depth} ${path}`;
     if (seen.has(key)) return;
     seen.add(key);
@@ -4184,7 +4277,7 @@ function globWalk(steps) {
       if (!last) { push(p, k + 1, link); continue; }
       if (++read > RM_SCAN_DIRS) break;
       spendRead();
-      try { push(p, k + 1, lstatSync(p).isSymbolicLink()); } catch { /* not there */ }
+      try { push(p, k + 1, lstatSync(p).isSymbolicLink()); } catch (e) { if (e instanceof TooMuchToMatch) throw e; /* else: not there */ }
       continue;
     }
     if (glob.deep && !last) {
@@ -4324,7 +4417,7 @@ function findReaches(cwd, base, w) {
   const ipaths = compile(w.find.ipaths, fold);
   const patterned = names.length + inames.length + paths.length + ipaths.length > 0;
   const abs = resolve(base, w.rel);
-  const starts = w.glob ? expandGlob(base, globText(w)) : [{ path: abs, link: isLink(abs) }];
+  const starts = w.glob ? expandGlob(base, globText(w), FIND_HIT_COST) : [{ path: abs, link: isLink(abs) }];
   let hit = null;
   for (const start of starts) {
     let found;
@@ -5989,13 +6082,13 @@ function bashTruncates(command, cwd, found = bashWrites(command, cwd)) {
     if (w.top) return curatedUnder(cwd, [abs, ...projectRoots(abs)].map((path) => ({ path, link: false })), true);
     if (w.from !== undefined) {
       const into = resolve(base, w.into);
-      return firstPresent(expandGlob(base, w.from).map(({ path }) => join(into, basename(path))));
+      return firstPresent(expandGlob(base, w.from, COPY_HIT_COST).map(({ path }) => join(into, basename(path))));
     }
     if (!w.recursive) {
       if (rewritesCurated(cwd, abs)) return abs;
-      return w.glob ? firstPresent(expandGlob(base, globText(w)).map(({ path }) => path)) : null;
+      return w.glob ? firstPresent(expandGlob(base, globText(w), RM_HIT_COST).map(({ path }) => path)) : null;
     }
-    const operands = [{ path: abs, link: isLink(abs) }, ...(w.glob ? expandGlob(base, globText(w)) : [])];
+    const operands = [{ path: abs, link: isLink(abs) }, ...(w.glob ? expandGlob(base, globText(w), RECURSIVE_HIT_COST) : [])];
     return curatedUnder(cwd, operands, w.rel.endsWith(sep));
   };
   // hitAt's answer for an entry read from a base, once per event (1.16.0): it depends on nothing else, and 2000 copies
@@ -6411,7 +6504,7 @@ function reviewerBashWrite(cwd, found) {
         const followed = kernelPath(spelled);
         if (followed !== abs && lands(followed) && leaves(followed) && !reviewerMayWrite(cwd, spelled)) return true;
       }
-      if (w.glob && expandGlob(base, globText(w)).some(({ path }) => lands(path))) return true;
+      if (w.glob && expandGlob(base, globText(w), FENCE_HIT_COST).some(({ path }) => lands(path))) return true;
     }
   }
   return false;

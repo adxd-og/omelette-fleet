@@ -926,7 +926,7 @@
   {
     "id": "guard-glob-operand-literal",
     "file": "hooks/omelette-guard.mjs",
-    "find": "return w.glob ? firstPresent(expandGlob(base, globText(w)).map(({ path }) => path)) : null;",
+    "find": "return w.glob ? firstPresent(expandGlob(base, globText(w), RM_HIT_COST).map(({ path }) => path)) : null;",
     "replace": "return null;",
     "breaks": "rm .omelette/* passes: a glob operand is read as the literal name"
   },
@@ -1136,7 +1136,7 @@
   {
     "id": "guard-fence-bash-glob-unread",
     "file": "hooks/omelette-guard.mjs",
-    "find": "if (w.glob && expandGlob(base, globText(w)).some(({ path }) => lands(path))) return true;",
+    "find": "if (w.glob && expandGlob(base, globText(w), FENCE_HIT_COST).some(({ path }) => lands(path))) return true;",
     "replace": "",
     "breaks": "a reviewer's echo x > <parent>/pro?/src/a.js writes the project's file from outside it"
   },
@@ -1272,6 +1272,20 @@
     "find": "if (++matchSteps > MATCH_STEPS_MAX) throw new TooMuchToMatch();\n    if (t[p] === ANY_RUN)",
     "replace": "void matchSteps;\n    if (t[p] === ANY_RUN)",
     "breaks": "a find -path matched against a 1 MB start point runs for minutes: the matcher's quadratic work has no bound"
+  },
+  {
+    "id": "guard-match-bracket-step-one",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "matchSteps += token.cost - 1",
+    "replace": "matchSteps += 0",
+    "breaks": "a step that tests a bracket is charged one again, where `[0-9]` costs about seventeen: words of it that charge one step past MATCH_STEPS_MAX pass, and 1 024 words of eight ranges that reach no name over 20 000 names are not refused at all, taking about 2.6 s where the letter-only shape takes 0.18 s"
+  },
+  {
+    "id": "guard-match-hit-free",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "spendMatch(hits.length * readerCost);",
+    "replace": "spendMatch(0);",
+    "breaks": "a path a glob reaches costs its reader nothing again, where rm's read of one costs about three hundred letter steps: words of hits that charge one step past MATCH_STEPS_MAX pass, and 1 024 words of `[[:digit:]]` over 20 000 names, each matching most of them, are refused after about 0.3 s where the letter-only shape takes 0.18 s"
   },
   {
     "id": "guard-fed-any-writer-writes",
