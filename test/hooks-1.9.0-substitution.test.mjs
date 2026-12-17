@@ -250,11 +250,11 @@ test('fix round (E3): a git that xargs hands its subcommand, or the placeholder 
  */
 const MB = 1 << 20;
 const GROUPS_1MB = '{a,b}'.repeat(Math.ceil(MB / 5));
-/** The fastest of three runs, in ms: node's start dominates a guard call, and one slow start is noise. */
-function fastest(path, command) {
+/** The fastest of `runs` runs (three unless said), in ms: node's start dominates a guard call, and one slow start is noise. */
+function fastest(path, command, runs = 3) {
   let best = Infinity;
   let code = null;
-  for (let k = 0; k < 3; k++) {
+  for (let k = 0; k < runs; k++) {
     const started = process.hrtime.bigint();
     code = run(path, command, 'omelette-reviewer').code;
     best = Math.min(best, Number(process.hrtime.bigint() - started) / 1e6);
@@ -279,14 +279,21 @@ test('fix round 2 (D3): a brace word past 256 words, 64 groups or 1 MiB of text 
     [`git ${'{a..a}'.repeat(64)}`, 0, ''],
   ]);
   const path = guardPath();
-  const base = fastest(path, 'git commit -m x');
+  // Relative to the same line with letters for the braces, same caller and bytes (the register's ten-times rule): a
+  // reader that builds the expansion, 2^3000 words, never comes back.
+  const control = fastest(path, `git commit -m x; echo ${'xa,bx'.repeat(3000)}`);
+  assert.equal(control.code, 2);
   const row = fastest(path, `git commit -m x; echo ${'{a,b}'.repeat(3000)}`);
   assert.equal(row.code, 2);
-  assert.ok(row.ms - base.ms < 50, `3000 groups cost ${(row.ms - base.ms).toFixed(1)} ms over a bare commit`);
+  assert.ok(row.ms <= 10 * control.ms, `3000 groups took ${row.ms.toFixed(1)} ms, the line in letters ${control.ms.toFixed(1)} ms: past ten times`);
 });
 
-test('fix round 2 (D3): a 1 MB word of groups never crashes the guard: the rest of the line decides, under 2 s', () => {
+test('fix round 2 (D3): a 1 MB word of groups never crashes the guard: the rest of the line decides, within ten times a 1 MB word of letters', () => {
   const path = guardPath();
+  // Relative to the 1 MB word with letters for the braces, same caller and bytes (the register's ten-times rule): a
+  // reader quadratic in a 1 MB word, or one that builds 256 words of 1 MB, does not come back inside it.
+  const control = fastest(path, `echo ${'xa,bx'.repeat(Math.ceil(MB / 5))}`);
+  assert.equal(control.code, 0);
   for (const [command, code] of [
     [`echo ${GROUPS_1MB}`, 0],
     [`git commit -m x; echo ${GROUPS_1MB}`, 2],
@@ -298,7 +305,7 @@ test('fix round 2 (D3): a 1 MB word of groups never crashes the guard: the rest 
   ]) {
     const r = fastest(path, command);
     assert.equal(r.code, code, command.slice(0, 40));
-    assert.ok(r.ms < 2000, `${command.slice(0, 40)}… took ${r.ms.toFixed(0)} ms`);
+    assert.ok(r.ms <= 10 * control.ms, `${command.slice(0, 40)}… took ${r.ms.toFixed(0)} ms, the word of letters ${control.ms.toFixed(0)} ms: past ten times`);
   }
 });
 
@@ -349,15 +356,20 @@ test('fix round 2 (budget): past 4096 brace groups or 65536 brace words in one c
   check([[`echo ${words('{a,b}', 4097)}`, 0, '']], null);
 });
 
-test('fix round 2 (budget): 8 MiB of {a,b} words is refused in under 5 s; 1 MB of plain words is read as before', () => {
+test('fix round 2 (budget): 8 MiB of {a,b} words is refused within ten times the same words in letters; 1 MB of plain words is read as before', () => {
   const path = guardPath();
   // Under the hook's 8 MiB stdin cap, the event's JSON around it included.
   const big = fastest(path, `echo ${words('{a,b}', Math.floor((8 * MB - 4096) / 6))}`);
   assert.equal(big.code, 2);
-  assert.ok(big.ms < 5000, `8 MiB of {a,b} took ${big.ms.toFixed(0)} ms`);
-  const plain = fastest(path, `echo ${words('x'.repeat(40), Math.floor(MB / 41))}`);
+  // Relative to the same words with letters for the braces, read whole: same caller, bytes and word count (the
+  // register's ten-times rule). One run, about 2 s here: a slow control only widens the bound.
+  const control = fastest(path, `echo ${words('xa,bx', Math.floor((8 * MB - 4096) / 6))}`, 1);
+  assert.equal(control.code, 0);
+  assert.ok(big.ms <= 10 * control.ms, `8 MiB of {a,b} took ${big.ms.toFixed(0)} ms, the same words in letters ${control.ms.toFixed(0)} ms: past ten times`);
+  // The 1 MB of plain words is no control for it: with an eighth of the bytes it puts the 8 MiB at about seven times its
+  // time, too near ten. Its exit is the row.
+  const plain = run(path, `echo ${words('x'.repeat(40), Math.floor(MB / 41))}`, 'omelette-reviewer');
   assert.equal(plain.code, 0);
-  assert.ok(plain.ms < 5000, `1 MB of plain words took ${plain.ms.toFixed(0)} ms`);
 });
 
 /** A PreToolUse event of exactly `bytes` bytes, a padding field after the command; `agent` null is the main thread. */
