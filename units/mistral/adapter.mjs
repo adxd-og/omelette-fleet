@@ -58,7 +58,7 @@
  * any command that reaches it.
  *
  * FALLBACK REFUSAL — a home without the plan's catalog makes Vibe run
- * `mistral-medium-3.5` (paid) in place of the requested alias with one notice
+ * `mistral-medium-3.5` (priced) in place of the requested alias with one notice
  * line (spec, probe 5). After the run the adapter checks `export.json`
  * `config.active_model` — probe 5's fallback left it `""`, which is refused —
  * and withholds the answer when it is not the home's alias of the requested id
@@ -95,9 +95,13 @@
  * BILLING — `MISTRAL_API_KEY` is deleted from the child env (riskEnv, and
  * core/spawn.mjs's BILLING_ENV for every unit): the unit runs on the plan
  * through the Keychain login, never on a per-token key, and
- * OMELETTE_ENV_PASSTHROUGH cannot re-admit it. `cost_usd` is Vibe's estimate
- * from catalog prices, printed as `est.`; the console's Usage page is the bill.
- * `--max-price` (config `maxPrice`, dollars) is Vibe-enforced on the paid rows.
+ * OMELETTE_ENV_PASSTHROUGH cannot re-admit it; a priced row's runs draw on the
+ * plan's monthly Vibe allowance. `cost_usd` is Vibe's estimate at the prices
+ * the home renders (cached input at its own rate where the row has one,
+ * models.js), printed as `est.`; the console's Usage page is the bill.
+ * `--max-price` (config `maxPrice` for review, `reproMaxPrice` for repro, both
+ * $10 by default) is Vibe's stop for a runaway run on a priced row, not a
+ * bill: Vibe starts no further completion once its estimate reaches it.
  *
  * AUTH — a signed-out run prints nothing on stdout and a login hint on stderr;
  * the runtime turns that into the operator action below (never a retry).
@@ -779,14 +783,14 @@ const EFFORT_PROP = {
   enum: catalog.effortEnum(),
   description:
     'Optional thinking level. Effort is baked into the alias: it moves the model within its family ' +
-    '(Large 4 low | medium | high; the GLMs low | high | max); a level the family lacks keeps the model. ' +
+    '(Large 4 low | medium | high; the GLMs and Mistral 5 low | high | max); a level the family lacks keeps the model. ' +
     'OMIT for the fleet default (`mistral.effort`, built-in high).',
 };
 
 export default defineUnit({
   name: 'mistral',
   label: 'Mistral',
-  instructions: 'This unit: Mistral via the vibe CLI, Large 4 at thinking high by default. Security review that reads the tree with read_file only (it lists directories; Vibe 3.2 has no search tool outside bash) (mistral_security_review, absolute cwd) and, behind its own gate OMELETTE_ALLOW_REPRO=1, the same brief executed in a disposable clone under a kernel sandbox (mistral_security_repro). Large 4 and GLM-5.3 Flash cost $0 on the operator\'s plan; the paid rows are named routes only, capped by maxPrice. Never a sole source: every finding is a candidate until the session has checked it.',
+  instructions: 'This unit: Mistral via the vibe CLI, Large 4 at thinking high by default. Security review that reads the tree with read_file only (it lists directories; Vibe 3.2 has no search tool outside bash) (mistral_security_review, absolute cwd) and, behind its own gate OMELETTE_ALLOW_REPRO=1, the same brief executed in a disposable clone under a kernel sandbox (mistral_security_repro). Large 4 and GLM-5.3 Flash are $0 in Vibe\'s catalog; GLM-5.3, Medium 3.5 and the Mistral 5 Flash and Nano previews draw on the plan\'s monthly Vibe allowance, and maxPrice / reproMaxPrice ($10 each by default) stop a runaway run on them — Vibe\'s estimate, not a bill. Never a sole source: every finding is a candidate until the session has checked it.',
   bin: { env: 'VIBE_BIN', default: 'vibe' },
   // The vibe version this release's live gate ran on (docs/MEASUREMENTS.md; a test compares): doctor notes a newer one.
   measured: '3.2.1',
@@ -796,8 +800,9 @@ export default defineUnit({
   builtin: { model: 'mistral-large-4-0-3', effort: 'high', timeoutS: 1500, maxTurns: 150, outputCap: 400000 },
   extraSchema: {
     reproTimeoutS: { type: 'posint', default: 2400 },
-    maxPrice: { type: 'posint', default: 1 },
-    reproMaxPrice: { type: 'posint', default: 3 },
+    // Dollars, Vibe's estimate: a stop for a runaway run on a priced row, not a bill (GLM-5.3's replay was est. $2.84).
+    maxPrice: { type: 'posint', default: 10 },
+    reproMaxPrice: { type: 'posint', default: 10 },
     reproKeep: { type: 'boolean', default: false },
   },
   supportedModes: { 'read-only': true, 'workspace-write': null },

@@ -144,7 +144,7 @@ test('review argv: --approval-policy ask and no --agent, --prompt-file, no -p, r
   assert.deepEqual(s.argv, [
     '--workdir', w.work, '--trust', '--approval-policy', 'ask',
     '--enabled-tools', 'read_file',
-    '--model', 'omelette-mistral-large-4-0-3', '--max-turns', '150', '--max-price', '1', '--time-limit', '1485',
+    '--model', 'omelette-mistral-large-4-0-3', '--max-turns', '150', '--max-price', '10', '--time-limit', '1485',
     '--output', 'text', '--output-dir', s.outDir, '--prompt-file', join(s.outDir, 'prompt.md'),
   ]);
   assert.ok(w.logs.some((l) => l.includes(' · tools=read_file · ')), w.logs.join('\n'));

@@ -216,7 +216,7 @@ test('cwd that is not a work tree is refused before any spawn', { skip: !DARWIN 
   assert.equal(w.spawns().length, 0);
 });
 
-test('argv: bash only, --max-price 3, --time-limit 2385, workdir is the clone, VIBE_HOME is the repro home', { skip: !DARWIN }, async () => {
+test('argv: bash only, --max-price 10, --time-limit 2385, workdir is the clone, VIBE_HOME is the repro home', { skip: !DARWIN }, async () => {
   const w = world();
   const r = await w.repro();
   assert.equal(r.isError, undefined, r.text);
@@ -227,13 +227,22 @@ test('argv: bash only, --max-price 3, --time-limit 2385, workdir is the clone, V
   assert.deepEqual(s.argv, [
     '--workdir', clone, '--trust', '--agent', 'auto-approve',
     '--enabled-tools', 'bash',
-    '--model', 'omelette-mistral-large-4-0-3', '--max-turns', '150', '--max-price', '3', '--time-limit', '2385',
+    '--model', 'omelette-mistral-large-4-0-3', '--max-turns', '150', '--max-price', '10', '--time-limit', '2385',
     '--output', 'text', '--output-dir', out, '--prompt-file', join(out, 'prompt.md'),
   ]);
   assert.equal(s.cwd, clone);
   assert.equal(s.env.VIBE_HOME, realpathSync(join(w.fleet, 'vibe', 'repro')));
   assert.equal(s.prompt, REPRO_PREFIX + 'reproduce the auth bug');
   assert.equal(s.promptMode, 0o600);
+});
+
+// 1.17.0 T1: both caps default to 10, so the default argv no longer tells the two keys apart; a configured one does.
+test('a configured reproMaxPrice reaches the repro argv, not maxPrice', { skip: !DARWIN }, async () => {
+  const w = world({ config: { maxPrice: 4, reproMaxPrice: 6 } });
+  const r = await w.repro();
+  assert.equal(r.isError, undefined, r.text);
+  const [s] = w.spawns();
+  assert.equal(s.argv[s.argv.indexOf('--max-price') + 1], '6');
 });
 
 test('the clone is HEAD only and the answer says the tree was dirty', { skip: !DARWIN }, async () => {
