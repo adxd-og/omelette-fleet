@@ -7,7 +7,8 @@
  * where the same words with a letter in place of the bracket, or matching no name, pass. And by one relative bound: the
  * held shapes of 1.16.0 (1 024 words of `[0-9]`, and of `[[:digit:]]`, over 20 000 names) are refused within ten times
  * the local time of a letter-only shape that spends the same budget. Driven through the rendered guard as a child
- * process; the sizes are built from the guard's constants, so the rows follow them.
+ * process; the sizes are built from the costs pinned below (COSTS), never read from the guard's text: a cost changed
+ * there moves the boundary off the rows, and they fail.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,20 +18,33 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
 
-const source = renderHookFile(HOOK_FILES[0], '1.2.3');
 const guardPath = (() => {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-guard-t5-'));
   const path = join(dir, 'omelette-guard.mjs');
-  writeFileSync(path, source);
+  writeFileSync(path, renderHookFile(HOOK_FILES[0], '1.2.3'));
   return path;
 })();
 
-/** A constant of the guard (`const NAME = n;` or `= 1 << n;`), read from its text so that the sizes follow it. */
-function constant(name) {
-  const m = new RegExp(`^const ${name} = (\\d+)(?: << (\\d+))?;`, 'm').exec(source);
-  assert.ok(m, `the guard defines ${name}`);
-  return m[2] === undefined ? Number(m[1]) : Number(m[1]) * 2 ** Number(m[2]);
-}
+/**
+ * The match budget and what each step and each hit is charged, in letter steps, as the spec's T5 and the session's
+ * ruling set them for 1.17.0 (the guard's MATCH_STEPS_MAX, the STEP COSTS and the HIT COSTS): pinned here, so that a
+ * cost lowered in the guard leaves these rows on the wrong side of the budget.
+ */
+const COSTS = {
+  MATCH_STEPS_MAX: 67_108_864, // 1 << 26
+  WALK_PUSH_COST: 225,
+  RM_HIT_COST: 315,
+  RECURSIVE_HIT_COST: 410,
+  COPY_HIT_COST: 575,
+  FIND_HIT_COST: 900,
+  FENCE_HIT_COST: 1850,
+  BRACKET_STEP_COST: 2,
+  MEMBER_COST: 1,
+  RANGE_COST: 2,
+  CLASS_COST: 4,
+  COLLATED_RANGE_COST: 16,
+};
+const pinned = (name) => COSTS[name];
 
 const NAMES = 20000;
 /** Directories that too-short words fill the budget with: big/ (f00000.txt … f19999.txt), then 1000 and 100 names. */
@@ -66,8 +80,8 @@ function fire(command, { cwd = dir, agent } = {}) {
 /** `width` lowercase letters spelling k, so that words built from distinct k are distinct walks. */
 const letters = (k, width) => Array.from({ length: width }, (_, i) => String.fromCharCode(97 + (Math.floor(k / 26 ** i) % 26))).join('');
 
-const MAX = constant('MATCH_STEPS_MAX');
-const W = constant('WALK_PUSH_COST');
+const MAX = pinned('MATCH_STEPS_MAX');
+const W = pinned('WALK_PUSH_COST');
 const tooMuch = (who) => `${who}: too much to match — the command's patterns would take over ${MAX} steps against its paths; split it`;
 
 /** What a word over one directory charges: its walk's two pushes (its start, the directory), `perName` for each of `count` names, and each hit's push and `reader`'s read of it. */
@@ -96,11 +110,11 @@ function fill(rest, row, at = '') {
 }
 
 test('a bracket step is charged what it costs: words that charge exactly the budget pass, one step more is refused, and a letter in its place passes', () => {
-  const BRACKET = constant('BRACKET_STEP_COST');
-  const MEMBER = constant('MEMBER_COST');
-  const RANGE = constant('RANGE_COST');
-  const CLASS = constant('CLASS_COST');
-  const COLLATED = constant('COLLATED_RANGE_COST');
+  const BRACKET = pinned('BRACKET_STEP_COST');
+  const MEMBER = pinned('MEMBER_COST');
+  const RANGE = pinned('RANGE_COST');
+  const CLASS = pinned('CLASS_COST');
+  const COLLATED = pinned('COLLATED_RANGE_COST');
   // Each bracket fails on every name's first character, `f`: a name charges its comparison and the bracket's step —
   // two steps, as many as the letter `x` in its place takes.
   const KINDS = [
@@ -131,12 +145,12 @@ test('a hit is charged what it costs, per walk push and per path each reader tak
   // character `x`, the same steps and no hit.
   const hits = Array.from({ length: 16 }, (_, m) => `${m & 1 ? '?' : 'f'}?????${m & 2 ? '?' : '.'}${m & 4 ? '?' : 't'}${m & 8 ? '?' : 'x'}t`);
   const READERS = [
-    ['rm', constant('RM_HIT_COST'), (words) => `rm ${words.join(' ')}`],
-    ['rm -r', constant('RECURSIVE_HIT_COST'), (words) => `rm -r ${words.join(' ')}`],
-    ['cp into a directory', constant('COPY_HIT_COST'), (words) => `cp ${words.join(' ')} out/`],
-    ['a find\'s start points', constant('FIND_HIT_COST'), (words) => `find ${words.join(' ')} -delete`],
+    ['rm', pinned('RM_HIT_COST'), (words) => `rm ${words.join(' ')}`],
+    ['rm -r', pinned('RECURSIVE_HIT_COST'), (words) => `rm -r ${words.join(' ')}`],
+    ['cp into a directory', pinned('COPY_HIT_COST'), (words) => `cp ${words.join(' ')} out/`],
+    ['a find\'s start points', pinned('FIND_HIT_COST'), (words) => `find ${words.join(' ')} -delete`],
     // The reviewer outside its project: rm's read of each path for the curated rule, then the fence's.
-    ['the reviewer\'s fence', constant('RM_HIT_COST') + constant('FENCE_HIT_COST'), (words) => `rm ${words.join(' ')}`, { cwd: elsewhere, agent: 'omelette-reviewer' }, `${dir}/`],
+    ['the reviewer\'s fence', pinned('RM_HIT_COST') + pinned('FENCE_HIT_COST'), (words) => `rm ${words.join(' ')}`, { cwd: elsewhere, agent: 'omelette-reviewer' }, `${dir}/`],
   ];
   READERS.forEach(([reader, cost, make, who = {}, at = ''], row) => {
     const perWord = wordCost(NAMES, 11, NAMES, cost);

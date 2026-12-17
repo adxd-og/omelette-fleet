@@ -2,8 +2,8 @@
  * omelette-fleet :: test/tester-guard-pass-2-t5.test.mjs
  * Guard pass 2, T5 (spec 2026-12-16, "The match budget answers in time"; the session's ruling after it: a hit is a step
  * too), the tester's rows: what test/guard-pass-2-t5.test.mjs leaves open (run 2026-12-17, a plain copy of the repository,
- * one mutant at a time). That file reads every cost from the guard's own constants, so a constant edited to nothing, or
- * a hit's reader dropped by its constant, moves the expected sums with it and passes; and its boundary rows end on a
+ * one mutant at a time). That file pins every cost it sums (until the release's fix dispatch it read them from the
+ * guard's text, so a constant edited to nothing moved the expected sums with it and passed); and its boundary rows end on a
  * comparison, so `>` against `>=` in a bracket's step, in the loop's step, and a bracket token with no cost (zsh's
  * empty set) are seen by none. Rows here:
  *   - the boundary at the step that lands on it: a letter, a [0-9], zsh's empty set [!] (a cost-less token would poison
@@ -81,25 +81,24 @@ const READERS = [
 // step: `>` against `>=` in the step that tests a bracket, and in the loop's step, is the one change none of them sees).
 // Too-short words fill the budget to the last 2 W + (a few) steps; the last word then takes its names two steps each (a
 // letter that fails on the first character) or 21 (`[0-9]`: the step, the range read by code point and by collation).
-const guardText = renderHookFile(HOOK_FILES[0], '1.2.3');
-const constant = (name) => {
-  const m = new RegExp(`^const ${name} = (\\d+);`, 'm').exec(guardText);
-  assert.ok(m, `the guard defines ${name}`);
-  return Number(m[1]);
-};
+// The costs these rows land on, pinned (spec T5; the guard's WALK_PUSH_COST and STEP COSTS for 1.17.0), never read from
+// the guard's text: a cost changed there moves the boundary off the rows.
+const W = 225; //        a walk's push
+const BRACKET = 2; //    a bracket's own step
+const RANGE = 2; //      a range read by code point…
+const COLLATED = 16; //  …and by collation
 const letters = (k) => Array.from({ length: 11 }, (_, i) => String.fromCharCode(97 + (Math.floor(k / 26 ** i) % 26))).join('');
 names(join(dir, 'd1000'), 1000);
 names(join(dir, 'd100'), 100);
 
 test('boundary: a budget met exactly by the last step, a bracket\'s or a letter\'s, passes, and one step more is refused', () => {
-  const W = constant('WALK_PUSH_COST');
-  const bracket = constant('BRACKET_STEP_COST') + constant('RANGE_COST') + constant('COLLATED_RANGE_COST');
+  const bracket = BRACKET + RANGE + COLLATED;
   const KINDS = [
     ['a letter that fails on the first character', (d) => `${d}/zzz*`, 2],
     ['a [0-9] that fails on the first character', (d) => `${d}/[0-9]*zzz`, 1 + bracket],
     // `[!]` with no `]` after it is a literal run in bash and zsh's empty set, any one character, in zsh (globReading): bash's
     // reading fails at the second character (3 steps); zsh's takes the set's step (the bracket's own cost) and fails at the third.
-    ['zsh\'s empty set [!], read by both shells', (d) => `${d}/f[!]x*`, 6 + constant('BRACKET_STEP_COST')],
+    ['zsh\'s empty set [!], read by both shells', (d) => `${d}/f[!]x*`, 6 + BRACKET],
   ];
   KINDS.forEach(([kind, last, perName], row) => {
     names(join(dir, `fin-${row}`), 1000);
