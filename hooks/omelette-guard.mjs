@@ -2279,27 +2279,35 @@ function programWord(tokens, at) {
  * after it: the program is then the first git word after xargs, whatever precedes it. Every word is read with its
  * quotes and escapes off (1.16.0), as xargs and the wrapper receive it: `-\-replace`, `sudo \-u x git`. `start`: the
  * index of the first word past xargs' own options, where the curated rule reads the command xargs runs (bashWrites).
+ * `replaced`: the one placeholder xargs replaces, its last `-I` or `-J`'s (fix round 3 of the release fix; run
+ * 2026-12-17, macOS xargs, the line `hi`: `-Ia -Ib echo a b` prints `a hi`, `-Ib -Ia echo a b` and `-J b -Ia echo a b`
+ * print `hi b`), which the curated rule reads: each placeholder read against each word xargs runs made `-Ia0 … -Ia7999
+ * rm b0 … b7999` (107 KB) take 9.5 s. `joins`: that placeholder is a `-J`'s, which replaces only a word that is it, the
+ * first such, and with none appends the names, as no placeholder does (fix round 4 of the release fix; run 2026-12-17,
+ * macOS xargs, the line `hi`: `-J b echo xb` prints `xb hi`, `-J b echo b b` prints `hi b`, `-Ia -J b echo a` prints
+ * `a hi`) — where a `-I` that no word holds hands nothing (`-Ia -Ib echo a` prints `a`).
  */
 function xargsCommand(tokens, at) {
   const replace = [];
+  let joins = false;
   let j = at + 1;
   for (; j < tokens.length && !tokens[j].separator; j++) {
     const t = unquote(tokens[j].text, true);
     if (t === '--') { j++; break; }
     if (t === '-' || !t.startsWith('-')) break;
     if (t.startsWith('--')) {
-      if (t === '--replace' || t.startsWith('--replace=')) replace.push(t.slice(10) || '{}');
+      if (t === '--replace' || t.startsWith('--replace=')) { replace.push(t.slice(10) || '{}'); joins = false; }
       else if (XARGS_VALUED_LONG.has(t)) j++;
       continue;
     }
     for (let k = 1; k < t.length; k++) {
       const c = t[k];
-      if (c === 'i') { replace.push(t.slice(k + 1) || '{}'); break; }
+      if (c === 'i') { replace.push(t.slice(k + 1) || '{}'); joins = false; break; }
       if (c === 'e' || c === 'l') break; // a value attached or none
       if (!XARGS_VALUED.has(c)) continue;
       let value = t.slice(k + 1);
       if (!value && j + 1 < tokens.length && !tokens[j + 1].separator) value = unquote(tokens[++j].text, true);
-      if (c === 'I' || c === 'J') replace.push(value);
+      if ((c === 'I' || c === 'J') && value) { replace.push(value); joins = c === 'J'; }
       break;
     }
   }
@@ -2307,7 +2315,8 @@ function xargsCommand(tokens, at) {
   if (program > j && program < tokens.length && !tokens[program].separator && unquote(tokens[program].text, true).startsWith('-')) {
     for (let k = program; k < tokens.length && !tokens[k].separator; k++) if (isGitWord(tokens[k])) { program = k; break; }
   }
-  return { program, replace: replace.filter(Boolean), start: j };
+  const named = replace.filter(Boolean);
+  return { program, replace: named, replaced: named.slice(-1), joins, start: j };
 }
 
 /**
@@ -5052,8 +5061,11 @@ const SCRIPT_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
  * braces, `${1}`, `${@}` (the session's ruling R4; run 2026-12-17: `sh -c 'rm "${1}"' _ f` removes f).
  */
 const POSITIONAL = /\$(?:[0-9@*]|\{[0-9@*]\})/g;
-/** A positional under an operator, `${1%.bak}`, `${#1}` (run 2026-12-17: `sh -c 'rm "${1%.bak}"' _ f` removes f). */
-const OPERATED_POSITIONAL = /\$\{(?:[#!][0-9@*]|[0-9@*][^}])/;
+/**
+ * A positional under an operator, `${1%.bak}`, `${!1}` (run 2026-12-17: `sh -c 'rm "${1%.bak}"' _ f` removes f). Not
+ * its length, `${#1}`, which names nothing (release fix C6).
+ */
+const OPERATED_POSITIONAL = /\$\{(?:![0-9@*]|[0-9@*][^}])/;
 /**
  * A word that is one expansion the guard does not perform, whole (the session's ruling R7): `$name`, `${…}`, `$(…)` or
  * a backquoted command — not `$1.bak`, which holds more.
@@ -5065,6 +5077,46 @@ const DOT_SLASHES = /^(?:\.\/+)+/;
 const fedName = (word) => (word.replace(DOT_SLASHES, '') === FED ? FED : word);
 
 /**
+ * WHAT A WRITE MAKES OF THE NAME A FIND HANDS IT (1.17.0, release fix C1): 'name' where the name ends the written word,
+ * whatever stands before it — `./{}`, `.omelette/../{}`, `"${x}$1"`; 'under' where a path goes on behind it —
+ * `{}/backlog.md`, `"$1"/backlog.md`, written under a directory the find hands (run 2026-12-17, real find, xargs and rm
+ * in bash 3.2 and zsh 5.9: each removed the backlog); null where the word holds no name, or other text follows the
+ * name — `{}.bak` and `"$1.bak"` name another file (the same run: each left it). A source that lands in a directory by
+ * its last component (`from`, copyLikeWrites) is read as before: `mv {} .omelette/archive/` is the way out.
+ *
+ * WHAT MAY BE NOTHING BEHIND THE NAME IS NOTHING (fix round 1 of the release fix, restOfName): an expansion, a
+ * substitution or a `*` behind it may be empty, and a brace may expand to an empty alternative — `-exec rm {}$x \;`,
+ * `{}{,}`, `xargs -I{} rm {}$(true)`, `sh -c 'rm "$1"$x'` and `'rm "$1"*'` remove the name itself in both shells (run
+ * 2026-12-17) — so the rest is read with each of them empty: the name where nothing is left, under it where a `/`
+ * opens what is. A literal text still names another file: `{}.bak`, `{}$x.bak`.
+ */
+function fedPart({ word, from }) {
+  if ((from ?? '').includes(FED)) return null;
+  const at = word.lastIndexOf(FED);
+  if (at < 0) return null;
+  return restOfName(word.slice(at + FED.length));
+}
+
+/** fedPart's reading of the text behind the name: 'name', 'under' or null, each brace alternative with what may be empty taken out. */
+function restOfName(rest) {
+  if (rest === '' || rest.startsWith('/')) return rest === '' ? 'name' : 'under';
+  const words = braceWords(rest);
+  if (words === BRACE_OVERFLOW) return 'under';
+  let part = null;
+  for (const alternative of words ?? [rest]) {
+    let left = '';
+    for (let i = 0; i < alternative.length && !left; i++) {
+      const end = expansionEnd(alternative, i);
+      if (end >= 0) i = end;
+      else if (alternative[i] !== '*') left = alternative[i];
+    }
+    if (left === '/') return 'under';
+    if (left === '') part = 'name';
+  }
+  return part;
+}
+
+/**
  * The script of `sh -c <script> [name [args…]]` and its kin, or null: the first word that is no option, once an option
  * cluster before it holds `c` — `-ec`, `-c -e` — past `-o <option>` and `+o <option>` (bash's `-O` and `+O` too), a
  * long option (`--norc`), and a `--` or a lone `-`, either of which ends the options (run, /bin/sh, /bin/bash,
@@ -5072,27 +5124,45 @@ const fedName = (word) => (word.replace(DOT_SLASHES, '') === FED ? FED : word);
  * places no script — a word that is no option stood before any `c`, as a long option's value does (`bash --rcfile
  * /dev/null -c '<script>'` and `--init-file` run theirs, 2026-12-17) — it fails closed (the session's ruling R5): the
  * walk starts again at the first cluster that holds `c`, wherever it stands among the shell's words.
+ *
+ * WHERE THE SHELLS MAY PLACE IT APART, THE WALK IS NOT SURE (1.17.0, release fix C4): `{ script, sure }`, `sure`
+ * false once it stepped over a word the five shells do not all read as the walk does (run 2026-12-17, each in all
+ * five): a long option, which bash 3.2 may take the next word for (`--rcfile -c --init-file true -c '<script>'` runs
+ * the script in bash, the walk placed `true`); a cluster holding a character that is no letter (`-0c`, `-c1`: zsh's
+ * digit options, a usage error elsewhere); one with an `o` or `O` before its last letter (`-c -onoglob '<script>'`:
+ * zsh and ksh take the rest as its value and run the script, the others refuse it). A `+` cluster holding `c` places
+ * the script as a `-` one does: `+c '<script>'` runs it in all five.
+ *
+ * A cluster of letters that holds `c` is told by a scan in one pass (fix round 2 of the release fix): the regexp it
+ * replaces, `/^[-+][A-Za-z]*c[A-Za-z]*$/`, tried every `c` of a cluster that ends in no letter, and `find /dev/null
+ * -exec sh -c` + 20 000 more `c` + `1 \;` took it 0.17 s, four times that at twice the length (measured 2026-12-17).
  */
 function inlineScript(args) {
   const placed = scriptFrom(args, 0);
   if (placed !== null) return placed;
-  const at = args.findIndex((word) => /^-[A-Za-z]*c[A-Za-z]*$/.test(word));
+  const at = args.findIndex((word) => LETTER_CLUSTER.test(word) && word.includes('c', 1));
   return at < 0 ? null : scriptFrom(args, at);
 }
+
+/** A cluster of options that is only letters behind its `-` or `+` (inlineScript). */
+const LETTER_CLUSTER = /^[-+][A-Za-z]*$/;
 
 /** inlineScript's walk over the shell's words from `from`. */
 function scriptFrom(args, from) {
   let c = false;
+  let sure = true;
   for (let k = from; k < args.length; k++) {
     const word = args[k];
-    if (word === '--' || word === '-') return c && k + 1 < args.length ? args[k + 1] : null;
-    if (word.startsWith('--')) continue;
-    if (/^[-+][A-Za-z]+$/.test(word)) {
-      if (word[0] === '-' && word.includes('c')) c = true;
-      if (/[oO]/.test(word)) k++;
+    if (word === '--' || word === '-') return c && k + 1 < args.length ? { script: args[k + 1], sure } : null;
+    if (word.startsWith('--')) { sure = false; continue; }
+    if (/^[-+]./s.test(word)) {
+      if (word.includes('c')) c = true;
+      const value = word.search(/[oO]/);
+      if (!/^[-+][A-Za-z]+$/.test(word) || (value > 0 && value < word.length - 1)) sure = false;
+      else if (value > 0) k++;
       continue;
     }
-    return c ? word : null;
+    return c ? { script: word, sure } : null;
   }
   return null;
 }
@@ -5111,31 +5181,134 @@ function scriptFrom(args, from) {
  * of the names it is handed. Run 2026-12-17, each removes or empties the file it is handed: `for f; do rm "$f"; done`,
  * `for f do rm "$f"; done`, `x=$1; rm "$x"`, `x=$1; : > "$x"`, `rm "$(echo $1)"`, a backquoted `echo $1`, `echo "$1"
  * | xargs rm`; `rm -f "$1.bak"` leaves it.
+ *
+ * A NAME WRITTEN WITH MORE AROUND IT (1.17.0, release fix C1, fedPart): a write whose word holds the name behind any
+ * prefix, or under it, writes it: `rm "${x}$1"`, `rm -f "$1"/backlog.md` — the second `deep`, as `rm -r` is, for the
+ * directory the find hands it. A script that holds the name itself, `{}` behind a `;` (`f={}; rm "$f"`), reads it as
+ * one that names a positional does. And where the walk is not sure where the script stands (inlineScript, release fix
+ * C4), the script is read as writing every name it is handed, besides what it is read to write.
+ *
+ * AN EXPANSION THAT HOLDS THE NAME IS THE NAME, WHATEVER STANDS AROUND IT (fix round 1 of the release fix, nameSpelled):
+ * a variable set from it, a positional under an operator, a substitution that names it — so a path under it writes
+ * under the directory the find hands, as `"$1"/backlog.md` does.
  */
 function scriptWrites(name, args, intoDir) {
   if (!SCRIPT_SHELLS.has(name)) return [];
-  const script = inlineScript(args);
-  if (script === null) return [];
-  const { tokens, targets, closers, exhausted } = tokenize(script);
-  if (exhausted) return [{ word: FED, kind: 'write' }];
-  // `for <name> do <command>` on one line is one run named `for` (simpleCommands): its command is read as one of its own.
+  const placed = inlineScript(args);
+  if (placed === null) return [];
+  const { sure } = placed;
+  let script = placed.script;
+  let read = tokenize(script);
+  if (read.exhausted) return [{ word: FED, kind: 'write' }];
+  // Each expansion that holds the name is read as `$1` (nameSpelled): `f=$1; rm "$f/backlog.md"`.
+  const spelled = nameSpelled(script, read);
+  if (spelled !== script) {
+    script = spelled;
+    read = tokenize(script);
+    if (read.exhausted) return [{ word: FED, kind: 'write' }];
+  }
+  const { tokens, targets, closers } = read;
+  // `for <name> do <command>` on one line is one run named `for` (simpleCommands): its command is read as one of its own,
+  // each word with tokenize's count of its closers (fix round 3 of the release fix: `for f do (rm "a(b)/../$f"); done`).
   const commands = simpleCommands(tokens, closers).flatMap((c) => (c.folded === 'for' && c.args[1] === 'do'
-    ? [c, ...simpleCommands(c.raw.slice(2).map((text) => ({ text, separator: false })))] : [c]));
+    ? [c, ...simpleCommands(c.raw.slice(2).map((text, k) => ({ text, separator: false, shut: c.shut[k + 2] })))] : [c]));
   const reads = script.replace(POSITIONAL, FED) !== script || OPERATED_POSITIONAL.test(script)
     || commands.some(({ folded, args: words }) => folded === 'for' && (words.length === 1 || words[1] === 'do'));
-  const fedWord = (word) => (reads && EXPANSION_WORD.test(word.replace(DOT_SLASHES, '')) ? FED : fedName(word.replace(POSITIONAL, FED)));
+  // The name itself, `{}` behind a `;`, may stand in an expansion an operand is (`f={}; rm "$f"`); its xargs is not
+  // handed the names for it (`echo hi | xargs -I{} rm {}` runs `rm hi`, find replacing both `{}`; run 2026-12-17).
+  const holdsName = script.includes(FED);
+  const fedWord = (word) => ((reads || holdsName) && EXPANSION_WORD.test(word.replace(DOT_SLASHES, '')) ? FED : fedName(word.replace(POSITIONAL, FED)));
   const writes = targets.map(({ path, op }) => ({ word: fedWord(path), kind: APPEND_REDIRECTS.has(op) ? 'append' : 'write' }));
-  for (const { folded, args: words, raw } of commands) {
-    writes.push(...fedWrites(folded, words.map(fedWord), intoDir).fed);
+  if (!sure) writes.push({ word: FED, kind: 'write' });
+  for (const { folded, args: words, raw, shut } of commands) {
+    appendAll(writes, fedWrites(folded, words.map(fedWord), intoDir).fed);
     if (!reads || folded !== 'xargs') continue;
-    // The command the xargs runs, past its own options, each placeholder (or, with none, a word after its words) FED.
-    const xargsWords = [{ text: 'xargs', separator: false }, ...raw.map((text) => ({ text: closed(text), separator: false }))];
-    const { start, replace } = xargsCommand(xargsWords, 0);
+    // The command the xargs runs, past its own options, each placeholder (or, with none, two words after its words —
+    // the names may be several, as bashWrites reads a pipeline's xargs: release fix C5) FED — the one xargs replaces
+    // (fix round 3 of the release fix), none where a `-J` that no word is appends them (fix round 4) — each word
+    // without its closers, as bashWrites reads them.
+    const xargsWords = [{ text: 'xargs', separator: false }, ...raw.map((text, k) => ({ text: bare({ text, shut: shut[k] }), separator: false }))];
+    const { start, replaced, joins } = xargsCommand(xargsWords, 0);
     const [{ folded: runs, args: runArgs }] = simpleCommands(xargsWords.slice(start));
-    const handed = replace.length ? runArgs.map((arg) => fedName(replace.reduce((text, r) => text.split(r).join(FED), arg))) : [...runArgs, FED];
-    writes.push(...fedWrites(runs, handed, intoDir).fed);
+    const replace = joins && !runArgs.includes(replaced[0]) ? [] : replaced;
+    const handed = replace.length ? runArgs.map((arg) => fedName(replace.reduce((text, r) => text.split(r).join(FED), arg))) : [...runArgs, FED, FED];
+    appendAll(writes, fedWrites(runs, handed, intoDir).fed);
   }
-  return writes.filter(({ word }) => word === FED);
+  return writes.flatMap((w) => {
+    const part = fedPart(w);
+    return part === null ? [] : [part === 'under' ? { ...w, recursive: true } : w];
+  });
+}
+
+/**
+ * Does a text hold a positional, plain or braced, or one under an operator that is no length and no indirection
+ * (`${1%/}`): what holds the name — a `$` and a digit, `@` or `*`, or a `${` and one with a `}` anywhere behind it.
+ * Told in one pass each (fix round 2 of the release fix): the regexp it replaces, `\{[0-9@*][^}]*\}` among its
+ * branches, ran to the end of the text from every `${1` that no `}` follows, and `x=` + 120 000 `\${1` in a script
+ * `find -exec sh -c` runs took 21 s (run 2026-12-17).
+ */
+function holdsPositional(text) {
+  if (PLAIN_POSITIONAL.test(text)) return true;
+  const at = text.search(BRACED_POSITIONAL);
+  return at >= 0 && text.includes('}', at + 3);
+}
+const PLAIN_POSITIONAL = /\$[0-9@*]/;
+const BRACED_POSITIONAL = /\$\{[0-9@*]/;
+
+/**
+ * The script with each expansion that holds the name a find hands it spelled `$1`, which scriptWrites reads as the
+ * name (fix round 1 of the release fix): a positional under an operator (`${1%/}`, holdsPositional — not `${#1}`, its
+ * length, nor `${!1}`); a variable some word of the script sets from the name (`f=$1`, `f="$1"`, `f={}`, `f=$(dirname
+ * "$1")`, `g=$f`) or that a `for` walks the names with (`for f; do`, `for f in "$@"`), as `$f`, `${f}` or
+ * `${f…}`; and a substitution whose text names any of them (`$(echo $1)`). Run 2026-12-17, real find, rm, cp and sh in
+ * bash 3.2 and zsh 5.9, each removed or emptied the backlog the find reached: `f=$1; rm "$f/backlog.md"`, `f=$1; rm
+ * $f/backlog.md`, `f=$1; rm "${f}/backlog.md"`, `f={}; rm "$f/backlog.md"`, `for f; do rm "$f/backlog.md"; done`, `f=$1;
+ * : > "$f/backlog.md"`, `f=$1; cp /dev/null "$f/backlog.md"`, `rm "${1%/}/backlog.md"`, `rm "$(echo $1)/backlog.md"`.
+ * Read past quotes as the shell reads them: inside `'…'` or `$'…'` nothing is an expansion. The script as it is where
+ * nothing is spelled anew.
+ */
+function nameSpelled(script, { tokens, subs, closers }) {
+  const marked = new Set();
+  const refersTo = (text) => {
+    if (holdsPositional(text) || text.includes(FED)) return true;
+    for (let i = text.indexOf('$'); i >= 0; i = text.indexOf('$', i + 1)) {
+      const name = /^\{?([A-Za-z_]\w*)/.exec(text.slice(i + 1, i + 66))?.[1];
+      if (name !== undefined && marked.has(name)) return true;
+    }
+    return false;
+  };
+  for (const c of simpleCommands(tokens, closers)) {
+    if (c.folded !== 'for' || !c.args.length) continue;
+    if (c.args.length === 1 || c.args[1] === 'do' || (c.args[1] === 'in' && c.args.slice(2).some(refersTo))) marked.add(c.args[0]);
+  }
+  const subsAt = new Map();
+  for (const { text, at } of subs) subsAt.set(at, (subsAt.get(at) ?? false) || refersTo(text));
+  tokens.forEach((token, k) => {
+    const set = token.separator ? null : /^([A-Za-z_]\w*)\+?=(.*)$/s.exec(token.text);
+    if (set !== null && (refersTo(set[2]) || subsAt.get(k) === true)) marked.add(set[1]);
+  });
+  let out = '';
+  let double = false;
+  let changed = false;
+  for (let i = 0; i < script.length; i++) {
+    const c = script[i];
+    if (c === '\\') { out += script.slice(i, i + 2); i++; continue; }
+    if (!double && (c === "'" || (c === '$' && script[i + 1] === "'"))) {
+      const stop = c === "'" ? script.indexOf("'", i + 1) : ansiC(script, i + 2).end;
+      const close = stop < 0 ? script.length : stop;
+      out += script.slice(i, close + 1);
+      i = close;
+      continue;
+    }
+    if (c === '"') { double = !double; out += c; continue; }
+    const end = expansionEnd(script, i);
+    if (end < 0) { out += c; continue; }
+    const span = script.slice(i, end + 1);
+    const plain = /^\$(?:[0-9@*]|\{[0-9@*]\})$/.test(span);
+    if (!plain && refersTo(span)) { out += '$1'; changed = true; } else out += span;
+    i = end;
+  }
+  return changed ? out : script;
 }
 
 /**
@@ -5219,9 +5392,11 @@ function findWrites(args, intoDir, printed = null) {
       const { literal, fed } = fedWrites(folded, runArgs, intoDir);
       for (const write of literal) own.push(write);
       for (const write of fed) {
-        if (write.word !== FED) continue;
+        // The name found with a prefix or a path under it (fedPart, release fix C1): `-exec rm ./{} \;`, `{}/backlog.md`.
+        const part = fedPart(write);
+        if (part === null) continue;
         shown ||= write.curatedOnly !== true;
-        if (write.kind === 'write') { kind = 'write'; execWrites = true; find.deep ||= write.recursive === true; }
+        if (write.kind === 'write') { kind = 'write'; execWrites = true; find.deep ||= write.recursive === true || part === 'under'; }
         else if (write.kind === 'away' && kind === null) kind = 'away';
       }
       for (const write of scriptWrites(folded, runArgs, intoDir)) if (write.kind === 'write') scripted = { deep: scripted?.deep || write.recursive === true || write.find !== undefined };
@@ -5589,6 +5764,19 @@ function xargsNames(lines) {
     for (const word of trimmed.split(/[ \t]+/)) names.push(unquote(word, true));
   }
   return names;
+}
+
+/**
+ * A line without the blanks at its ends, counted from each end (fix round 2 of the release fix): the regexp it
+ * replaces, `/^[ \t]+|[ \t]+$/g`, tried its second branch at every blank of a run that does not end the line, and
+ * `xargs rm <<< 'a` + 200 000 blanks + `a'` took 15 s (run 2026-12-17).
+ */
+function trimBlanks(line) {
+  let from = 0;
+  let to = line.length;
+  while (from < to && (line[from] === ' ' || line[from] === '\t')) from++;
+  while (to > from && (line[to - 1] === ' ' || line[to - 1] === '\t')) to--;
+  return line.slice(from, to);
 }
 
 /**
@@ -6264,10 +6452,13 @@ function bashWrites(command, cwd, interpreters = null) {
     const words = [{ text: 'xargs', separator: false }];
     raw.forEach((text, k) => words.push({ text: bare({ text, shut: shut[k] }), separator: false }));
     // Past xargs' own options, the command it runs is read as any command is (simpleCommands): its wrappers with their
-    // options and values (`xargs stdbuf -o0 rm`, `xargs sudo -u x rm`), its words with their escapes off (`xargs r\m`).
-    const { start, replace } = xargsCommand(words, 0);
+    // options and values (`xargs stdbuf -o0 rm`, `xargs sudo -u x rm`), its words with their escapes off (`xargs r\m`),
+    // and the one placeholder xargs replaces (xargsCommand's `replaced`, fix round 3 of the release fix) — none where it
+    // is a `-J`'s that no word is, which appends the names (`joins`, fix round 4: `xargs -Ia -J b rm a`).
+    const { start, replaced, joins } = xargsCommand(words, 0);
     const [{ folded: runs, args: runArgs }] = simpleCommands(words.slice(start));
     if (!WORD_RULES.has(runs)) continue;
+    const replace = joins && !runArgs.includes(replaced[0]) ? [] : replaced;
     // `width`: how many words stand for a placeholder written as a word of its own.
     const fedArgs = (width) => (!replace.length ? [...runArgs, FED, FED]
       : runArgs.flatMap((arg) => (replace.includes(arg) ? Array(width).fill(FED) : [replace.reduce((text, r) => text.split(r).join(FED), arg)])));
@@ -6284,9 +6475,11 @@ function bashWrites(command, cwd, interpreters = null) {
       for (const write of oneWord.fed) if (!known.has(shape(write))) fed.push({ ...write, curatedOnly: true });
     }
     for (const write of literal) add(write, at);
-    // Each write of a fed name once per pipeline (`rm` writes FED twice), kept in place: a chain of xargs adds to it.
+    // Each write of a fed name once per pipeline (`rm` writes FED twice), kept in place: a chain of xargs adds to it —
+    // a find's and a pathspec's apart from a plain one of the same name (release fix C2: `{ echo .omelette | xargs -I{}
+    // find {} -delete; echo ok | xargs rm; }` removes the backlog, run 2026-12-17; the rm's entry took the find's place).
     if (fed.length && !fedBy.has(pipeline)) fedBy.set(pipeline, new Map());
-    for (const w of fed) fedBy.get(pipeline).set([w.word, w.kind, w.recursive === true, w.from, w.into, w.curatedOnly === true, w.top === true].join('\0'), w);
+    for (const w of fed) fedBy.get(pipeline).set([w.word, w.kind, w.recursive === true, w.from, w.into, w.curatedOnly === true, w.top === true, w.pathspec === true, w.find === undefined ? '' : JSON.stringify(w.find)].join('\0'), w);
   }
   // A name a FED source lands as in a directory is that name's last component there (copyLikeWrites); a glob word's
   // patterns land as the word does.
@@ -6316,6 +6509,26 @@ function bashWrites(command, cwd, interpreters = null) {
   };
   let nextSub = 0; // the first of tokenize's `subs` not yet given to a command
   let nextInput = 0; // …and of its `inputs`
+  let pairs = 0; //    what the reads below have spent of FED_PAIRS_BUDGET
+  const spendPairs = (n) => { if ((pairs += n) > FED_PAIRS_BUDGET) throw new TooDeep(); };
+  // A pair of a write of a fed name and a word, spent before it is read by the length of what landing builds of it
+  // (FED_PAIR_LENGTH): its template, the source a FED lands from or else the write's word, with the word in place of
+  // each FED — and the source's directory before it (fix round 4 of the release fix: `xargs -I{} cp {} <D>/ <<< 'b0 …
+  // b2999'`, D of 35 000 characters, took 8.7 s spent by the names alone; run 2026-12-17) — once for the word and once
+  // for each spelling of a glob word, which add, zshLanding and fedFurther each build (fix round 4: one glob word in
+  // 2 048 spellings against `cp {} <D>/`, D of 50 000, 110 KB, took 6.8 s). Each write's template is measured once.
+  const templates = new Map();
+  const spendPair = (w, word) => {
+    let t = templates.get(w);
+    if (t === undefined) {
+      const lands = w.from !== undefined && w.from.includes(FED);
+      const text = lands ? w.from : w.word;
+      templates.set(w, (t = { length: text.length + (lands ? w.into.length + 1 : 0), feds: text.split(FED).length - 1 }));
+    }
+    const builds = 1 + (globWords.get(word)?.size ?? 0);
+    spendPairs(builds * Math.ceil((t.length + t.feds * word.length) / FED_PAIR_LENGTH));
+  };
+  const namesOf = new Map(); // each input's names (xargsNames), read once: the rest several commands are handed is one (unreadBody)
   for (const { folded, args, at, start, end, pipeline } of commands) {
     const literal = []; // the words of the substitutions this command's words hold, as written (1.16.0)
     for (; nextSub < subs.length && subs[nextSub].at <= end; nextSub++) {
@@ -6327,27 +6540,38 @@ function bashWrites(command, cwd, interpreters = null) {
     // The names a here-string or a heredoc hands xargs (1.17.0, spec T3.1): one on the xargs (`xargs rm <<<
     // .omelette/backlog.md`), on any other member of its pipeline (`cat <<< … | xargs rm`), or on the group that holds
     // it (`{ xargs rm; } <<< …`, whose `}` is of its pipeline) — the session's ruling R1, run 2026-12-17.
-    const handed = [];
+    const handed = new Set(); // each name once (FED_PAIRS_BUDGET)
     for (; nextInput < inputs.length && inputs[nextInput].at <= end; nextInput++) {
-      if (inputs[nextInput].at >= start && fedBy.has(pipeline)) handed.push(...xargsNames(inputs[nextInput].lines));
+      const { lines, at: from } = inputs[nextInput];
+      if (from < start || !fedBy.has(pipeline)) continue;
+      if (!namesOf.has(lines)) namesOf.set(lines, xargsNames(lines));
+      const names = namesOf.get(lines);
+      spendPairs(names.length);
+      for (const name of names) handed.add(name);
     }
     // NAMES THAT FIND PRINTS (1.17.0, spec T3.2): a find in a pipeline whose xargs hands its input to a writer of the
     // names themselves is read as `find … -delete` is, its start points with its patterns (findWrites' `printed`) — the
     // writer's recursion its `deep` (`find . -name '*.md' | xargs rm`, `find . -name .omelette | xargs rm -rf`). A name
     // behind a run of `./` is the name (fedName: `| xargs -I{} rm ./{}`, ruling R2), and a find the xargs runs on it
-    // writes beneath it, as `rm -rf` does (`| xargs -I% find % -delete`, ruling R3; both run 2026-12-17).
+    // writes beneath it, as `rm -rf` does (`| xargs -I% find % -delete`, ruling R3; both run 2026-12-17). So is one
+    // behind any prefix, and one with a path under it writes beneath it too (fedPart, release fix C1: `| xargs -I{} rm
+    // .omelette/../{}`, `find .omelette | xargs -I{} rm -f {}/backlog.md`).
     if (folded === 'find' && fedBy.has(pipeline)) {
-      const writers = [...fedBy.get(pipeline).values()].filter((w) => fedName(w.word) === FED && w.kind === 'write');
+      spendPairs(fedBy.get(pipeline).size);
+      const writers = [...fedBy.get(pipeline).values()].filter((w) => fedPart(w) !== null && w.kind === 'write');
       const intoDir = (dest) => intoDirectory(dest, cwd, afterCd(at));
-      const deep = writers.some((x) => x.recursive === true || x.find !== undefined);
+      const deep = writers.some((x) => x.recursive === true || x.find !== undefined || fedPart(x) === 'under');
       if (writers.length) for (const w of findWrites(args, intoDir, { deep })) if (w.find) add({ ...w, curatedOnly: true }, at);
     }
     // A find's words are where it looks and what it matches, not the list it prints (spec T5.5: that is not read).
     if (folded === 'find' || !fedBy.has(pipeline)) continue;
     // Each word of the pipeline is a candidate for each write of a fed name. So is each word a substitution of it
-    // holds (`echo $(echo .omelette/backlog.md) | xargs rm`): what it prints is not read.
-    for (const word of literal.length ? args.concat(literal) : args) {
-      for (const w of fedBy.get(pipeline).values()) {
+    // holds (`echo $(echo .omelette/backlog.md) | xargs rm`): what it prints is not read. Each word once, each pair
+    // spent (FED_PAIRS_BUDGET).
+    const fedHere = fedBy.get(pipeline);
+    for (const word of new Set(literal.length ? args.concat(literal) : args)) {
+      for (const w of fedHere.values()) {
+        spendPair(w, word);
         const as = landing(w);
         add({ word: as(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: w.curatedOnly === true, top: w.top === true }, at, globWords.get(word), as);
         const zshAs = zshLanding(w, word);
@@ -6356,8 +6580,13 @@ function bashWrites(command, cwd, interpreters = null) {
       }
     }
     for (const word of handed) {
-      for (const w of fedBy.get(pipeline).values()) {
-        add({ word: landing(w)(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: true, top: w.top === true }, at);
+      for (const w of fedHere.values()) {
+        spendPair(w, word);
+        // …and the spellings of what it builds, where that is a glob word of the command, which add reads it with (fix
+        // round 4: one in 2 048 spellings, built in 1 500 pipelines that each hand the name it is built of, took 5.6 s)
+        const built = landing(w)(word);
+        spendPairs((globWords.get(built)?.size ?? 0) * Math.ceil(built.length / FED_PAIR_LENGTH));
+        add({ word: built, kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: true, top: w.top === true }, at);
         fedFurther(word, w, at, false);
       }
     }

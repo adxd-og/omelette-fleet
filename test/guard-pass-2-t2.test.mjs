@@ -356,3 +356,21 @@ test('fix round 2: a word behind a subshell\'s `)` is no operand of the command 
     ['{ ((cp /dev/null src/a.js)>/dev/null)}', ''],
   ]);
 });
+
+// Fix round 3 of the release fix, 1: a word that holds a `(` loses the `)` that close the subshell by tokenize's count of
+// them — an operand, a glob's pattern, a word xargs runs and one a `-c` script's xargs or `for … do` runs. Each refused row
+// removed the backlog in bash 3.2 and zsh 5.9 on 2026-12-17 (round3-d1-result.txt, round3-d1d-result.txt); each control
+// left it.
+test('fix round 3: a word that holds a `(` loses the `)` that close the subshell, by tokenize\'s count of them', () => {
+  const s = sandbox();
+  rows(s, s.proj, undefined, [
+    [`mkdir -p "a(b)"; ( rm 'a(b)/../${B}' )`, CURATED(B)],
+    [`mkdir -p "a(b)"; (rm 'a(b)/../${B}')`, CURATED(B)],
+    [`mkdir -p "a(b)"; ( rm 'a(b)'/../.omelette/back*.md )`, CURATED(B)],
+    [`mkdir -p "a(b)"; (echo x | xargs -I{} rm 'a(b)/../${B}')`, CURATED(B)],
+    [String.raw`mkdir -p "a(b)"; find .omelette -name backlog.md -exec sh -c '(echo "$1" | xargs -I% rm "a(b)/../%")' _ {} \;`, CURATED(B)],
+    [String.raw`mkdir -p "a(b)"; find .omelette -name backlog.md -exec sh -c 'for f do (rm "a(b)/../$f"); done' _ {} +`, CURATED(B)],
+    [`mkdir -p "a(b)"; ( rm -f 'a(b)/../src/n.md' )`, ''],
+    [`mkdir -p "a(b)"; (echo x | xargs -I{} rm -f 'a(b)/../src/n.md')`, ''],
+  ]);
+});

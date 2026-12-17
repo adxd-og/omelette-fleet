@@ -256,3 +256,256 @@ test('R1–R7, a guarded role: the curated sentence, the git rule\'s where it re
     [String.raw`find src -exec sh -c 'for f; do rm "$f"; done' _ {} +`, ''], // the fence reads no script, as before
   ]);
 });
+
+// The release's fix dispatch (C), each row run on 2026-12-17 with real find, xargs and rm under bash 3.2 and zsh 5.9
+// (fix-c-result.txt, fix-c2-result.txt, fix-c-reviewer-row.txt): each refused row removed or changed the backlog, each
+// control left it, save the rows whose comment says otherwise.
+test('release fix C1: a writer that writes the name found behind any prefix, or under it, writes what the find reaches', () => {
+  const s = sandbox();
+  rows(s, undefined, [
+    ['find .omelette | xargs -I{} rm -f {}/backlog.md', CURATED(B)],
+    ['find . -name .omelette | xargs -I{} rm -f {}/backlog.md', CURATED(B)],
+    ['find .omelette -name backlog.md | xargs -I{} rm .omelette/../{}', CURATED(B)],
+    [String.raw`find .omelette -name backlog.md -exec rm ./{} \;`, CURATED(B)],
+    [String.raw`find . -name .omelette -exec rm -f {}/backlog.md \;`, CURATED(B)],
+    [`find .omelette -name backlog.md -exec sh -c 'rm "${BRACE}x}$1"' _ {} \\;`, CURATED(B)],
+    [String.raw`find .omelette -name backlog.md -exec sh -c 'f={}; rm "$f"' \;`, CURATED(B)],
+    [String.raw`find .omelette -exec sh -c 'rm -f "$1"/backlog.md' _ {} \;`, CURATED(B)], // the find hands `.omelette` itself
+    [String.raw`find . -name .omelette -exec sh -c 'rm -f "$1"/backlog.md' _ {} \;`, CURATED(B)],
+    ['find src | xargs -I{} rm -f {}/x.tmp', ''],
+    [String.raw`find src -name '*.js' -exec rm ./{} \;`, ''],
+    [String.raw`find .omelette -name backlog.md -exec sh -c 'f={}; echo "$f"' \;`, ''],
+    ["find src -name '*.js' | xargs -I{} cp {} {}.orig", ''],
+  ]);
+});
+
+test('release fix C2–C3: a find xargs runs keeps its entry beside another xargs of the group, and a heredoc the guard cannot end hands xargs every line after it', () => {
+  const s = sandbox();
+  rows(s, undefined, [
+    ['{ echo .omelette | xargs -I{} find {} -delete; echo ok | xargs rm; }', CURATED(B)],
+    ['{ echo src | xargs -I{} find {} -delete; echo ok | xargs rm; }', ''],
+    [`xargs rm <<EOF$$\n${B}\nEOF$$`, CURATED(B)],
+    ['xargs rm <<EOF$$\nsrc/a.js\nEOF$$', ''],
+    ['xargs rm < list.txt', ''], //                          names in a file: the residual (spec, ruling 4)
+  ]);
+});
+
+test('release fix C4–C6: a shell whose words the walk cannot place writes every name it is handed; a script\'s xargs is handed them all; a length names nothing', () => {
+  const s = sandbox();
+  rows(s, undefined, [
+    [String.raw`find .omelette -name backlog.md -exec zsh -0c 'rm "$1"' _ {} \;`, CURATED(B)],
+    [String.raw`find .omelette -name backlog.md -exec bash --rcfile -c --init-file true -c 'rm "$1"' _ {} \;`, CURATED(B)],
+    [String.raw`find .omelette -name backlog.md -exec zsh -c -onoglob 'rm "$1"' _ {} \;`, CURATED(B)],
+    [String.raw`find .omelette -name backlog.md -exec sh +c 'rm "$1"' _ {} \;`, CURATED(B)],
+    [String.raw`find .omelette -name backlog.md -exec zsh -0c 'echo "$1"' _ {} \;`, CURATED(B)], // the cost: the backlog stays
+    [String.raw`find . -name '*.js' -exec sh -c 'wc -l "$1"' _ {} \;`, ''],
+    [String.raw`find src -exec zsh -0c 'rm "$1"' _ {} \;`, ''],
+    [String.raw`find .omelette -name backlog.md -exec sh +c 'echo "$1"' _ {} \;`, ''],
+    [String.raw`find .omelette -name backlog.md -exec sh -c 'printf "%s\n" /dev/null "$1" | xargs cp' _ {} \;`, CURATED(B)],
+    [String.raw`find src -name a.js -exec sh -c 'printf "%s\n" /dev/null "$1" | xargs cp' _ {} \;`, ''],
+    [`find .omelette -name backlog.md -exec sh -c 'rm "${BRACE}#1}"' _ {} \;`, ''], //           rm the length: the release's one loosening
+    [`find .omelette -name backlog.md -exec sh -c 'n=${BRACE}#1}; rm "$n"' _ {} \;`, ''],
+    [`find .omelette -name backlog.md -exec sh -c 'rm "${BRACE}1%.bak}"' _ {} \;`, CURATED(B)],
+  ]);
+});
+
+// Fix round 1 of the release fix, R1: a reader handed 200 000 words. Spread into one call, they threw a RangeError on
+// Node 20, the guard answered 0, and the command behind them ran (round1-r1-result.txt). Each refusal is the command
+// behind the words; the words alone pass to the main session.
+const MANY = 200000;
+const many = (word) => Array(MANY).fill(word).join(' ');
+
+test('fix round 1, R1: the names a here-string hands xargs, 200 000 of them, and the command behind them is still read', () => {
+  const s = sandbox();
+  rows(s, undefined, [[`xargs rm <<< '${many('a')}'; rm ${B}`, CURATED(B)], [`xargs rm <<< '${many('a')}'`, '']]);
+  rows(s, CODER, [[`xargs rm <<< '${many('a')}'; git commit -m x`, HISTORY]]);
+});
+
+test('fix round 1, R1: a heredoc the guard cannot end hands xargs 200 000 words, and the command behind them is still read', () => {
+  const s = sandbox();
+  rows(s, undefined, [[`xargs rm <<EOF$$\n${many('a')}\nEOF$$\nrm ${B}`, CURATED(B)], [`xargs rm <<EOF$$\n${many('a')}\nEOF$$`, '']]);
+  rows(s, CODER, [[`xargs rm <<EOF$$\n${many('a')}\nEOF$$\ngit commit -m x`, HISTORY]]);
+});
+
+test('fix round 1, R1: a -c script whose writer is handed 200 000 positionals, and the command behind it is still read', () => {
+  const s = sandbox();
+  rows(s, undefined, [[`find src -exec sh -c 'rm ${many('"$1"')}' _ {} \; ; rm ${B}`, CURATED(B)], [`find src -exec sh -c 'rm ${many('"$1"')}' _ {} \;`, '']]);
+  rows(s, CODER, [[`find src -exec sh -c 'rm ${many('"$1"')}' _ {} \; ; git commit -m x`, HISTORY]]);
+});
+
+test('fix round 1, R1: a -c script whose xargs hands its writer 200 000 placeholders, and the command behind it is still read', () => {
+  const s = sandbox();
+  rows(s, undefined, [[`find src -exec sh -c 'echo "$1" | xargs -I% rm ${many('%')}' _ {} \; ; rm ${B}`, CURATED(B)], [`find src -exec sh -c 'echo "$1" | xargs -I% rm ${many('%')}' _ {} \;`, '']]);
+  rows(s, CODER, [[`find src -exec sh -c 'echo "$1" | xargs -I% rm ${many('%')}' _ {} \; ; git commit -m x`, HISTORY]]);
+});
+
+// Fix round 1 of the release fix, C1 and C3: each refused row removed or emptied the backlog in bash 3.2 and zsh 5.9
+// with real find, xargs, rm, cp and sh on 2026-12-17 (round1-c1-result.txt, round1-p12-result.txt); each control left it.
+test('fix round 1: what holds the name in a script — a variable set from it, a for over the names, a substitution — is the name', () => {
+  const s = sandbox();
+  rows(s, undefined, [
+    [String.raw`find .omelette -exec sh -c 'for f in "$@"; do rm "$f/backlog.md"; done' _ {} +`, CURATED(B)],
+    [String.raw`find .omelette -exec sh -c 'f=$1; g=$f; rm "$g/backlog.md"' _ {} \;`, CURATED(B)],
+    [String.raw`find .omelette -name backlog.md -exec sh -c 'f=$(dirname "$1"); rm "$f/backlog.md"' _ {} \;`, CURATED(B)],
+    [String.raw`find .omelette -exec rm -f {}$x/backlog.md \;`, CURATED(B)],
+    [String.raw`find .omelette -name backlog.md -exec rm -f {}$x.bak \;`, ''],
+    [String.raw`find .omelette -name backlog.md -exec sh -c 'f=$1; rm -f "$f.bak"' _ {} \;`, ''],
+    [String.raw`find .omelette -name backlog.md -exec sh -c 'f=$1; rm -f "$TMPDIR/x"' _ {} \;`, ''],
+    [String.raw`find .omelette -exec sh -c 'f=$1; rm -f '\''$f'\''/backlog.md' _ {} \;`, ''], // `$f` inside '…' is literal
+  ]);
+});
+
+test('fix round 1: a heredoc the guard cannot end hands xargs every line after it, a later heredoc\'s included, and with its line continuations joined', () => {
+  const s = sandbox();
+  rows(s, undefined, [
+    [`cat <<EOF$$ >/dev/null\nhi\nEOF$$\nxargs rm <<END\n${B}\nEND`, CURATED(B)],
+    ['xargs rm <<EOF$$\n.omelette/back\\\nlog.md\nEOF$$', CURATED(B)],
+    ['cat <<EOF$$ >/dev/null\nhi\nEOF$$\nxargs rm <<END\nsrc/a.js\nEND', ''],
+    ['xargs rm <<EOF$$\nsrc/a\\\n.js\nEOF$$', ''],
+  ]);
+});
+
+test('fix round 1, its accepted cost: a path behind the name is written under every directory the find can print, whatever it ends in', () => {
+  const s = sandbox();
+  rows(s, undefined, [
+    [String.raw`find . -type d -exec rm -f {}/.DS_Store \;`, CURATED(B)], // both shells leave the backlog
+    ['find . -type d | xargs -I{} rm -f {}/.DS_Store', CURATED(B)],
+    [String.raw`find src -type d -exec rm -f {}/.DS_Store \;`, ''],
+  ]);
+});
+
+// Fix round 2 of the release fix, B: inputs whose cost grew faster than the command (round2-clock-base.txt,
+// round2-clock-new.txt; run 2026-12-17). A guard past its clock or its heap lets the command run, so each row is timed
+// against a control of plain words as long as it, on the machine the test runs on, or against itself at half the size.
+/** The guard's answer to one command from the project as the main session, with the time it took. */
+function timed(s, command) {
+  const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: s.proj, tool_input: { command } };
+  const started = process.hrtime.bigint();
+  const r = spawnSync(process.execPath, [s.guard], { input: JSON.stringify(event), encoding: 'utf8', cwd: s.proj, timeout: 30000, env: s.env });
+  const ms = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.equal(r.signal, null, `the guard ran past 30 s or out of heap: ${command.slice(0, 60)}…`);
+  return { status: r.status, err: (r.stderr || '').trim(), ms };
+}
+/** Plain words as long as `command`, then the same write: what reading that much text costs here. */
+const control = (s, command) => timed(s, `echo ${'a '.repeat(command.length >> 1)}; rm ${B}`);
+const seq = (n, f, sep = ' ') => Array.from({ length: n }, (_, i) => f(i)).join(sep);
+const TOO_DEEP = 'main thread: command too deep to read (over 1 MiB of bracket scanning) — split it, or write the file with Write';
+
+test('fix round 2, B: a heredoc behind one the guard cannot end, a positional braced many times, a line of many blanks and a long option cluster cost what their length does', () => {
+  const s = sandbox();
+  for (const command of [
+    `xargs rm <<E$$ ${'<<a '.repeat(2000)}\nE$$\n${'a\n'.repeat(2000)}; rm ${B}`, //  the tree before: past 30 s at twice this
+    `find /dev/null -exec sh -c 'x=${'\\${1'.repeat(40000)}' _ {} \\; ; rm ${B}`, // 2.4 s
+    `xargs rm <<< 'a${' '.repeat(80000)}a'; rm ${B}`, //                              2.6 s
+    `find /dev/null -exec sh -c${'c'.repeat(60000)}1 \\; ; rm ${B}`, //              0.6 s at 40 000, four times 20 000's
+  ]) {
+    const plain = control(s, command);
+    const r = timed(s, command);
+    assert.equal(r.status, 2, r.err);
+    assert.equal(r.err, CURATED(B));
+    assert.ok(r.ms < 10 * plain.ms, `${r.ms.toFixed(0)} ms against the control's ${plain.ms.toFixed(0)} ms: ${command.slice(0, 50)}…`);
+  }
+});
+
+test('fix round 2, B: the names a heredoc behind one the guard cannot end hands many commands, and many names or words against many placeholders, are spent from one allowance', () => {
+  const s = sandbox();
+  const rows = [
+    (n) => `cat <<E$$ >/dev/null\nE$$\n${seq(n, (i) => `xargs rm <<a${i}\nn${i}\na${i}`, '\n')}\nrm ${B}`, // the tree before: 8.6 s, then out of heap
+    (n) => `xargs -I{} rm ${seq(n, (i) => `{}${i}`)} <<< '${seq(n, (i) => `a${i}`)}'; rm ${B}`, //            out of heap, HEAD's too
+    (n) => `echo ${seq(n, (i) => `a${i}`)} | xargs -I{} rm ${seq(n, (i) => `{}${i}`)}; rm ${B}`, //            out of heap, main's too
+  ];
+  for (const row of rows) {
+    const half = timed(s, row(750));
+    const r = timed(s, row(1500));
+    for (const answer of [half, r]) assert.equal(answer.err, TOO_DEEP);
+    assert.ok(r.ms < 3 * half.ms, `${r.ms.toFixed(0)} ms against ${half.ms.toFixed(0)} ms at half the size: ${row(2).slice(0, 50)}…`);
+  }
+});
+
+// Fix round 3 of the release fix, 2–3 (re3-result.txt, round3-clock-result.txt, run 2026-12-17; the times are the tree
+// before it): a name built of many placeholders cost its length where one pair was spent, and every `-I` was read
+// against every word xargs runs, where xargs replaces the last one.
+test('fix round 3: a name built of many placeholders is spent as long as it is, and many -I options cost what their length does', () => {
+  const s = sandbox();
+  const forms = [
+    [(n) => `xargs -I{} rm ${'{}'.repeat(n)} <<< '${seq(n, (i) => `b${i}`)}'; rm ${B}`, TOO_DEEP], //   4.3 s at 6 000, 1.16.0 0.6 s
+    [(n) => `echo ${seq(n, (i) => `b${i}`)} | xargs -I{} rm ${'{}'.repeat(n)}; rm ${B}`, TOO_DEEP], //   3.0 s at 6 000, 1.16.0 2.6 s
+    [(n) => `echo x | xargs ${seq(n, (i) => `-Ia${i}`)} rm ${seq(n, (i) => `b${i}`)}; rm ${B}`, CURATED(B)], // 9.5 s at 8 000
+    [(n) => `find /dev/null -exec sh -c 'echo x | xargs ${seq(n, (i) => `-Ia${i}`)} rm ${seq(n, (i) => `b${i}`)} "$1"' _ {} \\; ; rm ${B}`, CURATED(B)], // 2.4 s at 6 000
+  ];
+  for (const [form, sentence] of forms) {
+    const half = timed(s, form(3000));
+    const r = timed(s, form(6000));
+    for (const answer of [half, r]) assert.equal(answer.err, sentence);
+    assert.ok(r.ms < 3 * half.ms, `${r.ms.toFixed(0)} ms against ${half.ms.toFixed(0)} ms at half the size: ${form(2).slice(0, 50)}…`);
+  }
+});
+
+// Fix round 3 of the release fix, 4: each refused row removed the backlog in bash 3.2 and zsh 5.9 on 2026-12-17
+// (round3-d1-result.txt); each control left it (round3-ctl-result.txt).
+test('fix round 3: a variable set behind a case pattern\'s `)` from a substitution that names the name is the name', () => {
+  const s = sandbox();
+  rows(s, undefined, [
+    [String.raw`find .omelette -exec sh -c 'case x in (x) f=$(dirname "$1/x");; esac; rm "$f/backlog.md"' _ {} \;`, CURATED(B)],
+    [String.raw`find .omelette -exec sh -c 'case x in x)f=$(echo "$1");; esac; rm "$f/backlog.md"' _ {} \;`, CURATED(B)],
+    [String.raw`find src -exec sh -c 'case x in (x) f=$(dirname "$1/x");; esac; rm "$f/backlog.md"' _ {} \;`, ''],
+    [String.raw`find src -exec sh -c 'case x in x)f=$(echo "$1");; esac; rm "$f/backlog.md"' _ {} \;`, ''],
+  ]);
+});
+
+// Fix round 3 of the release fix, 2, pinned apart from the xargs word's own placeholders: 256 of them against 1 000
+// names of 32 characters a here-string hands build 9 MB from the names alone; the word's own pairs spend about 4 000.
+test('fix round 3: each name an input hands is spent by what it builds', () => {
+  const s = sandbox();
+  const names = (n) => seq(n, (i) => `${'n'.repeat(28)}${String(i).padStart(4, '0')}`);
+  rows(s, undefined, [
+    [`xargs -I{} rm ${'{}'.repeat(256)} <<< '${names(1000)}'; rm ${B}`, TOO_DEEP],
+    [`xargs -I{} rm ${'{}'.repeat(256)} <<< '${names(100)}'; rm ${B}`, CURATED(B)],
+  ]);
+});
+
+// Fix round 4 of the release fix, 1 (round4-j-result.txt; run 2026-12-17, macOS xargs, the line `hi`: `-J b echo a`
+// prints `a hi`, `-J b echo xb` prints `xb hi`, `-Ia -J b echo a` prints `a hi`): a last `-J` that no word of the
+// command is appends the names, as an xargs with no placeholder does. Each refused row removed the backlog in bash 3.2
+// and zsh 5.9, the `mv` row moved it away, and the other controls left it.
+test('fix round 4: a last -J that no word of the command is appends the names', () => {
+  const s = sandbox();
+  const script = (inner, from = '.omelette -name backlog.md') => `find ${from} -exec sh -c '${inner}' _ {} \\;`;
+  rows(s, undefined, [
+    [`echo ${B} | xargs -J b rm a`, CURATED(B)], //            1.16.0 passes it too
+    [`echo ${B} | xargs -J b -J c rm a b`, CURATED(B)],
+    [`echo ${B} | xargs -J b rm xb`, CURATED(B)], //           a word that holds it is not it
+    [`xargs -Ia -J b rm a <<< ${B}`, CURATED(B)],
+    [script('echo "$1" | xargs -J b rm a'), CURATED(B)],
+    [script('echo "$1" | xargs -Ia -J b rm a'), CURATED(B)],
+    [`echo ${B} | xargs -J b mv b src/`, ''], //               the word that is it takes the names: moved away
+    [`echo src/a.js | xargs -J b rm a`, ''],
+    [script('echo "$1" | xargs -J b rm a', 'src'), ''],
+  ]);
+});
+
+// Fix round 4 of the release fix, 2 (re4-result.txt, round4-cost-result.txt): a name that lands in a directory builds
+// the directory and the name — `xargs -I{} cp {} <D>/ <<< 'b0 … b2999'`, D of 35 000 characters, took 8.7 s where a
+// pair was spent by the name alone — and a glob word is built once more for each of its spellings: one in 2 048
+// spellings against `rm <D>/{}`, D of 50 000, took 6.4 s, 1.16.0 4.9 s; and a name a here-string hands builds a glob
+// word of the command with its spellings, in each pipeline that hands it: 2 048 spellings in 1 500 pipelines took
+// 5.6 s (run 2026-12-17). Past the allowance the command is refused whole.
+test('fix round 4: a pair is spent by all it builds — the directory a name lands in, and each spelling of a glob word', () => {
+  const s = sandbox();
+  const dir = 'd'.repeat(35000);
+  const names = seq(300, (i) => `b${i}`);
+  // `[a]` and ten `*`, each quoted or not: one word, a pattern for each spelling
+  const spellings = (n, before = '') => seq(n, (m) => `${before}[a]${Array.from({ length: 10 }, (_, k) => ((m >> k) & 1 ? '\\*' : '*')).join('')}`);
+  const handing = (n) => Array(n).fill(`xargs -I{} rm P{} <<< '[a]**********'`).join('; ');
+  rows(s, undefined, [
+    [`xargs -I{} cp {} ${dir}/ <<< '${names}'; rm ${B}`, TOO_DEEP], //                   a directory operand
+    [`xargs mv -t ${dir} <<< '${names}'; rm ${B}`, TOO_DEEP], //                         -t
+    [`echo ${names} | xargs -I{} cp {} ${dir}/; rm ${B}`, TOO_DEEP], //                  the pipeline's words
+    [`echo ${seq(300, (i) => `b[${i}]`)} | xargs -I{} cp {} ${dir}/; rm ${B}`, TOO_DEEP], // zsh's landing of a glob
+    [`echo ${spellings(1024)} | xargs -I{} rm ${'d'.repeat(10000)}/{}; rm ${B}`, TOO_DEEP],
+    [`echo ${spellings(1024, 'P')}; ${handing(500)}; rm ${B}`, TOO_DEEP], //            the spellings of what a name builds
+    [`xargs -I{} cp {} ${'d'.repeat(30)}/ <<< '${names}'; rm ${B}`, CURATED(B)],
+    [`echo ${spellings(8)} | xargs -I{} rm ${'d'.repeat(30)}/{}; rm ${B}`, CURATED(B)],
+    [`echo ${spellings(8, 'P')}; ${handing(8)}; rm ${B}`, CURATED(B)],
+  ]);
+});
