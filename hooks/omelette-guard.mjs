@@ -3537,15 +3537,15 @@ const OUTPUT_READERS = ['log', 'show', 'diff', 'whatchanged', 'diff-tree'];
  * the first `--` (run: `git log -- f --output=o` writes nothing), attached (`--output=f`) or the next word (`--output
  * f`), wherever it stands among the revisions (`git log HEAD --output=o` writes o). A bare `--output` with no word
  * after it names none (git refuses it, run). `--end-of-options` stops nothing here: 2.38.1 refuses the option behind it
- * (run), and the guard reads on, as the stash rule does where the gits may disagree.
+ * (run), and the guard reads on, as the stash rule does where the gits may disagree. A `--` that is `--output`'s value
+ * ends nothing (release fix B1): `git archive --output -- --output <file> HEAD` writes <file> on 2.38.1 and 2.54 (run
+ * 2026-12-17); `git log` refuses the same, and is refused all the same.
  */
 function outputFiles(words) {
-  const cut = words.indexOf('--');
-  const options = cut < 0 ? words : words.slice(0, cut);
   const files = [];
-  for (let k = 0; k < options.length; k++) {
-    if (OUTPUT_ATTACHED.test(options[k])) files.push(options[k].slice('--output='.length));
-    else if (options[k] === '--output' && k < options.length - 1) files.push(options[++k]);
+  for (let k = 0; k < words.length && words[k] !== '--'; k++) {
+    if (OUTPUT_ATTACHED.test(words[k])) files.push(words[k].slice('--output='.length));
+    else if (words[k] === '--output' && k < words.length - 1) files.push(words[++k]);
   }
   return files;
 }
@@ -5281,7 +5281,10 @@ const truncateWrites = (args) => writesOf(parseArgs(args, 'rs', ['--reference', 
  *     `-e '!.omelette' -e .omelette` keeps the directory and is refused all the same).
  * Options are read anywhere up to a bare `--` or `--end-of-options` (`git clean .omelette -xf` removes it); a short run
  * is a cluster, and `e` takes the rest of it or the next word (`git clean -fdex` excludes `x`: the directory stays). A
- * long option is read by its whole name: an abbreviation (`--dry`) is not read.
+ * long option is read as git reads it (gitLong), and only its whole name passes: an abbreviation of `--dry-run` or of
+ * `--exclude` (`--dry`, `--exc=.omelette`) passes nothing, one of `--no-dry-run` voids `-n` (`git clean -n --no-dry
+ * -fdx` removes the directory on both gits, run 2026-12-17), and so does a long option git may read and the guard
+ * cannot — unknown or ambiguous —, which voids every `-e` too (release fix B3, the session's ruling).
  * A pathspec the guard cannot place (UNPLACED_PATHSPEC) is read as the top of the repository, `top` (bashTruncates):
  * git matches a glob itself, `*` across a `/` (`git clean -fdx '*.md'` and `git clean -xf '*backlog.md'` remove the
  * backlog), and `?`, `[` and `\` are glob characters to it too (`git clean -xf '.omelett\e/backlog.md'` removes it);
@@ -5295,19 +5298,27 @@ function cleanRemovals(args) {
   let onlyIgnored = false; // `-X`
   let dirs = false; //        `-d`
   let dry = false; //         `-n`, `--dry-run`
-  let undone = false; //      `--no-dry-run`
+  let undone = false; //      `--no-dry-run`, or a long option the guard cannot read
+  let unexcluded = false; //  every `-e` void: an abbreviated `--exclude`, or a long option the guard cannot read
   const excludes = [];
   const pathspecs = [];
   for (let k = 0; k < args.length; k++) {
     const word = args[k];
-    if (word === '--' || word === '--end-of-options') { pathspecs.push(...args.slice(k + 1)); break; }
+    if (word === '--' || word === '--end-of-options') { appendAll(pathspecs, args.slice(k + 1)); break; }
     if (word === '-' || !word.startsWith('-')) { pathspecs.push(word); continue; }
     if (word.startsWith('--')) {
       const eq = word.indexOf('=');
       const name = eq < 0 ? word : word.slice(0, eq);
-      if (name === '--dry-run') dry = true;
-      else if (name === '--no-dry-run') undone = true;
-      else if (name === '--exclude') excludes.push(eq < 0 ? args[++k] : word.slice(eq + 1));
+      const long = gitLong(name.slice(2), CLEAN_ARGUMENTS.longs);
+      if (long === null || long === AMBIGUOUS_OPTION) { undone = true; unexcluded = true; }
+      else if (long.name === 'dry-run') { if (long.negated) undone = true; else dry ||= name === '--dry-run'; }
+      else if (long.name === 'exclude') {
+        // Abbreviated, it still takes the next word as its value (fix round 1): `git clean --exc -n -fdx` and `git clean
+        // --exc -- -fdx` remove an ignored `.omelette/` on both gits, `-n` and `--` its pattern (run 2026-12-17).
+        const pattern = eq < 0 ? args[++k] : word.slice(eq + 1);
+        if (name === '--exclude') excludes.push(pattern);
+        else unexcluded = true;
+      }
       continue;
     }
     for (let j = 1; j < word.length; j++) {
@@ -5319,7 +5330,7 @@ function cleanRemovals(args) {
     }
   }
   if (!ignored || (dry && !undone)) return [];
-  const reincluded = excludes.some((pattern) => pattern !== undefined && pattern.startsWith('!'));
+  const reincluded = unexcluded || excludes.some((pattern) => pattern !== undefined && pattern.startsWith('!'));
   if (!onlyIgnored && !reincluded && excludes.some((pattern) => pattern === '.omelette' || pattern === '.omelette/')) return [];
   return (pathspecs.length ? pathspecs : dirs ? ['.'] : []).map((word) => (UNPLACED_PATHSPEC.test(word)
     ? { word: '.', kind: 'write', recursive: true, top: true }
@@ -5330,34 +5341,63 @@ function cleanRemovals(args) {
 const UNPLACED_PATHSPEC = /^:|[*?[\\]/;
 
 /**
- * The file `git archive -o <file>` or `-o<file>` writes (1.17.0, spec T2.2), read before the first `--`, wherever it
- * stands among the tree-ish and the paths; `--output` is outputFiles'. Run on 2.38.1 and 2.54: `git archive -o <file>
- * HEAD`, `git archive -o<file> HEAD` and `git archive HEAD -o <file>` write <file>; `git archive HEAD -- -o <file>`
- * and `git archive -vo <file> HEAD` are errors that write nothing.
+ * The files `git archive` writes (1.17.0, spec T2.2): `-o <file>`, `-o<file>`, `--output <file>` and
+ * `--output=<file>`, wherever they stand among the tree-ish and the paths, read in ONE WALK of the options as git's
+ * first pass reads them, the one that opens the file (fix round 1 of the release fix): it knows `-o`/`--output`,
+ * `--remote` and `--exec`, each taking the next word whatever it spells, and no other option — one it does not know
+ * takes no value, an abbreviation is none of them, and a short cluster is read whole. A bare `--` or `--end-of-options`
+ * that is no value ends the options. Run on 2.38.1 and 2.54 in a repository with one committed file, bash 3.2 and zsh
+ * 5.9 alike (2026-12-17): `-o <file> HEAD`, `-o<file> HEAD`, `HEAD -o <file>`, `-o -- -o <file> HEAD`, `-o --
+ * --output <file> HEAD`, `--output -- -o <file> HEAD`, `--exec -- -o <file> HEAD` and `-o --end-of-options -o <file>
+ * HEAD` write <file>, and so does `--remote -- -o <file> HEAD` before git fails; `HEAD -- -o <file>`, `-vo <file>
+ * HEAD`, `--out <file> HEAD` and `--prefix -- -o <file> HEAD` write nothing — the `--` behind an option the first pass
+ * does not know ends its options, and the second pass answers `fatal: Unexpected option --output`.
  */
 function archiveFiles(words) {
-  const cut = words.indexOf('--');
-  const options = cut < 0 ? words : words.slice(0, cut);
   const files = [];
-  for (let k = 0; k < options.length; k++) {
-    if (options[k] === '-o') { if (k < options.length - 1) files.push(options[++k]); }
-    else if (options[k].startsWith('-o')) files.push(options[k].slice(2));
+  for (let k = 0; k < words.length; k++) {
+    const word = words[k];
+    if (word === '--' || word === '--end-of-options') break;
+    if (ARCHIVE_VALUED.has(word)) {
+      if (k + 1 < words.length && (word === '-o' || word === '--output')) files.push(words[k + 1]);
+      k++;
+    } else if (OUTPUT_ATTACHED.test(word)) files.push(word.slice('--output='.length));
+    else if (word.startsWith('-o')) files.push(word.slice(2));
   }
   return files;
 }
+
+/** The options of `git archive`'s first pass that take the next word as their value (archiveFiles). */
+const ARCHIVE_VALUED = new Set(['-o', '--output', '--remote', '--exec']);
+
+/** The long options of `git bundle create` on 2.38.1 and 2.54 (`git bundle create -h`); `version` takes a value. */
+const BUNDLE_LONGS = ['all-progress', 'all-progress-implied', 'progress', 'quiet', 'version'];
 
 /**
  * The file `git bundle create` writes (1.17.0, spec T2.3): the first word past `create` that is no option, its options
  * stepped over (`--version` with its value when that is the next word), or the word after a bare `--`. Run on 2.38.1
  * and 2.54: `git bundle create <file> HEAD` overwrites <file>, and so do `create -q <file> HEAD`, `create --version=2
  * <file> HEAD`, `create --version 2 <file> HEAD` and `create -- <file> HEAD`.
+ *
+ * A long option is read as git reads it (gitLong, BUNDLE_LONGS; release fix B3), and past one the guard cannot read —
+ * unknown, ambiguous, or `--version` abbreviated, whose value it does not place — every word may be the file (the
+ * session's ruling): `create --versio 2 <file> HEAD` writes <file> on both gits (run 2026-12-17).
  */
 function bundleFile(words) {
   if (words[0] !== 'create') return [];
   for (let k = 1; k < words.length; k++) {
     const word = words[k];
     if (word === '--') return words.slice(k + 1, k + 2);
-    if (word === '--version') { k++; continue; }
+    if (word.startsWith('--')) {
+      const eq = word.indexOf('=');
+      const name = eq < 0 ? word : word.slice(0, eq);
+      const long = gitLong(name.slice(2), BUNDLE_LONGS);
+      if (long === null || long === AMBIGUOUS_OPTION || (long.name === 'version' && !long.negated && name !== '--version')) {
+        return [...(eq < 0 ? [] : [word.slice(eq + 1)]), ...words.slice(k + 1)];
+      }
+      if (name === '--version' && eq < 0) k++;
+      continue;
+    }
     if (word === '-' || !word.startsWith('-')) return [word];
   }
   return [];
@@ -5373,13 +5413,24 @@ function bundleFile(words) {
  * `rename-section` and `remove-section` write <file>, and `git config set a.b c --file <file>` is a usage error.
  * Written `--file <file>`, `--file=<file>`, `-f <file>` or `-f<file>`, or `f` in a cluster, which takes the rest of it
  * or the next word (`-zf <file>`), past the other options that take a value (CONFIG_VALUE_LONG, CONFIG_VALUE_SHORT:
- * `--type bool -f <file> a.b true` writes it). A long option is read by its whole name.
+ * `--type bool -f <file> a.b true` writes it). A long option is read by its whole name: past one the reader does not
+ * know so — an abbreviation git takes (`--fil <file> a.b c` writes <file> on 2.38.1 and 2.54, run 2026-12-17), or an
+ * option it does not list — every word may be the file (release fix B3, the session's ruling), and so may what each of
+ * them names glued as an option does (fix round 1): `--bool -f<file> a.b true` and `--bool --file=<file> a.b true`
+ * write <file> on both gits (run 2026-12-17).
  */
 function configFile(words) {
   const files = [];
   let subcommand = false; // past a first positional that is a subcommand of git 2.46
+  let unsure = false; //     past a long option the reader does not know: every word may be the file
   for (let k = 0; k < words.length; k++) {
     const word = words[k];
+    if (unsure) {
+      files.push(word);
+      const glued = gluedConfigFile(word);
+      if (glued !== null) files.push(glued);
+      continue;
+    }
     if (word === '--') break;
     if (word === '-' || !word.startsWith('-')) {
       if (subcommand || !(CONFIG_WRITE_FIRST.has(word) || CONFIG_READ_FIRST.has(word))) break;
@@ -5391,6 +5442,10 @@ function configFile(words) {
       const name = eq < 0 ? word : word.slice(0, eq);
       if (name === '--file') files.push(eq < 0 ? words[++k] : word.slice(eq + 1));
       else if (eq < 0 && CONFIG_VALUE_LONG.has(name)) k++;
+      else if (!CONFIG_LONG.includes(name)) {
+        unsure = true;
+        if (eq >= 0) files.push(word.slice(eq + 1));
+      }
       continue;
     }
     for (let j = 1; j < word.length; j++) {
@@ -5404,6 +5459,14 @@ function configFile(words) {
   if (!named.length) return [];
   const writes = configWrites(words.map((w) => ({ text: `'${w.replaceAll("'", "'\\''")}'`, separator: false })));
   return writes === false ? [] : named;
+}
+
+/** The file a `git config` option names glued to it — `--file=<file>` or any long option's value, `-f<file>` or a cluster's `f` and the rest — or null. */
+function gluedConfigFile(word) {
+  if (word.startsWith('--')) { const eq = word.indexOf('='); return eq < 0 ? null : word.slice(eq + 1); }
+  if (!word.startsWith('-')) return null;
+  for (let j = 1; j < word.length - 1; j++) if (CONFIG_VALUE_SHORT.has(word[j])) return word[j] === 'f' ? word.slice(j + 1) : null;
+  return null;
 }
 
 /**
@@ -5421,12 +5484,16 @@ function configFile(words) {
  */
 function gitWrites(args) {
   let dir = '';
-  const into = (next) => (dir && !isAbsolute(next) ? join(dir, next) : next);
+  const under = (next) => (dir && !isAbsolute(next) ? join(dir, next) : next);
+  // A file under the last `-C`, spelled as written where that is the cwd (inDir; release fix B2): a glob word is looked
+  // up by its spelling (bashWrites), and `git -C . diff --output ./.omelette/backlog.*` overwrites the backlog on both
+  // gits, where `join` made `.omelette/backlog.*` of it (run 2026-12-17).
+  const into = (next) => (dir && !isAbsolute(next) ? inDir(dir, next) : next);
   let k = 0;
   for (; k < args.length; k++) {
     const word = args[k];
-    if (word === '-C') { if (k + 1 < args.length) dir = into(args[++k]); continue; }
-    if (word.startsWith('-C')) { dir = into(word.slice(2)); continue; }
+    if (word === '-C') { if (k + 1 < args.length) dir = under(args[++k]); continue; }
+    if (word.startsWith('-C')) { dir = under(word.slice(2)); continue; }
     if (GLOBAL_VALUED.test(word) && !GLOBAL_NO_VALUE.has(word)) { k++; continue; }
     if (GLOBAL_FLAG.test(word) || GLOBAL_NO_VALUE.has(word)) continue;
     break;
@@ -5438,10 +5505,10 @@ function gitWrites(args) {
     const dropped = words.indexOf('--');
     if (dropped >= 0) words = words.filter((_, n) => n !== dropped);
   }
-  const files = outputFiles(words);
-  if (subcommand === 'archive') files.push(...archiveFiles(words));
-  else if (subcommand === 'bundle') files.push(...bundleFile(words));
-  else if (subcommand === 'config') files.push(...configFile(words));
+  // archive's `-o` and `--output` are one walk of its own (archiveFiles); every other subcommand's `--output` is the log family's.
+  const files = subcommand === 'archive' ? archiveFiles(words) : outputFiles(words);
+  if (subcommand === 'bundle') appendAll(files, bundleFile(words));
+  else if (subcommand === 'config') appendAll(files, configFile(words));
   const writes = writesOf(files.map((file) => into(file)));
   if (subcommand === 'clean') for (const removal of cleanRemovals(words)) writes.push({ ...removal, word: into(removal.word) });
   if (!OUTPUT_READERS.includes(subcommand)) for (const write of writes) write.curatedOnly = true;

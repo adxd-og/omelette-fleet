@@ -210,3 +210,149 @@ test('rule 3 for a guarded role: the curated sentence where the git rule passes,
     ['git config user.name x', CONFIG],
   ]);
 });
+
+// The release's fix dispatch (B), each row run on 2026-12-17 under git 2.38.1 and 2.54, bash and zsh
+// (fix-b-result.txt, fix-b2-result.txt); a row whose comment says git refuses it wrote nothing there.
+test('release fix B1: a `--` that is the value of -o or --output ends no option, and the next -o or --output is read', () => {
+  const s = sandbox();
+  rows(s, s.proj, undefined, [
+    [`git archive -o -- -o ${B} HEAD`, CURATED(B)],
+    [`git archive --output -- --output ${B} HEAD`, CURATED(B)],
+    [`git log --output -- --output=${B}`, CURATED(B)], //  git refuses it: read as archive's is, nothing lost
+    [`git archive -o out.tar HEAD -- -o ${B}`, ''], //     behind a bare `--`, a path: git refuses it
+    ['git archive -o out.tar HEAD', ''],
+  ]);
+});
+
+test('release fix B2: a file under -C . keeps its spelling, so a glob in it is matched as the shell matches it', () => {
+  const s = sandbox();
+  rows(s, s.proj, undefined, [
+    ['git -C . diff --output ./.omelette/backlog.*', CURATED(B)],
+    ['git -C src -C .. diff --output ./.omelette/backlog.*', CURATED(B)],
+    ['git -C . diff --output ./src/a.*', ''],
+  ]);
+});
+
+test('release fix B3: clean, config and bundle read a long option git abbreviates, and fail closed on one they cannot read', () => {
+  const s = sandbox();
+  rows(s, s.proj, undefined, [
+    ['git clean -n --no-dry -fdx', CURATED(B)], //                    `--no-dry-run`, which voids -n
+    ['git clean -n --no-dry-r -fdx', CURATED(B)],
+    ["git clean -fdx -e .omelette --exc='!.omelette'", CURATED(B)], // an abbreviated --exclude voids every -e
+    ['git clean -n --bogus -fdx', CURATED(B)], //                     git refuses it: an option the guard cannot read voids -n
+    ['git clean --dry -fdx', CURATED(B)], //                          git reads --dry-run; only the whole name passes, as before
+    ['git clean -n --quie -fdx', ''], //                              `--quiet`
+    ['git clean -fdx -e .omelette --forc', ''], //                    `--force`
+    [`git config --fil ${B} a.b c`, CURATED(B)],
+    [`git config --global -f ${B} a.b c`, CURATED(B)], //            git refuses it, as before
+    [`git config --fil ${B} --get a.b`, ''], //                       a read
+    ['git config --type bool -f src/x.cfg a.b true', ''],
+    [`git bundle create --versio 2 ${B} HEAD`, CURATED(B)],
+    [`git bundle create --vers ${B} HEAD`, CURATED(B)], //           git refuses it (an invalid version), as before
+    ['git bundle create --prog out.bundle HEAD', ''], //              `--progress`
+    ['git bundle create --no-quiet out.bundle HEAD', ''],
+  ]);
+});
+
+// Fix round 1 of the release fix: each refused row rewrote the backlog under git 2.38.1 and 2.54, in bash 3.2 and zsh
+// 5.9, on 2026-12-17 (round1-r3-result.txt); each control left it as it was.
+test('fix round 1, R3: past a long option the config reader does not list, a later word may be the file, and so may what it names glued as an option', () => {
+  const s = sandbox();
+  rows(s, s.proj, undefined, [
+    [`git config --bool -f${B} a.b true`, CURATED(B)],
+    [`git config --bool --file=${B} a.b true`, CURATED(B)],
+    [`git config --int -f${B} a.b 1`, CURATED(B)],
+    [`git config --no-type --file=${B} a.b c`, CURATED(B)],
+    [`git config --bool -zf${B} a.b true`, CURATED(B)],
+    [`git config --bool --fil=${B} a.b true`, CURATED(B)],
+    ['git config --bool -fsrc/x.cfg a.b true', ''],
+    [`git config --bool -f${B} --get a.b`, ''], //   a read
+    [`git config --bool --get -f${B} a.b`, ''],
+  ]);
+});
+
+// Fix round 1, D-B1 and P5: git archive's first option pass, the one that opens the file, read as one walk; each row ran
+// in a repository with one committed file under git 2.38.1 and 2.54, bash 3.2 and zsh 5.9 (round1-archive-result.txt).
+test('fix round 1: git archive reads -o and --output in one walk, where --remote and --exec take the next word and no other option does', () => {
+  const s = sandbox();
+  rows(s, s.proj, undefined, [
+    [`git archive --remote -- -o ${B} HEAD`, CURATED(B)], //      the file is opened before git fails
+    [`git archive --exec -- -o ${B} HEAD`, CURATED(B)],
+    [`git archive -o --end-of-options -o ${B} HEAD`, CURATED(B)],
+    [`git archive --prefix -- -o ${B} HEAD`, ''], //              `fatal: Unexpected option --output`: nothing written
+    [`git archive --out ${B} HEAD`, ''], //                       the same: no abbreviation in the first pass
+    [`git archive -vo ${B} HEAD`, ''], //                         the same
+    [`git archive --remote -o -- --output ${B} HEAD`, ''], //      `--remote` takes `-o`, and the `--` ends the options
+    [`git archive --end-of-options -o ${B} HEAD`, ''], //          `-o` is the tree-ish: `fatal: not a valid object name: -o`
+  ]);
+});
+
+// Fix round 1, P1: an abbreviated --exclude takes the next word as its pattern; each refused row removed an ignored
+// `.omelette/` under git 2.38.1 and 2.54, bash 3.2 and zsh 5.9 (round1-p12-result.txt).
+test('fix round 1: an abbreviated --exclude of git clean takes the next word, so a `-n` or `--` behind it is its pattern', () => {
+  const s = sandbox();
+  rows(s, s.proj, undefined, [
+    ['git clean --exc -n -fdx', CURATED(B)],
+    ['git clean --exc -- -fdx', CURATED(B)],
+    ['git clean -n --exc x -fdx', ''], //    a dry run
+    ['git clean --exc=x -n -fdx', ''],
+  ]);
+});
+
+// Fix round 1, R1: a reader handed 200 000 words. Spread into one call, they threw a RangeError on Node 20, the guard
+// answered 0, and the command behind them ran (round1-r1-result.txt). Each refusal is the command behind the words;
+// the words alone pass to the main session.
+const MANY = 200000;
+const many = (word) => Array(MANY).fill(word).join(' ');
+
+test('fix round 1, R1: git config past a long option it does not list, with 200 000 words, still reads the command behind them', () => {
+  const s = sandbox();
+  rows(s, s.proj, undefined, [[`git config --bogus ${many('a')}; rm ${B}`, CURATED(B)], [`git config --bogus ${many('a')}`, '']]);
+  rows(s, s.proj, CODER, [[`git config --bogus ${many('a')}; git commit -m x`, HISTORY]]);
+});
+
+test('fix round 1, R1: git bundle create past a long option it does not know, with 200 000 words, still reads the command behind them', () => {
+  const s = sandbox();
+  rows(s, s.proj, undefined, [[`git bundle create --x ${many('a')}; rm ${B}`, CURATED(B)], [`git bundle create --x ${many('a')}`, '']]);
+  rows(s, s.proj, CODER, [[`git bundle create --x ${many('a')}; git commit -m x`, HISTORY]]);
+});
+
+test('fix round 1, R1: git clean with 200 000 pathspecs behind `--` still reads the command behind them', () => {
+  const s = sandbox();
+  rows(s, s.proj, undefined, [[`git clean -- ${many('a')}; rm ${B}`, CURATED(B)], [`git clean -n -- ${many('a')}`, '']]);
+  rows(s, s.proj, CODER, [[`git clean -n -- ${many('a')}; git commit -m x`, HISTORY]]);
+});
+
+test('fix round 1, R1: git archive with 200 000 `-o` files still reads the command behind them', () => {
+  const s = sandbox();
+  rows(s, s.proj, undefined, [[`git archive ${many('-oa')}; rm ${B}`, CURATED(B)], [`git archive ${many('-oa')}`, '']]);
+  rows(s, s.proj, CODER, [[`git archive ${many('-oa')}; git commit -m x`, HISTORY]]);
+});
+
+// Fix round 2 of the release fix, A: the token list says once, for every reader, that a word behind a subshell's `)`
+// starts after the command ended and that a spaced `)` closes the word before it — a `fi` or a `}` is no pathspec of git
+// clean and no destination of a copy, and a lone `)` no operand. Each refused row removed or changed the backlog in bash
+// 3.2 and zsh 5.9 on 2026-12-17 (git rows: guard-pass-2-round2-findings.md, A; the others: round2-curated-result.txt),
+// the `(x)` pattern row in bash alone; each control left it.
+test('fix round 2: a word behind a subshell\'s `)` is no operand of the command it closed, nor is a spaced `)`, for git clean and the copies alike', () => {
+  const s = sandbox();
+  rows(s, s.proj, undefined, [
+    ['if true; then (git clean -fdx)fi', CURATED(B)],
+    ['{ (git clean -fdX)}', CURATED(B)],
+    ['if true; then (env git clean -fdx)fi', CURATED(B)],
+    ['( git clean -fdx )', CURATED(B)],
+    [`{ ((cp /dev/null ${B})>/dev/null)}`, CURATED(B)],
+    ['mkdir other; echo z > other/backlog.md; { ((cp other/backlog.md .omelette/)>/dev/null)}', CURATED(B)],
+    ['mkdir other; echo z > other/backlog.md; { ((install other/backlog.md .omelette/)>/dev/null)}', CURATED(B)],
+    [`mkdir other; echo z > other/backlog.md; { ((ln -f other/backlog.md ${B})>/dev/null)}`, CURATED(B)],
+    [`( cp /dev/null ${B} )`, CURATED(B)],
+    [`if true; then ( cp /dev/null ${B} )fi`, CURATED(B)],
+    [`case x in (x)rm ${B};; esac`, CURATED(B)], //                     bash: the pattern `(x)`, then the rm
+    [`case x in x)rm ${B};; esac`, CURATED(B)],
+    [`{ (echo ${B})} | xargs rm`, CURATED(B)],
+    [`if true; then (echo ${B})fi; echo x | xargs rm`, ''], //           xargs is handed `x`
+    [`( echo ${B} "(" ); echo x | xargs rm`, ''], //                     the same: the `)` closes the subshell
+    ['( cp /dev/null src/a.js )', ''],
+    ['{ ((cp /dev/null src/a.js)>/dev/null)}', ''],
+  ]);
+});
