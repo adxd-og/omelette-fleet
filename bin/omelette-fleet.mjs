@@ -70,6 +70,7 @@ import { sandboxExecFound } from '../core/seatbelt.mjs';
 import { runsRow } from '../core/runs.mjs';
 import { TEST_RUNS } from '../units/gemini/test-run.mjs';
 import { REPRO_RUNS } from '../units/mistral/repro.mjs';
+import { nodeAdvisory } from '../core/node-advisory.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const PKG = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
@@ -3238,6 +3239,8 @@ async function cmdDoctor(argv) {
   }
 
   out(`FLEET DOCTOR · omelette-fleet ${PKG.version} · node ${process.version} · ${process.platform}`);
+  const advisory = nodeAdvisory(process.version);
+  if (advisory) out(`node          ${advisory}`);
   // Fail-soft, and cached for a day: doctor is a diagnosis of THIS machine, and
   // "GitHub was unreachable" is never one of its findings.
   const upd = updateCheckEnabled({}) ? await cachedCheck({ home: fleetHome(), current: PKG.version }) : null;
