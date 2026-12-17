@@ -478,7 +478,7 @@ Booleans accept JSON booleans and the strings `1/true/on/yes` and `0/false/off/n
 | gemini | `testModel` (string, `Gemini 4 Neon (High)`), `testKeep` (boolean, `false`), `testRunTimeoutS` (positive int, `300`), `testTimeoutS` (positive int, `1500`), `testPrograms` (string, `node,npm,npx,pnpm,yarn,python3`): all for `gemini_test`, [its section](#the-gemini-unit-gemini_test-keys-and-the-call) | `timeoutS: 300` |
 | grok | `imageMaxTurns` (positive int, default `8`) — turn cap for image runs only | `timeoutS: 300`, `maxTurns: 30`, `outputCap: 10000000` |
 | codex | — | `timeoutS: 600`, `effort: "xhigh"`, `webSearch: true`, `outputCap: 4000000` |
-| mistral | `reproTimeoutS` (positive int, `2400`), `maxPrice` (positive int, dollars, `1`), `reproMaxPrice` (positive int, `3`), `reproKeep` (boolean, `false`). All flat `mistral.<key>`, as is the rest: [the Mistral section](#the-mistral-unit-keys-and-homes) | `timeoutS: 1500`, `model: "mistral-large-4-0-3"`, `effort: "high"`, `maxTurns: 150`, `outputCap: 400000` |
+| mistral | `reproTimeoutS` (positive int, `2400`), `maxPrice` (positive int, dollars, `10`), `reproMaxPrice` (positive int, `10`), `reproKeep` (boolean, `false`). All flat `mistral.<key>`, as is the rest: [the Mistral section](#the-mistral-unit-keys-and-homes) | `timeoutS: 1500`, `model: "mistral-large-4-0-3"`, `effort: "high"`, `maxTurns: 150`, `outputCap: 400000` |
 
 ### Which unit actually uses which key
 
@@ -517,8 +517,8 @@ Every `mistral` key is flat, `mistral.<key>`; there is no nested block.
 |---|---|---|
 | `timeoutS` | `1500` | Review run: Vibe's `--time-limit` is `timeoutS - 15`; the hard kill is at `timeoutS`. Must be above 15 |
 | `reproTimeoutS` | `2400` | The same for `mistral_security_repro` (`--time-limit` `reproTimeoutS - 15`). Must be above 15 |
-| `maxPrice` | `1` | Dollars; Vibe's `--max-price` for a review run. Binds only on the paid rows |
-| `reproMaxPrice` | `3` | The same for a repro run |
+| `maxPrice` | `10` | Dollars; Vibe's `--max-price` for a review run: a stop for a runaway run, not a bill (the runs draw on the plan's Vibe allowance). It counts at the prices the unit renders, cached input at its own rate, so it binds on the priced rows only: Mistral 5 Flash and Nano, GLM-5.3, Medium 3.5. `1` until 1.17.0, which stopped GLM-5.3 mid-review |
+| `reproMaxPrice` | `10` | The same for a repro run |
 | `reproKeep` | `false` | `true` keeps the repro run's directory (clone, tmp, output) and names the clone in the answer. A kept run is never swept: its owner record says `kept` and the sweep refuses it (1.15.1; a run kept earlier has no record and goes once a day old, so move it out of the runs root) |
 | `maxTurns` | `150` | Vibe's `--max-turns`, both tools |
 | `outputCap` | `400000` | Characters of stdout kept |

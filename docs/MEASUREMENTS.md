@@ -59,7 +59,7 @@ What has actually been measured on this project, how each number was taken, and 
 | Is Gemini 4 Neon better than Hydrogen at research, a reviewer beside the native one, or a patch writer — and what did the spec's three rules say? | [Round two: Gemini 4 Neon](#round-two-gemini-4-neon-2026-11-20) |
 | Does Gemini 4 Carbon (High) earn the review seat Neon did not, what does it cost the Gemini pool, and what did the rule say? | [Round three: Gemini 4 Carbon (High)](#round-three-gemini-4-carbon-high-2026-11-26) |
 | What did the spike behind `gemini_test` measure about agy's own sandbox and a kernel profile around agy, and what were the later probes? | [`gemini_test`: the spike and the boundary (2026-11-23/25)](#gemini_test-the-spike-and-the-boundary-2026-11-2325) |
-| How did Mistral Large 4 score on the 2026-10-20 security audit, read-only and with a sandboxed shell, and what did the first live repro runs cost? | [Mistral: the security-audit replay (2026-11-06)](#mistral-the-security-audit-replay-2026-11-06) |
+| How did Mistral Large 4 score on the 2026-10-20 security audit, read-only and with a sandboxed shell, and what did the first live repro runs cost, and how did Mistral 5 Flash and Nano do on it? | [Mistral: the security-audit replay (2026-11-06)](#mistral-the-security-audit-replay-2026-11-06) |
 | What does a Mistral review refuse on Vibe 3.2.1, and how was it measured? | [Mistral review containment on Vibe 3.2.1 (2026-12-04)](#mistral-review-containment-on-vibe-321-2026-12-04) |
 
 **About these numbers:**
@@ -918,6 +918,17 @@ Key coverage by any arm: #1 (Large 4, GLM-5.3, Grok, Codex), #2 (Large 4, GLM-5.
 **Verdict.** Large 4 as a read-only security reviewer is justified: half the key, zero wrong claims, zero drifted pointers, 13 minutes. Three of its nine findings were documented behaviour, which is why ORCHESTRATION keeps it out of "source of record". Flash is a free sweep arm whose pointers drift.
 
 **Limits.** The key was written by Codex gpt-6.1-sol, so it is biased toward what Codex sees. One run per arm, so every difference is confounded with run noise. The snapshot hides history, not the disk. The Vibe arms had no shell, so nothing was reproduced live. A fair Codex comparison waits for a paid tier.
+
+### Mistral 5 Flash and Nano on the same replay (2026-12-18)
+
+The same brief, snapshot and key, thinking high, `read_file` only, one run each through `mistral_security_review` on Vibe 3.2.1. The session opened every pointer and ruled every claim.
+
+| Arm | Findings | Key hits (of 6) | New, hold | Rejected | Wrong | Pointer drift | Wall time | Tokens |
+|---|---|---|---|---|---|---|---|---|
+| Mistral 5 Flash | 7 | 3 (#1 in both places, #3, #4) | 2, low (the guard passed `git clean` and `apply`; `OMELETTE_PKG_ROOT`) | 1 (a hostile project's own settings env: same class as CLAUDE.md) | 0 | 0 of 7 | 3.6 min, 25 steps | 3.89 M in (3.62 M cached) / 49 k out, Vibe est. $0.18 |
+| Mistral 5 Nano | 5 | 2 (#1 in the CLI, #2) | 1, low (`echo --hard \| xargs git reset` passed the guard; still open) | 1 (a hard link a repository cannot ship) | 0 | 2 of 5, a line each | 1.8 min, 26 steps | 3.66 M in (3.43 M cached) / 37 k out, Vibe est. $0.08 |
+
+**Verdict.** Flash found as many keys as Large 4 in under a third of the time and becomes the second security review; Nano is a first sweep whose pointers are checked. The unit default stays Large 4: one run is no ground to move it. The estimates count cached input at its own rate, which the unit renders since 1.17.0; at the fresh rate Flash's run would have read $0.85.
 
 ### Probe 7: the repro profile
 
