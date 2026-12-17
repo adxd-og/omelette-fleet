@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.17.0 — 2026-12-18
+
+The guard's second pass: the six text-end forms 1.16.0 left open are read, and so is a name that reaches a writer through xargs, `find` or git. Mistral 5 Flash and Nano join the catalog, the default price cap leaves room for a GLM-5.3 review, and `doctor` names a Node with a critical `JSON.parse` hole. The guard is still containment for sub-agents, not a security boundary. Map: [SECURITY, what the guard reads as a write](docs/SECURITY.md#what-the-guard-reads-as-a-write), [known open](docs/SECURITY.md#guard-known-open) and [costs](docs/SECURITY.md#guard-costs); [CONFIG, the Mistral unit](docs/CONFIG.md#the-mistral-unit-keys-and-homes); [MEASUREMENTS, the replay](docs/MEASUREMENTS.md#mistral-5-flash-and-nano-on-the-same-replay-2026-12-18).
+
+- **Where a text ends.** The six crafted forms 1.16.0 listed are read as bash 3.2 and zsh 5.9 read them, the zsh `"$$(` regression among them. `$'…'` is decoded per shell: a digitless `\x`, a control escape and a NUL (`echo $'git sta\0sh' | sh`).
+- **What closes a subshell or a group** is no part of the word before it: `(git reset --hard)2>&1`, `{ git reset --hard}` (zsh). A flag an empty expansion leaves is that flag: `git reset --hard$x`.
+- **Git that writes a curated file** is refused for every caller, the main session included: `git clean -fdx` or `-X` that reaches `.omelette/`, `git archive -o`, `git bundle create`, `git config -f`, and `--output` of the subcommands that take it. A long option the guard cannot read fails closed.
+- **Names that reach a writer.** `find … | xargs rm`, here-strings and heredocs into xargs, `-I` and `-J` placeholders, a `find -exec sh -c '…"$1"…'` script and the variables it sets from the name, `{}/backlog.md` under a found directory.
+- **A bracket that holds a slash** is read as zsh reads it too: `rm .omelette/b[a/x]cklog.md`.
+- **Cost.** A match step and a hit are charged what they cost, so a pattern flood is refused early and at the same size on every machine; the pairs an xargs makes of names and placeholders share one allowance. Past either the command is refused as too much to match or too deep to read.
+- **Mistral 5 Flash and Nano** (preview): `mistral-5-0-flash` and `mistral-5-0-nano`, each with `-low` and `-max`. On the 2026-10-20 audit replay, thinking high: Flash found 3 of 6 keys in 3.6 minutes, Nano 2 of 6 in 1.8, neither with a wrong claim. Flash is for a second security review, Nano for a first sweep and bulk extraction. The unit default stays Large 4.
+- **Changed defaults: `mistral.maxPrice` 1 → 10, `mistral.reproMaxPrice` 3 → 10.** The runs draw on the plan's Vibe allowance; the cap is a stop for a runaway run, not a bill. With pay-as-you-go on, a run past the allowance is billed: set the caps to what one run may cost you. Cached input is now priced at its own rate, so the cap counts what a run costs. A value set in your fleet config still wins: a `mistral.maxPrice` of 1 set by hand keeps stopping GLM-5.3.
+- **Mistral Medium 3.5** is marked deprecated (Mistral retires it 2027-04-30).
+- **`doctor` and CVE-2026-143945.** On Node 26 below 26.15.1, or a 27 alpha below 27.0.0-alpha.0.4.0, `doctor` prints a `node` line: `JSON.parse` can corrupt memory there, and only an upgrade helps. Nothing is refused and the exit code is the same ([SECURITY](docs/SECURITY.md#node-advisory)).
+- **`gpt-6.3-astra`** is in the Codex catalog, listed and not probed.
+- **New over-refusals, accepted.** A read `find . -name '*.md' | xargs -I{} cp {} bk/{}` where the find can print a curated file; `git config` with an unlisted long option beside a curated name; a copy of about 8 000 names into a 1 000-character directory. The full list is in [costs](docs/SECURITY.md#guard-costs).
+- **Upgrading.** Run `omelette-fleet rules --hooks` (with `--global` where installed), reinstall the mod, and restart the sessions whose unit servers were running.
+- **Known, open**, each run in both shells and passed by 1.16.0 too ([the table](docs/SECURITY.md#guard-known-open)): `printf '.omelette/backlog.md\n' | xargs rm` (the guard does not decode `printf`'s escapes), a writer in a function body (`f() { rm …; }; f`), `eval rm …`, a script xargs runs, and constructs one shell has (`repeat`, `coproc`, `if ((1)) then`).
+- **Not run.** The final pre-release security audit by Codex: Codex is switched off in the fleet config.
+
 ## 1.16.0 — 2026-12-14
 
 The guard in one pass: it reads what the shells run in the forms a model writes without meaning to bypass anything, and the mod runs only a guard this install rendered. Still containment for sub-agents, not a security boundary. Map: [SECURITY, what the guard reads as a write](docs/SECURITY.md#what-the-guard-reads-as-a-write) and [the known open forms](docs/SECURITY.md#guard-known-open); [CONFIG, `guards.json`](docs/CONFIG.md#guards-json); [MODS, the guard delivery](docs/MODS.md#the-guard-delivery).
