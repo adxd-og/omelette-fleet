@@ -75,6 +75,8 @@ test('catalog head is mistral-large-4-0-3 and resolveAlias moves within a family
   const catalog = makeCatalog({ models: MISTRAL_MODELS, efforts: EFFORTS, guide: GUIDE });
   assert.deepEqual(catalog.ids, [
     'mistral-large-4-0-3', 'mistral-large-4-0-3-medium', 'mistral-large-4-0-3-low',
+    'mistral-5-0-flash', 'mistral-5-0-flash-low', 'mistral-5-0-flash-max',
+    'mistral-5-0-nano', 'mistral-5-0-nano-low', 'mistral-5-0-nano-max',
     'zai-glm-5-3-flash', 'zai-glm-5-3-flash-low', 'zai-glm-5-3-flash-max',
     'glm-5-3', 'glm-5-3-low', 'glm-5-3-max',
     'mistral-medium-3.5', 'mistral-medium-3.5-off',
@@ -83,6 +85,13 @@ test('catalog head is mistral-large-4-0-3 and resolveAlias moves within a family
   assert.equal(resolveAlias('mistral-large-4-0-3', 'low'), 'mistral-large-4-0-3-low');
   assert.equal(resolveAlias('mistral-large-4-0-3-low', 'high'), 'mistral-large-4-0-3');
   assert.equal(resolveAlias('glm-5-3', 'medium'), 'glm-5-3');
+  // 1.17.0 T1: Mistral 5 Flash and Nano each move within their own family (low | high | max); medium keeps the alias.
+  assert.equal(resolveAlias('mistral-5-0-flash', 'max'), 'mistral-5-0-flash-max');
+  assert.equal(resolveAlias('mistral-5-0-flash-low', 'high'), 'mistral-5-0-flash');
+  assert.equal(resolveAlias('mistral-5-0-nano', 'low'), 'mistral-5-0-nano-low');
+  assert.equal(resolveAlias('mistral-5-0-nano-max', 'high'), 'mistral-5-0-nano');
+  assert.equal(resolveAlias('mistral-5-0-flash', 'medium'), 'mistral-5-0-flash');
+  assert.equal(resolveAlias('mistral-5-0-nano-low', 'medium'), 'mistral-5-0-nano-low');
 });
 
 test('renderVibeConfig carries the policy block, every alias and the wrapper path', () => {
@@ -99,6 +108,12 @@ test('renderVibeConfig carries the policy block, every alias and the wrapper pat
   // Vibe's ModelConfig prices default to 0.0: without them a paid row's
   // `--max-price` never trips and its cost_usd reads $0.
   assert.match(entry('glm-5-3'), /input_price = 1\.4, output_price = 4\.4/);
+  // 1.17.0 T1: a priced row carries its cached rate (Vibe bills cached tokens at input_price without it); Medium 3.5's
+  // is the one in Vibe's built-in config. A Mistral 5 row: the list's prices and the catalog's 400000 threshold.
+  assert.match(entry('glm-5-3'), /, cached_input_price = 0\.14\b/);
+  assert.match(entry('mistral-medium-3.5'), /, cached_input_price = 0\.15\b/);
+  assert.match(entry('mistral-5-0-flash'),
+    /^ {2}\{ name = "mistral-5-0-flash", .*temperature = 1\.0, thinking = "high", input_price = 0\.21, output_price = 0\.6, cached_input_price = 0\.025, auto_compact_threshold = 400000 \},$/);
   // The same defaults would run it at 0.2; the replay ran at the server catalog's 1.0.
   assert.match(entry('mistral-large-4-0-3'), /temperature = 1\.0/);
   assert.ok(lines.includes('[tools.bash]'));

@@ -183,6 +183,8 @@ export function renderVibeConfig({ models, profile, home, version }) {
     ];
     if (m.thinking !== 'off') keys.push(`thinking = ${tomlString(m.thinking)}`);
     keys.push(`input_price = ${tomlFloat(m.priceIn)}`, `output_price = ${tomlFloat(m.priceOut)}`);
+    // Unset, Vibe bills cached tokens at input_price, and `--max-price` stops a mostly-cached run early (models.js header).
+    if (typeof m.priceCached === 'number') keys.push(`cached_input_price = ${tomlFloat(m.priceCached)}`);
     if (m.autoCompactThreshold) keys.push(`auto_compact_threshold = ${m.autoCompactThreshold}`);
     return `  { ${keys.join(', ')} },`;
   };

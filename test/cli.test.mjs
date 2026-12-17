@@ -406,7 +406,7 @@ test('doctor prints the mistral block: login by file presence, the homes, the re
   assert.ok(bare.includes(`\n  homes       ${join(dir, 'vibe')}/{review,repro} not rendered yet (first call renders them)\n`), bare);
   assert.match(bare, /^ {2}repro {7}closed in this shell — the registration's env decides; set OMELETTE_ALLOW_REPRO=1 there · sandbox-exec (found|macOS only \(1\.9\.0\))$/m);
   assert.match(bare, /^ {2}billing {5}MISTRAL_API_KEY scrubbed — plan billing through the Keychain login \(a BILLING_ENV name; OMELETTE_ENV_PASSTHROUGH does not re-admit it\)$/m);
-  assert.match(bare, /^ {2}models {6}mistral-large-4-0-3 \(catalog head\) · 11 aliases · call mistral_models$/m);
+  assert.match(bare, /^ {2}models {6}mistral-large-4-0-3 \(catalog head\) · 17 aliases · call mistral_models$/m);
   for (const profile of ['review', 'repro']) assert.equal(existsSync(join(dir, 'vibe', profile)), false); // doctor reads the homes, never renders them
 
   mkdirSync(join(dir, '.vibe'));

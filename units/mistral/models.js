@@ -9,27 +9,46 @@
  * `family`, and `resolveAlias` (home.mjs) moves a call's `effort` within one.
  *
  * READ 2026-11-06 (Vibe 3.1.0, `export.json` → `config.models`, operator on
- * the plan, Keychain login): vendor names, display names, thinking levels and
- * the prices below are Vibe's own catalog entries — `priceIn` / `priceOut` are
- * what Vibe prices a run at ($/M tokens), 0 for the two rows the plan covers.
+ * the plan, Keychain login): for Large 4, the two GLMs and Medium 3.5, vendor
+ * names, display names, thinking levels and the prices below are Vibe's own
+ * catalog entries — `priceIn` / `priceOut` are what Vibe prices a run at
+ * ($/M tokens), 0 for Large 4 and GLM-5.3 Flash.
  * That catalog is server-pushed into a feature-flag cache, not a documented
  * file: a fresh `VIBE_HOME` does not have it, and Vibe then ran
  * `mistral-medium-3.5` in place of the requested Large 4 with one notice line
  * (probe 5). The homes therefore carry this list (probe 6), and Vibe's
  * ModelConfig defaults `input_price` / `output_price` to 0.0, so the rendered
  * entries carry the prices too — without them `--max-price` never trips on a
- * paid row. `cached_input_price` is not rendered: Vibe then bills cached
- * tokens at `input_price`, an overestimate on the paid rows that stops a run
- * at `--max-price` sooner, never later — the safe side. The same defaults
+ * priced row. The same defaults
  * would run every entry at temperature 0.2 with no compaction threshold, so
  * each carries the server catalog's `temperature` (1.0) and, for Large 4 and
  * the two GLMs, its `auto_compact_threshold` (800000) — the configuration the
  * replay ran under (there `mistral-medium-3.5` collided with Vibe's built-in
  * default, whose values won; a prefixed alias collides with nothing).
  *
- * `onPlan`: true when the plan covers the row ($0 in Vibe's catalog), null when
- * unknown — the two paid rows reported `cost_usd` > 0 and the console's Usage
- * page was not read.
+ * READ 2026-12-18 (Vibe 3.2.1, its model catalog cache): the two Mistral 5
+ * rows, `mistral-5-0-flash` and `mistral-5-0-nano`, both preview — vendor
+ * names, thinking levels (low | high | max), temperature 1.0 and
+ * `auto_compact_threshold` 400000 are that catalog's. It carries no prices any
+ * more, so their prices are the list's (docs.mistral.ai, inference pricing,
+ * read 2026-12-18), and so is GLM-5.3's cached rate.
+ *
+ * WHAT THE CAP MEASURES — `priceCached` is rendered as `cached_input_price` on
+ * every priced row that has one (Vibe 3.2.1's ModelConfig reads the key; unset,
+ * Vibe bills cached tokens at `input_price` — on GLM-5.3's replay, thinking
+ * high, 8.00 M of its 8.40 M input tokens were cached). Vibe
+ * prices each completion — fresh input at `input_price`, cached input at
+ * `cached_input_price`, output at `output_price` — adds it to the run's total,
+ * and starts no further completion once that total reaches `--max-price`; the
+ * completion in flight finishes, so a run can end a little past the cap. The
+ * cap thus measures what the run costs at these prices; `cost_usd` stays Vibe's
+ * estimate, and the console's Usage page is the bill. Medium 3.5's cached rate
+ * is the one in Vibe 3.2.1's built-in config (vibe_schema.py): the list has none.
+ *
+ * `onPlan`: true when a run of the row is on the plan — Large 4 and GLM-5.3
+ * Flash at $0 in Vibe's catalog; GLM-5.3, Medium 3.5 and the two Mistral 5
+ * rows drawing on the plan's monthly Vibe allowance (docs.mistral.ai,
+ * subscriptions, read 2026-12-18) — null when unknown.
  *
  * Zero deps. Plain ESM (.js).
  */
@@ -38,12 +57,13 @@
  * @typedef {Object} MistralModel
  * @property {string} id          the unit's model id; Vibe sees it behind a prefix (vibeAlias, home.mjs)
  * @property {string} label       rendered as `display_name`
- * @property {'large'|'glm-flash'|'glm'|'medium'} family
+ * @property {'large'|'flash-5'|'nano-5'|'glm-flash'|'glm'|'medium'} family
  * @property {'low'|'medium'|'high'|'max'|'off'} effort
  * @property {string} vendorName  rendered as `name`
  * @property {'low'|'medium'|'high'|'max'|'off'} thinking  rendered as `thinking` (omitted for off)
- * @property {number} priceIn     $/M input tokens in Vibe's catalog
- * @property {number} priceOut    $/M output tokens in Vibe's catalog
+ * @property {number} priceIn     $/M input tokens, rendered as `input_price` (Vibe's catalog, else the list)
+ * @property {number} priceOut    $/M output tokens, rendered as `output_price` (Vibe's catalog, else the list)
+ * @property {number} [priceCached]  $/M cached input tokens, rendered as `cached_input_price` when set (the list, else Vibe's built-in config)
  * @property {true|false|null} onPlan
  * @property {number} temperature  rendered as `temperature`
  * @property {number} [autoCompactThreshold]  rendered as `auto_compact_threshold` when set
@@ -68,22 +88,61 @@ const FLASH_PRICE = '$0 / $0 per 1M tokens on the plan (Vibe catalog, read 2026-
 const FLASH_AVOID =
   'Pointers drift, verify: 2 of its 4 pointers on the replay were off. Never a sole source for a security finding.';
 
+/** What a priced row's run draws on, and what its `cost_usd` and `maxPrice` are. */
+const ON_ALLOWANCE =
+  'Its runs draw on the plan\'s monthly Vibe allowance (docs.mistral.ai, subscriptions, read 2026-12-18); `cost_usd` is Vibe\'s estimate at these prices, ' +
+  'and `maxPrice` is a stop for a runaway run, not a bill.';
+/** A routing word in an entry is advice: the unit runs any catalog id a call or `mistral.model` names. */
+const NOT_ENFORCED = 'a routing rule the code does not enforce: the unit runs it when `model` or `mistral.model` names it';
+
+const MISTRAL5_LIST = '(docs.mistral.ai, read 2026-12-18; Vibe\'s catalog carries no price).';
+const MISTRAL5_PREVIEW = 'A preview, measured by one run: every finding is a candidate until the session has checked it.';
+const MISTRAL5_UNMEASURED = 'Not measured on our task at this level, and a preview: every finding is a candidate until the session has checked it.';
+const FLASH5_MEASURED =
+  'Measured on our task (the 2026-10-20 audit replayed on the 1.7.1 snapshot, read-only, one run, 2026-12-18): 7 findings, 3 of the 6 keys, ' +
+  '0 wrong claims, 0 drifted pointers, 3.6 min, Vibe est. $0.18. ';
+const NANO5_MEASURED =
+  'Measured on our task (same replay, 2026-12-18): 5 findings, 2 of the 6 keys, 0 wrong claims, 1.8 min, Vibe est. $0.08. ';
+
+const FLASH5 = {
+  family: 'flash-5', vendorName: 'mistral-5-0-flash', priceIn: 0.21, priceCached: 0.025, priceOut: 0.6, onPlan: true, tier: 'cheap',
+  temperature: 1.0, autoCompactThreshold: 400000,
+};
+const FLASH5_PRICE = '$0.21 in / $0.025 cached / $0.60 out per 1M tokens, the list ' + MISTRAL5_LIST + ' ' + ON_ALLOWANCE;
+const FLASH5_ABOUT =
+  'Mistral 5 Flash, preview: "Built for agentic and coding tasks, with a 1M-token context" (Vibe\'s catalog); ' +
+  'Artificial Analysis Index v5.0.2 40.4, at max, the vendor\'s post (mistral.ai/news/mistral-5, 2026-12-17).';
+
+const NANO5 = {
+  family: 'nano-5', vendorName: 'mistral-5-0-nano', priceIn: 0.105, priceCached: 0.0125, priceOut: 0.3, onPlan: true, tier: 'cheap',
+  temperature: 1.0, autoCompactThreshold: 400000,
+};
+const NANO5_PRICE = '$0.105 in / $0.0125 cached / $0.30 out per 1M tokens, the list ' + MISTRAL5_LIST + ' ' + ON_ALLOWANCE;
+const NANO5_ABOUT =
+  'Mistral 5 Nano, preview: "Built for high-volume, cost- and latency-sensitive tasks such as chat, classification and extraction" ' +
+  '(Vibe\'s catalog); Artificial Analysis Index v5.0.2 35.6, at max, the vendor\'s post (mistral.ai/news/mistral-5, 2026-12-17).';
+const NANO5_ALONE = `A review on its own — ${NOT_ENFORCED}. `;
+const NANO5_AVOID = NANO5_ALONE + MISTRAL5_UNMEASURED;
+
 const GLM = {
-  family: 'glm', vendorName: 'zai-glm-5-3', priceIn: 1.4, priceOut: 4.4, onPlan: null, tier: 'named',
+  family: 'glm', vendorName: 'zai-glm-5-3', priceIn: 1.4, priceCached: 0.14, priceOut: 4.4, onPlan: true, tier: 'named',
   temperature: 1.0, autoCompactThreshold: 800000,
 };
 const GLM_PRICE =
-  '$1.40 in / $4.40 out per 1M tokens (Vibe catalog, read 2026-11-06); `maxPrice` applies — Vibe stops the run at `--max-price`.';
+  '$1.40 in / $4.40 out per 1M tokens (Vibe catalog, read 2026-11-06), $0.14 cached (the list, docs.mistral.ai, read 2026-12-18). ' + ON_ALLOWANCE;
+const GLM_AVOID =
+  `A routine run: one of the two dearest rows on the allowance, with Medium 3.5 — a named route, ${NOT_ENFORCED}.`;
 
 const MEDIUM = {
-  family: 'medium', vendorName: 'mistral-vibe-cli-latest', priceIn: 1.5, priceOut: 7.5, onPlan: null, tier: 'named',
+  family: 'medium', vendorName: 'mistral-vibe-cli-latest', priceIn: 1.5, priceCached: 0.15, priceOut: 7.5, onPlan: true, tier: 'named',
   temperature: 1.0,
 };
 const MEDIUM_PRICE =
-  '$1.50 in / $7.50 out per 1M tokens (Vibe catalog, read 2026-11-06); `maxPrice` applies — Vibe stops the run at `--max-price`.';
-
-const NEVER_DEFAULT =
-  'Never a default route: it is paid per token, and whether the plan covers it is unknown until the operator reads the console\'s Usage page.';
+  '$1.50 in / $7.50 out per 1M tokens (Vibe catalog, read 2026-11-06), $0.15 cached (Vibe 3.2.1\'s built-in config). ' +
+  ON_ALLOWANCE;
+const MEDIUM_AVOID =
+  'A routine run: deprecated 2026-10-31, retires 2027-04-30, replacement Large 4 (Mistral\'s models overview) — a named route, ' +
+  `${NOT_ENFORCED}.`;
 
 /** @type {MistralModel[]} */
 export const MISTRAL_MODELS = [
@@ -118,6 +177,60 @@ export const MISTRAL_MODELS = [
     thinking: 'low',
     useFor: 'Large 4 at thinking low: a quick sweep of one area. ' + LARGE_PRICE,
     avoid: LARGE_UNMEASURED,
+  },
+  {
+    id: 'mistral-5-0-flash',
+    label: 'Mistral 5 Flash (Preview)',
+    ...FLASH5,
+    effort: 'high',
+    thinking: 'high',
+    useFor: 'A cheap second security review and sweeps over a large tree, thinking high. ' + FLASH5_MEASURED + FLASH5_ABOUT + ' ' + FLASH5_PRICE,
+    avoid: MISTRAL5_PREVIEW,
+  },
+  {
+    id: 'mistral-5-0-flash-low',
+    label: 'Mistral 5 Flash (Preview, thinking low)',
+    ...FLASH5,
+    effort: 'low',
+    thinking: 'low',
+    useFor: 'Mistral 5 Flash at thinking low: a quicker sweep over a large tree. ' + FLASH5_PRICE,
+    avoid: MISTRAL5_UNMEASURED,
+  },
+  {
+    id: 'mistral-5-0-flash-max',
+    label: 'Mistral 5 Flash (Preview, thinking max)',
+    ...FLASH5,
+    effort: 'max',
+    thinking: 'max',
+    useFor: 'Mistral 5 Flash at thinking max, the level its Index was run at: a deeper second security review. ' + FLASH5_ABOUT + ' ' + FLASH5_PRICE,
+    avoid: MISTRAL5_UNMEASURED,
+  },
+  {
+    id: 'mistral-5-0-nano',
+    label: 'Mistral 5 Nano (Preview)',
+    ...NANO5,
+    effort: 'high',
+    thinking: 'high',
+    useFor: 'Extraction, classification and triage of many small files, and a first security sweep, thinking high. ' + NANO5_MEASURED + NANO5_ABOUT + ' ' + NANO5_PRICE,
+    avoid: NANO5_ALONE + 'Pointers drift, verify: 2 of its 5 on the replay were a line off. ' + MISTRAL5_PREVIEW,
+  },
+  {
+    id: 'mistral-5-0-nano-low',
+    label: 'Mistral 5 Nano (Preview, thinking low)',
+    ...NANO5,
+    effort: 'low',
+    thinking: 'low',
+    useFor: 'Mistral 5 Nano at thinking low: the cheapest pass of extraction, classification and triage. ' + NANO5_PRICE,
+    avoid: NANO5_AVOID,
+  },
+  {
+    id: 'mistral-5-0-nano-max',
+    label: 'Mistral 5 Nano (Preview, thinking max)',
+    ...NANO5,
+    effort: 'max',
+    thinking: 'max',
+    useFor: 'Mistral 5 Nano at thinking max, the level its Index was run at: deeper extraction, classification and triage. ' + NANO5_ABOUT + ' ' + NANO5_PRICE,
+    avoid: NANO5_AVOID,
   },
   {
     id: 'zai-glm-5-3-flash',
@@ -155,9 +268,9 @@ export const MISTRAL_MODELS = [
     effort: 'high',
     thinking: 'high',
     useFor:
-      'Named route only: a paid second opinion, thinking high. ' + GLM_PRICE + ' Measured on our task (same replay): 6 findings, 3 of the 6 keys, ' +
+      'Named route: a second opinion, thinking high. ' + GLM_PRICE + ' Measured on our task (same replay): 6 findings, 3 of the 6 keys, ' +
       '0 wrong claims, 16.7 min, Vibe est. $2.84 (the console was not read).',
-    avoid: NEVER_DEFAULT,
+    avoid: GLM_AVOID,
   },
   {
     id: 'glm-5-3-low',
@@ -165,8 +278,8 @@ export const MISTRAL_MODELS = [
     ...GLM,
     effort: 'low',
     thinking: 'low',
-    useFor: 'Named route only: GLM-5.3 at thinking low. ' + GLM_PRICE,
-    avoid: NEVER_DEFAULT,
+    useFor: 'Named route: GLM-5.3 at thinking low. ' + GLM_PRICE,
+    avoid: GLM_AVOID,
   },
   {
     id: 'glm-5-3-max',
@@ -174,8 +287,8 @@ export const MISTRAL_MODELS = [
     ...GLM,
     effort: 'max',
     thinking: 'max',
-    useFor: 'Named route only: GLM-5.3 at thinking max. ' + GLM_PRICE,
-    avoid: NEVER_DEFAULT,
+    useFor: 'Named route: GLM-5.3 at thinking max. ' + GLM_PRICE,
+    avoid: GLM_AVOID,
   },
   {
     id: 'mistral-medium-3.5',
@@ -184,10 +297,10 @@ export const MISTRAL_MODELS = [
     effort: 'high',
     thinking: 'high',
     useFor:
-      'Named route only, thinking high. ' + MEDIUM_PRICE + ' Vibe\'s own default and its SILENT FALLBACK TARGET: a home without the plan\'s ' +
+      'Named route, thinking high. ' + MEDIUM_PRICE + ' Vibe 3.1.0\'s own default and its SILENT FALLBACK TARGET: a home without the plan\'s ' +
       'catalog ran it in place of the requested Large 4 (probe 5).',
     avoid:
-      NEVER_DEFAULT + ' An answer that reports this model when another was requested is the fallback, not an answer.',
+      MEDIUM_AVOID + ' An answer that reports this model when another was requested is the fallback, not an answer.',
   },
   {
     id: 'mistral-medium-3.5-off',
@@ -195,8 +308,8 @@ export const MISTRAL_MODELS = [
     ...MEDIUM,
     effort: 'off',
     thinking: 'off',
-    useFor: 'Named route only: Mistral Medium 3.5 without thinking. ' + MEDIUM_PRICE,
-    avoid: NEVER_DEFAULT,
+    useFor: 'Named route: Mistral Medium 3.5 without thinking. ' + MEDIUM_PRICE,
+    avoid: MEDIUM_AVOID,
   },
 ];
 
@@ -207,11 +320,16 @@ export const MISTRAL_MODELS = [
 export const EFFORTS = ['low', 'medium', 'high', 'max'];
 
 export const GUIDE =
-  'Pick by task, not by name. mistral-large-4-0-3 (thinking high) = THE UNIT DEFAULT for security review and repro. ' +
+  'Pick by task, not by name; the routing below is advice — the unit runs any id here that a call or `mistral.model` names. ' +
+  'mistral-large-4-0-3 (thinking high) = THE UNIT DEFAULT for security review and repro. ' +
   'Measured on our task (the 2026-10-20 audit replayed on the 1.7.1 snapshot, read-only tools, one run): 9 findings, 3 of 6 keys, ' +
   '0 wrong claims, 0 drifted pointers, 12.6 min, $0 on the plan. zai-glm-5-3-flash = a free sweep and second opinion whose pointers ' +
-  'drift — verify them. glm-5-3 and mistral-medium-3.5 are named routes only, paid per token, `maxPrice` applies; mistral-medium-3.5 ' +
-  'is Vibe\'s silent fallback target. Billing: the plan covers the two $0 rows (Large 4 and GLM-5.3 Flash); the console\'s Usage page, ' +
-  'not `cost_usd` (Vibe\'s estimate from catalog prices), is the bill; whether the plan also covers the two paid rows is unknown until ' +
-  'the operator reads the console. Effort is baked into the alias: `effort` moves within the model\'s family to the levels it offers ' +
-  '(Large 4 low | medium | high; the GLMs low | high | max); a level the family lacks keeps the alias. Omit `model` to keep the unit default.';
+  'drift — verify them. mistral-5-0-flash = a cheap second security review and sweeps over a large tree; mistral-5-0-nano = ' +
+  'extraction, classification and triage of many small files, a first security sweep, not a review on its own; both previews, on the same replay: Flash 7 findings, 3 of 6 keys, 3.6 min, est. $0.18; ' +
+  'Nano 5 findings, 2 of 6 keys, 2 pointers a line off, 1.8 min, est. $0.08 (Artificial Analysis Index v5.0.2 at max, the vendor\'s post: Flash 40.4, Nano 35.6). glm-5-3 and mistral-medium-3.5 are named ' +
+  'routes; mistral-medium-3.5 is deprecated (retires 2027-04-30) and Vibe\'s silent fallback target. Billing: Large 4 and GLM-5.3 ' +
+  'Flash are $0 in Vibe\'s catalog; GLM-5.3, Medium 3.5 and the Mistral 5 rows draw on the plan\'s monthly Vibe allowance ' +
+  '(docs.mistral.ai, read 2026-12-18), priced as each entry says, cached input at its own rate where one is published. `cost_usd` is Vibe\'s estimate at ' +
+  'those prices and `maxPrice` a stop for a runaway run, not a bill; the console\'s Usage page is the bill. Effort is baked into the ' +
+  'alias: `effort` moves within the model\'s family to the levels it offers (Large 4 low | medium | high; the GLMs and Mistral 5 ' +
+  'low | high | max); a level the family lacks keeps the alias. Omit `model` to keep the unit default.';
