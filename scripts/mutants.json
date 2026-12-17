@@ -1624,6 +1624,90 @@
     "breaks": "git $'sta\\0sh' is refused: a word is read with its NUL taken out where no pipe or redirection can take it to another shell, and git is handed `sta` in both (T1c, a control)"
   },
   {
+    "id": "guard-ansi-c-word-closers-kept",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const end = closing ? token.text.length : closersAt(token.text, reading === AS_ZSH);",
+    "replace": "const end = token.text.length;",
+    "breaks": "(git reset $'--har\\c@x'd) passes: the `)` that closes the subshell goes back inside the quotes with the decoded word, as `--hard)`, and bash 3.2 resets (T1d, N3)"
+  },
+  {
+    "id": "guard-ansi-c-word-closers-as-closed",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const end = closing ? token.text.length : closersAt(token.text, reading === AS_ZSH);",
+    "replace": "const end = closing ? token.text.length : closed(token.text).length;",
+    "breaks": "(git reset --hard$'\\c@(') passes: a `(` the span holds keeps the `)` on the word, as it does for a plain word, and bash 3.2, which ends the span before it, resets (T1d, N3)"
+  },
+  {
+    "id": "guard-ansi-c-word-group-closer-kept",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "while (end > 0 && (text[end - 1] === ')' || text[end - 1] === '}') && text[end - 2] !== '\\\\') end--;",
+    "replace": "while (end > 0 && text[end - 1] === ')' && text[end - 2] !== '\\\\') end--;",
+    "breaks": "{ echo git reset $'--har\\0d'} | sh and { (git reset $'--har\\c@x'd)} pass: a `}` behind the word is read as its last character, where zsh closes the group at it and bash at one behind a `)`, and each resets (T1d, N3)"
+  },
+  {
+    "id": "guard-ansi-c-word-escaped-closer-taken",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "while (end > 0 && (text[end - 1] === ')' || text[end - 1] === '}') && text[end - 2] !== '\\\\') end--;",
+    "replace": "while (end > 0 && (text[end - 1] === ')' || text[end - 1] === '}')) end--;",
+    "breaks": "git checkout $'ma\\0in'\\}| cat is refused: an escaped `}` is taken off the word as a group's would be, and what is left ends in a backslash — the checkout of a path (T1d, a control)"
+  },
+  {
+    "id": "guard-ansi-c-word-group-closer-bash",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (!zsh) while (text[end] === '}') end++;",
+    "replace": "",
+    "breaks": "{ git reset $'--har\\c@x'd} is refused: bash's word is read without the `}` glued to it, where bash closes no group there and runs nothing (T1d, a control)"
+  },
+  {
+    "id": "guard-ansi-c-word-closing-reading-lost",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (handOn(reading, without, joined, false)) handOn(reading, without, joined, true);",
+    "replace": "handOn(reading, without, joined, false);",
+    "breaks": "(git clean -f $'--dr\\0y-run') | cat passes where it was refused: the word is no longer read with its `)` in it as well, the reading that answered before the closers came off (T1d, nothing loosens)"
+  },
+  {
+    "id": "guard-pipe-by-expansion-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "later.piped ||= PIPES_OR_REDIRECTS.test(raw) || MAY_MAKE_A_PIPE.test(raw);",
+    "replace": "later.piped ||= PIPES_OR_REDIRECTS.test(raw);",
+    "breaks": "x=$'\\x7c'; eval $'echo git sta\\0sh' $x sh passes: only a pipe written in the command counts, where zsh reads the one an expansion left among eval's words, and the bash on it stashes (T1d, M1)"
+  },
+  {
+    "id": "guard-pipe-by-expansion-no-glob",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const MAY_MAKE_A_PIPE = /[`*?[{~^]|\\$(?!')|(?:^|[ \\t\\n;&(])=/;",
+    "replace": "const MAY_MAKE_A_PIPE = /\\$(?!')|(?:^|[ \\t\\n;&(])=/;",
+    "breaks": "touch $'\\x7c'; eval $'echo git sta\\0sh' ? sh passes, and so do the backquote, the brace range, `~p` and `^mark` in that place: a glob, a brace, a tilde and a backquote make no pipe for the guard, and zsh stashes (T1d, M1)"
+  },
+  {
+    "id": "guard-pipe-by-expansion-no-dollar",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const MAY_MAKE_A_PIPE = /[`*?[{~^]|\\$(?!')|(?:^|[ \\t\\n;&(])=/;",
+    "replace": "const MAY_MAKE_A_PIPE = /[`*?[{~^]|(?:^|[ \\t\\n;&(])=/;",
+    "breaks": "x=$'\\x7c'; eval $'echo git sta\\0sh' $x sh passes: a `$` makes no pipe for the guard, and zsh stashes (T1d, M1)"
+  },
+  {
+    "id": "guard-pipe-by-expansion-no-equals",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const MAY_MAKE_A_PIPE = /[`*?[{~^]|\\$(?!')|(?:^|[ \\t\\n;&(])=/;",
+    "replace": "const MAY_MAKE_A_PIPE = /[`*?[{~^]|\\$(?!')/;",
+    "breaks": "…; path+=($'a\\x7csh;'); eval $'echo git sta\\0sh' =zzq passes: zsh's `=command`, the path of a command in a directory named `a|sh;`, makes no pipe for the guard, and zsh stashes (T1d, M1)"
+  },
+  {
+    "id": "guard-pipe-by-expansion-ansi-c-dollar",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const MAY_MAKE_A_PIPE = /[`*?[{~^]|\\$(?!')|(?:^|[ \\t\\n;&(])=/;",
+    "replace": "const MAY_MAKE_A_PIPE = /[`*?[{~^]|\\$|(?:^|[ \\t\\n;&(])=/;",
+    "breaks": "eval $'echo g\\0it' commit -m x is refused: the `$` that opens the `$'…'` itself counts as an expansion, so every NUL word is read with its NUL taken out (T1d, a control)"
+  },
+  {
+    "id": "guard-pipe-by-expansion-equals-anywhere",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const MAY_MAKE_A_PIPE = /[`*?[{~^]|\\$(?!')|(?:^|[ \\t\\n;&(])=/;",
+    "replace": "const MAY_MAKE_A_PIPE = /[`*?[{~^]|\\$(?!')|=/;",
+    "breaks": "eval $'echo git sta\\0sh' --format=x is refused: a `=` inside a word counts as zsh's `=command` does (T1d, a control)"
+  },
+  {
     "id": "guard-xargs-heredoc-names-unread",
     "file": "hooks/omelette-guard.mjs",
     "find": "handed.push(...xargsNames(inputs[nextInput].lines));",

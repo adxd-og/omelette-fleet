@@ -1242,7 +1242,8 @@ const LONGEST_RESERVED = 7;
  * joined to its `(` over a line continuation, as zsh, which joins nothing there, reads it (`unjoined`, its index):
  * that span and every span under it are read with `asZsh`, where such a `$` opens nothing — one reading more, however
  * many such strings the command holds. `piped` says that a pipe or a redirection stands in the command or in a text
- * around it: what an `echo` among eval's words writes may then reach another shell (otherLines).
+ * around it, or what a shell may make one of (MAY_MAKE_A_PIPE): what an `echo` among eval's words writes may then
+ * reach another shell (otherLines).
  *
  * @returns {object} `{ tokens, spans, feeds, others, unjoined, targets, closers, zshTargets, bashJoins, subs, inputs, unread }`: each
  *   token `{ text, quoted, separator }`, each span a text to read again as a command — a quoted
@@ -2729,7 +2730,8 @@ function unquote(text, escapes = false, pattern = false, reading = NUL_ENDS) {
  * `eval`'s words (`evaled`) have that line only where a pipe or a redirection stands in them, in the command or in a
  * text around it (PIPES_OR_REDIRECTS): the shell that decoded them reads them itself — `eval $'gi\x00t commit -m x'`
  * runs `gi` in both — and only what an `echo` among them writes can reach a bash: in zsh, `eval $'echo git sta\0sh
- * | sh'` and `eval $'echo git sta\0sh' | sh` stash.
+ * | sh'` and `eval $'echo git sta\0sh' | sh` stash. The pipe may be one the shell makes of an expansion among those
+ * words, written nowhere: the caller reads that too (forbidden's `piped`, MAY_MAKE_A_PIPE).
  */
 const NUL_WORD_IS_READ = /['"`$\\{}[\]]/;
 const NUL_WORD = /\0[^ \t\n;&|<>()]*/g;
@@ -2737,6 +2739,17 @@ const NUL_WORD = /\0[^ \t\n;&|<>()]*/g;
 const ENDS_A_COMMAND = ';\n';
 /** What takes a builtin's output to another reader: a pipe, a redirection, a here-string, a process substitution. */
 const PIPES_OR_REDIRECTS = /[|<>]/;
+/**
+ * …and what a shell may make one of before the text is read again (1.17.0): the pipe need not stand in the command.
+ * zsh joins eval's words after it has expanded them, and reads the pipe an expansion left there as one — `x=$'\x7c';
+ * eval $'echo git sta\0sh' $x sh` stashes, and so does each of these in that place (run 2026-12-17, zsh 5.9): `"$x"`,
+ * `${x}`, `$1`, `"$(echo $'\x7c')"`, a backquoted `printf`; a glob over a file named `|` (`?`, `[^a-z]`, and `^mark`
+ * under `extendedglob`); the brace range `{~..y}`, which holds `}`, `|` and `{`; a named directory (`hash -d
+ * p=$'\x7c'`, `~p`); and `=zzq`, the path of a command in a directory named `a|sh;`. So a `$` that opens no `$'…'`, a
+ * backquote, a glob character, a brace, a `~`, a `^` and an `=` that starts a word count as a pipe would, wherever
+ * they stand in the text, quoted or not: what is not known is refused only where a write is spelled out.
+ */
+const MAY_MAKE_A_PIPE = /[`*?[{~^]|\$(?!')|(?:^|[ \t\n;&(])=/;
 
 function otherLines(words, line, evaled = false) {
   const lines = [];
@@ -3572,9 +3585,11 @@ const namedWrites = (text) => {
 class TooDeep extends Error {}
 /**
  * The characters of second readings one command may hand back (forbidden, A TEXT THE SHELLS READ TWO WAYS): 256 KiB,
- * each read through at most the four levels below it. Measured 2026-12-16 on the nesting that spends it (four levels,
- * three full-length readings a level): 0.10 s for 20 KB and 0.23 s for 195 KB, against 0.04 s and 0.17 s for the same
- * texts with no second reading — and 2.8 s for the 195 KB with every second reading read.
+ * each read through at most the four levels below it. Measured 2026-12-16 on a nesting that spends it (four levels,
+ * each ending in a digitless `\x` inside a word — three full-length readings a level): 0.10 s for 20 KB and 0.23 s for
+ * 195 KB, against 0.04 s and 0.17 s for the same texts with no second reading — and 2.8 s for the 195 KB with every
+ * second reading read. A line has up to six second readings since (otherLines), and a nesting that has more of them a
+ * level is past the allowance sooner (forbidden, below, has the sizes).
  */
 const OTHER_READINGS_BUDGET = 1 << 18;
 /** A command past the brace budget (BRACE_COMMAND_GROUPS, BRACE_COMMAND_WORDS): refused whole and unread, by TOO_WIDE. */
@@ -3594,10 +3609,13 @@ class TooWide extends TooDeep {}
  * A TEXT THE SHELLS READ TWO WAYS IS READ BOTH WAYS (1.17.0). tokenize hands back the second reading as a span of its
  * own (`others`): a line as a shell reads it on past an ANSI-C NUL (otherLines), a string zsh does not join (`asZsh`
  * goes down with that one, tokenize's `unjoined`). It is read as any span is, a level down, its own second readings
- * with it — and three readings of a line at each of four levels are 81 readings of the text. So all the second
- * readings of one command share OTHER_READINGS_BUDGET characters (`later`'s `others`), and a command past it is
- * refused whole (TooDeep), as one past the bracket budget is: what was not read could be the write. A real command,
- * whose ANSI-C words are short, never spends it.
+ * with it — and a line has up to six of them (otherLines): seven readings of a line at each of four levels are 2 401
+ * readings of the text. So all the second readings of one command share OTHER_READINGS_BUDGET characters (`later`'s
+ * `others`), and a command past it is refused whole (TooDeep), as one past the bracket budget is: what was not read
+ * could be the write. A command whose ANSI-C words are short and not nested does not spend it; one that nests them
+ * spends it sooner than its size says, a cost accepted — four `sh -c $'…'` levels are past it from 1 111
+ * characters where each text opens with zsh's NUL (`\C@`, four second readings a line), from 2 897 with `\0` (two) and
+ * from 3 375 where each ends in a digitless `\x` inside a word (three; measured 2026-12-17).
  *
  * A CLASS ADDED AFTER 1.10.0 LETS THROUGH NO WRITE 1.10.0 REFUSED (1.10.1). A history write and an invocation read as
  * unread are answered as they always were, level by level; the first write of a later class — CONFIG, TREE, and the
@@ -3619,8 +3637,9 @@ class TooWide extends TooDeep {}
 const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false, others: OTHER_READINGS_BUDGET }, asZsh = false) => {
   if (depth === 0) { braceSpent = { groups: 0, words: 0 }; later.ownNul = raw.includes('\0'); }
   // A pipe or a redirection, here or in a text read before this one — the texts around it are: what zsh's `echo`
-  // writes can reach a bash, which drops the NULs zsh kept (otherLines).
-  later.piped ||= PIPES_OR_REDIRECTS.test(raw);
+  // writes can reach a bash, which drops the NULs zsh kept (otherLines). Or what a shell may make a pipe of before a
+  // text is read again (MAY_MAKE_A_PIPE): an expansion among eval's words, or in a string another shell is handed.
+  later.piped ||= PIPES_OR_REDIRECTS.test(raw) || MAY_MAKE_A_PIPE.test(raw);
   const { tokens: asRead, spans, feeds, others, unjoined, exhausted, unread: unreadFrom, zshTargets, bashJoins } = tokenize(raw, fed, asZsh, later.piped);
   if (exhausted) throw new TooDeep();
   // A word a program is handed ends at its NUL: zsh's, standing in a line it reads on (otherLines). A command that
@@ -3651,20 +3670,33 @@ const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false, othe
   // what a bash that reads zsh's `echo` from a pipe makes of it (otherLines): `echo git $'comm\0it' -m x | sh`
   // commits. Only a word such an escape changes is read again —
   // against AS_WRITTEN for bash, whose other escapes name nothing — and it goes back whole, in `'…'`, so nothing in
-  // it is decoded twice.
+  // it is decoded twice. THE `)` AND `}` THAT CLOSE A SUBSHELL OR A GROUP BEHIND THE WORD ARE NO PART OF IT (closersAt,
+  // as the reading's shell closes them) and do not go back with it: `(git reset $'--har\c@x'd)` hands git `--hard` in
+  // bash 3.2, `(echo git reset $'--har\0d') | sh` in zsh (run 2026-12-17), and inside the `'…'` they were the word
+  // `--hard)`, which no reader takes them off. A command that holds such a word is read once more with them in it
+  // (`closing`), the word no shell makes: the reading this one replaces refused `(git clean -f $'--dr\0y-run') | cat`
+  // for its `--dry-run)`, where git is handed `--dr`, and nothing it refused passes now.
   const parted = ended === tokens ? [] : invocations(ended);
-  for (const [reading, without, joined] of [[AS_BASH, AS_WRITTEN], [AS_ZSH, NUL_ENDS], [AS_ZSH, NUL_ENDS, true]]) {
-    if (joined && !later.piped) continue;
+  const handOn = (reading, without, joined, closing) => {
     let differs = false;
+    let closers = false;
     const handed = ended.map((token) => {
       if (!token.text.includes("$'")) return token;
-      const decoded = unquote(token.text, true, false, reading);
+      const end = closing ? token.text.length : closersAt(token.text, reading === AS_ZSH);
+      closers ||= end < token.text.length;
+      const written = token.text.slice(0, end);
+      const decoded = unquote(written, true, false, reading);
       const word = joined ? decoded.replaceAll('\0', '') : decoded.split('\0', 1)[0];
-      if (word === unquote(token.text, true, false, without)) return token;
+      if (word === unquote(written, true, false, without)) return token;
       differs = true;
       return { ...token, text: `'${word.replace(/'/g, "'\\''")}'` };
     });
     if (differs) for (const call of invocations(handed)) parted.push(call);
+    return closers;
+  };
+  for (const [reading, without, joined] of [[AS_BASH, AS_WRITTEN], [AS_ZSH, NUL_ENDS], [AS_ZSH, NUL_ENDS, true]]) {
+    if (joined && !later.piped) continue;
+    if (handOn(reading, without, joined, false)) handOn(reading, without, joined, true);
   }
   const partedWrites = parted.map(writeOf);
   if (partedWrites.includes(HISTORY)) return HISTORY;
@@ -5413,6 +5445,27 @@ function closed(word) {
   let end = word.length;
   while (end > 0 && word.charCodeAt(end - 1) === 0x29) end--;
   return end === word.length ? word : word.slice(0, end);
+}
+
+/**
+ * Where the `)` and `}` that close a subshell or a group behind a word with a `$'…'` start (1.17.0), or its length:
+ * the run at the word's end. closed leaves a word whole where it holds a `(`, and a `(` a span holds is no such
+ * parenthesis: bash 3.2 ends `--hard$'\c@('` before it, and `(git reset --hard$'\c@(')` resets there (run
+ * 2026-12-17). So the run comes off whatever the word holds, up to a `)` or a `}` behind a backslash: escaped, it is
+ * the word's own (`git checkout $'ma\0in'\}` hands git `ma}` or `ma`), and behind an escaped backslash the word ends
+ * in a backslash and names nothing. Where the run held the `}` of an expansion or of a brace list, what is left
+ * (`…${x`) names no flag.
+ *
+ * A `}` IN THAT RUN CLOSES A GROUP: zsh ends the word and the group at a `}` glued to it — `{ echo git reset
+ * $'--har\0d'} | sh` resets in zsh — and bash at one behind a `)`: `{ (git reset $'--har\c@x'd)}` resets in bash 3.2
+ * (both run 2026-12-17). bash closes no group at a `}` glued to the word itself — `{ git reset $'--har\c@x'd}` runs
+ * nothing there — so in its reading (`zsh` false) the `}` before the first `)` of the run stay the word's.
+ */
+function closersAt(text, zsh) {
+  let end = text.length;
+  while (end > 0 && (text[end - 1] === ')' || text[end - 1] === '}') && text[end - 2] !== '\\') end--;
+  if (!zsh) while (text[end] === '}') end++;
+  return end;
 }
 
 /** What `env -S` splits its string at (1.16.0; /usr/bin/env, run): space, tab, LF, CR, FF and VT. */

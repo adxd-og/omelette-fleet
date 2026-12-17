@@ -8,7 +8,9 @@
  * the comment says it is the rule's accepted cost; a control ran in both and
  * neither reached git, except the two whose comment names the read-only git
  * they run. T1c's rows — the control escapes `\cX`, `\C-x`, `\M-x`, and what
- * stands behind zsh's NUL — ran the same way on 2026-12-17.
+ * stands behind zsh's NUL — ran the same way on 2026-12-17, and so did T1d's:
+ * a decoded word glued to what closes a subshell or a group, and a pipe an
+ * expansion makes.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,6 +32,8 @@ const REFUSAL = 'omelette-coder never commits, merges, rebases, pushes, stashes,
 /** The sentence for a git word or subcommand the guard does not read: a brace expansion's, a substitution's. */
 const UNREAD = `${REFUSAL} — a command substitution where git or its subcommand goes is not read`;
 const TOO_DEEP ='omelette-coder: command too deep to read (over 1 MiB of bracket scanning) — split it, or write the file with Write';
+const TREE = 'omelette-coder never discards work in the tree (a checkout of paths, a forced checkout or switch, a restore of the work tree, a clean); report instead';
+const CONFIG = 'omelette-coder never writes git config (a git config write, or an alias or include set with -c or --config-env); report instead';
 const WRITE = 'git commit -m x';
 /** A heredoc whose body no shell runs: the text after a command the guard must still end where the shells end it. */
 const TEXT = `cat <<'EOF'\n${WRITE}\nEOF`;
@@ -333,8 +337,84 @@ test('T1c, its accepted cost: a word is read as each reader would read it, so th
   ]);
 });
 
+// T1d: each row ran on 2026-12-17 through the same fake `git`; the shell a comment names is the one that ran the write.
+test('T1d, N3: the `)` and `}` that close a subshell or a group behind a decoded word are no part of it — for a history, a tree and a config write alike', () => {
+  rows([
+    ["(git reset $'--har\\c@x'd)", 2], //                          N3: bash hands git `--hard`
+    ["(git checkout origin/main $'--trac\\c@x'k)", 2], //          N3: bash, `--track`
+    ["( (git reset $'--har\\c@x'd))", 2], //                       bash: two of them
+    ["(git reset $'--har\\c@x'\"d\")", 2], //                      bash: behind a quoted end
+    ["(git reset --hard$'\\c@(')", 2], //                          bash: the `(` is the span's own, behind its NUL
+    ["sh -c \"(git reset \\$'--har\\\\c@x'd)\"", 2], //            both: the inner `sh` is a bash
+    ["(echo git reset $'--har\\0d') | sh", 2], //                  zsh: the bash on the pipe drops the NUL
+    ["{ echo git reset $'--har\\0d'} | sh", 2], //                 zsh closes the group at a `}` glued to the word
+    ["{ (git reset $'--har\\c@x'd)}", 2], //                       bash closes it at a `}` behind the `)`
+    ["(git checkout main $'--forc\\c@x'e)", 2, TREE], //           bash
+    ["(git restore --staged f $'--worktre\\c@x'e)", 2, TREE], //   bash
+    ["(git config $'--edi\\c@x't)", 2, CONFIG], //                 bash
+    ["(git log $'--onelin\\c@x'e)", 0], //                         `git log --oneline` in bash
+    ["(git reset $'--sof\\c@x't)", 0], //                          `git reset --soft` in bash
+    ["(echo $'a\\c@x'b)", 0],
+    ["{ git reset $'--har\\c@x'd}", 0], //                         bash closes no group at a `}` glued to the word, and runs nothing
+    ["git checkout $'ma\\0in'\\}| cat", 0], //                     an escaped `}` is the word's: `git checkout ma}` (bash), `ma` (zsh)
+    ["{ echo git log $'--onelin\\0e'} | sh", 0], //                `git log --oneline` on the pipe (zsh)
+  ]);
+});
+
+test('T1d, N3: what else ends a word inside a construct — `;`, `|`, `&`, a redirection, the `)` of `$(…)`, a backquote, the `;` before a `}` — ends the decoded one', () => {
+  rows([ // bash hands git `--hard` in each
+    ["git reset $'--har\\c@x'd; echo", 2],
+    ["git reset $'--har\\c@x'd|cat", 2],
+    ["git reset $'--har\\c@x'd&", 2],
+    ["git reset $'--har\\c@x'd>/dev/null", 2],
+    ["echo $(git reset $'--har\\c@x'd)", 2],
+    ["echo `git reset $'--har\\c@x'd`", 2],
+    ["{ git reset $'--har\\c@x'd; }", 2],
+  ]);
+});
+
+test('T1d, N3, its accepted cost: the word is still read with its `)` in it, the word no shell makes, so what that reading refused stays refused', () => {
+  rows([
+    ["(git clean -f $'--dr\\0y-run') | cat", 2, TREE], //   git is handed `--dr` in both
+    ["(git clean -f $'--dry-run') | cat", 0], //            `git clean -f --dry-run` in both
+  ]);
+});
+
+test('T1d, M1: a pipe an expansion makes is a pipe — zsh joins eval\'s words once it has expanded them, and the bash on that pipe drops the NUL', () => {
+  rows([ // zsh stashes in each, or commits
+    ["x=$'\\x7c'; eval $'echo git sta\\0sh' $x sh", 2], //                                 M1
+    ["x=$'\\174'; eval $'echo git sta\\0sh' \"$x\" sh", 2], //                             the variable quoted
+    ["p=$'\\x7c'; eval echo git $'sta\\0sh' $p sh", 2], //                                 a word of `echo` is the NUL's
+    ["x=$'\\x7c'; eval $'echo g\\0it' commit -m x $x sh", 2],
+    ["eval $'echo git sta\\0sh' \"$(echo $'\\x7c')\" sh", 2], //                           a command substitution's output
+    ["eval $'echo git sta\\0sh' `printf '\\174'` sh", 2], //                               a backquote's
+    ["touch $'\\x7c'; eval $'echo git sta\\0sh' ? sh", 2], //                              a glob over a file named `|`
+    ["touch $'\\x7c'; eval $'echo git sta\\0sh' * sh", 2],
+    ["touch $'\\x7c'; eval $'echo git sta\\0sh' [^a-z] sh", 2],
+    ["touch $'\\x7c'; setopt extendedglob; eval $'echo git sta\\0sh' ^mark sh", 2],
+    ["z() { sh; }; eval $'{ echo git sta\\0sh' {~..y} $'\\n}'", 2], //                     the brace range holds `}`, `|` and `{`
+    ["hash -d p=$'\\x7c'; eval $'echo git sta\\0sh' ~p sh", 2], //                         a named directory
+    ["mkdir -p $'a\\x7csh;'; cp /bin/ls $'a\\x7csh;/zzq'; path+=($'a\\x7csh;'); eval $'echo git sta\\0sh' =zzq", 2], // the path of a command
+    ["zsh -c \"echo git \\$'sta\\\\0sh' `printf '\\\\174'` sh\"", 2], //                   both: in a string another shell is handed
+    ["x=y; eval echo $x", 0],
+    ["x=y; eval $'echo hi\\0there' $x", 0], //                                             a NUL word that spells no write
+    ["x=$'\\x7c'; eval $'echo git lo\\0g' $x sh", 0], //                                   `git log` on the pipe (zsh)
+    ["eval $'echo git sta\\0sh' --format=x", 0], //                                        a `=` inside a word is no path of a command
+  ]);
+});
+
+test('T1d, M1, its accepted cost: a NUL word that spells a write beside an expansion is refused, whatever the expansion makes', () => {
+  rows([
+    ["x=y; eval $'echo git sta\\0sh' $x", 2], //   no pipe comes of `$x`, and nothing reads what `echo` writes
+    ["echo git $'sta\\0sh' *.md", 2], //           no `eval`, no reader
+    ["x=1; git $'sta\\0sh' $x", 2], //             git is handed `sta 1` in both
+  ]);
+});
+
 test('the second readings of one command share an allowance: past it the command is refused whole, in bounded time', () => {
-  // Four levels, each ending in a digitless escape inside a word: three full-length readings a level, 81 of the text.
+  // Four levels, each ending in a digitless escape inside a word: three second readings of each line, two of them the
+  // line's length, where a line can have six — and a nesting with more of them a level spends the allowance sooner:
+  // four levels that each open with zsh's NUL (`\C@`) are past it from 1 111 characters (measured 2026-12-17).
   // Measured 2026-12-16 on 195 KB: 0.23 s with the allowance, 2.8 s reading every one, 0.17 s for the control, which
   // holds no such escape. The bound is relative to that control on the machine the test runs on.
   const path = guard();
