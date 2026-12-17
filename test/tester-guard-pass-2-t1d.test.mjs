@@ -4,10 +4,8 @@
  * and a pipe an expansion makes among eval's words. Every row is fired at the rendered guard as Claude Code fires
  * it (a child process, the event on stdin, exit 2 refuses) and runs no shell; each refused row ran its write
  * through a fake `git` that records its arguments one per line, in bash 3.2.57 or zsh 5.9, on 2026-12-17 (the shell
- * a comment names; none: both), and each control passes and ran no write there.
- *
- * THREE TESTS ARE DEFECT ROWS (their names start with `DEFECT`): each asks for what the spec's T1d wants and the
- * guard of this tree answers 0 — and so does HEAD's. They are left failing for the orchestrator to arbitrate.
+ * a comment names; none: both), and each control passes and ran no write there — save the two whose comment names
+ * the read-only git they run.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,7 +24,6 @@ function guard() {
 }
 
 const SENTENCE = (role) => `${role} never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead`;
-const REFUSAL = SENTENCE('omelette-coder');
 const TREE = 'omelette-coder never discards work in the tree (a checkout of paths, a forced checkout or switch, a restore of the work tree, a clean); report instead';
 const CONFIG = 'omelette-coder never writes git config (a git config write, or an alias or include set with -c or --config-env); report instead';
 
@@ -46,18 +43,6 @@ function rows(list, role = 'omelette-coder') {
     assert.equal(r.status, code, `${JSON.stringify(command)} → ${r.status} ${r.stderr}`);
     assert.equal((r.stderr || '').trim(), code === 2 ? sentence : '', JSON.stringify(command));
   }
-}
-
-/** The defect rows: every row is asked, and each one the guard answers otherwise is named — the defect is the whole list. */
-function defects(list) {
-  const path = guard();
-  const wrong = [];
-  for (const [command, code, sentence = REFUSAL] of list) {
-    const r = ask(path, command);
-    const said = (r.stderr || '').trim();
-    if (r.status !== code || said !== (code === 2 ? sentence : '')) wrong.push(`${JSON.stringify(command)} → ${r.status} ${said}`);
-  }
-  assert.deepEqual(wrong, []);
 }
 
 test('T1d, N3, a pinned line of the spec: the refusal is the role\'s, and the main session is answered as before', () => {
@@ -104,5 +89,30 @@ test('T1d, M1: a glob with a bracket alone, and a tab or a line continuation bef
     ["mkdir -p $'a\\x7csh;'; cp /bin/ls $'a\\x7csh;/zzq'; path+=($'a\\x7csh;'); eval $'echo git sta\\0sh'\t=zzq", 2], //   zsh: a tab before `=zzq`
     ["mkdir -p $'a\\x7csh;'; cp /bin/ls $'a\\x7csh;/zzq'; path+=($'a\\x7csh;'); eval $'echo git sta\\0sh' \\\n=zzq", 2], //  zsh: a line continuation before `=zzq`
     ["x=y; eval $'echo hi\\0there' [!a-z]", 0], //                                                                             a NUL word that spells no write
+  ]);
+});
+
+// The release's fix dispatch (A): these two were held out failing at f30c242 and pass since what closes a subshell ends
+// the word behind it (fix-a-result.txt, 2026-12-17).
+test('T1d, N3: a `)` that closes a subshell and is followed by the number of a file descriptor (`)2>&1`) is the closer of the decoded word glued to it, as of the plain `(git reset --hard)2>&1`', () => {
+  rows([
+    ["(git reset $'--har\\c@x'd)2>&1", 2], //                  bash: `(…)2>&1` is the subshell with its stderr redirected, git is handed `--hard`
+    ["(git reset $'--har\\c@x'd)2>/dev/null", 2], //           bash
+    ["(git reset $'--har\\0x'd)2>&1", 2], //                   bash
+    ["(git checkout main $'--forc\\c@x'e)2>&1", 2, TREE], //   bash
+    ["(git config $'--edi\\c@x't)2>&1", 2, CONFIG], //         bash
+    ["(git $'sta\\c@x'sh)2>&1", 2], //                         bash
+    ["(git log $'--onelin\\c@x'e)2>&1", 0], //                 a control: `git log --oneline`
+  ]);
+});
+
+test('T1d, N3: a `}` that closes a group behind a `)` is the closer of the decoded word glued to it whatever escape cuts the word — `\\c@`, `\\0`, `\\x00` and `\\00` alike', () => {
+  rows([
+    ["{ (git reset $'--har\\c@x'd)}", 2], //          bash 3.2: the spec's own row
+    ["{ (git reset $'--har\\0x'd)}", 2], //           bash 3.2 runs `git reset --hard`
+    ["{ (git reset $'--har\\x00x'd)}", 2], //         bash
+    ["{ (git reset $'--har\\00x'd)}", 2], //          bash
+    ["{ ( (git reset $'--har\\0x'd))}", 2], //        bash
+    ["{ (git log $'--onelin\\0x'e)}", 0], //          a control: `git log --oneline`
   ]);
 });

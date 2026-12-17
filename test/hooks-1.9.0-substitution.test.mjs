@@ -286,6 +286,13 @@ test('fix round 2 (D3): a brace word past 256 words, 64 groups or 1 MiB of text 
   const row = fastest(path, `git commit -m x; echo ${'{a,b}'.repeat(3000)}`);
   assert.equal(row.code, 2);
   assert.ok(row.ms <= 10 * control.ms, `3000 groups took ${row.ms.toFixed(1)} ms, the line in letters ${control.ms.toFixed(1)} ms: past ten times`);
+  // …and ten times as many against their own letters: 3 000 groups cost a reader quadratic in them too little to show
+  // past node's start, 30 000 do not.
+  const wide = fastest(path, `git commit -m x; echo ${'xa,bx'.repeat(30000)}`);
+  assert.equal(wide.code, 2);
+  const groups = fastest(path, `git commit -m x; echo ${'{a,b}'.repeat(30000)}`);
+  assert.equal(groups.code, 2);
+  assert.ok(groups.ms <= 10 * wide.ms, `30000 groups took ${groups.ms.toFixed(1)} ms, the line in letters ${wide.ms.toFixed(1)} ms: past ten times`);
 });
 
 test('fix round 2 (D3): a 1 MB word of groups never crashes the guard: the rest of the line decides, within ten times a 1 MB word of letters', () => {

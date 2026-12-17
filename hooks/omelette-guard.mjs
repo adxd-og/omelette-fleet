@@ -1026,6 +1026,11 @@ const ASSIGNMENT_WORD = /^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/;
 /** A group nothing closes: from where the guard cannot place a close as both shells do, or cannot tell where a text ends, every later line stands in one. */
 const UNREAD_GROUP = '?';
 /**
+ * The separator token tokenize puts before a word that stands right behind a subshell's closing `)` (fix round 2 of
+ * the release fix): the command ended there, for every reader of the token list (tokenize, A WORD BEHIND THAT `)`).
+ */
+const CLOSED = Object.freeze({ text: ';', quoted: false, separator: true });
+/**
  * THE GROUPS A LINE MAY STAND IN (1.10.1; tokenize, A GROUP STILL OPEN). The reserved words that open a compound
  * command, each with the kind of group it opens, and the words that close one: `if` … `fi`, `case` … `esac`, a loop
  * … `done`, a brace group … `}`. `repeat` and `foreach` are zsh's alone and bash's ordinary words; they are counted
@@ -1245,8 +1250,26 @@ const LONGEST_RESERVED = 7;
  * around it, or what a shell may make one of (MAY_MAKE_A_PIPE): what an `echo` among eval's words writes may then
  * reach another shell (otherLines).
  *
+ * WHAT CLOSES A SUBSHELL IS NO PART OF A WORD (1.17.0, fix round 1 of the release fix). A `)` that is an operator —
+ * unquoted, unescaped, no glued group's (`a(x)`) and no substitution's (`$(…)`) — stays on the word it closes, and
+ * each word says how many such characters end it (`shut`): `--hard$(true))` is `--hard$(true)` and one closer,
+ * `x\)` none. A WORD THAT IS ONLY CLOSERS — a spaced `)` — is no word of its own (fix round 2 of the release fix):
+ * its closers go on the word before it, where the command has one, so `( cp /dev/null .omelette/backlog.md )` reads
+ * as `( cp /dev/null .omelette/backlog.md)` does, and empties the backlog (bash 3.2 and zsh 5.9, run 2026-12-17) where
+ * a `)` read as an empty operand made it a copy into a directory with no name.
+ *
+ * A WORD BEHIND THAT `)` STARTS AFTER THE COMMAND ENDED (fix round 2 of the release fix), and the token list says so
+ * once, for every reader: a separator token stands before it (CLOSED, text `;`) — the word with no separator between,
+ * a redirection's target aside. Both shells read nothing there but a reserved word that closes a compound, or the
+ * command a case pattern's `)` opens: `(echo a)echo b` is a syntax error in bash 3.2 and a parse error in zsh 5.9,
+ * and `if true; then (git clean -fdx)fi`, `{ (git clean -fdX)}` and `{ ((cp other/backlog.md .omelette/)>/dev/null)}`
+ * run the clean or the copy in both (run 2026-12-17), where a reader that took `fi` or `}` for an operand read a
+ * pathspec or a destination that is none. A word at argument position that opens with `(` holds zsh's glob group
+ * instead, whose `)` closes nothing (`git -C (x)y commit -m x` commits in zsh in a directory `xy`, run 2026-12-17) —
+ * save right behind a `case` header's `in`, where bash reads the `(` of a pattern.
+ *
  * @returns {object} `{ tokens, spans, feeds, others, unjoined, targets, closers, zshTargets, bashJoins, subs, inputs, unread }`: each
- *   token `{ text, quoted, separator }`, each span a text to read again as a command — a quoted
+ *   token `{ text, quoted, separator, shut }`, each span a text to read again as a command — a quoted
  *   word with its quotes off, or what a command or process substitution runs —
  *   each target `{ path, raw, op, at }` with `op` one of WRITE_REDIRECTS, and `unread`
  *   the index from which the command is unread, -1 when all of it is read; plus
@@ -1279,6 +1302,11 @@ function tokenize(command, fed = NOT_FED, asZsh = false, piped = false) {
   // zsh), so a `#` right behind the `)` that closes one opens no comment. How many are open, and where the last closed.
   let glued = 0;
   let gluedCloseAt = -1;
+  // WHAT CLOSES A SUBSHELL: where in `text` the run of closing `)` that ends it starts, and where it ends (`shut`); and
+  // whether the next word stands behind such a `)`, with no separator between (a CLOSED token goes before it).
+  let shutFrom = -1;
+  let shutTo = -1;
+  let behindCloser = false;
   // What the word so far is, kept per character (a regexp over a growing word is quadratic): 0 nothing
   // or only `(`s, 1 a plain name after them (a `[` behind it may open bash's subscript), 3 that name and the
   // subscript bash read (an `=` or `+=` behind it assigns, 1.16.0), 4 that name and a `[` read character by
@@ -1321,7 +1349,26 @@ function tokenize(command, fed = NOT_FED, asZsh = false, piped = false) {
   const wordSpans = []; //     `[token, span]` for each of its words handed back as a span (push)
   let i = 0; //                the scan: a piece ends at `command[i]`
   const subs = []; // each command or process substitution's text, `{ text, at }`, `at` the token it stands in (bashWrites)
+  let wordSubs = 0; // the first of `subs` the word being read holds
   const inputs = []; // each here-string's word and heredoc's body lines, `{ lines, at }` as for a target (bashWrites, 1.17.0)
+  // The rest of the command from `from`, as the body of a heredoc whose end the guard cannot place (fix round 1 of the
+  // release fix): as written, and with its line continuations joined, which an unquoted body's are — `xargs rm <<EOF$$`
+  // + newline + `.omelette/back\` + newline + `log.md` + newline + `EOF$$` removes the backlog in both shells (run
+  // 2026-12-17). MADE ONCE, FROM THE FIRST SUCH HEREDOC, AND HANDED ONCE PER COMMAND (fix round 2 of the release fix): a
+  // later heredoc's body lies in that rest too, so each command with one is handed the same lines — a copy of the rest
+  // per heredoc made `xargs rm <<E$$` and 4 000 `<<a` (23 KB) run past 30 s or out of heap (run 2026-12-17).
+  let restLines = null;
+  let restAt = -1; //        where the rest was last handed, as an input's `at`
+  let commandFrom = 0; //    the index of the first token of the command being read: the one past the last separator
+  const unreadBody = (from) => {
+    if (restLines === null) {
+      const rest = command.slice(from);
+      restLines = rest.includes('\\\n') ? [rest, rest.replace(/\\\n/g, '')] : [rest];
+    }
+    if (restAt >= commandFrom) return;
+    restAt = tokens.length;
+    inputs.push({ lines: restLines, at: restAt });
+  };
   const span = (text, kind) => {
     spans.push(text);
     kinds.push(kind);
@@ -1418,9 +1465,30 @@ function tokenize(command, fed = NOT_FED, asZsh = false, piped = false) {
   const push = () => {
     if (!text) return;
     const plain = unquote(text); // only a word that held a quote loses a character here
+    const shut = shutTo === text.length ? shutTo - shutFrom : 0;
+    shutFrom = -1;
+    shutTo = -1;
     if (!redirect) {
       readPiece('');
-      tokens.push({ text, quoted, separator: false });
+      const last = tokens[tokens.length - 1];
+      if (shut === text.length && last !== undefined && !last.separator && !bangNext) {
+        // Nothing but closers: they close the word before it, as glued ones do (A WORD THAT IS ONLY CLOSERS).
+        last.text += text;
+        last.shut += shut;
+        delete last.braces;
+      } else {
+        // The command ended at the `)` before this word (A WORD BEHIND THAT `)` STARTS AFTER THE COMMAND ENDED). The
+        // substitutions the word holds stand in it, past the separator (fix round 3 of the release fix): nameSpelled
+        // pairs `f=$(dirname "$1/x")` behind `case x in (x)` with its own, and the backlog goes in both shells.
+        if (behindCloser) {
+          endCommand();
+          tokens.push({ ...CLOSED });
+          commandFrom = tokens.length;
+          for (let k = wordSubs; k < subs.length; k++) subs[k].at = tokens.length;
+        }
+        tokens.push({ text, quoted, separator: false, shut });
+      }
+      behindCloser = shut > 0;
       if (bangNext) {
         targets.push({ path: unquote(text, true), raw: text, op: bangNext, at: tokens.length - 1 });
         zshTargets.push(tokens.length - 1);
@@ -1451,6 +1519,7 @@ function tokenize(command, fed = NOT_FED, asZsh = false, piped = false) {
         else if (piece && piece[0] !== '-' && !LEADS_A_COMMAND.has(piece)) reserved = false;
       }
     } else {
+      behindCloser ||= shut > 0; // `xargs git 2>&1)fi`: the target closes the subshell, and `fi` stands behind it
       const op = redirectOp === '>&' && !FD_DUPLICATE.test(plain) ? '&>' : redirectOp;
       // The path the shell opens, escapes off (1.16.0): `> .omelette/backlo\g.md` truncates the backlog;
       // `raw` is the word as written, where an unquoted glob is told from a quoted one.
@@ -1468,6 +1537,7 @@ function tokenize(command, fed = NOT_FED, asZsh = false, piped = false) {
       if (!redirect) for (let k = first; k < spans.length; k++) wordSpans.push([tokens.length - 1, k]);
     }
     text = '';
+    wordSubs = subs.length;
     quoted = false;
     redirect = false;
     bang = '';
@@ -1680,14 +1750,18 @@ function tokenize(command, fed = NOT_FED, asZsh = false, piped = false) {
             const lines = []; // the body's lines, filled where it is skipped (skipHeredocBodies)
             pendingHeredocs.push({ word: delimiter.word, quoted: delimiter.quoted, stripTabs: command[i] === '-', lines });
             inputs.push({ lines, at: tokens.length });
-          }
+          } else unreadBody(delimiter.end); // behind one the guard could not end, no body is placed: every line after it
           text = delimiter.raw;
           push();
           i = delimiter.end - 1;
         } else if (delimiter) {
-          // Its word is read on as a word, no body is skipped from here, and the rest of the command is unread.
+          // Its word is read on as a word, no body is skipped from here, and the rest of the command is unread. Its body
+          // lies somewhere in that rest, so an xargs on its line is handed every line of it (release fix C3: `xargs rm
+          // <<EOF$$` + newline + `.omelette/backlog.md` + newline + `EOF$$` removes the backlog in both shells, run
+          // 2026-12-17) — a refusal only where a line there names a curated file.
           skipBodies = false;
           unread(i + 1);
+          unreadBody(i + 1);
         }
         continue;
       }
@@ -1709,7 +1783,9 @@ function tokenize(command, fed = NOT_FED, asZsh = false, piped = false) {
       endCommand();
       redirect = false;
       bangNext = '';
+      behindCloser = false;
       tokens.push({ text: c, quoted: false, separator: true });
+      commandFrom = tokens.length;
       // `&\` + newline + `>` is bash 3.2's `&>`, one command and its redirection, and zsh's `&` and a redirection of
       // the next command: `git &\` + newline + `> x commit` commits in bash, `echo &\` + newline + `> x git commit`
       // in zsh (run 2026-12-16). Read as zsh reads it, and bash's command is the same words without this separator.
@@ -1746,9 +1822,24 @@ function tokenize(command, fed = NOT_FED, asZsh = false, piped = false) {
       operatorEnd = false;
       if (!arrayDepth && command[real(i + 1)] === '#') skipBodies = false;
     } else {
+      // A `(` inside a word, or one that opens a word at argument position, opens zsh's glob group, the word's own (fix
+      // round 2 of the release fix: `git -C (x)y commit -m x`) — save right behind a case header's `in`, where bash
+      // reads the `(` of a pattern and a command behind its `)` (`case x in (x)git commit -m x;; esac` commits in bash).
+      const last = tokens[tokens.length - 1];
+      const globGroup = c === '(' && (wordShape !== 0
+        || (position === 'argument' && !(groups[groups.length - 1] === 'case' && last?.separator === false && last.text === 'in')));
       operatorEnd = c === '(' || c === ')';
       if (operatorEnd) countParenthesis(c);
-      if (c === ')' && glued > 0) { glued--; gluedCloseAt = i; } else if (c === '(' && wordShape !== 0) glued++;
+      if (c === ')' && glued > 0) { glued--; gluedCloseAt = i; } else if (globGroup) glued++;
+      else if (c === ')') {
+        // WHAT CLOSES A SUBSHELL ENDS A WORD (1.17.0): a `)` no glued group of the word owns is an operator to both
+        // shells, and what stands right behind it starts the next word — a redirection's fd number, a reserved word, a
+        // `}` (run 2026-12-17: `(git reset --hard)2>/dev/null`, `(git reset --hard)fi` and `{ (git reset --hard)}`
+        // reset in bash 3.2 and zsh 5.9). The `)` stays on the word it closes, as a spaced one does, counted (`shut`).
+        if (shutTo !== text.length - 1) shutFrom = text.length - 1;
+        shutTo = text.length;
+        if (!' \t\n;&|<>()'.includes(command[real(i + 1)] ?? ' ')) { push(); continue; }
+      }
     }
     if (!operatorEnd && plainLength++ < LONGEST_RESERVED) pieceWord += c;
     const closesSubscript = wordShape === 4 && closeEnd === i; // ANY SUBSCRIPTED WORD: right behind a `]` of the word
@@ -1929,11 +2020,12 @@ const gitWordText = (text) => {
  * slotSubcommand).
  */
 const isGitWord = (token, program = false) => {
-  const { text, separator } = token;
-  if (separator) return false;
+  if (token.separator) return false;
+  // Without the `)` that close a subshell behind it (bare, 1.17.0): `(echo commit -m x | xargs git)` commits in both
+  // shells; a word of a brace expansion as closed reads it.
   const words = tokenBraces(token);
-  if (words === BRACE_OVERFLOW) return program || gitWordText(text);
-  return words ? words.some(gitWordText) : gitWordText(text);
+  if (words === BRACE_OVERFLOW) return program || gitWordText(bare(token));
+  return words ? words.some((word) => gitWordText(closed(word))) : gitWordText(bare(token));
 };
 
 /** The most words braceWords expands one word to; past it the word is BRACE_OVERFLOW, read as anything at all. */
@@ -2108,8 +2200,13 @@ function slotSubcommand(token) {
   return names.some(Boolean) ? { unread: true } : {};
 }
 
-/** A word that runs `xargs`, which hands the command after it arguments this command does not show; `xarg\s` too, and `XARGS` (1.16.0: any case, as macOS's volume finds it). */
-const isXargsWord = ({ text, separator }) => !separator && /(?:^|\/)xargs$/i.test(unquote(text, true));
+/**
+ * A word that runs `xargs`, which hands the command after it arguments this command does not show; `xarg\s` too, and
+ * `XARGS` (1.16.0: any case, as macOS's volume finds it); and one that opens a subshell, as pastWrappers reads a
+ * wrapper there (1.17.0, fix round 1 of the release fix): `echo commit -m x | (xargs git)` commits in both shells (run
+ * 2026-12-17).
+ */
+const isXargsWord = (token) => !token.separator && /(?:^|\/)xargs$/i.test(unquote(bare(token), true).replace(/^\(+/, ''));
 
 /** xargs' short options that take a value, attached or as the next word (BSD and GNU); `-I` and `-J` name a placeholder. */
 const XARGS_VALUED = new Set([...'adEIJLnPRSs']);
@@ -2317,17 +2414,25 @@ function configKeyVerdict(value) {
  * into `slot.config`, the first refusal standing: `git -c alias.ci=commit ci` commits. A detached value is read even
  * where the run stops at it — `-c alias.x=!git` ends like a git word, and that alias runs `git` with the words behind
  * it — and so is a glued option the run stops at (`--config-env=alias.x=git`). What the walk returns is unchanged.
+ *
+ * WHAT CLOSES THE COMMAND ENDS THE WALK (1.17.0): a word that stands behind a subshell's closing `)` is no word of
+ * git's — tokenize puts a separator before it (CLOSED), and a spaced closer on the word before it — so `( echo commit
+ * -m x | xargs git )`, `if true; then (echo commit -m x | xargs git -C "$(pwd)")fi` and `if true; then (echo commit -m
+ * x | xargs git 2>&1)fi` commit in both shells, xargs handing git its subcommand (run 2026-12-17). Every word is read
+ * without its closers (bare), and an escaped `)` is the word's own: `git -c a.b=x\) commit -m x` commits in both. A
+ * `}` ends nothing here — bash hands it to git (`git -c a.b=x} commit -m x` commits in bash) — and zsh's reading,
+ * where it does, is asked apart (zshReading).
  */
 function subcommandAt(tokens, at, slot = {}) {
   slot.at = -1;
   slot.config = false;
-  const holds = (k) => SUBSTITUTED.test(tokens[k].text);
+  const holds = (k) => SUBSTITUTED.test(bare(tokens[k]));
   const braced = (k) => tokenBraces(tokens[k]) !== null;
-  const quotedWhole = (k) => !withExpansionsMarked(tokens[k].text).includes(UNQUOTED_MARK);
+  const quotedWhole = (k) => !withExpansionsMarked(bare(tokens[k])).includes(UNQUOTED_MARK);
   const readKey = (value) => { slot.config ||= configKeyVerdict(value); };
   // A `-c` or `--config-env=` option with its value glued on (`-calias.x=y`): the value is what follows the name.
   const readGlued = (k) => {
-    const word = shellWord(tokens[k].text);
+    const word = shellWord(bare(tokens[k]));
     if (word.startsWith('--config-env=')) readKey(word.slice('--config-env='.length));
     else if (word.startsWith('-c') && word.length > 2) readKey(word.slice(2));
   };
@@ -2338,7 +2443,7 @@ function subcommandAt(tokens, at, slot = {}) {
   const isWord = () => j < tokens.length && !tokens[j].separator && !isGitWord(tokens[j]);
   while (isWord()) {
     if (holds(j)) {
-      const glued = withExpansionsMarked(tokens[j].text);
+      const glued = withExpansionsMarked(bare(tokens[j]));
       if (!GLUED_OPTION.test(glued)) return { name: UNREAD_SUBCOMMAND, from: j + 1 };
       // Only a value behind `=` is held whole by its quotes: `-C"$x"` empty is a bare `-C`.
       if (glued.includes(UNQUOTED_MARK) || !glued.startsWith('--')) unread = true;
@@ -2350,10 +2455,10 @@ function subcommandAt(tokens, at, slot = {}) {
     if (braced(j)) break;
     // Options and their values are read with the quotes and escapes off too: `git "-C" /x commit` and `git -\C /x
     // commit` are `git -C /x commit` (1.16.0, escapes).
-    const text = unquote(tokens[j].text, true);
+    const text = unquote(bare(tokens[j]), true);
     if (GLOBAL_VALUED.test(text) && !GLOBAL_NO_VALUE.has(text)) {
       j++;
-      if ((text === '-c' || text === '--config-env') && j < tokens.length && !tokens[j].separator) readKey(shellWord(tokens[j].text));
+      if ((text === '-c' || text === '--config-env') && j < tokens.length && !tokens[j].separator) readKey(shellWord(bare(tokens[j])));
       // git takes the next word as the value whatever it opens with: `git -C -foo commit`.
       if (isWord()) {
         // A braced value may be several words, the subcommand among them: `git -C {.,commit} -m x`.
@@ -2389,8 +2494,8 @@ function subcommandAt(tokens, at, slot = {}) {
  * `comm{it,}` are `commit` and `tag{,x}` is `tag` (SUBCOMMAND_BRACED). A plain
  * word is the exact subcommand still: `commit.mjs` is none.
  */
-function subcommandOf({ text }) {
-  const word = closed(unquote(text, true));
+function subcommandOf(token) {
+  const word = token.shut === undefined ? closed(unquote(token.text, true)) : unquote(bare(token), true);
   const sub = /[{}]/.test(word) ? SUBCOMMAND_BRACED.exec(word.replace(/[{}]/g, '')) : SUBCOMMAND.exec(word);
   return sub ? sub[1] : null;
 }
@@ -3613,9 +3718,11 @@ class TooWide extends TooDeep {}
  * readings of the text. So all the second readings of one command share OTHER_READINGS_BUDGET characters (`later`'s
  * `others`), and a command past it is refused whole (TooDeep), as one past the bracket budget is: what was not read
  * could be the write. A command whose ANSI-C words are short and not nested does not spend it; one that nests them
- * spends it sooner than its size says, a cost accepted — four `sh -c $'…'` levels are past it from 1 111
- * characters where each text opens with zsh's NUL (`\C@`, four second readings a line), from 2 897 with `\0` (two) and
- * from 3 375 where each ends in a digitless `\x` inside a word (three; measured 2026-12-17).
+ * spends it sooner than its size says, a cost accepted. Four `sh -c $'…'` levels around `echo abc; ` repeated, each
+ * level's text ending in one tail (test/guard-pass-2-t1.test.mjs's `nested(4, …)`), are past it from 1 135 characters
+ * with the tail `; echo a\C@b c` (zsh's NUL), from 3 375 with `; echo a\xgb c` (a `\x` with no hex digit behind it)
+ * and from 17 561 with `; echo a\0b c` (measured 2026-12-17, fix round 1 of the release fix: 101, 325 and 1 744
+ * repeats).
  *
  * A CLASS ADDED AFTER 1.10.0 LETS THROUGH NO WRITE 1.10.0 REFUSED (1.10.1). A history write and an invocation read as
  * unread are answered as they always were, level by level; the first write of a later class — CONFIG, TREE, and the
@@ -3644,7 +3751,7 @@ const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false, othe
   if (exhausted) throw new TooDeep();
   // A word a program is handed ends at its NUL: zsh's, standing in a line it reads on (otherLines). A command that
   // holds a NUL of its own, which no shell is handed, is read first with them standing, as 1.16.0 read it.
-  const ended = raw.includes('\0') ? asRead.map((token) => (token.text.includes('\0') ? { ...token, text: token.text.split('\0', 1)[0] } : token)) : asRead;
+  const ended = raw.includes('\0') ? asRead.map((token) => (token.text.includes('\0') ? { ...token, text: token.text.split('\0', 1)[0], shut: 0 } : token)) : asRead;
   const tokens = later.ownNul ? asRead : ended;
   const calls = invocations(tokens);
   // zsh's reading of `>! y`, `>>! y`, `>&! y`: y is the redirection's target, no word of the command (tokenize) —
@@ -3653,6 +3760,9 @@ const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false, othe
     const skipped = new Set([...zshTargets, ...bashJoins]);
     for (const call of invocations(tokens.filter((_, k) => !skipped.has(k)))) calls.push(call);
   }
+  // …and zsh's of a `}` that ends a word or stands alone, where it closes a group and the command (zshReading).
+  const closedByZsh = zshReading(tokens);
+  if (closedByZsh !== null) for (const call of invocations(closedByZsh)) calls.push(call);
   // The command an `env -S` string runs, split as env splits it and read as a line of its own, a level deeper
   // (simpleCommands' `line`, 1.16.0): `env -S'git commit -m x'`, `env -Sgit\ commit`, `env -S 'git\_push'`.
   if (/env/i.test(raw)) for (const c of simpleCommands(tokens)) if (c.line !== undefined) spans.push(c.line);
@@ -3676,7 +3786,16 @@ const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false, othe
   // `--hard)`, which no reader takes them off. A command that holds such a word is read once more with them in it
   // (`closing`), the word no shell makes: the reading this one replaces refused `(git clean -f $'--dr\0y-run') | cat`
   // for its `--dry-run)`, where git is handed `--dr`, and nothing it refused passes now.
-  const parted = ended === tokens ? [] : invocations(ended);
+  // Each such reading is zsh's where zsh makes the word, and is read with zsh's `}` as well (zshReading, fix round 2 of
+  // the release fix): `{ git $'reset\C@x' --hard}` resets in zsh 5.9, which ends the subcommand at its NUL and the group
+  // at `--hard}` (run 2026-12-17). bash's keeps its `}`.
+  const parted = [];
+  const readParted = (words, zsh) => {
+    appendAll(parted, invocations(words));
+    const closed = zsh ? zshReading(words) : null;
+    if (closed !== null) appendAll(parted, invocations(closed));
+  };
+  if (ended !== tokens) readParted(ended, true);
   const handOn = (reading, without, joined, closing) => {
     let differs = false;
     let closers = false;
@@ -3689,9 +3808,9 @@ const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false, othe
       const word = joined ? decoded.replaceAll('\0', '') : decoded.split('\0', 1)[0];
       if (word === unquote(written, true, false, without)) return token;
       differs = true;
-      return { ...token, text: `'${word.replace(/'/g, "'\\''")}'` };
+      return { ...token, text: `'${word.replace(/'/g, "'\\''")}'`, shut: 0 };
     });
-    if (differs) for (const call of invocations(handed)) parted.push(call);
+    if (differs) readParted(handed, reading === AS_ZSH);
     return closers;
   };
   for (const [reading, without, joined] of [[AS_BASH, AS_WRITTEN], [AS_ZSH, NUL_ENDS], [AS_ZSH, NUL_ENDS, true]]) {
@@ -3722,9 +3841,40 @@ function writeOf({ name, args, xargs, config }) {
   if (name === UNREAD_SUBCOMMAND) return false;
   if (WRITES_HISTORY.has(name)) return HISTORY;
   if (xargs && FED_BY_XARGS_WRITES.has(name)) return FED_BY_XARGS_WRITES.get(name);
-  // Each word read without the `)` a subshell's last word carries (1.16.0): `(git reset --hard)` hands git `--hard`.
-  const verdict = WRITES_BY_ARGUMENTS.get(name)(args.map((token) => (token.text.endsWith(')') ? { ...token, text: closed(token.text) } : token)));
-  return verdict === true ? HISTORY : verdict;
+  const reader = WRITES_BY_ARGUMENTS.get(name);
+  // Each word read without the `)` that close a subshell behind it (1.16.0; bare, 1.17.0): `(git reset --hard)` and
+  // `(git reset --hard$(true))` hand git `--hard`, and `--hard\)` is no such flag.
+  const words = args.map((token) => {
+    if (token.shut === undefined) return token.text.endsWith(')') ? { ...token, text: closed(token.text) } : token;
+    return token.shut > 0 ? retext(token, bare(token)) : token;
+  });
+  const verdict = reader(words);
+  if (verdict) return verdict === true ? HISTORY : verdict;
+  // Then once more with each flag an empty expansion may leave read as that flag (flagLeft: `git reset --hard${x}`),
+  // when one does. zsh's `}` is zsh's reading of the words (zshReading).
+  let differs = false;
+  const other = words.map((token) => {
+    const flag = flagLeft(token.text);
+    if (flag === null) return token;
+    differs = true;
+    return { ...token, text: `'${flag.replace(/'/g, "'\\''")}'` };
+  });
+  const again = differs && reader(other);
+  return again === true ? HISTORY : again;
+}
+
+/**
+ * A FLAG AN EMPTY EXPANSION LEAVES (1.17.0): the flag a word that holds an expansion or a substitution, quoted or not,
+ * is with every one of them empty — or null, where it is none or the same word. `git reset --hard${x}`, `--hard"$x"`
+ * and `--hard$(true)` reset in bash 3.2 and zsh 5.9 with `x` unset (run 2026-12-17). Read only as empty: what one may
+ * hold is not guessed at; a single-quoted span holding a `$` is literal and the word is left whole.
+ */
+function flagLeft(text) {
+  if (!SUBSTITUTED.test(text)) return null;
+  const marked = withExpansionsMarked(text, true);
+  if (marked.includes(LITERAL_MARK)) return null;
+  const word = marked.replace(MARKS, '');
+  return word.startsWith('-') && word !== unquote(text, true) ? word : null;
 }
 /**
  * THE ROLES THIS GUARD CONTAINS. Every shipped definition runs the same Bash
@@ -5316,6 +5466,33 @@ const WORD_RULES = new Map([
 const FED = '\u0000fed\u0000';
 
 /**
+ * THE PAIRS A COMMAND'S XARGS ARE READ IN (fix round 2 of the release fix). bashWrites reads each word of a pipeline,
+ * each name a here-string or a heredoc hands it, and each find of it against every write of a fed name the pipeline
+ * holds — a product, which many words and many placeholders make quadratic in the command: `xargs -I{} rm {}0 …
+ * {}2999 <<< 'a0 … a2999'` (35 KB) and `echo a0 … a2999 | xargs -I{} rm {}0 … {}2999` ran the guard out of heap,
+ * the second on main too (run 2026-12-17). So each name an input hands, and each pair of a distinct word and such a
+ * write, is spent from one allowance for the command, and past it the command is refused whole (TooDeep), as one past
+ * the bracket budget is: what was not read could be the write. A PAIR IS SPENT BY WHAT IT BUILDS (fix round 3 of the
+ * release fix): once for every FED_PAIR_LENGTH characters of the name it makes — `xargs -I{} rm` and 6 000 `{}` against
+ * the names `b0 … b5999` (45 KB) built each name 6 000 times over and took 4.3 s, one pair each (run 2026-12-17).
+ * 118 000 distinct names a here-string hands one writer are read in 0.7 s, 119 000 are too many (each is spent as it is
+ * read and as it is paired), and 200 000 words echoed into it are read in 1.0 s (measured 2026-12-17).
+ */
+const FED_PAIRS_BUDGET = 1 << 18;
+const FED_PAIR_LENGTH = 32;
+
+/**
+ * `list` with each of `items` pushed onto it, one at a time (1.17.0, fix round 1 of the release fix): a list the
+ * command's words make is never spread into one call — Node 20.19 throws a RangeError between 100 000 and 110 000
+ * arguments (run 2026-12-17), the top level answers 0, and the command runs (`git config --bogus` and 200 000 words,
+ * then `; rm .omelette/backlog.md`).
+ */
+function appendAll(list, items) {
+  for (const item of items) list.push(item);
+  return list;
+}
+
+/**
  * What a command xargs or a find runs writes (1.16.0): its own rule (WORD_RULES) applied to its words, where FED stands
  * for the names it is handed — the program's own rule decides, so `mv` away (the curated rule's way out), `cp` out
  * and `sed` without `-i` write none of them. `literal`: the writes that hold no FED, of the command's own words
@@ -5339,7 +5516,7 @@ function fedWrites(name, words, intoDir) {
 function xargsNames(lines) {
   const names = [];
   for (const line of lines.flatMap((text) => text.split('\n'))) {
-    const trimmed = line.replace(/^[ \t]+|[ \t]+$/g, '');
+    const trimmed = trimBlanks(line);
     if (!trimmed) continue;
     names.push(unquote(trimmed, true));
     for (const word of trimmed.split(/[ \t]+/)) names.push(unquote(word, true));
@@ -5445,6 +5622,67 @@ function closed(word) {
   let end = word.length;
   while (end > 0 && word.charCodeAt(end - 1) === 0x29) end--;
   return end === word.length ? word : word.slice(0, end);
+}
+
+/**
+ * A word, as written, without the `}` zsh closes a group with (1.17.0): zsh ends a word and the group around it at the
+ * word's last `}` when that brace is unquoted, unescaped and matches no `{` of the word, and calls it a parse error where
+ * no group is open — `{ git reset --hard}` resets in zsh 5.9, `{ printf %s a}}` prints `a}`, `{ printf %s x{a}}` prints
+ * `x{a}`, `{ printf %s a}b }` prints `a}b` (run 2026-12-17). bash 3.2 keeps the brace in the word, and there the group
+ * is never closed: nothing runs. The word whole where its last `}` is none such.
+ */
+function zshClosed(word) {
+  if (!word.endsWith('}')) return word;
+  let open = 0;
+  for (let i = 0; i < word.length; i++) {
+    const c = word[i];
+    if (c === '\\') i++;
+    else if (c === "'") { i = word.indexOf("'", i + 1); if (i < 0) return word; }
+    else if (c === '$' && word[i + 1] === "'") i = ansiC(word, i + 2).end;
+    else if (c === '"') { for (i++; i < word.length && word[i] !== '"'; i++) if (word[i] === '\\') i++; }
+    else if (c === '{') open++;
+    else if (c === '}' && open > 0) open--;
+    else if (c === '}' && i === word.length - 1) return word.slice(0, -1);
+  }
+  return word;
+}
+
+/**
+ * A word of the command as the shell hands it on, without the `)` that close a subshell behind it (1.17.0, fix round 1
+ * of the release fix): tokenize counts them (`shut`), so `--hard$(true))` is `--hard$(true)` and `x\)` keeps its
+ * escaped `)` — `git -c a.b=x\) commit -m x` commits in both shells (run 2026-12-17). A word made anywhere else, which
+ * carries no count, is read by closed.
+ */
+const bare = (token) => (token.shut === undefined ? closed(token.text) : token.text.slice(0, token.text.length - token.shut));
+
+/** A token with another text: no closers counted, and no brace words its old text cached (tokenBraces). */
+const retext = (token, text) => {
+  const copy = { ...token, text, shut: 0 };
+  delete copy.braces;
+  return copy;
+};
+
+/**
+ * ZSH'S READING OF THE WORDS (1.17.0, fix round 1 of the release fix): the git rule's words as zsh 5.9 reads them, or
+ * null where it reads them as bash 3.2 does. zsh ends a command and its group at a word's last `}` that matches no `{`
+ * of it (zshClosed) — and at a `}` that stands alone, anywhere — so such a word is read without it and a separator
+ * stands behind it: `{ git reset --hard}` resets in zsh, `{ echo commit -m x | xargs git -C . }` commits there, xargs
+ * handing git its subcommand (run 2026-12-17). bash keeps the `}` in the word, where git's walk reads on past it: `git
+ * -c a.b=x} commit -m x` commits in bash, `git -C } commit -m x` in a directory `}` too (the same run). Both readings
+ * are asked (forbidden).
+ */
+function zshReading(tokens) {
+  let words = null;
+  tokens.forEach((token, k) => {
+    const text = token.separator ? '' : bare(token);
+    // A `}` where a command starts closes the group in both shells: read alike.
+    const read = text.endsWith('}') && (text !== '}' || (k > 0 && !tokens[k - 1].separator)) ? zshClosed(text) : text;
+    if (read === text) { if (words !== null) words.push(token); return; }
+    if (words === null) words = tokens.slice(0, k);
+    if (read !== '') words.push(retext(token, read));
+    words.push({ text: ';', quoted: false, separator: true });
+  });
+  return words;
 }
 
 /**
@@ -5572,6 +5810,14 @@ function envSplit(run, k, word) {
  * may run it as a program rather than as the shell's own (SHELL_OWN_WRAPPERS, TIME_KEYWORD_AFTER), or a `|` before
  * it makes it a pipeline's member, which bash runs in a subshell (run: `true | cd x` leaves bash where it was; the
  * walk of bashWrites keeps the old directories after a `cd` a `|` follows by itself).
+ *
+ * A word tokenize counted the closers of (`shut`) closes that many groups (fix round 2 of the release fix): a spaced
+ * `)` is the word before it's own (tokenize, A WORD THAT IS ONLY CLOSERS), and that word may hold a `(`, where shutBy
+ * counts none — `( echo .omelette/backlog.md "(" ); echo x | xargs rm` hands xargs `x` alone. A word made anywhere
+ * else is counted by shutBy, as before. Such a word is an argument without them by that count too (bare, fix round 3
+ * of the release fix), where closed stops at a `(`: `( rm 'a(b)/../.omelette/backlog.md' )` and the same with the `)`
+ * glued remove the backlog in bash 3.2 and zsh 5.9 (run 2026-12-17). `shut`: each argument's count, undefined where
+ * its word carries none, for the readers of `raw`.
  */
 function simpleCommands(tokens, closers = []) {
   const commands = [];
@@ -5600,7 +5846,7 @@ function simpleCommands(tokens, closers = []) {
     if (run.length && (run[0].raw[0] === '}' || GROUP_ENDS.has(head))) groups.pop();
     let timeSpot = true; // a bare `time` here would be the shell's keyword (TIME_KEYWORD_AFTER)…
     let spent = false; //   …unless a wrapper or an assignment came before it in this command
-    let command = { name: null, folded: null, args: [], raw: [], at: start };
+    let command = { name: null, folded: null, args: [], raw: [], shut: [], at: start };
     for (let k = 0; k < run.length; k++) {
       if (value) { value = false; continue; }
       const lead = /^[({!]+/.exec(run[k].word)?.[0] ?? '';
@@ -5633,7 +5879,8 @@ function simpleCommands(tokens, closers = []) {
         continue;
       }
       const rest = run.slice(k + 1);
-      command = { name: basename(word), folded: basename(word).toLowerCase(), args: rest.map(({ word: arg }) => closed(arg)), raw: rest.map(({ raw }) => raw), at: run[k].at };
+      const args = rest.map(({ word: arg, raw, shut }) => (shut === undefined ? closed(arg) : unquote(raw.slice(0, raw.length - shut), true)));
+      command = { name: basename(word), folded: basename(word).toLowerCase(), args, raw: rest.map(({ raw }) => raw), shut: rest.map(({ shut }) => shut), at: run[k].at };
       // The command an `env -S` string made, as a line of its own (1.16.0): the git rule reads it (forbidden).
       if (splices) command.line = [run[k].raw, ...command.raw].join(' ');
       // `case`, `for` and `select` are the command's name here; written bare, each opens a compound to its `esac` or `done`.
@@ -5642,8 +5889,8 @@ function simpleCommands(tokens, closers = []) {
     }
     let closes = run.some(({ raw }) => raw.endsWith(')'));
     // Each unescaped `)` that ends a word closes the innermost group — save inside a `case`, where it ends a pattern.
-    const shutAll = (raw) => { for (let n = shutBy(raw); n > 0 && groups.length && groups[groups.length - 1] !== 'case'; n--) groups.pop(); };
-    for (const { raw } of run) shutAll(raw);
+    const shutAll = (raw, shut = shutBy(raw)) => { for (let n = shut; n > 0 && groups.length && groups[groups.length - 1] !== 'case'; n--) groups.pop(); };
+    for (const { raw, shut } of run) shutAll(raw, shut);
     // A redirection's word of this run that ends in `)`, a target or not: `(cd x 2>&1) && …` ends the subshell there.
     for (; nextCloser < closers.length && closers[nextCloser].at <= end; nextCloser++) {
       closes = true;
@@ -5668,7 +5915,7 @@ function simpleCommands(tokens, closers = []) {
       end = -1;
       separators = '';
     }
-    run.push({ word: unquote(token.text, true), raw: token.text, at });
+    run.push({ word: unquote(token.text, true), raw: token.text, at, shut: token.shut });
   });
   if (end >= 0) {
     flush(end, separatorOf(separators));
@@ -5895,13 +6142,14 @@ function bashWrites(command, cwd, interpreters = null) {
   const firstCd = commands.find(({ name }) => CD_LIKE.has(name));
   const afterCd = (at) => firstCd !== undefined && firstCd.at < at;
   // Each glob word with its patterns: the word as the shell matches it, its quoting kept as backslashes (unquote's
-  // `pattern`), one per spelling — `b[a]]x` and `b[a\]]x` are one word and two patterns.
+  // `pattern`), one per spelling — `b[a]]x` and `b[a\]]x` are one word and two patterns. Its closers off as its argument's
+  // are (simpleCommands): `( rm 'a(b)'/../.omelette/back*.md )` removes the backlog (fix round 3 of the release fix).
   const globWords = new Map();
-  for (const { args, raw } of commands) {
+  for (const { args, raw, shut } of commands) {
     args.forEach((arg, k) => {
       if (!globbed(raw[k], true)) return;
       if (!globWords.has(arg)) globWords.set(arg, new Set());
-      globWords.get(arg).add(closed(unquote(raw[k], true, true)));
+      globWords.get(arg).add(shut[k] === undefined ? closed(unquote(raw[k], true, true)) : unquote(bare({ text: raw[k], shut: shut[k] }), true, true));
     });
   }
   const found = [];
@@ -5939,14 +6187,15 @@ function bashWrites(command, cwd, interpreters = null) {
   // names xargs reads stand as FED, in place of each placeholder (`-I {}`, `-J %`, `-i`) or after the command's words
   // — twice where they may be several words (`echo src/x .omelette/backlog.md | xargs mv` replaces the backlog).
   const fedBy = new Map();
-  for (const { folded, args, raw, at, pipeline } of commands) {
+  for (const { folded, args, raw, shut, at, pipeline } of commands) {
     const intoDir = (dest) => intoDirectory(dest, cwd, afterCd(at));
     const rule = WORD_RULES.get(folded);
     if (rule) for (const write of rule(args, intoDir)) add(write, at);
     if (folded !== 'xargs') continue;
-    // A subshell's `)` glued to a word is no part of it: `(echo f | xargs rm)` runs rm.
+    // A subshell's `)` glued to a word is no part of it: `(echo f | xargs rm)` runs rm — by tokenize's count of them
+    // (bare, fix round 3 of the release fix): `(echo x | xargs rm 'a(b)/../.omelette/backlog.md')` removes the backlog.
     const words = [{ text: 'xargs', separator: false }];
-    for (const text of raw) words.push({ text: closed(text), separator: false });
+    raw.forEach((text, k) => words.push({ text: bare({ text, shut: shut[k] }), separator: false }));
     // Past xargs' own options, the command it runs is read as any command is (simpleCommands): its wrappers with their
     // options and values (`xargs stdbuf -o0 rm`, `xargs sudo -u x rm`), its words with their escapes off (`xargs r\m`).
     const { start, replace } = xargsCommand(words, 0);

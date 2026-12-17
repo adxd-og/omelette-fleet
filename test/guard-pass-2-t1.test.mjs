@@ -10,7 +10,9 @@
  * they run. T1c's rows — the control escapes `\cX`, `\C-x`, `\M-x`, and what
  * stands behind zsh's NUL — ran the same way on 2026-12-17, and so did T1d's:
  * a decoded word glued to what closes a subshell or a group, and a pipe an
- * expansion makes.
+ * expansion makes. So did the release fix's (A): a plain word glued to such a
+ * closer, and a flag an empty expansion leaves; a control there that reaches git
+ * names the read-only git it runs.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -171,6 +173,9 @@ test('rule 3: bash 3.2 pairs the bracket behind `"$$` on its way to the closing 
     [`echo "$$\\\n(" ; ${WRITE} ; echo ")"`, 2], //                             zsh
     // bash's end, the write behind a `#` that is a comment to zsh only (zsh: unmatched `"`); spelled out, as the cost names it
     [`echo "$$(" # ")\n" ; ${WRITE} ; echo "\n"`, 2], //                        bash
+    // …and one zsh reads as a quoted heredoc's body, which only the unread rest refuses (fix-a-rule3-result.txt)
+    [`echo "$$(" ; cat <<'E' ")"\n${WRITE}\nE`, 2], //                          bash
+    [`echo "$$(x)" ; cat <<'E' ")"\n${WRITE}\nE`, 0],
     [`echo "$$(x)"; ${TEXT}`, 0], //                                            a plain bracket ends the same way in both
     [`echo "$\${x}"; ${TEXT}`, 0],
   ]);
@@ -380,6 +385,126 @@ test('T1d, N3, its accepted cost: the word is still read with its `)` in it, the
   ]);
 });
 
+// The release's fix dispatch: each row ran on 2026-12-17 through the same fake `git` (fix-a-result.txt,
+// fix-a-controls-result.txt); the shell a comment names is the one that ran the write.
+test('release fix A1–A3: what closes a subshell ends the word behind it — an fd number, a reserved word or a `}` glued to the `)` starts a word of its own', () => {
+  rows([
+    ['(git reset --hard)2>/dev/null', 2],
+    ['(git reset --hard)2>&1', 2],
+    ['(git reset --hard)1>/dev/null', 2],
+    ['if true; then (git reset --hard)fi', 2],
+    ['if (git stash)then :; fi', 2],
+    ['for i in 1; do (git reset --hard)done', 2],
+    ['case x in x) (git reset --hard)esac', 2],
+    ['{ (git reset --hard)}', 2],
+    ['(git log)2>/dev/null', 0], //               `git log`
+    ['if true; then (git status)fi', 0], //       `git status`
+    ['(git stash list)2>&1', 0], //               `git stash list`
+    ['git checkout $(echo ma)in', 0], //          the `)` of a substitution ends no word: `git checkout main`
+    ['git checkout +(main)x', 0], //              nor does a glued group's: a pattern neither shell runs git for
+  ]);
+});
+
+test('release fix A4–A5: zsh closes a group at a `}` glued to the word, and what closes the command is no word xargs hands git', () => {
+  rows([
+    ['{ git reset --hard}', 2], //                                             zsh
+    ['( echo commit -m x | xargs git )', 2, UNREAD],
+    ['(echo commit -m x|xargs git)', 2, UNREAD],
+    ['if true; then (echo commit -m x | xargs git -C .)fi', 2, UNREAD], //    `-C .` is git's, `fi` is not
+    ['{ echo commit -m x | xargs git}', 2, UNREAD], //                         zsh
+    ['{ echo commit -m x | xargs git }', 2, UNREAD], //                        zsh
+    ['{ git log --oneline}', 0], //                                            `git log --oneline` (zsh)
+    ['echo . | xargs -I{} git -C {} status', 0], //                            `git -C . status`: `{}` closes nothing
+    ['( echo a | xargs echo )', 0],
+  ]);
+});
+
+// Fix round 1 of the release fix: each row ran on 2026-12-17 through the same fake `git` (round1-area-result.txt), the
+// `-c`, `--exec-path` and `-C }` rows through git 2.38.1 and 2.54 too (round1-r2-realgit-result.txt): each commit
+// row committed in the shell its comment names.
+test('fix round 1: a `)` the shell keeps in the word ends nothing, and a word behind a closing `)` — a redirection\'s included — is none of git\'s', () => {
+  rows([
+    ['git -c a.b=x\\) commit -m x', 2], //                                                     both: git is handed `a.b=x)`
+    ['git -ca.b=x\\) commit -m x', 2], //                                                      both
+    ['git --exec-path=x\\) commit -m x', 2], //                                                both
+    ['(git -c a.b=x\\) commit -m x)', 2], //                                                   both
+    ['if true; then (echo commit -m x | xargs git -C "$(pwd)")fi', 2, UNREAD], //             both
+    ['if true; then (echo commit -m x | xargs git -C "$(pwd)") fi', 2, UNREAD], //            both
+    ['if true; then (echo commit -m x | xargs git 2>&1)fi', 2, UNREAD], //                    both
+    ['if true; then (echo commit -m x | xargs git -C . 2>/dev/null)fi', 2, UNREAD], //        both
+    ['for i in 1; do (echo commit -m x | xargs git 2>&1)done', 2, UNREAD], //                 both
+    ['echo commit -m x | (xargs git)', 2, UNREAD], //                                          both
+    ['echo commit -m x | (xargs -n9 git -C .)', 2, UNREAD], //                                 both
+    ['echo commit -m x | ( (xargs git))', 2, UNREAD], //                                       both
+    ['git -c a.b=x\\) log -1', 0], //                                                          `git log`
+    ['(git reset --hard\\))', 0], //                                                           git is handed `--hard)`
+    ['(git reset --soft$(true))', 0],
+    ['echo commit | (xargs echo)', 0],
+  ]);
+});
+
+test('fix round 1: a `}` is the word\'s own to bash, and closes the command in zsh — git\'s words are read both ways', () => {
+  rows([
+    ['git -c a.b=x} commit -m x', 2], //                                bash: git is handed `a.b=x}`
+    ['git -c a.b=} commit -m x', 2], //                                 bash
+    ['{ git -c a.b=x} commit -m x; }', 2], //                           bash
+    ['{ mkdir \\}; git -C } commit -m x; }', 2], //                     bash: a directory `}`, its repository above it
+    ['{ echo commit -m x | xargs git --no-pager}', 2, UNREAD], //       zsh
+    ['{ echo commit -m x | xargs git -C . }', 2, UNREAD], //            zsh
+    ['{ git reset --hard${x}}', 2], //                                  zsh
+    ['git -c a.b=x\\} commit -m x', 2], //                              both: an escaped `}` closes nothing
+    ['{ git -c a.b=x} log -1; }', 0], //                                `git log` (bash)
+    ['{ git status; }', 0],
+    ['{ echo a | xargs echo }', 0],
+  ]);
+});
+
+// Fix round 2 of the release fix: each row ran on 2026-12-17 through the same fake `git` (round2-git-result.txt); a
+// refused row ran its write in the shell its comment names, a control ran the read it names or nothing.
+test('fix round 2: a word behind a subshell\'s `)` starts after the command ended, and a spaced `)` closes the word before it — a read stays a read', () => {
+  rows([
+    ['if true; then (git branch)fi', 0], //                  `git branch`, both shells
+    ['{ (git tag)}', 0], //                                   `git tag`
+    ['for i in 1; do (git branch)done', 0], //               `git branch`
+    ['(git tag)fi', 0], //                                    a syntax error in both: nothing runs
+    ['if true; then (git branch b)fi', 2], //                 both
+    ['if true; then ( git commit -m x )fi', 2], //            both
+    ['( echo commit -m x | xargs git )', 2, UNREAD], //       both
+  ]);
+});
+
+test('fix round 2: a `(` that opens a word at argument position is zsh\'s glob group, the word\'s own — save behind a case header\'s `in`', () => {
+  rows([
+    ['mkdir xy; git -C (x)y commit -m x', 2], //               zsh: `git -C xy commit -m x`
+    ['mkdir xy; git --git-dir (x)y reset --hard', 2], //       zsh
+    ['git -C (x) commit -m x', 2], //                          neither shell runs it (zsh: no match); refused as HEAD refused it
+    ['case x in (x)git commit -m x;; esac', 2], //             bash: the pattern `(x)`, then the commit
+    ['echo commit -m x | case x in (x)xargs git;; esac', 2, UNREAD], // bash, then xargs commits (round3-nit-git-result.txt)
+    ['mkdir xy; git -C (x)y log -1', 0], //                    zsh: `git -C xy log -1`
+  ]);
+});
+
+test('fix round 2: zsh closes the group at a `}` behind a word only zsh decodes, in each reading zsh makes', () => {
+  rows([
+    ["{ git $'reset\\C@x' --hard}", 2], //                     zsh: `git reset --hard`
+    ['{ git reset\0x --hard}', 2], //                          a NUL of the command's own: read as zsh ends the word
+    ["{ git $'log\\C@x' --oneline}", 0], //                    zsh: `git log --oneline`
+    ['{ git log\0x --oneline}', 0],
+  ]);
+});
+
+test('release fix A6: a flag an empty expansion leaves is read as that flag', () => {
+  rows([
+    ['git reset --hard${x}', 2], //     `x` unset
+    ['git reset --hard"$x"', 2],
+    ['git reset --hard$(true)', 2],
+    ['git reset ${x}--hard', 2],
+    ['git reset --soft${x}', 0], //     `git reset --soft`
+    ["git reset '--hard$x'", 0], //     git is handed `--hard$x`, literal
+    ['git log --format=$f -1', 0],
+  ]);
+});
+
 test('T1d, M1: a pipe an expansion makes is a pipe — zsh joins eval\'s words once it has expanded them, and the bash on that pipe drops the NUL', () => {
   rows([ // zsh stashes in each, or commits
     ["x=$'\\x7c'; eval $'echo git sta\\0sh' $x sh", 2], //                                 M1
@@ -414,7 +539,8 @@ test('T1d, M1, its accepted cost: a NUL word that spells a write beside an expan
 test('the second readings of one command share an allowance: past it the command is refused whole, in bounded time', () => {
   // Four levels, each ending in a digitless escape inside a word: three second readings of each line, two of them the
   // line's length, where a line can have six — and a nesting with more of them a level spends the allowance sooner:
-  // four levels that each open with zsh's NUL (`\C@`) are past it from 1 111 characters (measured 2026-12-17).
+  // the same four levels ending in zsh's NUL (`\C@`) in place of `\x` are past it from 1 135 characters, against 3 375
+  // here (measured 2026-12-17).
   // Measured 2026-12-16 on 195 KB: 0.23 s with the allowance, 2.8 s reading every one, 0.17 s for the control, which
   // holds no such escape. The bound is relative to that control on the machine the test runs on.
   const path = guard();
