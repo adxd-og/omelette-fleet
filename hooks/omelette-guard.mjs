@@ -3837,21 +3837,69 @@ function rangeEnd(chars, e, zsh, escapes) {
  * expands `b[[.a.]cklog.md` to backlog.md, run, where bash 3.2 reads a collating symbol and leaves it), carries `zsh`,
  * zsh's reading of it (globReading), and a name matches where either reading does (globMatches); otherwise `zsh` is
  * null.
+ *
+ * `zshAlone` (1.17.0, spec T4): zsh's reading alone, in `tokens` and `min` (`zsh` null) — a component of a word read as
+ * zsh splits it (zshComponents), which bash never reads that way.
  */
-function globPattern(text, find = false) {
+function globPattern(text, find = false, zshAlone = false) {
   const chars = Array.from(text);
   const escapes = !find;
-  // closes[j]: the `]` that closes a bracket whose next member starts at j, or -1 — as bash reads the members, or zsh.
-  const closes = (zsh) => {
-    const at = new Int32Array(chars.length + 1).fill(-1);
-    for (let j = chars.length - 1; j >= 0; j--) at[j] = chars[j] === ']' ? j : at[bracketItem(chars, j, zsh, escapes).next];
-    return at;
-  };
-  const closeFrom = text.includes('[') ? closes(false) : null;
-  const bash = globReading(chars, closeFrom, false, escapes);
-  const zsh = !find && (bash.parted || /\[(?:[!^]?\]|[.=])/.test(text)) ? globReading(chars, closes(true), true, escapes) : null;
+  const closes = (zsh) => bracketCloses(chars, zsh, escapes);
+  const closeFrom = text.includes('[') ? closes(zshAlone) : null;
+  const bash = globReading(chars, closeFrom, zshAlone, escapes);
+  const zsh = !find && !zshAlone && (bash.parted || /\[(?:[!^]?\]|[.=])/.test(text)) ? globReading(chars, closes(true), true, escapes) : null;
   const literal = (reading) => reading === null || reading.tokens.every((t) => typeof t === 'string');
-  return { tokens: bash.tokens, min: bash.min, zsh, literal: literal(bash) && literal(zsh), deep: /^\*\*+$/.test(text), find };
+  return { tokens: bash.tokens, min: bash.min, zsh, literal: literal(bash) && literal(zsh), deep: /^\*\*+$/.test(text), find, zshAlone };
+}
+
+/** closes[j]: the `]` that closes a bracket whose next member starts at j, or -1 — as bash reads the members, or zsh (bracketItem). */
+function bracketCloses(chars, zsh, escapes) {
+  const at = new Int32Array(chars.length + 1).fill(-1);
+  for (let j = chars.length - 1; j >= 0; j--) at[j] = chars[j] === ']' ? j : at[bracketItem(chars, j, zsh, escapes).next];
+  return at;
+}
+
+/**
+ * ZSH'S READING OF A BRACKET THAT HOLDS A `/` (1.17.0, spec T4): the word's components as zsh 5.9 splits it, or null for
+ * a word whose brackets hold none. bash splits a word at every `/` before it matches (globSteps: `b[a/x]cklog.md` is
+ * `b[a` and `x]cklog.md`, two literal components); zsh reads a bracket whose set holds a `/` as one set inside one
+ * component, the `/` in it matching nothing (no name holds one). So zsh splits at each `/` outside a bracket, the
+ * bracket closing where zsh closes it (bracketItem with `zsh`) and a backslash making the character after it literal;
+ * its components are compiled with zsh's reading alone (globPattern's `zshAlone`), and a `..` among them folds the one
+ * before it, as globSteps folds bash's. Run 2026-12-17 (zsh 5.9 `-f`, `print -rl --`; bash 3.2.57, `printf '%s\n'`):
+ *   - zsh expands to .omelette/backlog.md each of `.omelette/b[a/x]cklog.md`, `b[!/]…` and `b[^/]…` (a negated `/` is
+ *     any one character), `b[a/]…`, `b[/a]…`, `b[]/a]…`, `b[[:alpha:]/]…`, `b[/-b]…` (a range from `/`), `b[a/x/y]…`,
+ *     `b[a/../x]…` (one set: no `..` in it), `.omelett[e/x]/backlog.md` and `.omele[t/x]te/backlog.md` (in a
+ *     directory component), `.omelett[e/x]/b[a/x]cklog.md` (two in one word), and `b[a'/'x]…`, `b[a"/"x]…`, `b[a\/x]…`
+ *     (a quoted or escaped `/` in the set is one all the same) — where bash 3.2 leaves every one of them as written;
+ *   - zsh matches nothing with `b[/]…`, `b[a-/]…` (a reversed range), `.omelett[e/]backlog.md`, `[./]omelette/…`, and
+ *     `b[[.a.]/]…` or `b[[=a=]/]…` (zsh's `[.` and `[=` open nothing: the set closes at the first `]`);
+ *   - an unclosed `[` (`b[a/xcklog.md`, `b[a/x\]cklog.md`) is a bad pattern, and zsh runs nothing; a quoted or escaped
+ *     `[` (`b'['a/x]…`, `b\[a/x]…`) opens no set: both are left to bash's reading;
+ *   - zsh matches neither `.` nor `..` with a glob component (`.?/.omelette/…` and `.[./]/.omelette/…` reach nothing
+ *     from a subdirectory, where bash's `.?` is `..`): globWalk reads no dot for a `zshAlone` component.
+ */
+function zshComponents(word) {
+  if (!word.includes('[') || !word.includes(sep)) return null;
+  const chars = Array.from(word);
+  const closeFrom = bracketCloses(chars, true, true);
+  const parts = [];
+  let from = 0;
+  let held = false;
+  for (let i = 0; i < chars.length; i++) {
+    const c = chars[i];
+    if (c === '\\') { i++; continue; }
+    if (c === sep) { parts.push(chars.slice(from, i).join('')); from = i + 1; continue; }
+    if (c !== '[') continue;
+    const start = i + (chars[i + 1] === '!' || chars[i + 1] === '^' ? 2 : 1);
+    if (start >= chars.length) continue;
+    const end = closeFrom[chars[start] === ']' ? start + 1 : bracketItem(chars, start, true, true).next];
+    if (end < 0) { if (chars[start] === ']') i = start; continue; } // `[]` or `[!]` alone: zsh's empty set (globReading)
+    if (chars.slice(i, end).includes(sep)) held = true;
+    i = end;
+  }
+  parts.push(chars.slice(from).join(''));
+  return held ? parts : null;
 }
 
 /**
@@ -4053,27 +4101,43 @@ const walkCache = new Map();
 /**
  * The paths a writer's word names (globWalk), kept for the event: a word read from one base is read once, and so are
  * two spellings that compile to one walk (1.16.0) — `ledger'-'*` and `ledger-*` are two texts and one pattern, where
- * `ba'*'*` and `ba**` are two patterns (a quoted `*` is a character).
+ * `ba'*'*` and `ba**` are two patterns (a quoted `*` is a character). A word whose bracket holds a `/` names what
+ * either shell's reading reaches (1.17.0, spec T4): bash's and zsh's (zshComponents), each walked.
  */
 function expandGlob(base, word) {
   const key = `${base}\0${word}`;
   if (!globCache.has(key)) {
-    const steps = globSteps(base, word);
-    const walk = walkKey(steps);
-    if (!walkCache.has(walk)) walkCache.set(walk, globWalk(steps));
-    globCache.set(key, walkCache.get(walk));
+    const walked = (steps) => {
+      const walk = walkKey(steps);
+      if (!walkCache.has(walk)) walkCache.set(walk, globWalk(steps));
+      return walkCache.get(walk);
+    };
+    const hits = walked(globSteps(base, word));
+    const zsh = zshComponents(word);
+    if (zsh === null) globCache.set(key, hits);
+    else {
+      // zsh's reading twice: a `..` after a glob component folded as text, and read as the directory above what the
+      // glob matched (globSteps' `up`, fix round 1 of T4) — one walk where the word has no such `..`.
+      const paths = new Set(hits.map(({ path }) => path));
+      const zshHits = [];
+      for (const hit of [...walked(globSteps(base, word, zsh)), ...walked(globSteps(base, word, zsh, true))]) {
+        if (!paths.has(hit.path)) { paths.add(hit.path); zshHits.push(hit); }
+      }
+      globCache.set(key, hits.concat(zshHits));
+    }
   }
   return globCache.get(key);
 }
 
 /**
  * What a walk (globWalk) reads, as text: each step's text, or its glob's compiled readings (globPattern) — `deep`,
- * then the tokens of bash's reading and of zsh's. Two words with one key are one walk.
+ * `zshAlone`, then the tokens of bash's reading and of zsh's — or null for an `up` (globSteps). Two words with one key
+ * are one walk.
  */
 function walkKey(steps) {
   const item = (it) => (it.c !== undefined ? it.c : it.lo !== undefined ? [it.lo, it.hi] : { cls: it.cls === null ? null : String(it.cls) });
   const token = (t) => (typeof t === 'string' ? t : t === ANY_ONE ? 1 : t === ANY_RUN ? 2 : [t.negated, t.ranged, t.items.map(item)]);
-  return JSON.stringify(steps.map(({ text, glob }) => (glob ? [glob.deep, glob.tokens.map(token), glob.zsh && glob.zsh.tokens.map(token)] : text)));
+  return JSON.stringify(steps.map(({ text, glob, up }) => (glob ? [glob.deep, glob.zshAlone, glob.tokens.map(token), glob.zsh && glob.zsh.tokens.map(token)] : up ? null : text)));
 }
 
 /**
@@ -4085,9 +4149,11 @@ function walkKey(steps) {
  * link, goes on to a next step. A last step without a glob is checked for existence. The word is a pattern
  * (bashWrites' `pattern`): a backslash makes the character after it literal, and a step without a glob is joined
  * without its backslashes. As the shells expand: bash 3.2 lets a pattern opening on `.` match `.` and `..` in a
- * directory component (`.*` then a slash is `../`); zsh reads a `**` component as zero or more directories, none a dot
+ * directory component (`.*` then a slash is `../`), and zsh never (a component read as zsh alone reads it, `zshAlone`,
+ * 1.17.0: zshComponents); zsh reads a `**` component as zero or more directories, none a dot
  * name or a link, bash as one directory, a link included. A link is never read through: a link a directory component
- * matched goes on through literal steps alone.
+ * matched goes on through literal steps alone. An `up` step (zsh's `..` after a glob component, globSteps) goes to the
+ * directory above each path the steps before it reached, as text, and reads nothing.
  *
  * ONE WALK, first in first out over (directory, step) states, each seen once: the shallow states are read before the
  * deep ones — a `**` spanning no directory first of all — and every read, the existence check included, counts
@@ -4110,8 +4176,9 @@ function globWalk(steps) {
   let read = 0;
   for (let q = 0; q < queue.length; q++) {
     const { path, k, link, depth } = queue[q];
-    const { text, glob } = steps[k];
+    const { text, glob, up } = steps[k];
     const last = k === steps.length - 1;
+    if (up) { push(dirname(path), k + 1, false); continue; } // the directory above a match, as text (globSteps)
     if (!glob) {
       const p = childPath(path, text);
       if (!last) { push(p, k + 1, link); continue; }
@@ -4138,25 +4205,35 @@ function globWalk(steps) {
     for (const e of readDir(path) ?? []) {
       if ((last || e.dir || e.link) && globMatches(glob, e.name, (e.chars ??= Array.from(e.name)))) push(childPath(path, e.name), k + 1, e.link);
     }
-    if (!last) for (const dot of ['.', '..']) if (globMatches(glob, dot)) push(dot === '.' ? path : dirname(path), k + 1, false);
+    if (!last && !glob.zshAlone) for (const dot of ['.', '..']) if (globMatches(glob, dot)) push(dot === '.' ? path : dirname(path), k + 1, false);
   }
   return [...hits].map(([path, link]) => ({ path, link }));
 }
 
-/** The steps of `word`'s walk from `base` (globWalk): a `{ glob }` for each component holding one, a `{ text }` for each run of the others, joined. */
-function globSteps(base, word) {
+/**
+ * The steps of `word`'s walk from `base` (globWalk): a `{ glob }` for each component holding one, a `{ text }` for each
+ * run of the others, joined. Its components are bash's, the word split at every `/`, or `zsh`'s when given
+ * (zshComponents), each compiled as zsh alone reads it. A `..` folds the component before it as text; with `up`, in
+ * zsh's, a `..` after a glob component (or after such a `..`) is an `{ up }` step instead, the directory above each
+ * one the glob matched (fix round 1 of T4, run 2026-12-17: zsh expands `sr[c/x]/../.omelette/backlog.md` to
+ * src/../.omelette/backlog.md, and runs nothing when no directory matches `sr[c/x]`). expandGlob reads both.
+ */
+function globSteps(base, word, zsh = null, up = false) {
   const parts = isAbsolute(word) ? [] : base.split(sep).filter(Boolean).map((text) => ({ text, glob: null }));
-  for (const text of word.split(sep)) {
+  for (const text of zsh ?? word.split(sep)) {
     if (!text || text === '.') continue;
-    if (text === '..') parts.pop();
-    else parts.push({ text, glob: globPattern(text) });
+    const before = parts[parts.length - 1];
+    if (text === '..' && up && before !== undefined && (before.up || (before.glob && !before.glob.literal))) parts.push({ up: true });
+    else if (text === '..') parts.pop();
+    else parts.push({ text, glob: globPattern(text, false, zsh !== null) });
   }
   const steps = [];
-  for (const { text, glob } of parts) {
+  for (const { text, glob, up } of parts) {
     const before = steps[steps.length - 1];
+    if (up) { steps.push({ up }); continue; }
     const name = glob === null ? text : glob.tokens.join(''); // a component without a glob, its escapes off
     if (glob !== null && !glob.literal) steps.push({ glob });
-    else if (before && !before.glob) before.text += sep + name;
+    else if (before && before.text !== undefined) before.text += sep + name;
     else steps.push({ text: name });
   }
   return steps;
@@ -5613,6 +5690,19 @@ function bashWrites(command, cwd, interpreters = null) {
   // A name a FED source lands as in a directory is that name's last component there (copyLikeWrites); a glob word's
   // patterns land as the word does.
   const landing = (w) => (text) => (w.from !== undefined && w.from.includes(FED) ? join(w.into, basename(w.from.split(FED).join(text))) : w.word.split(FED).join(text));
+  // …and, for a glob word, under its last component as zsh splits it too (zshLastComponent, fix round 1 of T4): `echo
+  // ../other/b[a/x]cklog.md | xargs -I{} cp {} .omelette/` copies backlog.md there in zsh. Null when no spelling of the
+  // word lands otherwise.
+  const zshLanding = (w, word) => {
+    const spellings = globWords.get(word);
+    if (w.from === undefined || !w.from.includes(FED) || spellings === undefined) return null;
+    const as = landing(w);
+    const zshAs = (text) => {
+      const last = zshLastComponent(w.from.split(FED).join(text));
+      return last === null ? as(text) : inDir(w.into, last);
+    };
+    return [word, ...spellings].some((text) => zshAs(text) !== as(text)) ? zshAs : null;
+  };
   // What a fed write makes of a candidate besides the plain write (1.17.0, spec T3), each the curated rule's alone
   // (`curatedOnly`): a find xargs runs takes the candidate as its start point, read as any find that writes is (`echo
   // .omelette | xargs -I{} find {} -delete`, T3.3); a `git clean` pathspec the guard cannot place (UNPLACED_PATHSPEC)
@@ -5659,6 +5749,8 @@ function bashWrites(command, cwd, interpreters = null) {
       for (const w of fedBy.get(pipeline).values()) {
         const as = landing(w);
         add({ word: as(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: w.curatedOnly === true, top: w.top === true }, at, globWords.get(word), as);
+        const zshAs = zshLanding(w, word);
+        if (zshAs !== null) add({ word: zshAs(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: w.curatedOnly === true, top: w.top === true }, at, globWords.get(word), zshAs);
         fedFurther(word, w, at, folded === 'xargs');
       }
     }
@@ -5712,10 +5804,62 @@ function bashWrites(command, cwd, interpreters = null) {
  * or zsh's `**`, zero directories or more.
  */
 function mayLieIn(rel, dirName) {
-  const last = basename(dirname(join(rel)));
-  if (last === '' || last === '.' || last === '..') return true;
-  const pattern = globPattern(last);
-  return pattern.deep || globMatches(pattern, dirName);
+  return mayBeDir(dirComponent(basename(dirname(join(rel)))), dirName);
+}
+
+/** A last directory component (mayLieIn), compiled (globPattern; `zsh`: as zsh alone reads it) — null for none, `.` or `..`. */
+const dirComponent = (text, zsh = false) => (text === '' || text === '.' || text === '..' ? null : globPattern(text, false, zsh));
+
+/** May a last directory component (dirComponent) be a directory called `dirName`? Null may be any; else that name, a glob matching it, or zsh's `**`. */
+const mayBeDir = (dir, dirName) => dir === null || dir.deep || globMatches(dir, dirName);
+
+/**
+ * WHAT A GLOB WORD'S LAST COMPONENT IS, AND WHERE IT LIES, after a `cd` the guard cannot follow (bashTruncates,
+ * findMayReachCurated): one `{ name, dir, text }` for each way a shell splits the word — its last component compiled
+ * (globPattern), its last directory component once `..` is folded as text (dirComponent), and that last component as
+ * written, which a refusal names for zsh's reading (shownFor). bash's splits it at every `/`; a word whose bracket holds
+ * a `/` is read again as zsh splits it (zshComponents, 1.17.0, spec T4): `cd "$d" && rm .omelette/b[a/x]cklog.md`
+ * removes `b[a/x]cklog.md` from a `.omelette` there.
+ */
+function lastComponents(word) {
+  const readings = [{ name: globPattern(basename(word)), dir: dirComponent(basename(dirname(join(word)))), text: basename(word) }];
+  const zsh = zshComponents(word);
+  if (zsh !== null) {
+    const named = zsh.filter(Boolean);
+    const folded = [];
+    for (const part of named) {
+      if (part === '.') continue;
+      if (part === '..' && folded.length && folded[folded.length - 1] !== '..') folded.pop();
+      else folded.push(part);
+    }
+    const text = named[named.length - 1] ?? '';
+    readings.push({ name: globPattern(text, false, true), dir: dirComponent(folded[folded.length - 2] ?? '', true), text });
+  }
+  return readings;
+}
+
+/**
+ * The name a refusal gives for the reading `end` of the write `w`'s glob (lastComponents): the bare name it has always
+ * given (`w.name`, bash's last component) for bash's reading, zsh's last component for zsh's — `.omelett[e/x]`, not `x]`.
+ */
+const shownFor = (w, ends, end) => (end === ends[0] ? w.name : end.text);
+
+/**
+ * The last component of `word` as zsh splits it (zshComponents) where it is not basename's — `b[a/x]cklog.md` of
+ * `../other/b[a/x]cklog.md`, where basename cuts at the `/` in the set and gives `x]cklog.md` — or null (fix round 1
+ * of T4: the name a source copied into a directory lands under, copyLikeWrites).
+ */
+function zshLastComponent(word) {
+  const parts = zshComponents(word);
+  const named = parts === null ? [] : parts.filter(Boolean);
+  const last = named[named.length - 1];
+  return last === undefined || last === basename(word) ? null : last;
+}
+
+/** `name` in the directory `dir`, as `join(dir, name)` spells it but with `name` whole: zsh's last component may hold a `/` in a set. */
+function inDir(dir, name) {
+  const d = join(dir);
+  return d === '.' || d === `.${sep}` ? name : d.endsWith(sep) ? d + name : d + sep + name;
 }
 
 /** `ledger-*.md`, LEDGER_NAME as a pattern's tokens: what a glob's last component is intersected with (mayNameCurated). */
@@ -5746,14 +5890,14 @@ function shareAName(p, q) {
 }
 
 /**
- * After a `cd` the guard cannot follow, could a writer's glob `rel` — its last component compiled (globPattern) —
- * name a curated file whatever is there (1.16.0, the session's ruling on T5b)? When its directory part may be a
- * `.omelette` (mayLieIn) and its last component matches `backlog.md` or `decisions.md`, or shares a name with
- * `ledger-*.md` in either shell's reading (shareAName): `rm .omelette/ledger-z*`, `rm l*` and `rm *` may; `rm *.tmp`
- * and `rm .omelette/reports/*` may not.
+ * After a `cd` the guard cannot follow, could a writer's glob — one reading of its last component and directory
+ * (lastComponents) — name a curated file whatever is there (1.16.0, the session's ruling on T5b)? When its directory
+ * part may be a `.omelette` (mayBeDir) and its last component matches `backlog.md` or `decisions.md`, or shares a name
+ * with `ledger-*.md` in either shell's reading (shareAName): `rm .omelette/ledger-z*`, `rm l*` and `rm *` may; `rm
+ * *.tmp` and `rm .omelette/reports/*` may not.
  */
-function mayNameCurated(rel, pattern) {
-  if (!mayLieIn(rel, '.omelette')) return false;
+function mayNameCurated({ name: pattern, dir }) {
+  if (!mayBeDir(dir, '.omelette')) return false;
   if (CURATED_NAMES.some((name) => globMatches(pattern, name))) return true;
   return shareAName(pattern.tokens, LEDGER_TOKENS) || (pattern.zsh !== null && shareAName(pattern.zsh.tokens, LEDGER_TOKENS));
 }
@@ -5783,12 +5927,14 @@ const anyThen = (...parts) => parts.reduce((tokens, part) => tokens.concat(part 
  * `-name` matching `backlog.md`, `decisions.md`, a register redirect's name or sharing one with `ledger-*.md`
  * (shareAName), `-path` sharing one with `*.omelette/<that name>` or `*<directory>/<redirect>`, and the `i` forms
  * case-folded; under a recursive writer (`deep`, 1.16.0) also one matching `.omelette` or a redirect's directory, or
- * a `-path` sharing one with `*.omelette`. `find . -name '*.tmp' -delete` reaches none.
+ * a `-path` sharing one with `*.omelette`. `find . -name '*.tmp' -delete` reaches none. A glob start point is read
+ * as each shell splits it (lastComponents).
  */
 function findMayReachCurated(cwd, w) {
-  const start = w.glob ? globPattern(basename(globText(w))) : null;
-  if (start ? globMatches(start, '.omelette') : w.name === '.omelette') return w.name;
-  if (start ? mayNameCurated(globText(w), start) : mayBeCuratedFile(cwd, w.rel)) return w.name;
+  const starts = w.glob ? lastComponents(globText(w)) : null;
+  if (starts === null && (w.name === '.omelette' || mayBeCuratedFile(cwd, w.rel))) return w.name;
+  const start = starts && starts.find((end) => globMatches(end.name, '.omelette') || mayNameCurated(end));
+  if (start) return shownFor(w, starts, start);
   const fold = (text) => text.toLowerCase();
   const registers = [...registerTargets(cwd)];
   const names = [...CURATED_NAMES, ...registers.map((path) => basename(path))];
@@ -5886,11 +6032,19 @@ function bashTruncates(command, cwd, found = bashWrites(command, cwd)) {
         continue;
       }
       if (!w.glob && mayBeCuratedFile(cwd, w.rel)) return w.name;
-      const pattern = w.glob ? globPattern(basename(globText(w))) : null;
-      if (w.recursive && (pattern ? globMatches(pattern, '.omelette') : w.name === '.omelette')) return w.name;
-      const hit = pattern && presentNames().find(({ name, dir }) => globMatches(pattern, name) && mayLieIn(globText(w), dir));
+      // A glob's last component and its directory, as each shell splits the word (lastComponents, spec T4); a glob
+      // source copied into a directory (`from`, copyLikeWrites) also lands under zsh's last component of it, in the
+      // directory it goes into (fix round 1 of T4: `cd "$d" && cp ../other/b[a/x]cklog.md .omelette/`).
+      const ends = w.glob ? lastComponents(globText(w)) : [];
+      const zshLast = w.from === undefined ? null : zshLastComponent(w.from);
+      if (zshLast !== null) ends.push({ name: globPattern(zshLast, false, true), dir: dirComponent(basename(join(w.into))), text: zshLast });
+      if (w.recursive && !w.glob && w.name === '.omelette') return w.name;
+      const omeletteDir = w.recursive && ends.find(({ name }) => globMatches(name, '.omelette'));
+      if (omeletteDir) return shownFor(w, ends, omeletteDir);
+      const hit = ends.length > 0 && presentNames().find(({ name, dir }) => ends.some((end) => globMatches(end.name, name) && mayBeDir(end.dir, dir)));
       if (hit) return hit.name;
-      if (pattern && mayNameCurated(globText(w), pattern)) return w.name;
+      const may = ends.find(mayNameCurated);
+      if (may) return shownFor(w, ends, may);
     } else {
       for (const dir of w.dirs) {
         const hit = hitOnce(dir, w);

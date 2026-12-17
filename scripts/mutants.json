@@ -1045,7 +1045,7 @@
   {
     "id": "guard-unknown-cd-glob-present-only",
     "file": "hooks/omelette-guard.mjs",
-    "find": "if (pattern && mayNameCurated(globText(w), pattern)) return w.name;",
+    "find": "if (may) return shownFor(w, ends, may);",
     "replace": "",
     "breaks": "cd \"$d\" && rm .omelette/ledger-z* passes: after a cd the guard cannot follow, a glob is matched only against the curated files of the event's own project"
   },
@@ -1601,5 +1601,33 @@
     "find": "reads && EXPANSION_WORD.test(word.replace(DOT_SLASHES, ''))",
     "replace": "false",
     "breaks": "find .omelette -name backlog.md -exec sh -c 'for f; do rm \"$f\"; done' _ {} + and 'x=$1; rm \"$x\"' pass: in a script that reads the names found, an operand that is an expansion the guard does not perform writes nothing"
+  },
+  {
+    "id": "guard-slash-bracket-unwalked",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "globCache.set(key, hits.concat(zshHits));",
+    "replace": "globCache.set(key, hits);",
+    "breaks": "a reviewer's echo x > ../pr[o/x]j/src/a.js writes the project's file, and rm .omelette/b[a/x]cklog.md passes: a word whose bracket holds a / names only what bash's reading of it reaches, where zsh reads the bracket as one set in one component"
+  },
+  {
+    "id": "guard-slash-bracket-after-cd-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "readings.push({ name: globPattern(text, false, true), dir: dirComponent(folded[folded.length - 2] ?? '', true), text });",
+    "replace": "void folded;",
+    "breaks": "cd \"$d\" && rm .omelette/b[a/x]cklog.md passes: after a cd the guard cannot follow, a word whose bracket holds a / is read as bash splits it alone, where zsh removes the backlog of a .omelette there"
+  },
+  {
+    "id": "guard-slash-bracket-up-folded",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "parts.push({ up: true })",
+    "replace": "parts.pop()",
+    "breaks": "rm sr[c/x]/../.omelette/backlog.md and a reviewer's echo x > ../pr[o/x]j/../proj/src/a.js pass: in zsh's reading a `..` folds the bracket component away as text, every step left is literal and the walk reaches nothing, where zsh goes up from the directory the bracket matched"
+  },
+  {
+    "id": "guard-slash-bracket-landing-cut",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "return last === undefined || last === basename(word) ? null : last;",
+    "replace": "return null;",
+    "breaks": "echo ../other/b[a/x]cklog.md | xargs -I{} cp {} .omelette/ and cd \"$d\" && cp ../other/b[a/x]cklog.md .omelette/ pass: a source copied into a directory lands only under basename's x]cklog.md, cut at the / in the set, where zsh lands it as backlog.md"
   }
 ]
