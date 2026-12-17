@@ -6420,9 +6420,11 @@ const mayBeDir = (dir, dirName) => dir === null || dir.deep || globMatches(dir, 
  * (globPattern), its last directory component once `..` is folded as text (dirComponent), and that last component as
  * written, which a refusal names for zsh's reading (shownFor). bash's splits it at every `/`; a word whose bracket holds
  * a `/` is read again as zsh splits it (zshComponents, 1.17.0, spec T4): `cd "$d" && rm .omelette/b[a/x]cklog.md`
- * removes `b[a/x]cklog.md` from a `.omelette` there.
+ * removes `b[a/x]cklog.md` from a `.omelette` there. A find's start point (`start`) is zsh's last component once `.`
+ * and `..` are folded too (release fix D1): `cd "$d" && find .omelett[e/x]/. -delete` removes the backlog in zsh, where
+ * `rm -rf .omelett[e/x]/.` removes nothing — rm refuses a last component `.` (both run 2026-12-17).
  */
-function lastComponents(word) {
+function lastComponents(word, start = false) {
   const readings = [{ name: globPattern(basename(word)), dir: dirComponent(basename(dirname(join(word)))), text: basename(word) }];
   const zsh = zshComponents(word);
   if (zsh !== null) {
@@ -6433,7 +6435,8 @@ function lastComponents(word) {
       if (part === '..' && folded.length && folded[folded.length - 1] !== '..') folded.pop();
       else folded.push(part);
     }
-    const text = named[named.length - 1] ?? '';
+    const last = start ? folded : named;
+    const text = last[last.length - 1] ?? '';
     readings.push({ name: globPattern(text, false, true), dir: dirComponent(folded[folded.length - 2] ?? '', true), text });
   }
   return readings;
@@ -6532,7 +6535,7 @@ const anyThen = (...parts) => parts.reduce((tokens, part) => tokens.concat(part 
  * as each shell splits it (lastComponents).
  */
 function findMayReachCurated(cwd, w) {
-  const starts = w.glob ? lastComponents(globText(w)) : null;
+  const starts = w.glob ? lastComponents(globText(w), true) : null;
   if (starts === null && (w.name === '.omelette' || mayBeCuratedFile(cwd, w.rel))) return w.name;
   const start = starts && starts.find((end) => globMatches(end.name, '.omelette') || mayNameCurated(end));
   if (start) return shownFor(w, starts, start);
@@ -6590,7 +6593,18 @@ function bashTruncates(command, cwd, found = bashWrites(command, cwd)) {
     if (w.top) return curatedUnder(cwd, [abs, ...projectRoots(abs)].map((path) => ({ path, link: false })), true);
     if (w.from !== undefined) {
       const into = resolve(base, w.into);
-      return firstPresent(expandGlob(base, w.from, COPY_HIT_COST).map(({ path }) => join(into, basename(path))));
+      // A source whose bracket holds a `/` lands under zsh's last component of it, read as a pattern in the directory
+      // it goes into, whatever is on disk where it comes from (release fix D2; zshLanding reads xargs' so): `mkdir
+      // other; echo z > other/backlog.md; cp other/b[a/x]cklog.md .omelette/` overwrites the backlog in zsh (run
+      // 2026-12-17), its source made by the same command. So does one whose slash-bracket is in a directory component,
+      // its last component literal or not (fix round 1): `cp o[t/x]her/backlog.md .omelette/`, `cp o[t/x]her/*
+      // .omelette/`, and the same with `mv` and `install`, overwrite it in zsh (run 2026-12-17).
+      // A literal last component is the path itself, which expandGlob, a reader of patterns, does not hand back.
+      const last = zshComponents(w.from)?.filter(Boolean).pop() ?? null;
+      const literal = last !== null && !/[*?[]/.test(last.replace(/\\./gs, ''));
+      const landed = last === null ? [] : literal ? [resolve(base, inDir(w.into, last.replace(/\\(.)/gs, '$1')))]
+        : expandGlob(base, inDir(w.into, last), COPY_HIT_COST).map(({ path }) => path);
+      return firstPresent(expandGlob(base, w.from, COPY_HIT_COST).map(({ path }) => join(into, basename(path))).concat(landed));
     }
     if (!w.recursive) {
       if (rewritesCurated(cwd, abs)) return abs;

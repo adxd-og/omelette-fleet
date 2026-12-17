@@ -165,3 +165,31 @@ test('a directory copy lands its source under the last component zsh reads, not 
     ]);
   }
 });
+
+// The release's fix dispatch (D), each row run on 2026-12-17 with real find, cp, mv and rm under bash 3.2 and zsh 5.9
+// (fix-d-result.txt): each refused row removed or changed the backlog in zsh, each control left it in both.
+test('release fix D1–D2: a find\'s start point ending in `/.` is zsh\'s component before it, and a source made by the same command lands under zsh\'s last component', () => {
+  const s = sandbox();
+  rows(s, undefined, [
+    ['cd "$D" && find .omelett[e/x]/. -delete', CURATED('.omelett[e/x]')],
+    ['cd "$D" && find .omelett[e/x]/./ -delete', CURATED('.omelett[e/x]')],
+    ['cd "$D" && rm -rf .omelett[e/x]/.', ''], //                 rm refuses a last component `.`
+    ['cd "$D" && find sr[c/x]/. -delete', ''],
+    ['mkdir other; echo z > other/backlog.md; cp other/b[a/x]cklog.md .omelette/', CURATED(B)],
+    ['mkdir other; echo z > other/backlog.md; mv other/b[a/x]cklog.md .omelette/', CURATED(B)],
+    ['mkdir other; echo z > other/backlog.md; cp other/b[a/x]cklog.md src/', ''],
+    ['mkdir other; echo z > other/notes.md; cp other/n[o/x]tes.md .omelette/', ''],
+  ]);
+});
+
+// Fix round 1 of the release fix, D2: a source whose slash-bracket is in a directory component, made by the same command;
+// each refused row overwrote the backlog in zsh 5.9 on 2026-12-17 (round1-d2-result.txt), bash 3.2 matching nothing.
+test('fix round 1: a slash-bracket in a directory component lands the source\'s last component in the curated directory, for rsync and ln -f too', () => {
+  const s = sandbox();
+  rows(s, undefined, [
+    ['mkdir other; echo z > other/backlog.md; rsync o[t/x]her/backlog.md .omelette/', CURATED(B)],
+    ['mkdir other; echo z > other/backlog.md; ln -f o[t/x]her/backlog.md .omelette/', CURATED(B)],
+    ['mkdir other; echo z > other/backlog.md; cp o[t/x]her/backlog.md .omelette', CURATED(B)],
+    ['mkdir other; echo z > other/n.md; cp o[t]her/n.md .omelette/', ''],
+  ]);
+});
