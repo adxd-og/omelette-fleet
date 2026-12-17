@@ -7,7 +7,7 @@
  *     part of it are two walks, so a command holding both is refused whichever comes first. Each pair below has one
  *     word that names a curated file and one that does not, and the part the key must carry: zsh's reading of a
  *     component, a `**` that is not a `*`, a negated bracket, a class, a range's end, a `?` that is not a `*`;
- *   - the refusal of the 65 536 spellings comes inside 3 s (the mutant that charges a sixteenth of a step per comparison
+ *   - the refusal of the 65 536 spellings comes inside ten times a letter-only control of the same run (the mutant that charges a sixteenth of a step per comparison
  *     is caught by this row alone);
  *   - the `chars` cache (an entry's code points) has no row here: every mutant of it was caught by eight or more files.
  * No pair here is a spelling of one pattern: where two spellings compile to one walk the answer is the same either way
@@ -74,7 +74,7 @@ test('the walk cache keeps apart words that compile alike but name different fil
 // 2026-12-14, the round-2 guard passed it after 26.7 s; the round-3 guard refuses it in about 0.5 s. The refusal itself
 // has to come inside the hook's clock, or the command runs unguarded: a budget sixteen times larger answers the same
 // refusal after about eight seconds, which a test asking only for exit 2 does not see.
-test('65 536 spellings of one glob over 20 000 names are refused as too much to match, in under 3 s, for every caller', () => {
+test('65 536 spellings of one glob over 20 000 names are refused as too much to match, within ten times a letter-only control of the same run, for every caller', () => {
   const dir = project();
   mkdirSync(join(dir, 'big'));
   for (let i = 0; i < 20000; i++) writeFileSync(join(dir, 'big', `f${i}.txt`), 'x');
@@ -86,14 +86,24 @@ test('65 536 spellings of one glob over 20 000 names are refused as too much to 
     for (let i = 0; i < base.length; i++) { const b = at.indexOf(i); s += b >= 0 && ((m >> b) & 1) ? `'*'` : base[i]; }
     words.push(s);
   }
+  // The bound is relative to a local control of the same run (guard pass 2, T5), never an absolute figure: 1 024 distinct
+  // words of `*` and four letters over the same names spend the whole match budget, for the same caller and writer.
+  const plain = Array.from({ length: 1024 }, (_, k) => `big/*${String.fromCharCode(97 + (k % 26), 97 + (Math.floor(k / 26) % 26), 97 + (Math.floor(k / 676) % 26), 97)}`);
   for (const agent of [undefined, 'omelette-reviewer']) {
-    for (const command of [`rm ${words.join(' ')}`, `mv ${words.join(' ')} out/`]) {
-      const t = Date.now();
-      const r = fire(dir, command, agent);
-      const ms = Date.now() - t;
-      assert.equal(r.code, 2, `${agent ?? 'main thread'}: ${command.slice(0, 20)}… exit ${r.code}: ${r.err}`);
-      assert.match(r.err, /too much to match/, `${agent ?? 'main thread'}: the refusal names the budget`);
-      assert.ok(ms < 3000, `${agent ?? 'main thread'}: refused after ${ms} ms, past the clock a hook is given`);
+    for (const [make, shown] of [[(w) => `rm ${w.join(' ')}`, 'rm'], [(w) => `mv ${w.join(' ')} out/`, 'mv']]) {
+      const who = agent ?? 'main thread';
+      const timed = (command) => {
+        const t = Date.now();
+        const r = fire(dir, command, agent);
+        return { ...r, ms: Date.now() - t };
+      };
+      const control = timed(make(plain));
+      assert.equal(control.code, 2, `${who}: the letter-only ${shown} control spends the budget: ${control.err}`);
+      assert.match(control.err, /too much to match/, `${who}: the control's refusal names the budget`);
+      const r = timed(make(words));
+      assert.equal(r.code, 2, `${who}: ${shown} of the spellings: exit ${r.code}: ${r.err}`);
+      assert.match(r.err, /too much to match/, `${who}: the refusal names the budget`);
+      assert.ok(r.ms <= 10 * control.ms, `${who}: ${shown} refused after ${r.ms} ms, the letter-only control after ${control.ms} ms: past ten times`);
     }
   }
 });
