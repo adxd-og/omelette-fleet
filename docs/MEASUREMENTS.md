@@ -967,6 +967,17 @@ Suite V of [evals](../evals/README.md) (two keyed files of ours, four public bug
 - **No arm found any of the guard file's four key defects**, in six calls each. Round two's native reviewer found none either.
 - **Not measured.** Precision: of the 74 findings outside the keys on our own files 8 are fabricated and the other 66 were not confirmed one by one, so they stand as plausible. Two runs an arm.
 
+### Flash against Large 4 on reproduction (2026-12-18)
+
+One run each of the shipped `mistral_security_repro` (`bash` only, thinking high) on the 1.7.1 snapshot with the repro brief of the replay. The session opened every pointer.
+
+| Arm | Findings | Keys confirmed by running (of 6) | Wrong | Wall time | Vibe est. |
+|---|---:|---|---:|---:|---:|
+| Mistral 5 Flash | 5 | 3: #1 in the CLI, #2, #6 (`git "commit"`, a real commit made) | 0 | 175 s | $0.17 |
+| Mistral Large 4 | 8 | 4: #1 in both places, #2, #4, #6 (`gi"t" commit`, `git${IFS}commit`) | 0 | 398 s | $0.00 |
+
+The rule, written before the run: Flash is proposed as the unit default only with at least as many keys confirmed by running. 3 against 4, so the default stays Large 4. Flash confirmed the guard-quotes key no read-only arm found, 2.3 times faster; one run an arm.
+
 ### Probe 7: the repro profile
 
 The same snapshot as a git checkout in a disposable copy, `sandbox-exec` with `repro.sb` under every model command, Large 4 with `bash`, `read_file` and `grep`, and the same brief plus "confirm each finding by running it here". 13.2 min, 40 steps, 33 shell commands, 5.11 M tokens (4.66 M cached), $0 on the plan. The tree afterwards was untouched. (The shipped tool gives Vibe `bash` only, because Vibe's `read_file` follows a symlink out of the workdir; see [CONFIG](CONFIG.md#the-mistral-unit-keys-and-homes).)
