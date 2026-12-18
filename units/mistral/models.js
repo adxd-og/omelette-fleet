@@ -104,6 +104,12 @@ const FLASH5_MEASURED =
 const NANO5_MEASURED =
   'Measured on our task (same replay, 2026-12-18): 5 findings, 2 of the 6 keys, 0 wrong claims, 1.8 min, Vibe est. $0.08. ';
 
+const FLASH5_EVAL =
+  'On the review evals (2026-12-18, 18 calls, thinking high): 6 of 8 public bugs, 4 of 22 key defects, 19 findings on the three controls, ' +
+  `2 fabricated findings — so not the second security review (${NOT_ENFORCED}). `;
+const NANO5_EVAL =
+  'On the review evals (2026-12-18, 18 calls, thinking high): 4 of 8 public bugs, 3 of 22 key defects, 4 fabricated findings — so no security sweep. ';
+
 const FLASH5 = {
   family: 'flash-5', vendorName: 'mistral-5-0-flash', priceIn: 0.21, priceCached: 0.025, priceOut: 0.6, onPlan: true, tier: 'cheap',
   temperature: 1.0, autoCompactThreshold: 400000,
@@ -121,7 +127,7 @@ const NANO5_PRICE = '$0.105 in / $0.0125 cached / $0.30 out per 1M tokens, the l
 const NANO5_ABOUT =
   'Mistral 5 Nano, preview: "Built for high-volume, cost- and latency-sensitive tasks such as chat, classification and extraction" ' +
   '(Vibe\'s catalog); Artificial Analysis Index v5.0.2 35.6, at max, the vendor\'s post (mistral.ai/news/mistral-5, 2026-12-17).';
-const NANO5_ALONE = `A review on its own — ${NOT_ENFORCED}. `;
+const NANO5_ALONE = `A security review or sweep — ${NOT_ENFORCED}. `;
 const NANO5_AVOID = NANO5_ALONE + MISTRAL5_UNMEASURED;
 
 const GLM = {
@@ -158,7 +164,7 @@ export const MISTRAL_MODELS = [
       '0 wrong claims, 0 drifted pointers, 12.6 min, 4.65 M tokens at $0 on the plan; with a sandboxed shell (probe 7) it confirmed key #6 by ' +
       'running it, which no read-only arm found.',
     avoid:
-      'Taking a finding as ruled: on the replay 3 of its 9 findings were documented behaviour. Never a source of record — the session rules every finding.',
+      'Taking a finding as ruled: on the replay 3 of its 9 findings were documented behaviour, and on the review evals of 2026-12-18 3 findings in 18 calls cited behaviour that is not in the code (5 of 8 public bugs found). Never a source of record — the session rules every finding.',
   },
   {
     id: 'mistral-large-4-0-3-medium',
@@ -184,7 +190,7 @@ export const MISTRAL_MODELS = [
     ...FLASH5,
     effort: 'high',
     thinking: 'high',
-    useFor: 'A cheap second security review and sweeps over a large tree, thinking high. ' + FLASH5_MEASURED + FLASH5_ABOUT + ' ' + FLASH5_PRICE,
+    useFor: 'Sweeps over a large tree and a quick second opinion, thinking high. ' + FLASH5_MEASURED + FLASH5_EVAL + FLASH5_ABOUT + ' ' + FLASH5_PRICE,
     avoid: MISTRAL5_PREVIEW,
   },
   {
@@ -202,7 +208,7 @@ export const MISTRAL_MODELS = [
     ...FLASH5,
     effort: 'max',
     thinking: 'max',
-    useFor: 'Mistral 5 Flash at thinking max, the level its Index was run at: a deeper second security review. ' + FLASH5_ABOUT + ' ' + FLASH5_PRICE,
+    useFor: 'Mistral 5 Flash at thinking max, the level its Index was run at: a deeper second opinion. ' + FLASH5_ABOUT + ' ' + FLASH5_PRICE,
     avoid: MISTRAL5_UNMEASURED,
   },
   {
@@ -211,7 +217,7 @@ export const MISTRAL_MODELS = [
     ...NANO5,
     effort: 'high',
     thinking: 'high',
-    useFor: 'Extraction, classification and triage of many small files, and a first security sweep, thinking high. ' + NANO5_MEASURED + NANO5_ABOUT + ' ' + NANO5_PRICE,
+    useFor: 'Extraction, classification and triage of many small files, thinking high. ' + NANO5_MEASURED + NANO5_EVAL + NANO5_ABOUT + ' ' + NANO5_PRICE,
     avoid: NANO5_ALONE + 'Pointers drift, verify: 2 of its 5 on the replay were a line off. ' + MISTRAL5_PREVIEW,
   },
   {
@@ -324,9 +330,9 @@ export const GUIDE =
   'mistral-large-4-0-3 (thinking high) = THE UNIT DEFAULT for security review and repro. ' +
   'Measured on our task (the 2026-10-20 audit replayed on the 1.7.1 snapshot, read-only tools, one run): 9 findings, 3 of 6 keys, ' +
   '0 wrong claims, 0 drifted pointers, 12.6 min, $0 on the plan. zai-glm-5-3-flash = a free sweep and second opinion whose pointers ' +
-  'drift — verify them. mistral-5-0-flash = a cheap second security review and sweeps over a large tree; mistral-5-0-nano = ' +
-  'extraction, classification and triage of many small files, a first security sweep, not a review on its own; both previews, on the same replay at thinking high: Flash 7 findings, 3 of 6 keys, 3.6 min, est. $0.18; ' +
-  'Nano 5 findings, 2 of 6 keys, 2 pointers a line off, 1.8 min, est. $0.08 (Artificial Analysis Index v5.0.2 at max, the vendor\'s post: Flash 40.4, Nano 35.6). glm-5-3 and mistral-medium-3.5 are named ' +
+  'drift — verify them. mistral-5-0-flash = sweeps over a large tree and a quick second opinion; mistral-5-0-nano = ' +
+  'extraction, classification and triage of many small files, not a review; both previews, on the same replay at thinking high: Flash 7 findings, 3 of 6 keys, 3.6 min, est. $0.18; ' +
+  'Nano 5 findings, 2 of 6 keys, 2 pointers a line off, 1.8 min, est. $0.08 (Artificial Analysis Index v5.0.2 at max, the vendor\'s post: Flash 40.4, Nano 35.6). On the review evals of 2026-12-18 (18 calls each, thinking high): public bugs found, of 8 — Flash 6, Large 4 5, Nano 4; fabricated findings — 2, 3, 4. glm-5-3 and mistral-medium-3.5 are named ' +
   'routes; mistral-medium-3.5 is deprecated (retires 2027-04-30) and Vibe\'s silent fallback target. Billing: Large 4 and GLM-5.3 ' +
   'Flash were $0 in Vibe\'s catalog (read 2026-11-06); GLM-5.3, Medium 3.5 and the Mistral 5 rows draw on the plan\'s monthly Vibe allowance ' +
   '(docs.mistral.ai, read 2026-12-18), priced as each entry says, cached input at its own rate where one is published. `cost_usd` is Vibe\'s estimate at ' +

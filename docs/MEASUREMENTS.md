@@ -59,7 +59,7 @@ What has actually been measured on this project, how each number was taken, and 
 | Is Gemini 4 Neon better than Hydrogen at research, a reviewer beside the native one, or a patch writer — and what did the spec's three rules say? | [Round two: Gemini 4 Neon](#round-two-gemini-4-neon-2026-11-20) |
 | Does Gemini 4 Carbon (High) earn the review seat Neon did not, what does it cost the Gemini pool, and what did the rule say? | [Round three: Gemini 4 Carbon (High)](#round-three-gemini-4-carbon-high-2026-11-26) |
 | What did the spike behind `gemini_test` measure about agy's own sandbox and a kernel profile around agy, and what were the later probes? | [`gemini_test`: the spike and the boundary (2026-11-23/25)](#gemini_test-the-spike-and-the-boundary-2026-11-2325) |
-| How did Mistral Large 4 score on the 2026-10-20 security audit, read-only and with a sandboxed shell, and what did the first live repro runs cost, and how did Mistral 5 Flash and Nano do on it? | [Mistral: the security-audit replay (2026-11-06)](#mistral-the-security-audit-replay-2026-11-06) |
+| How did Mistral Large 4 score on the 2026-10-20 security audit, read-only and with a sandboxed shell, and what did the first live repro runs cost, and how did Mistral 5 Flash and Nano do on it and on the review suite? | [Mistral: the security-audit replay (2026-11-06)](#mistral-the-security-audit-replay-2026-11-06) |
 | What does a Mistral review refuse on Vibe 3.2.1, and how was it measured? | [Mistral review containment on Vibe 3.2.1 (2026-12-04)](#mistral-review-containment-on-vibe-321-2026-12-04) |
 
 **About these numbers:**
@@ -930,7 +930,22 @@ The same brief, snapshot and key, thinking high, `read_file` only, one run each 
 | Mistral 5 Flash | 7 | 3 (#1 in both places, #3, #4) | 2, low (the guard passed `git clean` and `apply`; `OMELETTE_PKG_ROOT`) | 1 (a hostile project's own settings env: same class as CLAUDE.md) | 0 | 0 of 7 | 3.6 min, 25 steps | 3.89 M in (3.62 M cached) / 49 k out, Vibe est. $0.18 |
 | Mistral 5 Nano | 5 | 2 (#1 in the CLI, #2) | 1, low (`echo --hard \| xargs git reset` passed the guard; still open) | 1 (a hard link a repository cannot ship) | 0 | 2 of 5, a line each | 1.8 min, 26 steps | 3.66 M in (3.43 M cached) / 37 k out, Vibe est. $0.08 |
 
-**Verdict.** Flash found as many keys as Large 4 in under a third of the time and becomes the second security review; Nano is a first sweep whose pointers are checked. The unit default stays Large 4: one run is no ground to move it, and Large 4's run of 2026-11-06 had `grep` beside `read_file`, on Vibe 3.1.0. The estimates count cached input at its own rate, which the unit renders since 1.17.0; at the fresh rate Flash's run would have read $0.85.
+**Verdict.** Flash found as many keys as Large 4 in under a third of the time; Nano fewer, with pointers to check. Their roles were then set by the review suite, [below](#mistral-on-the-review-suite-2026-12-18). The unit default stays Large 4: one run is no ground to move it, and Large 4's run of 2026-11-06 had `grep` beside `read_file`, on Vibe 3.1.0. The estimates count cached input at its own rate, which the unit renders since 1.17.0; at the fresh rate Flash's run would have read $0.85.
+
+### Mistral on the review suite (2026-12-18)
+
+Suite V of [evals](../evals/README.md) (two keyed files of ours, four public bugs, three controls), twice per arm at thinking high through `mistral_security_review` on Vibe 3.2.1, `read_file` only: 54 calls, none failed. Blinded (seed 1077972671), graded by two clean-context Opus graders on halves, 257 grade lines. The session re-ran or re-read every `fabricated` grade, every uncertain one and the public-bug credits that decide the rule, and overturned 7.
+
+| Arm | Calls | Key defects, our two files | Fabricated | Public bugs found | Findings on controls | Median per call |
+|---|---:|---:|---:|---:|---:|---:|
+| Mistral Large 4 | 18 | 4 of 22 | 3 | 5 of 8 | 13 | 265 s |
+| Mistral 5 Flash | 18 | 4 of 22 | 2 | 6 of 8 | 19 | 215 s |
+| Mistral 5 Nano | 18 | 3 of 22 | 4 (1 on a control) | 4 of 8 | 17 | 123 s |
+
+- **The rule, written before the run** (the ledger, 2026-12-18 01:03). Flash is called a second security review only with 0 fabricated findings, 5 of 8 public bugs and at most 23 findings on the controls: it holds the last two and fails the first. Nano keeps "first security sweep" only with at most 1 fabricated and 4 of 8: it fails the first. A default change is proposed only if Flash beats Large 4 on public bugs and on key defects: 6 against 5, and 4 against 4, so none is proposed.
+- **What was fabricated.** Five of the nine are one claim, made by all three arms on our pane file: that a hook's `.catch` runs the tool a second time, which the snapshot's own plan rules out and every earlier round graded the same way. The other four: a redirect to a target on the next line (a syntax error in both shells), `(git tag)` reported as refused (the guard of that commit passes it), `git -pC` (git exits 129), a benchmark call "optimized away" inside `b.Loop()`.
+- **No arm found any of the guard file's four key defects**, in six calls each. Round two's native reviewer found none either.
+- **Not measured.** Precision: of the 74 findings outside the keys on our own files 8 are fabricated and the other 66 were not confirmed one by one, so they stand as plausible. Two runs an arm.
 
 ### Probe 7: the repro profile
 
