@@ -506,6 +506,26 @@ The window opens at the branch's first commit (`2026-12-13T22:42:31Z`) and holds
 
 The 39 sub-agents together read 795.8 M tokens from the cache, the session 77.1 M over 316 requests: nine and a half times 1.15.1's sub-agent read on a release of eight tasks and four fix rounds in one 6 000-line file. The largest agent was the release's one fix dispatch (24 items, 745 k peak, 443 requests); 26 of 39 crossed 200 k, and the coders read `hooks/omelette-guard.mjs` 314 times between them. The full suite: 3 864 tests in 148 s on 17 processes (1 246 s summed). Live gate on 2026-12-14: `gemini_research` and `grok_research` answered from the branch's code, Neon (two reads) and `mistral_security_review` on the review panel; Codex is switched off in the fleet config and has no call. CI needed four pushes and one re-run: three wall-clock bounds measured locally at 2 s and 8 s were missed by shared runners by up to a factor of ten, and one control assumed the temp root is not `/tmp`.
 
+### 1.17.0
+
+The window opens at the branch's first commit (`2026-12-16T19:50:25Z`) and holds this session's transcript only: 49 sub-agents. The two Fable runs on the text-end task that came before that commit are outside.
+
+| Role | Agents | Mean peak context (tokens) | Mean requests | Crossed 200k |
+|---|---:|---:|---:|---:|
+| coder (Opus 5.5) | 17 | 332 933 | 116 | 14 |
+| coder-hard (Fable 5.2), the two named runs | 2 | 366 377 | 151 | 2 |
+| tester (Sonnet 5.5) | 17 | 251 709 | 114 | 13 |
+| reviewer (Opus 5.5), the branch review, four re-reviews, the Mistral and Node diff | 6 | 292 475 | 72 | 5 |
+| eval graders (Opus 5.5) | 2 | 275 523 | 56 | 2 |
+| docs (Sonnet 5.5), the writer and the drift check | 2 | 217 703 | 47 | 2 |
+| page readers (Haiku 5.5) | 3 | 63 397 | 3 | 0 |
+
+| The session (Fable 5.2) | Requests | Mean context | Peak context | Cache-write tokens Σ | Cache-read tokens Σ | Output tokens Σ |
+|---|---:|---:|---:|---:|---:|---:|
+| since 2026-12-16T19:50:25Z | 370 | 227 840 | 378 112 | 3 223 415 | 81 076 406 | 442 978 |
+
+The 49 sub-agents together read 1 130.4 M tokens from the cache, the session 81.1 M over 370 requests: 1.4 times 1.16.0's sub-agent read. The release's one fix dispatch and the four rounds after it are the five largest coders (383 k to 691 k peak, 412 M read between them); 38 of 49 crossed 200 k, and the coders read `hooks/omelette-guard.mjs` 434 times. The full suite: 4 038 tests in 170 s. Live gate on 2026-12-18: `gemini_research` and `grok_research` answered from the branch's code, `mistral_security_review` on the review panel, the replay and 54 eval calls; Codex is switched off in the fleet config and has no call. CI: two pushes, the first run lost a macOS job to GitHub's runner capacity and no test.
+
 ## Sub-agents by role
 
 Every sub-agent the orchestrating session of releases 0.3.3 → 1.1.0 saw finish: 76 agents.
