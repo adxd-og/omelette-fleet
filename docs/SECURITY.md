@@ -4,6 +4,7 @@ The short version: units read, the manager writes. Everything below explains wha
 
 | Question | Where |
 |---|---|
+| What does the fleet hold, trust, not defend against and leave open, on one screen? | [Threat model in one screen](#threat-model-in-one-screen) |
 | What attacks is this design actually defending against? | [Threat model](#threat-model) |
 | Without a `cwd`, where does a research tool run? | [Threat model](#threat-model) |
 | What does it actually take to open write mode for a unit? | [The ceiling](#the-ceiling) |
@@ -38,6 +39,59 @@ The short version: units read, the manager writes. Everything below explains wha
 | What's the underlying design principle here? | [Units propose, the manager applies](#units-propose-the-manager-applies) |
 | How is this package itself audited for security — the method, the brief, the three runs — and where are the run counts? | [How this package is audited](#how-this-package-is-audited) |
 | Which agy permission rules does Gemini research need, and what does each set allow? | [Recommended agy allow-rules](#recommended-agy-allow-rules) |
+
+## Threat model in one screen
+
+### What the fleet is built to hold
+- Units read, the manager writes: a unit's job ends at a proposal, so a prompt injection into a unit is a reporting problem, not an execution one. [Units propose](#units-propose-the-manager-applies)
+- Each unit gets as little as possible to act with: research runs start in an empty directory, and Grok research has the web but no local files while Grok review has files but no web. [Threat model](#threat-model)
+- Write mode takes two keys: the unit's `mode` in the fleet config and its name in `OMELETTE_ALLOW_WRITE` in the server registration; the config can only narrow. [The ceiling](#the-ceiling)
+- A unit that does not implement a mode refuses it even with the ceiling open. [The ceiling](#the-ceiling)
+- `OMELETTE_ALLOW_REPRO` is a separate gate that opens only `mistral_security_repro` and `gemini_test`. [The ceiling](#the-ceiling)
+- A vendor CLI's environment is built from scratch from an allowlist, never inherited. [The environment allowlist](#the-environment-allowlist)
+- Billing keys are deleted from every child after the passthrough patterns, so no pattern can re-admit one. [The environment allowlist](#the-environment-allowlist)
+- Codex read-only is kernel-enforced; Mistral repro and `gemini_test` run commands under a kernel profile. [Enforcement matrix](#per-unit-enforcement-matrix)
+- Grok read-only is toolset-level: the write and shell tools do not exist in its process. [Enforcement matrix](#per-unit-enforcement-matrix)
+- The package never passes `--dangerously-*` flags, never uses `shell: true`, and never uses API keys. [What this package never does](#what-this-package-never-does)
+- Every spawn runs in its own process group, with a timeout kill and output caps. [Threat model](#threat-model)
+- The guard exits 2 on a guarded role's git write, a curated-file truncation, the reviewer's writes inside the project, and a command too deep to read. [The guard hook](#the-guard-hook)
+
+### What is trusted
+- Codex's own OS-level sandbox, which the Codex posture rests on. [Enforcement matrix](#per-unit-enforcement-matrix)
+- The operator's own login: the Gemini unit runs the official `agy` under it, and the account risk is the operator's. [Antigravity's terms](#antigravitys-terms-a-grey-zone)
+- The MCP server registration, which lives outside every project and holds the write gate. [The ceiling](#the-ceiling)
+- The vendors' own config files: they are the operator's, and the fleet neither reads nor edits them. [Threat model](#threat-model)
+- Claude Code's normal approval flow, where a unit's proposal is applied. [Units propose](#units-propose-the-manager-applies)
+- The project the operator opens: a project you do not trust is one you do not open; a cloned `.omelette/` is untrusted text. [Wiring](#wiring-and-what-the-guard-is-not)
+- Three operator tools (`claude mcp`, `gh`, `git`) get the parent environment; no model reads it. [The environment allowlist](#the-environment-allowlist)
+
+### What it does not defend against
+- The guard is containment for a delegated agent, not a boundary against a hostile one. [Wiring](#wiring-and-what-the-guard-is-not)
+- Gemini's read-only posture is a permission policy, not a kernel sandbox, and is the weakest in the fleet. [Enforcement matrix](#per-unit-enforcement-matrix)
+- Mistral review is policy too, in Gemini's class; only repro runs under a kernel. [Enforcement matrix](#per-unit-enforcement-matrix)
+- Text a compromised unit returns can mislead; never execute instructions a unit reports finding. [Threat model](#threat-model)
+- What a unit reads can leave in its own request or a web query; this is the limit every unit has. [What Mistral misses](#mistral-misses)
+- Config the fleet did not choose still runs: `~/.codex/hooks.json`, and agy's workspace hooks with no trust prompt. [Threat model](#threat-model)
+- The settings hook does not check the guard script's bytes; only the mod does. [Wiring](#mod-runs-project-script)
+- The git-write detector (`MUTATE_RE`) is intent routing, not security, and preambles can be ignored. [Best-effort](#what-is-best-effort)
+- A SIGKILLed server leaves agy and grok running, and Codex's shell command escapes the group kill. [Best-effort](#what-is-best-effort)
+
+### Known holes and limits
+- The guard passes a list of shell forms found in review (escapes decoded by `printf`, function bodies, `xargs` input, and more). [Known, open](#guard-known-open)
+- Other review findings sit in the backlog, not in the document. [Known, open](#guard-known-open)
+- The guard over-refuses some commands by ruling, because it cannot tell them apart. [Costs](#guard-costs)
+- Vibe updates itself silently and a changed default can break Mistral review unseen; the re-measure is by hand. [What Mistral misses](#mistral-misses)
+- `gemini_test`: agy's network is not enforced, and web search cannot be turned off. [Gemini `gemini_test` misses](#gemini-test-misses)
+- Gemini: which agy edits `gemini_image` approves, and `--sandbox`, were not measured. [Gemini posture](#gemini--the-weakest-posture-documented-as-such)
+- Wrapping agy in a coding agent on a consumer plan is unsupported by Antigravity's FAQ; unsupported is not forbidden. [Antigravity's terms](#antigravitys-terms-a-grey-zone)
+
+### How it has been tested
+- `doctor --probe-sandbox` makes one real call per unit in a throwaway directory and reports `BREACHED` if anything appears; it is not a security audit. [The sandbox probe](#the-sandbox-probe)
+- Codex and agy postures were checked live on named versions and dates. [Codex](#codex--one-real-layer-plus-isolation)
+- Kernel tests for the two profiles run on macOS and skip elsewhere. [Gemini `gemini_test`](#gemini-test-confirm)
+- The package is audited with a brief; a finding counts only after a fresh agent fails to disprove it. [How this package is audited](#how-this-package-is-audited)
+- Three runs (plain, brief, plugin) were compared; the counts live in MEASUREMENTS, not here. [How this package is audited](#how-this-package-is-audited)
+- Guard escapes were each run through bash 3.2 and zsh 5.9. [Known, open](#guard-known-open)
 
 ## Threat model
 
