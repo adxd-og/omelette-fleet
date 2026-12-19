@@ -586,7 +586,7 @@ export const ALLOWLIST = GEMINI_MODELS.map((m) => m.id);
 const _ALLOWED = new Set(ALLOWLIST);
 
 /**
- * True iff `id` is an exact, allowed agy model string. Trims first.
+ * True iff `id` is an exact catalog id (the fleet's name; agy gets slugOf(id)). Trims first.
  * @param {*} id
  * @returns {boolean}
  */
