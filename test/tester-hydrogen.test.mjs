@@ -70,8 +70,8 @@ test('an operator whose gemini.model still names 3.8 Flash: a warning once, then
   assert.ok(!r.isError, r.text);
   assert.ok(deep.spawns.length >= 3);
   const used = new Set(deep.spawns.map(modelArg));
-  assert.deepEqual([...used].sort(), ['Gemini 4 Hydrogen (High)', 'Gemini 4 Hydrogen (Medium)']);
-  assert.equal(deep.spawns.filter((a) => modelArg(a) === 'Gemini 4 Hydrogen (High)').length, 1, 'only the synthesis runs on High');
+  assert.deepEqual([...used].sort(), ['gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium']);
+  assert.equal(deep.spawns.filter((a) => modelArg(a) === 'gemini-4-hydrogen-high').length, 1, 'only the synthesis runs on High');
 });
 
 test('stageModels takes the balanced Gemini entries by tier, whatever the catalog order: a heavy entry listed first, or an XHigh one, is never a stage', () => {

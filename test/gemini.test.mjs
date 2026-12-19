@@ -192,7 +192,8 @@ test('runtime with a fake agy: argv per mode — research standard, workspace-wr
   const ro = await wrap(base).callTool('gemini_research', { prompt: 'q' });
   assert.match(ro.text, /--output-format json/);
   assert.match(ro.text, /--print-timeout 120s/);
-  assert.match(ro.text, new RegExp(`--model ${catalog.ids[2].replace(/[()]/g, '\\$&')}`));
+  // agy receives the entry's slug, not the id (1.17.1).
+  assert.match(ro.text, new RegExp(`--model ${catalog.models[2].slug} `));
   assert.doesNotMatch(ro.text, /--mode /);
 
   writeFileSync(join(dir, 'fleet.config.json'), JSON.stringify({ units: { gemini: { mode: 'workspace-write' } } }));

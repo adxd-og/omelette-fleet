@@ -45,13 +45,14 @@ function rig(config = {}) {
 }
 const modelArg = (argv) => (argv.includes('--model') ? argv[argv.indexOf('--model') + 1] : null);
 
-test('every Neon id, including Low and XHigh, reaches agy as the exact --model on gemini_research', async () => {
+test('every Neon id, including Low and XHigh, reaches agy as its slug --model on gemini_research', async () => {
   const { rt, calls } = rig();
   for (const id of NEON) {
     const r = await rt.callTool('gemini_research', { prompt: 'hi', model: id });
     assert.ok(!r.isError, id + ': ' + r.text);
   }
-  assert.deepEqual(calls.spawn.map(modelArg), NEON);
+  // agy receives the slug since 1.17.1 (spec 2026-12-19-gemini-slugs, Task 1).
+  assert.deepEqual(calls.spawn.map(modelArg), ['gemini-4-neon-low', 'gemini-4-neon-medium', 'gemini-4-neon-high', 'gemini-4-neon-xhigh']);
 });
 
 test('every retired id is refused by all three tools before any spawn, and the error offers Neon, not the retired ids', async () => {
@@ -85,9 +86,9 @@ test('deep research with no model runs its stages on Hydrogen Medium (decompose,
   const d = await rt.callTool('gemini_deep_research', { question: 'why' });
   assert.ok(!d.isError, d.text);
   const models = calls.spawn.map(modelArg);
-  assert.equal(models[0], 'Gemini 4 Hydrogen (Medium)', 'decompose');
-  assert.equal(models[models.length - 1], 'Gemini 4 Hydrogen (High)', 'synthesis');
-  for (const m of models.slice(1, -1)) assert.equal(m, 'Gemini 4 Hydrogen (Medium)', 'gather');
+  assert.equal(models[0], 'gemini-4-hydrogen-medium', 'decompose');
+  assert.equal(models[models.length - 1], 'gemini-4-hydrogen-high', 'synthesis');
+  for (const m of models.slice(1, -1)) assert.equal(m, 'gemini-4-hydrogen-medium', 'gather');
   assert.ok(models.length >= 3);
 });
 

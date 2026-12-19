@@ -94,6 +94,7 @@ import { PROFILE_NOT_LOADED, SANDBOX_EXEC, assertNodeReach, profileNotLoaded, pr
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { endRun, sweepRuns } from '../../core/runs.mjs';
 import { EXHAUSTED_PATTERNS, HARD_KILL_GRACE_MS, parseAgyResult } from './agy.mjs';
+import { slugOf } from './models.js';
 import {
   TEST_RUNS, WALK_MAX, checkDeps, checkTestCommand, copyDeps, discardRun, findRunLink, parsePrograms, pathWithoutDenied, prepareTestRun, profileBArgs, programNeeds, resolveProgram,
   runTestCommand, safeOutput, testChangedPaths, testDiff, testGuards, testIgnored, testRunsRoot, toolchainReach, writeProfileA,
@@ -750,7 +751,8 @@ async function testCall(args, ctx) {
       let round;
       try {
         const res = await ctx.spawn({
-          args: buildRoundArgs({ prompt: roundText, model: ctx.model, printS, conversation: k > 1 ? conversation : null }),
+          // agy receives the slug (models.js, header); the log line, the feed and the answer keep ctx.model, the id.
+          args: buildRoundArgs({ prompt: roundText, model: slugOf(ctx.model), printS, conversation: k > 1 ? conversation : null }),
           cwd: run.clone,
           extraEnv: { HOME: run.home, TMPDIR: run.tmp },
           hardKillMs,

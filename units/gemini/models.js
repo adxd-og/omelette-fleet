@@ -3,12 +3,21 @@
  * labels, the agy-spawn allowlist and the routing guide the unit appends to its
  * tool descriptions. Edited here; nothing syncs it.
  *
- * The ids are the display-name form agy lists under "Available models" when it
- * rejects an unknown --model, written verbatim as `agy --model "<id>"`. Spawn
- * uses an args ARRAY (no shell), so spaces/parens in an id are one safe argv
- * element. Note `agy models` prints both forms, slug then display name
- * (gemini-4-hydrogen-high, Gemini 4 Hydrogen (High)); --model accepts both, and the display names are kept here because they carry
- * the effort level readably.
+ * The ids are the fleet's own names: what the config, the tools' `model` enum,
+ * the status feed, the logs and the answers show. They were agy's display names
+ * until 2026-12-19, when agy (1.6.0) began refusing every Gemini one: the
+ * display names lost their generation number on the server side, with no CLI
+ * update (`Gemini 4 Hydrogen (High)` is now `Gemini Hydrogen (High)`), and an
+ * unknown --model makes agy exit 1. What agy receives is each entry's `slug`,
+ * the first column of `agy models` (`gemini-4-hydrogen-high`), which that
+ * rename left as it was: slugOf(id) below, at every spawn. An entry agy lists
+ * no slug for has none, and its id is passed as it is. Spawn uses an args
+ * ARRAY (no shell), so the value is one argv element either way.
+ *
+ * RE-READ 2026-12-19 (agy 1.6.0, 23 lines): Gemini Helium at four levels added
+ * with no role; Hydrogen (XHigh) and Carbon (Low) are listed again and stay out;
+ * the Claude Low tiers stay out; GPT-OSS 120B is no longer listed and its entry
+ * has no slug. The sync below is the one before it.
  *
  * SYNCED TO agy (verified 2026-11-26, agy 1.5.18, auto-updated from 1.5.12 across
  * the releases between). This sync: Gemini 4 Carbon (Medium) and (High) added. On
@@ -190,7 +199,8 @@
  * The enriched catalog. Each entry adds bench-informed cheat-sheet fields on top
  * of the id/label/family the picker already used.
  * @typedef {Object} GeminiModel
- * @property {string} id      Exact agy model string (the --model value).
+ * @property {string} id      The fleet's own name: config, enum, feed, logs (see the header).
+ * @property {string} [slug]  What agy receives as --model: the first column of `agy models` (slugOf).
  * @property {string} label   Short human label for the picker.
  * @property {'gemini'|'gpt'|'claude'} family
  * @property {'Low'|'Medium'|'High'|'XHigh'} effort  Reasoning/thinking-effort level.
@@ -203,6 +213,7 @@
 export const GEMINI_MODELS = [
   {
     id: 'Gemini 4 Hydrogen (Low)',
+    slug: 'gemini-4-hydrogen-low',
     label: 'Gemini 4 Hydrogen · Low',
     family: 'gemini',
     effort: 'Low',
@@ -217,6 +228,7 @@ export const GEMINI_MODELS = [
   },
   {
     id: 'Gemini 4 Hydrogen (Medium)',
+    slug: 'gemini-4-hydrogen-medium',
     label: 'Gemini 4 Hydrogen · Medium',
     family: 'gemini',
     effort: 'Medium',
@@ -234,6 +246,7 @@ export const GEMINI_MODELS = [
   },
   {
     id: 'Gemini 4 Hydrogen (High)',
+    slug: 'gemini-4-hydrogen-high',
     label: 'Gemini 4 Hydrogen · High',
     family: 'gemini',
     effort: 'High',
@@ -267,6 +280,7 @@ export const GEMINI_MODELS = [
   },
   {
     id: 'Gemini 4 Neon (Low)',
+    slug: 'gemini-4-neon-low',
     label: 'Gemini 4 Neon · Low',
     family: 'gemini',
     effort: 'Low',
@@ -286,6 +300,7 @@ export const GEMINI_MODELS = [
   },
   {
     id: 'Gemini 4 Neon (Medium)',
+    slug: 'gemini-4-neon-medium',
     label: 'Gemini 4 Neon · Medium',
     family: 'gemini',
     effort: 'Medium',
@@ -306,6 +321,7 @@ export const GEMINI_MODELS = [
   },
   {
     id: 'Gemini 4 Neon (High)',
+    slug: 'gemini-4-neon-high',
     label: 'Gemini 4 Neon · High',
     family: 'gemini',
     effort: 'High',
@@ -338,6 +354,7 @@ export const GEMINI_MODELS = [
   },
   {
     id: 'Gemini 4 Neon (XHigh)',
+    slug: 'gemini-4-neon-xhigh',
     label: 'Gemini 4 Neon · XHigh',
     family: 'gemini',
     effort: 'XHigh',
@@ -359,6 +376,7 @@ export const GEMINI_MODELS = [
   },
   {
     id: 'Gemini 4 Carbon (Medium)',
+    slug: 'gemini-4-carbon-medium',
     label: 'Gemini 4 Carbon · Medium',
     family: 'gemini',
     effort: 'Medium',
@@ -381,6 +399,7 @@ export const GEMINI_MODELS = [
   },
   {
     id: 'Gemini 4 Carbon (High)',
+    slug: 'gemini-4-carbon-high',
     label: 'Gemini 4 Carbon · High',
     family: 'gemini',
     effort: 'High',
@@ -420,7 +439,56 @@ export const GEMINI_MODELS = [
       'research.',
   },
   {
+    id: 'Gemini Helium (Low)',
+    slug: 'gemini-helium-low',
+    label: 'Gemini Helium · Low',
+    family: 'gemini',
+    effort: 'Low',
+    tier: 'heavy',
+    useFor:
+      'Listed by agy since 2026-12-19; answered a one-word prompt headless (High, 1.6 s). Not measured by the fleet: no ' +
+      'role until an eval.',
+    avoid: 'A default or a review role — nothing here says how it compares.',
+  },
+  {
+    id: 'Gemini Helium (Medium)',
+    slug: 'gemini-helium-medium',
+    label: 'Gemini Helium · Medium',
+    family: 'gemini',
+    effort: 'Medium',
+    tier: 'heavy',
+    useFor:
+      'Listed by agy since 2026-12-19; answered a one-word prompt headless (High, 1.6 s). Not measured by the fleet: no ' +
+      'role until an eval.',
+    avoid: 'A default or a review role — nothing here says how it compares.',
+  },
+  {
+    id: 'Gemini Helium (High)',
+    slug: 'gemini-helium-high',
+    label: 'Gemini Helium · High',
+    family: 'gemini',
+    effort: 'High',
+    tier: 'heavy',
+    useFor:
+      'Listed by agy since 2026-12-19; answered a one-word prompt headless (High, 1.6 s). Not measured by the fleet: no ' +
+      'role until an eval.',
+    avoid: 'A default or a review role — nothing here says how it compares.',
+  },
+  {
+    id: 'Gemini Helium (XHigh)',
+    slug: 'gemini-helium-xhigh',
+    label: 'Gemini Helium · XHigh',
+    family: 'gemini',
+    effort: 'XHigh',
+    tier: 'heavy',
+    useFor:
+      'Listed by agy since 2026-12-19; answered a one-word prompt headless (High, 1.6 s). Not measured by the fleet: no ' +
+      'role until an eval.',
+    avoid: 'A default or a review role — nothing here says how it compares.',
+  },
+  {
     id: 'Claude Opus 5.5 (High)',
+    slug: 'claude-opus-5-5-high',
     label: 'Claude Opus 5.5 · High',
     family: 'claude',
     effort: 'High',
@@ -432,6 +500,7 @@ export const GEMINI_MODELS = [
   },
   {
     id: 'Claude Opus 5.5 (Medium)',
+    slug: 'claude-opus-5-5-medium',
     label: 'Claude Opus 5.5 · Medium',
     family: 'claude',
     effort: 'Medium',
@@ -443,6 +512,7 @@ export const GEMINI_MODELS = [
   },
   {
     id: 'Claude Sonnet 5.5 (High)',
+    slug: 'claude-sonnet-5-5-high',
     label: 'Claude Sonnet 5.5 · High',
     family: 'claude',
     effort: 'High',
@@ -454,6 +524,7 @@ export const GEMINI_MODELS = [
   },
   {
     id: 'Claude Sonnet 5.5 (Medium)',
+    slug: 'claude-sonnet-5-5-medium',
     label: 'Claude Sonnet 5.5 · Medium',
     family: 'claude',
     effort: 'Medium',
@@ -529,6 +600,18 @@ export function isAllowedModel(id) {
  */
 export function modelEnum() {
   return ALLOWLIST.slice();
+}
+
+/**
+ * What agy receives as --model for an id: the entry's slug, or the id itself
+ * when the entry has none (see the header). Every spawn passes it; the id stays
+ * what the config, the enum, the feed, the logs and the answers show.
+ * @param {string} id
+ * @returns {string}
+ */
+export function slugOf(id) {
+  const entry = GEMINI_MODELS.find((m) => m.id === id);
+  return entry && entry.slug ? entry.slug : id;
 }
 
 /**

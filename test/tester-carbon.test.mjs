@@ -45,13 +45,14 @@ const deepStub = (seen) => (o) => {
   return spawnRes({ stdout: ok(stage === 'gather' ? 'finding' : '## Summary\nreport') });
 };
 
-for (const id of ['Gemini 4 Carbon (High)', 'Gemini 4 Carbon (Medium)']) {
-  test(`gemini_research on "${id}" is accepted and hands agy exactly that --model`, async () => {
+// Each with the slug agy receives for it since 1.17.1 (spec 2026-12-19-gemini-slugs, Task 1).
+for (const [id, slug] of [['Gemini 4 Carbon (High)', 'gemini-4-carbon-high'], ['Gemini 4 Carbon (Medium)', 'gemini-4-carbon-medium']]) {
+  test(`gemini_research on "${id}" is accepted and hands agy its slug as --model`, async () => {
     const seen = [];
     const rt = world({}, (o) => { seen.push(modelOf(o)); return spawnRes({ stdout: ok('answer') }); });
     const r = await rt.callTool('gemini_research', { prompt: 'hi', model: id });
     assert.ok(!r.isError, r.text);
-    assert.deepEqual(seen, [id]);
+    assert.deepEqual(seen, [slug]);
   });
 }
 
@@ -60,7 +61,7 @@ test('gemini.model set to a Carbon id is not refused as a configured default (on
   const rt = world({ model: 'Gemini 4 Carbon (High)' }, (o) => { seen.push(modelOf(o)); return spawnRes({ stdout: ok('answer') }); });
   const r = await rt.callTool('gemini_research', { prompt: 'hi' });
   assert.ok(!r.isError, r.text);
-  assert.deepEqual(seen, ['Gemini 4 Carbon (High)']);
+  assert.deepEqual(seen, ['gemini-4-carbon-high']);
 });
 
 test('gemini_deep_research naming Carbon (High) is not refused and runs every stage on it', async () => {
@@ -69,7 +70,7 @@ test('gemini_deep_research naming Carbon (High) is not refused and runs every st
   const r = await rt.callTool('gemini_deep_research', { question: 'why', model: 'Gemini 4 Carbon (High)' });
   assert.ok(!r.isError, r.text);
   assert.equal(seen.length, 3);
-  for (const [stage, model] of seen) assert.equal(model, 'Gemini 4 Carbon (High)', stage);
+  for (const [stage, model] of seen) assert.equal(model, 'gemini-4-carbon-high', stage);
 });
 
 test('gemini_models lists both Carbon ids', async () => {

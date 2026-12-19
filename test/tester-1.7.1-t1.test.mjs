@@ -14,7 +14,8 @@ import unit from '../units/gemini/adapter.mjs';
 import { createUnitRuntime } from '../core/unit.mjs';
 
 // One id of each set: the other Neon levels and 3.1 Pro (Low) take the same path (clean-up gate T1).
-const NEON = ['Gemini 4 Neon (High)'];
+// Each with the slug agy receives for it since 1.17.1 (spec 2026-12-19-gemini-slugs, Task 1).
+const NEON = [['Gemini 4 Neon (High)', 'gemini-4-neon-high']];
 const PRO = ['Gemini 3.1 Pro (High)'];
 
 const res = (over) => Promise.resolve({ stdout: '', stderr: '', code: 0, signal: null, killed: false, capped: false, ...over });
@@ -40,19 +41,19 @@ function rig(config = {}) {
 }
 const modelArg = (argv) => argv[argv.indexOf('--model') + 1];
 
-for (const id of NEON) {
-  test(`an explicit ${id} reaches agy as the exact --model on gemini_research, gemini_image and every deep-research stage`, async () => {
+for (const [id, slug] of NEON) {
+  test(`an explicit ${id} reaches agy as its slug --model on gemini_research, gemini_image and every deep-research stage`, async () => {
     const { rt, calls } = rig();
     const r = await rt.callTool('gemini_research', { prompt: 'hi', model: id });
     assert.ok(!r.isError, r.text);
-    assert.equal(modelArg(calls.spawn[0]), id);
+    assert.equal(modelArg(calls.spawn[0]), slug);
     await rt.callTool('gemini_image', { prompt: 'a cat', model: id }); // fails (no file) but must have spawned on the id
-    assert.equal(modelArg(calls.spawn[1]), id);
+    assert.equal(modelArg(calls.spawn[1]), slug);
     const n = calls.spawn.length;
     const d = await rt.callTool('gemini_deep_research', { question: 'why', model: id });
     assert.ok(!d.isError, d.text);
     assert.ok(calls.spawn.length - n >= 2);
-    for (const argv of calls.spawn.slice(n)) assert.equal(modelArg(argv), id);
+    for (const argv of calls.spawn.slice(n)) assert.equal(modelArg(argv), slug);
   });
 }
 
@@ -72,15 +73,16 @@ for (const id of PRO) {
 
 test('a configured Neon gemini.model is not refused: research, image and deep research all run on it when no model is named', async () => {
   const id = 'Gemini 4 Neon (Medium)';
+  const slug = 'gemini-4-neon-medium';
   const { rt, calls } = rig({ model: id });
   const r = await rt.callTool('gemini_research', { prompt: 'hi' });
   assert.ok(!r.isError, r.text);
-  assert.equal(modelArg(calls.spawn[0]), id);
+  assert.equal(modelArg(calls.spawn[0]), slug);
   await rt.callTool('gemini_image', { prompt: 'a cat' });
-  assert.equal(modelArg(calls.spawn[1]), id);
+  assert.equal(modelArg(calls.spawn[1]), slug);
   const n = calls.spawn.length;
   const d = await rt.callTool('gemini_deep_research', { question: 'why' });
   assert.ok(!d.isError, d.text);
   assert.match(d.text, /## Summary/);
-  for (const argv of calls.spawn.slice(n)) assert.equal(modelArg(argv), id);
+  for (const argv of calls.spawn.slice(n)) assert.equal(modelArg(argv), slug);
 });

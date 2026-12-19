@@ -164,7 +164,7 @@ import { defineUnit } from '../../core/unit.mjs';
 import { makeCatalog } from '../../core/catalog.mjs';
 import { artifactMiss, extractImagePath, newestImage, unfinishedRun } from '../../core/artifact.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
-import { GEMINI_MODELS, GUIDE } from './models.js';
+import { GEMINI_MODELS, GUIDE, slugOf } from './models.js';
 import { EXHAUSTED_PATTERNS, HARD_KILL_GRACE_MS, parseAgyResult } from './agy.mjs';
 import { runGeminiTest } from './test.mjs';
 
@@ -334,7 +334,8 @@ async function runAgyRaw(ctx, { prompt, model, acceptEdits = false, schema, cwd 
     // and leaving it on makes the prompt an injection path (see header).
     '--disable-slash-commands',
   ];
-  if (typeof model === 'string' && model.trim()) args.push('--model', model.trim());
+  // agy receives the entry's slug, never the fleet's id (models.js, header): the log below keeps the id.
+  if (typeof model === 'string' && model.trim()) args.push('--model', slugOf(model.trim()));
   // MODE PIN: every spawn that is not accept-edits pins agy's Default mode for this session,
   // because agy 1.5.7 made Auto (edits and "safe" shell approved) the headless default; see header.
   if (acceptEdits) args.push('--mode', 'accept-edits');

@@ -74,7 +74,7 @@ test('deep research with an explicit model: decompose (schema), every gather and
   assert.ok(spawns[0].includes('--json-schema'), 'the first stage is the schema stage');
   for (const argv of spawns) {
     assertPinned(argv);
-    assert.equal(argv[argv.indexOf('--model') + 1], model);
+    assert.equal(argv[argv.indexOf('--model') + 1], unit.catalog.models[1].slug, 'agy receives the slug (1.17.1)');
   }
 });
 

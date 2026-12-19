@@ -308,6 +308,8 @@ async function withEnv(vars, fn) {
 }
 
 const NEON = 'Gemini 4 Neon (High)';
+// What agy receives for NEON since 1.17.1: its slug (spec 2026-12-19-gemini-slugs, Task 1); the feed, the log and the answer keep the id.
+const NEON_SLUG = 'gemini-4-neon-high';
 const BRIEF = 'test the README change';
 const TEST_CMD = ['node', '--test', 'test/added.test.mjs'];
 // It writes a cache into node_modules when there is one, as a runner would, and shuts test/locked when it is there.
@@ -458,7 +460,7 @@ test('with no model the run asks for gemini.testModel, and the feed and the spoo
   assert.equal(r.isError, undefined, r.text);
   const agy = w.spawns.filter(isAgy);
   assert.equal(agy.length, 1);
-  assert.equal(agy[0].args[agy[0].args.indexOf('--model') + 1], NEON);
+  assert.equal(agy[0].args[agy[0].args.indexOf('--model') + 1], NEON_SLUG);
   assert.equal(w.records.at(-1).model, NEON);
   const start = readFileSync(join(w.fleet, 'fleet-log.ndjson'), 'utf8').split('\n').filter(Boolean).map(JSON.parse).find((l) => l.event === 'start');
   assert.equal(start.model, NEON);
@@ -500,7 +502,7 @@ test('round argv: the exact flags, the pinned settings, and no --sandbox, --dang
   assert.equal(r.isError, undefined, r.text);
   const [o] = w.spawns.filter(isAgy);
   assert.equal(TEST_SETTINGS, '{"allowNonWorkspaceAccess":false,"permissions":{"allow":[]}}');
-  assert.deepEqual(o.args, ['-p', `${testPreamble({ argv: TEST_CMD, rounds: 3, deps: [] })}\n\nThe brief:\n\n${BRIEF}`, '--output-format', 'json', '--print-timeout', '300s', '--model', NEON, '--disable-slash-commands', '--mode', 'accept-edits', '--settings', TEST_SETTINGS]);
+  assert.deepEqual(o.args, ['-p', `${testPreamble({ argv: TEST_CMD, rounds: 3, deps: [] })}\n\nThe brief:\n\n${BRIEF}`, '--output-format', 'json', '--print-timeout', '300s', '--model', NEON_SLUG, '--disable-slash-commands', '--mode', 'accept-edits', '--settings', TEST_SETTINGS]);
   assert.deepEqual(buildRoundArgs({ prompt: 'p', model: 'm', printS: 7, conversation: 'c-1' }).slice(-2), ['--conversation', 'c-1']);
   for (const bad of ['--sandbox', '--dangerously-skip-permissions', '--continue', 'auto']) assert.equal(o.args.includes(bad), false, bad);
   assert.equal(o.hardKillMs, 360_000);

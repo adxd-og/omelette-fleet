@@ -291,12 +291,13 @@ test('a model named by the call, or configured as gemini.testModel, is the one a
   const configured = await w.call();
   assert.equal(configured.isError, undefined, configured.text);
   const argvModel = (o) => o.args[o.args.indexOf('--model') + 1];
-  assert.equal(argvModel(w.spawns.find(isAgy)), HYDROGEN);
+  // agy receives the slug since 1.17.1 (spec 2026-12-19-gemini-slugs, Task 1); the header, the feed and the log keep the id.
+  assert.equal(argvModel(w.spawns.find(isAgy)), 'gemini-4-hydrogen-high');
   assert.ok(headerOf(configured.text).startsWith(`_(gemini_test: ${HYDROGEN} \u{b7} `), headerOf(configured.text));
   assert.equal(w.records.at(-1).model, HYDROGEN);
   const named = world({ stub: scripted({ agy: [agyOk()] }) });
   const r = await named.call({ model: 'Gemini 4 Neon (Medium)' });
-  assert.equal(argvModel(named.spawns.find(isAgy)), 'Gemini 4 Neon (Medium)');
+  assert.equal(argvModel(named.spawns.find(isAgy)), 'gemini-4-neon-medium');
   assert.ok(headerOf(r.text).startsWith('_(gemini_test: Gemini 4 Neon (Medium) \u{b7} '), headerOf(r.text));
   assert.equal(named.records.at(-1).model, 'Gemini 4 Neon (Medium)');
   const start = readFileSync(join(named.fleet, 'fleet-log.ndjson'), 'utf8').split('\n').filter(Boolean).map(JSON.parse).find((l) => l.event === 'start');

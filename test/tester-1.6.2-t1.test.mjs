@@ -79,12 +79,13 @@ test('ids are unique across the catalog and the ALLOWLIST is exactly the catalog
 
 // 1.12.0: re-anchored on Gemini 4 Neon (XHigh), the last Gemini entry since Argon left.
 // 1.14.0: re-anchored on Gemini 4 Carbon (High), the last Gemini entry since Carbon entered.
-test('the Claude entries sit between Gemini 4 Carbon (High) and GPT-OSS 120B (Medium)', () => {
+// 1.17.1: re-anchored on Gemini Helium (XHigh), the last Gemini entry since Helium entered.
+test('the Claude entries sit between Gemini Helium (XHigh) and GPT-OSS 120B (Medium)', () => {
   const ids = GEMINI_MODELS.map((m) => m.id);
-  const carbon = ids.indexOf('Gemini 4 Carbon (High)');
+  const helium = ids.indexOf('Gemini Helium (XHigh)');
   const oss = ids.indexOf('GPT-OSS 120B (Medium)');
-  assert.ok(carbon >= 0 && oss >= 0);
-  assert.equal(oss, carbon + 5);
+  assert.ok(helium >= 0 && oss >= 0);
+  assert.equal(oss, helium + 5);
 });
 
 test('gemini_models renders all four Claude ids with their tags, the GUIDE, and no 4.6', async () => {
@@ -114,7 +115,7 @@ test('an explicit Hydrogen id overrides a configured Claude id: the call runs', 
   assert.ok(!r.isError, r.text);
   assert.match(r.text, /## Summary/);
   assert.ok(calls.spawn.length >= 2);
-  for (const argv of calls.spawn) assert.equal(modelArg(argv), 'Gemini 4 Hydrogen (Medium)');
+  for (const argv of calls.spawn) assert.equal(modelArg(argv), 'gemini-4-hydrogen-medium');
 });
 
 test('a surrounding-whitespace Claude id is still refused, named without the whitespace', async () => {
@@ -144,7 +145,7 @@ test('a configured Claude id the catalog does not admit is ignored (vendor defau
   const r = await rt.callTool('gemini_deep_research', { question: 'why' });
   assert.ok(!r.isError, r.text);
   assert.match(r.text, /## Summary/);
-  for (const argv of calls.spawn) assert.match(modelArg(argv), /^Gemini 4 Hydrogen \(/);
+  for (const argv of calls.spawn) assert.match(modelArg(argv), /^gemini-4-hydrogen-/);
 });
 
 test('deep research with no model uses Hydrogen for every spawn (no Claude id leaks into the stages)', async () => {
@@ -152,7 +153,7 @@ test('deep research with no model uses Hydrogen for every spawn (no Claude id le
   const r = await rt.callTool('gemini_deep_research', { question: 'why' });
   assert.ok(!r.isError, r.text);
   assert.ok(calls.spawn.length >= 2);
-  for (const argv of calls.spawn) assert.match(modelArg(argv), /^Gemini 4 Hydrogen \(/);
+  for (const argv of calls.spawn) assert.match(modelArg(argv), /^gemini-4-hydrogen-/);
   assert.equal(calls.usedModel.length, 1);
 });
 
@@ -202,7 +203,7 @@ test('R5: a Claude id named in the call runs when it differs from the configured
     const r = await rt.callTool('gemini_research', { prompt: 'a question', model: 'Claude Sonnet 5.5 (High)' });
     assert.ok(!r.isError, r.text);
     assert.equal(calls.spawn.length, 1);
-    assert.equal(modelArg(calls.spawn[0]), 'Claude Sonnet 5.5 (High)');
+    assert.equal(modelArg(calls.spawn[0]), 'claude-sonnet-5-5-high');
   }
 });
 
@@ -211,14 +212,14 @@ test('R5: a configured Claude default with a Hydrogen id named in the call runs 
   const r = await rt.callTool('gemini_research', { prompt: 'a question', model: 'Gemini 4 Hydrogen (Medium)' });
   assert.ok(!r.isError, r.text);
   assert.equal(calls.spawn.length, 1);
-  assert.equal(modelArg(calls.spawn[0]), 'Gemini 4 Hydrogen (Medium)');
+  assert.equal(modelArg(calls.spawn[0]), 'gemini-4-hydrogen-medium');
 });
 
 test('R5: a configured Hydrogen default, no model in the call, runs on it; no config at all runs on agy\'s default (no --model)', async () => {
   const a = rig({ model: 'Gemini 4 Hydrogen (High)' });
   const ra = await a.rt.callTool('gemini_research', { prompt: 'q' });
   assert.ok(!ra.isError, ra.text);
-  assert.equal(modelArg(a.calls.spawn[0]), 'Gemini 4 Hydrogen (High)');
+  assert.equal(modelArg(a.calls.spawn[0]), 'gemini-4-hydrogen-high');
   const b = rig({});
   const rb = await b.rt.callTool('gemini_research', { prompt: 'q' });
   assert.ok(!rb.isError, rb.text);
@@ -285,7 +286,7 @@ test('R9: gemini_image with no config, and with a configured Hydrogen default, s
   assert.ok(!a.calls.spawn[0].includes('--model'));
   const b = rig({ model: 'Gemini 4 Hydrogen (High)' });
   await b.rt.callTool('gemini_image', { prompt: 'a cat' });
-  assert.equal(modelArg(b.calls.spawn[0]), 'Gemini 4 Hydrogen (High)');
+  assert.equal(modelArg(b.calls.spawn[0]), 'gemini-4-hydrogen-high');
 });
 
 test('R9: gemini_image with an empty prompt is still "prompt is required", even with a configured Claude default', async () => {
