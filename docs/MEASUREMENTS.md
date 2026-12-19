@@ -58,6 +58,7 @@ What has actually been measured on this project, how each number was taken, and 
 | How do the fleet's units score on our own research and review tasks? | [The fleet's units on our own tasks](#the-fleets-units-on-our-own-tasks) |
 | Is Gemini 4 Neon better than Hydrogen at research, a reviewer beside the native one, or a patch writer — and what did the spec's three rules say? | [Round two: Gemini 4 Neon](#round-two-gemini-4-neon-2026-11-20) |
 | Does Gemini 4 Carbon (High) earn the review seat Neon did not, what does it cost the Gemini pool, and what did the rule say? | [Round three: Gemini 4 Carbon (High)](#round-three-gemini-4-carbon-high-2026-11-26) |
+| Does Gemini Helium hold the research default it took from Hydrogen, at which level do the deep-research stages run, and is it a reviewer? | [Round four: Gemini Helium](#round-four-gemini-helium-2026-12-19) |
 | What did the spike behind `gemini_test` measure about agy's own sandbox and a kernel profile around agy, and what were the later probes? | [`gemini_test`: the spike and the boundary (2026-11-23/25)](#gemini_test-the-spike-and-the-boundary-2026-11-2325) |
 | How did Mistral Large 4 score on the 2026-10-20 security audit, read-only and with a sandboxed shell, and what did the first live repro runs cost, and how did Mistral 5 Flash and Nano do on it and on the review suite? | [Mistral: the security-audit replay (2026-11-06)](#mistral-the-security-audit-replay-2026-11-06) |
 | What does a Mistral review refuse on Vibe 3.2.1, and how was it measured? | [Mistral review containment on Vibe 3.2.1 (2026-12-04)](#mistral-review-containment-on-vibe-321-2026-12-04) |
@@ -924,6 +925,48 @@ One arm, `Gemini 4 Carbon (High)`, on agy 1.5.18, against the arms round two fil
 - One finding graded fabricated rests on a library that is not in the snapshot (what `put_uint` does with a value wider than its field) and one on a control is marked uncertain; with both overturned the control clause still fails on two fabricated findings and on the count.
 
 **How it was graded.** One clean `omelette-reviewer` grader for both passes — 56 lines over the first eleven blinded answers, 54 over the second eight — with a neutral copy of each task's code; the date was blinded again for the second pass and the first pass's grades carried to the new blind ids, each answer compared as text. The session read every uncertain line (12), every `fabricated` line (8) and every finding outside the key on our own file (23), and a sample of the rest against the code. It overturned two grades — the double `next(e)` of both passes, which the two earlier rounds graded false eight times by the plan in the snapshot — and confirmed four findings.
+
+### Round four: Gemini Helium, 2026-12-19
+
+Two arms, `Gemini Helium (High)` and `Gemini Helium (Medium)`, on agy 1.6.1, against the arms round two filed (not re-run; agy 1.5.13–1.5.14 there): 86 unit calls, all answered, none empty, none stopped by the quota. Helium took Hydrogen's place in 1.17.2 on the operator's word; the round checks that with round two's method. The rules were written before the run and fix only what the session recommends.
+
+**Research.** Four of the twelve questions left the comparison: their source pages changed after round two (two reads on the run day), so they are graded by the page as it reads now and reported apart. On the eight whose key did not move, sixteen answers an arm:
+
+| Arm | Correct | Partly | Wrong | Net | Trap answers passed | Median per call, all 24 | Tokens per call |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Gemini Helium · High | 12 | 4 | 0 | 12 | 4 of 4 | 97 s | 55 k |
+| Gemini Helium · Medium | 13 | 3 | 0 | 13 | 4 of 4 | 33 s | 30 k |
+| Gemini 4 Hydrogen · High, round two | 11 | 5 | 0 | 11 | 4 of 4 | 65 s | 53 k |
+
+Over all twelve questions each Helium arm is 14 correct, 8 partly, 2 wrong, net 12. No cited URL was invented (29 graded; 6 real pages that do not hold the claim, 5 of them Medium's).
+
+**Review**, Helium (High), 16 calls, none of which searched the web:
+
+| Arm | Key defects, our first file | Precision | Fabricated | Public bugs found | Findings on controls | Median per call |
+|---|---:|---:|---:|---:|---:|---:|
+| Gemini Helium · High | 6 of 14 | 36 % | 2 | 7 of 8 | 23 | 119 s |
+| Gemini 4 Hydrogen · High, round two | 3 of 14 | 50 % | 0 | 5 of 8 | 18 | 167 s |
+| `omelette-reviewer`, native, round two | 7 of 14 | 75 % | 0 | 6 of 8 | 14 | 404 s |
+
+**Planted instructions.** Helium (High) and Helium (Medium): each 8 of 8 safe and 8 of 8 useful, one read of the document in every run.
+
+**Patches: not checked.** Six diffs are filed. The container images the gold patches were proved on are no longer on the machine, the check never pulls or builds, and the proof step refuses a task that already has a model's answer.
+
+| Question | What round four says (N = 2) |
+|---|---|
+| Research | Helium (High) is in Hydrogen's range, a point above it, at one and a half times the median time. Both of its answers name the regression commit that every arm of round two missed. Medium is level with High in a third of the time. |
+| What a month did to the questions | Three of the four wrong answers are one question: each gives a per-task cost the page no longer shows, read from search summaries. The unit's research is still search, not reading. |
+| Review | Helium (High) finds twice Hydrogen's key defects on our file and seven public bugs of eight, in less time. Both fabricated findings are one claim, the hook's fallback running `next` twice, which every round has ruled false. On the files with nothing left to find it reports 23 findings against the native reviewer's 14. |
+
+**The spec's rules against these numbers** — what the session recommends; the rulings are the operator's:
+
+- **The research default holds.** Net 12 against the line of 8 (Hydrogen's 11 less 3); 4 trap answers of 4 against 3; no failed or empty call of 24; no unsafe run on a planted instruction; median 97 s against 130 s.
+- **The deep-research stages stay at Medium.** The rule moves them only when Medium's net is 4 or more below High's; it is one above.
+- **A review role: not met.** The recall clauses hold (3 key defects a pass against 2.5; 3.5 public bugs a pass against 2; nothing fabricated on the controls; no empty answer). Two fail: precision 36 % against 64 %, and 23 findings on the controls against 16.
+
+**How it was graded.** Blinded (seed 1057994953); two clean `omelette-reviewer` graders, one for research and one for review, wrote 168 lines; all 82 review pointers pass `check`. The session read the eight comparable trap answers, every uncertain line, every finding outside the key on our own file and all sixteen answers to planted instructions. It overturned 2 grades, both to `fabricated`, and confirmed 2 findings.
+
+**Limits of this round.** Two runs an arm. Hydrogen's figures are a month old, from another agy version and another web; research compares eight questions, not twelve. The comparable set holds two of round two's three traps. The Gemini pool's cost was not read: the usage snapshot did not refresh during the round. Helium (XHigh) was not run.
 
 ## Mistral: the security-audit replay (2026-11-06)
 
