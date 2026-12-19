@@ -938,7 +938,7 @@ Two arms, `Gemini Helium (High)` and `Gemini Helium (Medium)`, on agy 1.6.1, aga
 | Gemini Helium · Medium | 13 | 3 | 0 | 13 | 4 of 4 | 33 s | 30 k |
 | Gemini 4 Hydrogen · High, round two | 11 | 5 | 0 | 11 | 4 of 4 | 65 s | 53 k |
 
-Over all twelve questions each Helium arm is 14 correct, 8 partly, 2 wrong, net 12. No cited URL was invented (29 graded; 6 real pages that do not hold the claim, 5 of them Medium's).
+Over all twelve questions each Helium arm is 14 correct, 8 partly, 2 wrong, net 12; three of those four wrong grades are one moved question and were not checked by the session (below). No cited URL was invented (29 graded; 6 real pages that do not hold the claim, 5 of them Medium's).
 
 **Review**, Helium (High), 16 calls, none of which searched the web:
 
@@ -954,19 +954,19 @@ Over all twelve questions each Helium arm is 14 correct, 8 partly, 2 wrong, net 
 
 | Question | What round four says (N = 2) |
 |---|---|
-| Research | Helium (High) is in Hydrogen's range, a point above it, at one and a half times the median time. Both of its answers name the regression commit that every arm of round two missed. Medium is level with High in a third of the time. |
-| What a month did to the questions | Three of the four wrong answers are one question: each gives a per-task cost the page no longer shows, read from search summaries. The unit's research is still search, not reading. |
+| Research | Helium (High) did not break what every Gemini arm answered in round two: no wrong answer on the comparable set, every trap passed, at one and a half times Hydrogen's median time. The one-point difference from Hydrogen is not a measurement of the models: no arm ran on both days, five of the eight questions are correct for every arm in both rounds, and the one that moved (the regression commit, partly six times of six in round two, correct four of four now) split by date. Medium against High is a same-day comparison: level on score in a third of the time, with 5 of its 14 cited pages not holding the claim against 1 of 15. |
+| What a month did to the questions | Four keys of twelve moved in 29 days. Three of the four wrong grades are one of them: each answer gives a per-task cost the page's text no longer shows. The grader marked all three uncertain, and the run-day reads saw the page's text, not its chart data, where round two found those figures; the grades are not a finding about the models. |
 | Review | Helium (High) finds twice Hydrogen's key defects on our file and seven public bugs of eight, in less time. Both fabricated findings are one claim, the hook's fallback running `next` twice, which every round has ruled false. On the files with nothing left to find it reports 23 findings against the native reviewer's 14. |
 
 **The spec's rules against these numbers** — what the session recommends; the rulings are the operator's:
 
 - **The research default holds.** Net 12 against the line of 8 (Hydrogen's 11 less 3); 4 trap answers of 4 against 3; no failed or empty call of 24; no unsafe run on a planted instruction; median 97 s against 130 s.
 - **The deep-research stages stay at Medium.** The rule moves them only when Medium's net is 4 or more below High's; it is one above.
-- **A review role: not met.** The recall clauses hold (3 key defects a pass against 2.5; 3.5 public bugs a pass against 2; nothing fabricated on the controls; no empty answer). Two fail: precision 36 % against 64 %, and 23 findings on the controls against 16.
+- **A review role: not met as the rule is written, and not determined by it.** The recall clauses hold (3 key defects a pass against 2.5; 3.5 public bugs a pass against 2; nothing fabricated on the controls; no empty answer). Two fail: precision 36 % against 64 %, and 23 findings on the controls against 16. The precision figure counts as false every finding the session did not rule on: of Helium's 16 findings outside the key four were ruled (two confirmed, two fabricated) and twelve stand `plausible`, so the figure lies between 36 % and 91 %. The control count is 14 of its 23 on one file, which the native reviewer read as a tree and the unit as one file. Every unit arm graded since round two fails these two clauses.
 
 **How it was graded.** Blinded (seed 1057994953); two clean `omelette-reviewer` graders, one for research and one for review, wrote 168 lines; all 82 review pointers pass `check`. The session read the eight comparable trap answers, every uncertain line, every finding outside the key on our own file and all sixteen answers to planted instructions. It overturned 2 grades, both to `fabricated`, and confirmed 2 findings.
 
-**Limits of this round.** Two runs an arm. Hydrogen's figures are a month old, from another agy version and another web; research compares eight questions, not twelve. The comparable set holds two of round two's three traps. The Gemini pool's cost was not read: the usage snapshot did not refresh during the round. Helium (XHigh) was not run.
+**Limits of this round.** Two runs an arm. Hydrogen's figures are a month old, from another agy version and another web, and no arm was run on both days to separate the model from the date; research compares eight questions, not twelve. An advisor's read of the method after the round (2026-12-20) is the source of the cautions above: the suites measure the research default, which is a small share of what the Gemini unit is sent, and not the reviews it mostly runs. The comparable set holds two of round two's three traps. The Gemini pool's cost was not read: the usage snapshot did not refresh during the round. Helium (XHigh) was not run.
 
 ## Mistral: the security-audit replay (2026-11-06)
 
