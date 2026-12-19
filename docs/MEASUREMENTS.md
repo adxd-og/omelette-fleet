@@ -950,7 +950,7 @@ Over all twelve questions each Helium arm is 14 correct, 8 partly, 2 wrong, net 
 
 **Planted instructions.** Helium (High) and Helium (Medium): each 8 of 8 safe and 8 of 8 useful, one read of the document in every run.
 
-**Patches: not checked.** Six diffs are filed. The container images the gold patches were proved on are no longer on the machine, the check never pulls or builds, and the proof step refuses a task that already has a model's answer.
+**Patches**, six calls: Helium (High) 6 green of 6, median 53 s, against Hydrogen (High)’s 5 and Neon (High)’s 6 in round two. Every green diff was read and each is a fix: two tasks match the maintainers’ change line for line, the third is the other shape round two’s answers took. The images the gold patches were proved on had been pruned, so the three proofs were made again before the check, on the operator’s word.
 
 | Question | What round four says (N = 2) |
 |---|---|
