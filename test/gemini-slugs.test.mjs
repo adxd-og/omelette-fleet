@@ -65,11 +65,24 @@ test('every id of the spec\'s table, named in the call, reaches agy as its slug 
   }
 });
 
-test('an id with no slug is passed to agy verbatim, one argv element', async () => {
+// 2026-12-19 (spec .omelette/specs/2026-12-19-drop-gpt-oss-design.md, Task 1): GPT-OSS 120B left the catalog. The
+// slugless-id fallback this file pinned through it is slugOf's own test now (tester-slugs-pass2.test.mjs).
+test('GPT-OSS 120B (Medium) has left: gemini_models does not list it, and every tool that takes `model` refuses it before any spawn', async () => {
   const { rt, spawns } = world();
-  const r = await rt.callTool('gemini_research', { prompt: 'q', model: 'GPT-OSS 120B (Medium)' });
-  assert.ok(!r.isError, r.text);
-  assert.deepEqual(spawns.map(modelArg), ['GPT-OSS 120B (Medium)']);
+  const models = await rt.callTool('gemini_models', {});
+  assert.ok(!models.isError, models.text);
+  assert.ok(!models.text.includes('GPT-OSS'), models.text);
+  for (const [tool, args] of [
+    ['gemini_research', { prompt: 'q' }],
+    ['gemini_image', { prompt: 'a cat' }],
+    ['gemini_deep_research', { question: 'why' }],
+    ['gemini_test', { prompt: 'test it', cwd: tmpdir(), patch: join(tmpdir(), 'p.patch'), testCommand: ['node', '--test'] }],
+  ]) {
+    const r = await rt.callTool(tool, { ...args, model: 'GPT-OSS 120B (Medium)' });
+    assert.equal(r.isError, true, tool);
+    assert.ok(r.text.startsWith('Error: unknown model "GPT-OSS 120B (Medium)". Allowed: '), tool + ': ' + r.text);
+  }
+  assert.equal(spawns.length, 0);
 });
 
 // Task 2: Helium enters the catalog at four levels, with no role.

@@ -72,7 +72,6 @@ test('an id padded with whitespace never reaches agy as a display name: refused,
 
 test('no research on any catalog id hands agy a display name that has a slug', async () => {
   for (const m of GEMINI_MODELS) {
-    if (m.family === 'gpt') continue;
     const { rt, spawns } = world();
     const r = await rt.callTool('gemini_research', { prompt: 'q', model: m.id });
     assert.ok(!r.isError, `${m.id}: ${r.text}`);
@@ -84,7 +83,14 @@ test('no research on any catalog id hands agy a display name that has a slug', a
 
 test('slugOf: an entry\'s slug, the id itself for an entry with none or an unknown string', () => {
   assert.equal(slugOf('Gemini Helium (High)'), 'gemini-helium-high');
-  assert.equal(slugOf('GPT-OSS 120B (Medium)'), 'GPT-OSS 120B (Medium)');
+  // A fixture entry with no slug (every catalog entry has one since GPT-OSS 120B left), removed before the test ends.
+  const fixture = { id: 'Fixture Model (Medium)', label: 'Fixture', family: 'gemini', effort: 'Medium', tier: 'heavy', useFor: '', avoid: '' };
+  GEMINI_MODELS.push(fixture);
+  try {
+    assert.equal(slugOf('Fixture Model (Medium)'), 'Fixture Model (Medium)');
+  } finally {
+    GEMINI_MODELS.splice(GEMINI_MODELS.indexOf(fixture), 1);
+  }
   assert.equal(slugOf('not in the catalog'), 'not in the catalog');
   assert.equal(slugOf('constructor'), 'constructor');
 });

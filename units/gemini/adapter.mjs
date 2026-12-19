@@ -785,7 +785,7 @@ export default defineUnit({
       name: 'gemini_models',
       kind: 'catalog',
       description:
-        'List the Gemini/GPT-OSS/Claude models you can pass as `model` to gemini_research / ' +
+        'List the Gemini/Claude models you can pass as `model` to gemini_research / ' +
         'gemini_image / gemini_deep_research / gemini_test, with a "which model for what" cheat-sheet (speed/cost/strengths ' +
         'and when to avoid each). No arguments. Call this first if unsure which model ' +
         'to pick. Claude Opus 5.5 and Sonnet 5.5 (High and Medium) are listed too: Antigravity\'s separate, small Claude quota — one named call per question, never a sweep, refused by gemini_deep_research and gemini_test.',
@@ -874,7 +874,7 @@ export default defineUnit({
           rounds: { type: 'integer', minimum: 1, maximum: 5, description: 'Optional: write-then-run rounds at most (1-5; default 3).' },
           model: {
             ...MODEL_PROP,
-            description: 'Optional. OMIT for `gemini.testModel` (default Gemini 4 Neon (High)), not `gemini.model`. Gemini ids only: Claude and GPT-OSS ids are refused here. Must be an exact id (call gemini_models for the guide).',
+            description: 'Optional. OMIT for `gemini.testModel` (default Gemini 4 Neon (High)), not `gemini.model`. Gemini ids only: Claude ids are refused here. Must be an exact id (call gemini_models for the guide).',
           },
         },
         required: ['prompt', 'cwd', 'patch', 'testCommand'],

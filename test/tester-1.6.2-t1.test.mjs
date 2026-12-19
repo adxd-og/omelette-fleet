@@ -80,12 +80,12 @@ test('ids are unique across the catalog and the ALLOWLIST is exactly the catalog
 // 1.12.0: re-anchored on Gemini 4 Neon (XHigh), the last Gemini entry since Argon left.
 // 1.14.0: re-anchored on Gemini 4 Carbon (High), the last Gemini entry since Carbon entered.
 // 1.17.1: re-anchored on Gemini Helium (XHigh), the last Gemini entry since Helium entered.
-test('the Claude entries sit between Gemini Helium (XHigh) and GPT-OSS 120B (Medium)', () => {
+// 2026-12-19: GPT-OSS 120B left, so the four Claude entries close the catalog.
+test('the Claude entries close the catalog, right after Gemini Helium (XHigh)', () => {
   const ids = GEMINI_MODELS.map((m) => m.id);
   const helium = ids.indexOf('Gemini Helium (XHigh)');
-  const oss = ids.indexOf('GPT-OSS 120B (Medium)');
-  assert.ok(helium >= 0 && oss >= 0);
-  assert.equal(oss, helium + 5);
+  assert.ok(helium >= 0);
+  assert.deepEqual(ids.slice(helium + 1), CLAUDE_IDS);
 });
 
 test('gemini_models renders all four Claude ids with their tags, the GUIDE, and no 4.6', async () => {

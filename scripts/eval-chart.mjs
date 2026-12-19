@@ -62,7 +62,7 @@ const fmtPct = (v) => (v === null || v === undefined ? 'n/a' : `${Math.round(v)}
 const textW = (s, size = 12) => String(s).length * size * 0.56;
 
 const CATALOG = new Map([...GEMINI_MODELS, ...GROK_MODELS, ...CODEX_MODELS, ...MISTRAL_MODELS].map((m) => [m.id, m.label]));
-/** Catalog ids of a family other than Gemini's (Claude, GPT-OSS through agy): never one of Gemini's effort curves. */
+/** Catalog ids of a family other than Gemini's (Claude through agy): never one of Gemini's effort curves. */
 const NOT_GEMINI = new Set(GEMINI_MODELS.filter((m) => m.family !== 'gemini').map((m) => m.id));
 /** The suites a grader scores and the charts draw; P and I are tables in MEASUREMENTS. */
 const GRADED = new Set(['R', 'V']);

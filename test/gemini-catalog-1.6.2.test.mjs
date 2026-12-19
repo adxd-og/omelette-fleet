@@ -50,7 +50,7 @@ test('the guide and gemini_models name the small separate Claude quota and the d
   assert.ok(!GUIDE.includes('intentionally NOT exposed'));
   assert.ok(GUIDE.endsWith("Omit the model param to keep agy's default."));
   const models = unit.tools.find((t) => t.name === 'gemini_models');
-  assert.ok(models.description.includes('Gemini/GPT-OSS/Claude'));
+  assert.ok(models.description.includes('the Gemini/Claude models'));
   assert.ok(models.description.includes('refused by gemini_deep_research'));
   const deep = unit.tools.find((t) => t.name === 'gemini_deep_research');
   assert.ok(deep.description.includes('Claude ids are refused here — small separate quota, about five runs per call; use gemini_research for a single Claude read.'));

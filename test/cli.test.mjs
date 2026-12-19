@@ -460,12 +460,6 @@ test('doctor marks a gemini.testModel outside the catalog on the test line, with
     assert.doesNotMatch(geminiBlock(claude.out), /FAULT/);
     assert.equal(claude.code, 0, claude.out + claude.err);
 
-    // Another family than gemini is refused as well: marked as not a Gemini id.
-    writeFileSync(join(dir, 'fleet.config.json'), JSON.stringify({ version: 1, units: { gemini: { testModel: 'GPT-OSS 120B (Medium)' } } }));
-    const gpt = cli(['doctor'], { dir, env });
-    assert.match(geminiBlock(gpt.out), /^ {2}test {8}gemini_test .* · model GPT-OSS 120B \(Medium\) — not a Gemini id: gemini_test refuses every call until it names one$/m, gpt.out);
-    assert.doesNotMatch(geminiBlock(gpt.out), /FAULT/);
-
     // The default is in the catalog: the same registered gemini is healthy.
     writeFileSync(join(dir, 'fleet.config.json'), JSON.stringify({ version: 1 }));
     const ok = cli(['doctor'], { dir, env });

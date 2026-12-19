@@ -16,8 +16,9 @@
  *
  * RE-READ 2026-12-19 (agy 1.6.0, 23 lines): Gemini Helium at four levels added
  * with no role; Hydrogen (XHigh) and Carbon (Low) are listed again and stay out;
- * the Claude Low tiers stay out; GPT-OSS 120B is no longer listed and its entry
- * has no slug. The sync below is the one before it.
+ * the Claude Low tiers stay out; GPT-OSS 120B is no longer listed, and its entry
+ * left the catalog the same day, on the operator's word. The sync below is the
+ * one before it.
  *
  * SYNCED TO agy (verified 2026-11-26, agy 1.5.18, auto-updated from 1.5.12 across
  * the releases between). This sync: Gemini 4 Carbon (Medium) and (High) added. On
@@ -147,7 +148,7 @@
  * 4.0 and AA's v5.0.2 comparison page Terminal-Bench 4.1; do not compare across
  * them. Each comparison below stays inside one source.
  *
- * SCOPE: Gemini family + GPT-OSS + Claude Opus 5.5 and Sonnet 5.5 via Antigravity.
+ * SCOPE: Gemini family + Claude Opus 5.5 and Sonnet 5.5 via Antigravity.
  * The Claude family runs on Antigravity's OWN quota bucket, separate from the shared
  * Gemini pool (confirmed 2026-08-02 by two independent deep-research runs and operator
  * decision) — and that bucket is SMALL (operator, 2026-10-03), where the Gemini pool was
@@ -202,7 +203,7 @@
  * @property {string} id      The fleet's own name: config, enum, feed, logs (see the header).
  * @property {string} [slug]  What agy receives as --model: the first column of `agy models` (slugOf).
  * @property {string} label   Short human label for the picker.
- * @property {'gemini'|'gpt'|'claude'} family
+ * @property {'gemini'|'claude'} family
  * @property {'Low'|'Medium'|'High'|'XHigh'} effort  Reasoning/thinking-effort level.
  * @property {'fast'|'balanced'|'heavy'} tier
  * @property {string} useFor  When to pick it.
@@ -534,17 +535,6 @@ export const GEMINI_MODELS = [
     avoid:
       'As Sonnet 5.5 (High); prefer Hydrogen Low or Medium for anything that does not need a Claude voice.',
   },
-  {
-    id: 'GPT-OSS 120B (Medium)',
-    label: 'GPT-OSS 120B · Medium',
-    family: 'gpt',
-    effort: 'Medium',
-    tier: 'balanced',
-    useFor:
-      'Non-Google open-weights SECOND OPINION — cross-check a Gemini answer with a different model family, math-heavy reasoning (strong on AIME/competition math), and de-biasing when you suspect single-vendor blind spots. Apache-2.0 MoE (~5.1B active params); near-parity with o4-mini on core reasoning (MMLU ~90%).',
-    avoid:
-      'Primary frontier work and long-context tasks — it trails the frontier Gemini models on overall reasoning/agentic depth and has no long-context retrieval advantage. Use as a corroborating voice, not the lead researcher. Antigravity\'s models page has it leaving on 2026-11-30 (the dates announced before were 2026-11-02, then 2026-11-18); agy 1.5.18 still lists it on 2026-11-26, and it leaves the catalog when agy stops listing it.',
-  },
 ];
 
 /**
@@ -563,8 +553,8 @@ export const EXCLUDED_CLAUDE_MODELS = [];
 export const DEFAULT_MODEL = '';
 
 /**
- * The agy-spawn ALLOWLIST: exactly the ids in GEMINI_MODELS (Gemini + GPT-OSS +
- * Claude Opus 5.5 and Sonnet 5.5 at High and Medium). The route
+ * The agy-spawn ALLOWLIST: exactly the ids in GEMINI_MODELS (Gemini + Claude
+ * Opus 5.5 and Sonnet 5.5 at High and Medium). The route
  * validates against this BEFORE spawn, for two reasons — note
  * that "agy would silently fall back to its default" is NOT one of them any
  * more: as of 2026-07-29 an unknown --model makes agy exit 1 with an error on
@@ -638,7 +628,5 @@ export const GUIDE =
   'SMALL one: one named call per question — an independent Opus read, a hard verification pass, a cheap Sonnet ' +
   'cross-check — when the Claude Code pool is the constraint; never the default, never a sweep, never a ' +
   'deep-research stage (gemini_deep_research refuses Claude ids), never configured as gemini.model (gemini_research and gemini_image refuse a Claude default); the same generation as the fleet\'s own roles, so ' +
-  'an independent read, not a stronger one; prefer Gemini for citation-heavy research; ' +
-  'GPT-OSS 120B (Medium)=non-Google open-weights second opinion / math cross-check (near o4-mini, ' +
-  'MMLU ~90%), NOT a primary frontier researcher and no long-context edge. ' +
+  'an independent read, not a stronger one; prefer Gemini for citation-heavy research. ' +
   'Omit the model param to keep agy\'s default.';

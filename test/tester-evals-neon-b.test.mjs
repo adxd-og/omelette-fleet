@@ -475,7 +475,7 @@ test('level collapse: capitalised levels at a clause end, slug forms, a version 
 
 // ─── T13, second pass ────────────────────────────────────────────────────────
 
-test('charts: the native arm is labelled by its role alone, a GPT-OSS arm through agy is no Gemini curve, and carried arms of one date share a line', () => {
+test('charts: the native arm is labelled by its role alone, a Claude arm through agy is no Gemini curve, and carried arms of one date share a line', () => {
   const arm = (suite, name, unit, model, extra = {}) => ({
     suite, arm: name, unit, model, effort: suite === 'V' ? 'xhigh' : 'medium', cli: ['x 1'], batch: false, tasks: 10, keyItems: 7, n: 1,
     runs: [{ run: 1, correct: 5, inventedUrls: 0, recall: 0.5, precision: 0.5, failed: 0, wallMs: 1, tokens: 1 }],
@@ -485,8 +485,9 @@ test('charts: the native arm is labelled by its role alone, a GPT-OSS arm throug
   const native = arm('V', 'native:omelette-reviewer', 'native', 'claude-opus-5-5');
   const v = renderCharts({ date: 'd', arms: [native] })['v-recall-precision.svg'];
   assert.ok(decode(v).includes('omelette-reviewer (claude-opus-5-5) · xhigh'), decode(v).join('\n'));
-  const oss = arm('R', 'gemini:GPT-OSS 120B (Medium)', 'gemini', 'GPT-OSS 120B (Medium)');
-  assert.ok(!renderCharts({ date: 'd', arms: [oss] })['effort.svg'].includes('GPT-OSS'));
+  // A non-Gemini catalog id through agy (GPT-OSS 120B until it left the catalog on 2026-12-19).
+  const sonnet = arm('R', 'gemini:Claude Sonnet 5.5 (Medium)', 'gemini', 'Claude Sonnet 5.5 (Medium)');
+  assert.ok(!renderCharts({ date: 'd', arms: [sonnet] })['effort.svg'].includes('Sonnet'));
   const a = arm('V', 'codex:old-a', 'codex', 'gpt-6.1-sol', { carriedFrom: '2026-10-16' });
   const b = arm('V', 'grok:old-b', 'grok', 'grok-4', { carriedFrom: '2026-10-16' });
   const lines = decode(renderCharts({ date: 'd', arms: [a, b] })['v-recall-precision.svg']).filter((t) => t.startsWith('carried from'));

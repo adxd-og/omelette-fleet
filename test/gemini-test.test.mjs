@@ -471,10 +471,6 @@ test('a Claude id and a testModel outside the catalog are refused', STUB_ROW, as
   const w = toolWorld({ stub: () => { throw new Error('no spawn may happen'); } });
   const claude = await w.call({ model: 'Claude Opus 5.5 (High)' });
   assert.equal(claude.text, 'Error: gemini_test does not run on a Claude model ("Claude Opus 5.5 (High)"): a call is up to five agy runs on Antigravity\'s small, separate Claude quota');
-  // Any family but gemini: GPT-OSS draws on the same small window.
-  const gpt = await w.call({ model: 'GPT-OSS 120B (Medium)' });
-  assert.equal(gpt.isError, true, gpt.text);
-  assert.equal(gpt.text, 'Error: gemini_test does not run on a non-Gemini model ("GPT-OSS 120B (Medium)"): it runs on Gemini models only');
   const off =toolWorld({ config: { testModel: 'nope' }, stub: () => { throw new Error('no spawn may happen'); } });
   const r = await off.call();
   assert.equal(r.text, 'Error: gemini.testModel "nope" is not in the catalog — set it to a Gemini id (omelette-fleet set gemini.testModel=…)');
