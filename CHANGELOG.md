@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.17.2 — 2026-12-19
+
+Gemini Helium replaces Gemini 4 Hydrogen, and GPT-OSS 120B leaves the catalog.
+
+- **Gemini Helium is the fast Gemini.** `Gemini Helium (Low | Medium | High | XHigh)` take the place of `Gemini 4 Hydrogen (Low | Medium | High)`: the example default `gemini.model` is `Gemini Helium (High)`, and the stages of `gemini_deep_research` run on Helium when no model is configured. The operator's sweep, with no eval before it: the fleet has not measured Helium, and no Hydrogen figure is carried over to it.
+- **Changed: the Hydrogen ids are gone.** `Gemini 4 Hydrogen (…)` as a call's `model` is refused with the valid ids; as a configured `gemini.model` it is ignored with a warning and agy's own default runs. Set `gemini.model` to `Gemini Helium (High)`.
+- **GPT-OSS 120B (Medium) is removed.** agy 1.6.0 no longer lists it; a call naming it is refused before any spawn. The maths cross-check routes to Grok.
+- `gemini.testModel` stays `Gemini 4 Neon (High)`; Neon and Carbon are unchanged, and their dated comparisons against Hydrogen stay as history.
+- Restart every session whose Gemini server was running.
+
 ## 1.17.1 — 2026-12-19
 
 The Gemini unit works again. On 2026-12-19 Antigravity renamed its Gemini models on the server side, with no CLI update, and agy 1.6.0 began refusing every Gemini id the catalog held: `gemini_research`, `gemini_deep_research`, `gemini_image` and `gemini_test` failed in seconds with agy's list of valid names.
