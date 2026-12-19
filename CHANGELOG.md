@@ -2,10 +2,10 @@
 
 ## 1.17.1 — 2026-12-19
 
-The Gemini unit works again. On 2026-12-19 Antigravity renamed its Gemini models on the server side, with no CLI update, and agy 1.6.0 began refusing every id the catalog held: `gemini_research`, `gemini_deep_research`, `gemini_image` and `gemini_test` failed in seconds with agy's list of valid names.
+The Gemini unit works again. On 2026-12-19 Antigravity renamed its Gemini models on the server side, with no CLI update, and agy 1.6.0 began refusing every Gemini id the catalog held: `gemini_research`, `gemini_deep_research`, `gemini_image` and `gemini_test` failed in seconds with agy's list of valid names.
 
 - **agy gets the slug.** The display names lost their generation number (`Gemini 4 Hydrogen (High)` is now `Gemini Hydrogen (High)`); the slugs (`gemini-4-hydrogen-high`) did not change. Every spawn now passes the entry's slug.
-- **Your config does not change.** The ids stay the fleet's own names — `Gemini 4 Hydrogen (High)`, `Gemini 4 Neon (High)` — in `gemini.model`, `gemini.testModel`, the tools' `model` enum, the feed and the answers. agy's new display name is not an id: `Gemini Hydrogen (High)` in the config is refused by the allowlist.
+- **Your config does not change.** The ids stay the fleet's own names — `Gemini 4 Hydrogen (High)`, `Gemini 4 Neon (High)` — in `gemini.model`, `gemini.testModel`, the tools' `model` enum, the feed and the answers. agy's new display name is not an id: `Gemini Hydrogen (High)` as a call's `model` is refused, as `gemini.testModel` it refuses `gemini_test`, and as `gemini.model` it is ignored with a warning and agy's own default runs.
 - **Gemini Helium** (Low, Medium, High, XHigh) joins the catalog as agy lists it, named per call, with no role and no benchmark figure: the fleet has not measured it, and no default changes.
 - **Not fixed:** `GPT-OSS 120B (Medium)` has no slug and agy no longer lists it; a call naming it fails. `doctor` does not yet compare the catalog with `agy models`.
 - Restart every session whose Gemini server was running: it keeps the old code until then.
