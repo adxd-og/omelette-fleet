@@ -75,7 +75,7 @@ The shipped `examples/fleet.config.json`, which `install` copies into a new flee
     "gemini": {
       "enabled": true,
       "mode": "read-only",
-      "model": "Gemini 4 Hydrogen (High)",
+      "model": "Gemini Helium (High)",
       "timeoutS": 300
     },
     "grok": {
@@ -117,7 +117,7 @@ The full map of the top-level blocks and the common unit keys (each unit's extra
   "workflow": { "merge": "session", "push": "operator" },
   "hygiene": { "touchedKeepDays": 14, "reportsKeepDays": 60, "laneMaxKB": 64 },
   "units": {
-    "gemini": { "enabled": true, "mode": "read-only", "model": "Gemini 4 Hydrogen (High)", "timeoutS": 300 },
+    "gemini": { "enabled": true, "mode": "read-only", "model": "Gemini Helium (High)", "timeoutS": 300 },
     "grok":   { "enabled": true, "mode": "read-only", "timeoutS": 1800, "maxTurns": 30 },
     "codex":  { "enabled": true, "mode": "read-only", "model": "gpt-6.1-sol", "webSearch": true, "timeoutS": 600 },
     "mistral": { "enabled": true, "mode": "read-only", "model": "mistral-large-4-0-3", "timeoutS": 1500 }
@@ -536,7 +536,7 @@ There is no `reproTools` key: a repro run gives Vibe `bash` only, because Vibe's
 
 | Key | Default | What it bounds |
 |---|---|---|
-| `testModel` | `Gemini 4 Neon (High)` | The model of a `gemini_test` call that names none. Separate from `gemini.model` (research stays on Hydrogen). A value outside the catalog refuses the call, and so does an id that is not a Gemini model (Claude, GPT-OSS); `doctor` marks either on its `test` line |
+| `testModel` | `Gemini 4 Neon (High)` | The model of a `gemini_test` call that names none. Separate from `gemini.model` (research stays on Helium). A value outside the catalog refuses the call, and so does an id that is not a Gemini model (Claude); `doctor` marks either on its `test` line |
 | `testKeep` | `false` | `true` keeps the run's directory (the copy, its tmp, agy's scratch home, the out directory with each round's log and diff) and names it on the answer's last line. The copy holds what the model wrote. A kept run is never swept: its owner record says `kept` and the sweep refuses it (1.15.1; a run kept earlier has no record and goes once a day old, so move it out of the runs root) |
 | `testRunTimeoutS` | `300` | One run of the test command. A run past it is killed (its process group with it) and the round line says so |
 | `testTimeoutS` | `1500` | The whole call, at least 90 (a smaller value is refused before the copy is made: `gemini.testTimeoutS must be at least 90`): no round, the first included, starts with less than 90 s of it left — agy's 60 s kill grace and 30 s of its own — a round that outlives it is ended, and the diff of what is there is taken. A budget of exactly 90 leaves no round its 90 s once the copy is made: set more. An agy round killed at it marks the answer partial and names this key. Within it, each agy round is also bounded by `gemini.timeoutS` |
@@ -629,7 +629,7 @@ An invalid value does not poison the key — it warns and falls through to the n
 
 | Form | Example | Edits | Reaches a session on |
 |---|---|---|---|
-| `<unit>.<key>=<value>` | `omelette-fleet set codex.timeoutS=900 gemini.model="Gemini 4 Hydrogen (High)"` | `units.<unit>`, merged | The next call ([Live reload](#live-reload)) |
+| `<unit>.<key>=<value>` | `omelette-fleet set codex.timeoutS=900 gemini.model="Gemini Helium (High)"` | `units.<unit>`, merged | The next call ([Live reload](#live-reload)) |
 | A three-part path with `agents` in front | `omelette-fleet set agents.tester.maxTurns=120` | The [agent block](#agent-settings) | `rules --agents` |
 | A two-part path with `handoff`, `workflow` or `hygiene` in front | `omelette-fleet set handoff.enabled=false`, `omelette-fleet set workflow.merge=pr`, `omelette-fleet set hygiene.reportsKeepDays=0` | The [handoff](#handoff-settings), [workflow](#workflow-settings) or [hygiene](#hygiene-settings) block | `rules --hooks` (handoff), `rules` (workflow), the next sweep (hygiene: nothing to re-render) |
 | A bare `key=value` with no dot at all | `omelette-fleet set contract=short` | A [fleet-wide key](#top-level-settings) | The next server start (`contract`; `updateCheck` also on the next `doctor` or `update`) |
