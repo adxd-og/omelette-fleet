@@ -53,7 +53,7 @@ test('gemini_test refuses a Gemini 4 Hydrogen id named in the call, with the Hel
   assert.equal(spawns.length, 0);
 });
 
-test('a configured gemini.testModel naming a model that left (Hydrogen, GPT-OSS) is refused by gemini_test before any spawn', async () => {
+test('a configured gemini.testModel naming a model that left (Hydrogen, GPT-OSS) is refused by gemini_test before any spawn', { skip: process.platform !== 'darwin' && 'gemini_test refuses for the platform first off macOS' }, async () => {
   const was = process.env.OMELETTE_ALLOW_REPRO;
   process.env.OMELETTE_ALLOW_REPRO = '1';
   after(() => { if (was === undefined) delete process.env.OMELETTE_ALLOW_REPRO; else process.env.OMELETTE_ALLOW_REPRO = was; });
