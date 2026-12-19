@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.17.1 — 2026-12-19
+
+The Gemini unit works again. On 2026-12-19 Antigravity renamed its Gemini models on the server side, with no CLI update, and agy 1.6.0 began refusing every id the catalog held: `gemini_research`, `gemini_deep_research`, `gemini_image` and `gemini_test` failed in seconds with agy's list of valid names.
+
+- **agy gets the slug.** The display names lost their generation number (`Gemini 4 Hydrogen (High)` is now `Gemini Hydrogen (High)`); the slugs (`gemini-4-hydrogen-high`) did not change. Every spawn now passes the entry's slug.
+- **Your config does not change.** The ids stay the fleet's own names — `Gemini 4 Hydrogen (High)`, `Gemini 4 Neon (High)` — in `gemini.model`, `gemini.testModel`, the tools' `model` enum, the feed and the answers. agy's new display name is not an id: `Gemini Hydrogen (High)` in the config is refused by the allowlist.
+- **Gemini Helium** (Low, Medium, High, XHigh) joins the catalog as agy lists it, named per call, with no role and no benchmark figure: the fleet has not measured it, and no default changes.
+- **Not fixed:** `GPT-OSS 120B (Medium)` has no slug and agy no longer lists it; a call naming it fails. `doctor` does not yet compare the catalog with `agy models`.
+- Restart every session whose Gemini server was running: it keeps the old code until then.
+
 ## 1.17.0 — 2026-12-18
 
 The guard's second pass: the six text-end forms 1.16.0 left open are read, and so is a name that reaches a writer through xargs, `find` or git. Mistral 5 Flash and Nano join the catalog, the default price cap leaves room for a GLM-5.3 review, and `doctor` names a Node with a critical `JSON.parse` hole. The guard is still containment for sub-agents, not a security boundary. Map: [SECURITY, what the guard reads as a write](docs/SECURITY.md#what-the-guard-reads-as-a-write), [known open](docs/SECURITY.md#guard-known-open) and [costs](docs/SECURITY.md#guard-costs); [CONFIG, the Mistral unit](docs/CONFIG.md#the-mistral-unit-keys-and-homes); [MEASUREMENTS, the replay](docs/MEASUREMENTS.md#mistral-5-flash-and-nano-on-the-same-replay-2026-12-18).
