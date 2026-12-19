@@ -17,8 +17,10 @@ const made = [];
 after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
 
 const NEON = ['Gemini 4 Neon (Low)', 'Gemini 4 Neon (Medium)', 'Gemini 4 Neon (High)', 'Gemini 4 Neon (XHigh)'];
+// 2026-12-19 (spec 2026-12-19-drop-gpt-oss-design.md, Task 2): the other three Hydrogen ids left when Helium replaced it.
 const RETIRED = [
   'Gemini 4 Argon (Low)', 'Gemini 4 Argon (Medium)', 'Gemini 4 Argon (High)', 'Gemini 4 Hydrogen (XHigh)',
+  'Gemini 4 Hydrogen (Low)', 'Gemini 4 Hydrogen (Medium)', 'Gemini 4 Hydrogen (High)',
 ];
 
 const res = (over) => Promise.resolve({ stdout: '', stderr: '', code: 0, signal: null, killed: false, capped: false, ...over });
@@ -65,7 +67,7 @@ test('every retired id is refused by all three tools before any spawn, and the e
       const allowed = r.text.slice(r.text.indexOf('Allowed:'));
       for (const n of NEON) assert.ok(allowed.includes(n), n);
       assert.ok(!allowed.includes('Argon'), 'Argon offered');
-      assert.ok(!allowed.includes('Hydrogen (XHigh)'), 'Hydrogen (XHigh) offered');
+      assert.ok(!allowed.includes('Hydrogen'), 'a Hydrogen id offered');
     }
   }
   assert.equal(calls.spawn.length, 0);
@@ -81,14 +83,14 @@ test('a configured retired gemini.model is ignored like any unknown id: the call
   }
 });
 
-test('deep research with no model runs its stages on Hydrogen Medium (decompose, gather) and Hydrogen High (synthesis), not Neon', async () => {
+test('deep research with no model runs its stages on Helium Medium (decompose, gather) and Helium High (synthesis), not Neon', async () => {
   const { rt, calls } = rig();
   const d = await rt.callTool('gemini_deep_research', { question: 'why' });
   assert.ok(!d.isError, d.text);
   const models = calls.spawn.map(modelArg);
-  assert.equal(models[0], 'gemini-4-hydrogen-medium', 'decompose');
-  assert.equal(models[models.length - 1], 'gemini-4-hydrogen-high', 'synthesis');
-  for (const m of models.slice(1, -1)) assert.equal(m, 'gemini-4-hydrogen-medium', 'gather');
+  assert.equal(models[0], 'gemini-helium-medium', 'decompose');
+  assert.equal(models[models.length - 1], 'gemini-helium-high', 'synthesis');
+  for (const m of models.slice(1, -1)) assert.equal(m, 'gemini-helium-medium', 'gather');
   assert.ok(models.length >= 3);
 });
 

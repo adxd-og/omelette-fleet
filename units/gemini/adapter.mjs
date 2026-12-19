@@ -824,7 +824,7 @@ export default defineUnit({
         const asked = ctx.model || '';
         const entry = asked ? ctx.catalog.find(asked) : null;
         if (entry && entry.family === 'claude') {
-          return { text: 'Error: gemini_deep_research does not run on a Claude model ("' + asked + '"): a deep-research call is about five agy runs, and Antigravity\'s Claude quota is small and separate. Ask gemini_research with that model for one question, or name a Hydrogen id — a configured Claude `gemini.model` applies whenever `model` is omitted.', isError: true };
+          return { text: 'Error: gemini_deep_research does not run on a Claude model ("' + asked + '"): a deep-research call is about five agy runs, and Antigravity\'s Claude quota is small and separate. Ask gemini_research with that model for one question, or name a Helium id — a configured Claude `gemini.model` applies whenever `model` is omitted.', isError: true };
         }
         // One empty directory for every stage of this call (see the header).
         const cwd = takeWorkDir(join(tmpdir(), 'omelette-gemini-research-'));

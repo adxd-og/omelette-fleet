@@ -100,7 +100,9 @@ test('every slug in the catalog is unique, so no two ids reach agy as one model'
   assert.equal(new Set(slugs).size, slugs.length);
 });
 
-test('gemini_models shows each Helium row with no role and no benchmark figure, and Hydrogen (XHigh) and Carbon (Low) stay out', async () => {
+// 2026-12-19 (spec 2026-12-19-drop-gpt-oss-design.md, Task 2): Helium (Low|Medium|High) took Hydrogen's roles with
+// none of its figures; (XHigh) keeps no role.
+test('gemini_models shows Helium (Low|Medium|High) unmeasured with no number but the date, (XHigh) with no role, and no Hydrogen id or Carbon (Low)', async () => {
   const { rt, spawns } = world();
   const r = await rt.callTool('gemini_models', {});
   assert.ok(!r.isError, r.text);
@@ -110,12 +112,17 @@ test('gemini_models shows each Helium row with no role and no benchmark figure, 
   for (const i of at) {
     const level = /Gemini Helium \((\w+)\)/.exec(lines[i])[1];
     assert.match(lines[i], new RegExp(`\\[gemini · ${level} effort`), lines[i]);
-    const block = lines.slice(i, i + 4).join('\n');
-    assert.match(block, /no role until an eval/);
-    assert.match(block, /A default or a review role/);
-    assert.doesNotMatch(block, /\d+(\.\d+)?\s*%/, 'no benchmark figure');
+    const block = lines.slice(i + 1, i + 3).join('\n');
+    if (level === 'XHigh') {
+      assert.match(block, /Not measured by the fleet as of 2026-12-19/);
+      assert.match(block, /A default or a review role/);
+      assert.doesNotMatch(block, /\d+(\.\d+)?\s*%/, 'no benchmark figure');
+    } else {
+      assert.ok(block.includes('Not measured by the fleet as of 2026-12-19; no public figure cited.'), block);
+      assert.doesNotMatch(block.replaceAll('2026-12-19', ''), /\d/, 'no number carried over');
+    }
   }
-  assert.ok(!r.text.includes('Gemini 4 Hydrogen (XHigh)'));
+  assert.ok(!r.text.includes('Gemini 4 Hydrogen'));
   assert.ok(!r.text.includes('Gemini 4 Carbon (Low)'));
   assert.equal(spawns.length, 0);
 });

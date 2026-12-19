@@ -3,6 +3,8 @@
  * Independent tests for 1.11.0 (spec git show 376fc0a:docs/superpowers/specs/2026-11-13-gemini-hydrogen-design.md,
  * "Catalog", "Decisions", "Tests"): what a caller meets through the unit's tools once
  * Gemini 4 Hydrogen replaced 3.8 Flash. Behaviour only; no prose is pinned.
+ * 2026-12-19 (spec .omelette/specs/2026-12-19-drop-gpt-oss-design.md, Task 2): Gemini Helium replaced Hydrogen in
+ * turn, so the deep-research stages are Helium's, and a configured Hydrogen id meets what a 3.8 Flash one does.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -51,8 +53,8 @@ async function withStderr(fn) {
   return lines.join('');
 }
 
-test('an operator whose gemini.model still names 3.8 Flash: a warning once, then agy\'s default (no --model) on research and image, the Hydrogen stages on deep research', async () => {
-  const { rt, spawns } = rig({ model: 'Gemini 3.8 Flash (High)' });
+for (const stale of ['Gemini 3.8 Flash (High)', 'Gemini 4 Hydrogen (High)']) test(`an operator whose gemini.model still names ${stale}: a warning once, then agy's default (no --model) on research and image, the Helium stages on deep research`, async () => {
+  const { rt, spawns } = rig({ model: stale });
   let err = '';
   err += await withStderr(async () => {
     for (const tool of ['gemini_research', 'gemini_image']) {
@@ -62,16 +64,16 @@ test('an operator whose gemini.model still names 3.8 Flash: a warning once, then
   });
   assert.equal(spawns.length, 2);
   for (const argv of spawns) assert.equal(modelArg(argv), null, 'no --model: the vendor default applies');
-  assert.match(err, /config: default model "Gemini 3\.8 Flash \(High\)" is not in the catalog — using the vendor default/);
+  assert.ok(err.includes(`config: default model "${stale}" is not in the catalog — using the vendor default`), err);
   assert.equal(err.split('is not in the catalog').length - 1, 1, 'warned once, not per call');
 
-  const deep = rig({ model: 'Gemini 3.8 Flash (High)' });
+  const deep = rig({ model: stale });
   const r = await deep.rt.callTool('gemini_deep_research', ARGS.gemini_deep_research);
   assert.ok(!r.isError, r.text);
   assert.ok(deep.spawns.length >= 3);
   const used = new Set(deep.spawns.map(modelArg));
-  assert.deepEqual([...used].sort(), ['gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium']);
-  assert.equal(deep.spawns.filter((a) => modelArg(a) === 'gemini-4-hydrogen-high').length, 1, 'only the synthesis runs on High');
+  assert.deepEqual([...used].sort(), ['gemini-helium-high', 'gemini-helium-medium']);
+  assert.equal(deep.spawns.filter((a) => modelArg(a) === 'gemini-helium-high').length, 1, 'only the synthesis runs on High');
 });
 
 test('stageModels takes the balanced Gemini entries by tier, whatever the catalog order: a heavy entry listed first, or an XHigh one, is never a stage', () => {

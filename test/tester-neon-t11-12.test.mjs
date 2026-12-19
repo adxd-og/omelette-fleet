@@ -43,7 +43,7 @@ const gitIn = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { stdio: 'pi
 const DOT = '\u{b7}';
 const DASH = '\u{2014}';
 const NEON = 'Gemini 4 Neon (High)';
-const HYDROGEN = 'Gemini 4 Hydrogen (High)';
+const HELIUM = 'Gemini Helium (High)';
 const CLAUDE = 'Claude Opus 5.5 (High)';
 const BRIEF = 'test the README change';
 const TEST_CMD = ['node', '--test', 'test/added.test.mjs'];
@@ -287,14 +287,14 @@ test('rounds 1 and 5 are the bounds: one agy spawn and "rounds reached", five sp
 
 test('a model named by the call, or configured as gemini.testModel, is the one agy runs and the feed and the spool name; a configured Claude id is refused', STUB_ROW, async () => {
   const stub = scripted({ agy: [agyOk()] });
-  const w = world({ config: { testModel: HYDROGEN }, stub });
+  const w = world({ config: { testModel: HELIUM }, stub });
   const configured = await w.call();
   assert.equal(configured.isError, undefined, configured.text);
   const argvModel = (o) => o.args[o.args.indexOf('--model') + 1];
   // agy receives the slug since 1.17.1 (spec 2026-12-19-gemini-slugs, Task 1); the header, the feed and the log keep the id.
-  assert.equal(argvModel(w.spawns.find(isAgy)), 'gemini-4-hydrogen-high');
-  assert.ok(headerOf(configured.text).startsWith(`_(gemini_test: ${HYDROGEN} \u{b7} `), headerOf(configured.text));
-  assert.equal(w.records.at(-1).model, HYDROGEN);
+  assert.equal(argvModel(w.spawns.find(isAgy)), 'gemini-helium-high');
+  assert.ok(headerOf(configured.text).startsWith(`_(gemini_test: ${HELIUM} \u{b7} `), headerOf(configured.text));
+  assert.equal(w.records.at(-1).model, HELIUM);
   const named = world({ stub: scripted({ agy: [agyOk()] }) });
   const r = await named.call({ model: 'Gemini 4 Neon (Medium)' });
   assert.equal(argvModel(named.spawns.find(isAgy)), 'gemini-4-neon-medium');
@@ -624,7 +624,7 @@ test('a patch that puts a file where a dependency copy goes: refused after the r
 
 // --- second pass: what the registration and the quota patterns leave open -------------------------------------
 
-test('the tool as the client lists it: four required arguments, rounds from 1 to 5, a model enum with Neon and Hydrogen; the five keys default as the plan prints them', () => {
+test('the tool as the client lists it: four required arguments, rounds from 1 to 5, a model enum with Neon and Helium; the five keys default as the plan prints them', () => {
   const w = world();
   const t = w.rt.tools.find((x) => x.name === 'gemini_test');
   assert.deepEqual([...t.inputSchema.required].sort(), ['cwd', 'patch', 'prompt', 'testCommand']);
@@ -633,7 +633,7 @@ test('the tool as the client lists it: four required arguments, rounds from 1 to
   assert.deepEqual([r.type, r.minimum, r.maximum], ['integer', 1, 5]);
   assert.equal(t.inputSchema.properties.testCommand.type, 'array');
   assert.equal(t.inputSchema.properties.deps.type, 'array');
-  assert.ok(t.inputSchema.properties.model.enum.includes(NEON) && t.inputSchema.properties.model.enum.includes(HYDROGEN));
+  assert.ok(t.inputSchema.properties.model.enum.includes(NEON) && t.inputSchema.properties.model.enum.includes(HELIUM));
   const v = w.rt.cfgFor().values;
   assert.deepEqual([v.testModel, v.testKeep, v.testRunTimeoutS, v.testTimeoutS, v.testPrograms], [NEON, false, 300, 1500, 'node,npm,npx,pnpm,yarn,python3']);
 });

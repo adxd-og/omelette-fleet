@@ -35,7 +35,7 @@ const TASKS = {
   running: 'Research that depends on running things',
   astra: 'Final pre-release security audit, when the release lets new input reach a shell, a file or the network',
   repro: 'Security review by a model that reproduces',
-  tie: 'Tie-breaker when Grok and Hydrogen disagree',
+  tie: 'Tie-breaker when Grok and Helium disagree',
   image: 'Image generation / editing',
 };
 const ASTRA_OFF_CELL = 'not available while Codex is switched off — say so at the release that needs it';

@@ -225,7 +225,7 @@ test('the shipped example carries only what an operator decides: no agents block
   assert.ok(!('agents' in example), JSON.stringify(example));
   assert.deepEqual(Object.keys(example.units.codex).sort(), ['enabled', 'mode', 'timeoutS', 'webSearch']);
   assert.equal(geminiUnit.builtin.model, undefined, 'gemini has no built-in model, so the example keeps the operator\'s choice');
-  assert.equal(example.units.gemini.model, 'Gemini 4 Hydrogen (High)');
+  assert.equal(example.units.gemini.model, 'Gemini Helium (High)');
   assert.ok(isGeminiModel(example.units.gemini.model), `the example's gemini.model ${example.units.gemini.model} is not a catalog id`);
   assert.deepEqual(example.defaults, { status: true });
 });

@@ -20,9 +20,10 @@ const CLAUDE = [
 // 1.12.0: re-anchored on Gemini 4 Neon (XHigh), the last Gemini entry since Argon left.
 // 1.14.0: re-anchored on Gemini 4 Carbon (High), the last Gemini entry since Carbon entered.
 // 1.17.1: re-anchored on Gemini Helium (XHigh), the last Gemini entry since Helium entered.
-test('the four Claude 5.5 entries follow Gemini Helium (XHigh), in order, heavy, with their efforts', () => {
+// 2026-12-19: back on Gemini 4 Carbon (High), the last Gemini entry since Helium moved to the head.
+test('the four Claude 5.5 entries follow Gemini 4 Carbon (High), in order, heavy, with their efforts', () => {
   const ids = GEMINI_MODELS.map((m) => m.id);
-  const at = ids.indexOf('Gemini Helium (XHigh)');
+  const at = ids.indexOf('Gemini 4 Carbon (High)');
   assert.ok(at >= 0);
   assert.deepEqual(ids.slice(at + 1, at + 5), CLAUDE.map(([id]) => id));
   for (const [id, effort] of CLAUDE) {
@@ -56,10 +57,10 @@ test('the guide and gemini_models name the small separate Claude quota and the d
   assert.ok(deep.description.includes('Claude ids are refused here — small separate quota, about five runs per call; use gemini_research for a single Claude read.'));
 });
 
-test('stageModels still picks Hydrogen for every stage: the Claude entries are heavy, not balanced', () => {
+test('stageModels still picks Helium for every stage: the Claude entries are heavy, not balanced', () => {
   const s = stageModels(catalog);
   for (const id of [s.decompose, s.gather, s.synth]) {
-    assert.match(id, /^Gemini 4 Hydrogen \(/);
+    assert.match(id, /^Gemini Helium \(/);
   }
 });
 
@@ -90,7 +91,7 @@ function deepRuntime(config, answer) {
   return { rt, calls };
 }
 
-const refusal = (id) => 'Error: gemini_deep_research does not run on a Claude model ("' + id + '"): a deep-research call is about five agy runs, and Antigravity\'s Claude quota is small and separate. Ask gemini_research with that model for one question, or name a Hydrogen id — a configured Claude `gemini.model` applies whenever `model` is omitted.';
+const refusal = (id) => 'Error: gemini_deep_research does not run on a Claude model ("' + id + '"): a deep-research call is about five agy runs, and Antigravity\'s Claude quota is small and separate. Ask gemini_research with that model for one question, or name a Helium id — a configured Claude `gemini.model` applies whenever `model` is omitted.';
 
 test('gemini_deep_research refuses an explicit Claude model before any spawn', async () => {
   const { rt, calls } = deepRuntime({});
@@ -110,8 +111,8 @@ test('gemini_deep_research refuses a configured Claude model before any spawn', 
   assert.equal(calls.usedModel.length, 0);
 });
 
-test('gemini_deep_research with a Hydrogen id or no model still reaches the stages', async () => {
-  for (const args of [{ question: 'why', model: 'Gemini 4 Hydrogen (Medium)' }, { question: 'why' }]) {
+test('gemini_deep_research with a Helium id or no model still reaches the stages', async () => {
+  for (const args of [{ question: 'why', model: 'Gemini Helium (Medium)' }, { question: 'why' }]) {
     const { rt, calls } = deepRuntime({});
     const r = await rt.callTool('gemini_deep_research', args);
     assert.ok(!r.isError, r.text);
@@ -143,12 +144,12 @@ test('gemini_research runs a Claude id named in the call, even when the same id 
   assert.equal(modelArg(calls.spawn[0]), 'claude-opus-5-5-medium');
 });
 
-test('gemini_research with a configured Hydrogen default and no model runs on it', async () => {
-  const { rt, calls } = deepRuntime({ model: 'Gemini 4 Hydrogen (Medium)' });
+test('gemini_research with a configured Helium default and no model runs on it', async () => {
+  const { rt, calls } = deepRuntime({ model: 'Gemini Helium (Medium)' });
   const r = await rt.callTool('gemini_research', { prompt: 'a question' });
   assert.ok(!r.isError, r.text);
   assert.equal(calls.spawn.length, 1);
-  assert.equal(modelArg(calls.spawn[0]), 'gemini-4-hydrogen-medium');
+  assert.equal(modelArg(calls.spawn[0]), 'gemini-helium-medium');
 });
 
 // --- Round 2: an exhausted Claude run names the Claude bucket (R7) ---
@@ -162,7 +163,7 @@ test('interpretAgy names the Claude bucket for a Claude run and the Gemini bucke
   assert.throws(() => interpretAgy(failed, { timeoutS: 30 }), (e) => e.message === GEMINI_EXHAUSTED);
 });
 
-test('an exhausted Claude run says so once, with no retry; a Hydrogen run keeps the Gemini message', async () => {
+test('an exhausted Claude run says so once, with no retry; a Helium run keeps the Gemini message', async () => {
   const exhausted = { stderr: 'error: Individual quota reached. AGY_ERROR RESOURCE_EXHAUSTED', code: 1 };
   const claude = deepRuntime({}, exhausted);
   const r = await claude.rt.callTool('gemini_research', { prompt: 'a question', model: 'Claude Sonnet 5.5 (High)' });
@@ -170,7 +171,7 @@ test('an exhausted Claude run says so once, with no retry; a Hydrogen run keeps 
   assert.ok(r.text.includes(CLAUDE_EXHAUSTED), r.text);
   assert.equal(claude.calls.spawn.length, 1);
   const gemini = deepRuntime({}, exhausted);
-  const f = await gemini.rt.callTool('gemini_research', { prompt: 'a question', model: 'Gemini 4 Hydrogen (High)' });
+  const f = await gemini.rt.callTool('gemini_research', { prompt: 'a question', model: 'Gemini Helium (High)' });
   assert.equal(f.isError, true);
   assert.ok(f.text.includes(GEMINI_EXHAUSTED), f.text);
   assert.ok(!f.text.includes('Claude'), f.text);
@@ -202,11 +203,11 @@ test('gemini_image refuses a Claude id that arrives only from the configured gem
   assert.ok(!calls.log.some((m) => /temp cwd=/.test(m)), calls.log.join('\n'));
 });
 
-test('gemini_image with a configured Claude default and a Hydrogen id named spawns on the Hydrogen id', async () => {
+test('gemini_image with a configured Claude default and a Helium id named spawns on the Helium id', async () => {
   const { rt, calls } = deepRuntime({ model: 'Claude Sonnet 5.5 (High)' });
-  await rt.callTool('gemini_image', { prompt: 'a cat', model: 'Gemini 4 Hydrogen (High)' });
+  await rt.callTool('gemini_image', { prompt: 'a cat', model: 'Gemini Helium (High)' });
   assert.equal(calls.spawn.length >= 1, true);
-  assert.equal(modelArg(calls.spawn[0]), 'gemini-4-hydrogen-high');
+  assert.equal(modelArg(calls.spawn[0]), 'gemini-helium-high');
 });
 
 test('gemini_image with a Claude id named in the call spawns on that id (one image call is one call)', async () => {

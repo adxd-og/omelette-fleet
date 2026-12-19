@@ -14,6 +14,19 @@
  * no slug for has none, and its id is passed as it is. Spawn uses an args
  * ARRAY (no shell), so the value is one argv element either way.
  *
+ * GENERATION SWEEP 2026-12-19: Gemini Helium replaced Gemini 4 Hydrogen outright,
+ * on the operator's word, with no eval before it — as Hydrogen replaced 3.8 Flash
+ * on 2026-11-13. agy 1.6.0 lists Helium at four levels (slugs
+ * gemini-helium-low|-medium|-high|-xhigh), and (High) answered a one-word prompt
+ * headless in 1.6 s. Helium (Low|Medium|High) took Hydrogen's tiers, its place at
+ * the head of the list and its roles — the default, fast research, the
+ * deep-research stages; (XHigh) stays heavy, right after them. Every figure
+ * measured on Hydrogen left with it, and Neon's dated comparisons against Hydrogen
+ * stay in comments beside its entries. agy still lists the four Hydrogen slugs;
+ * restoring one means re-adding its entry here by hand. Until then the allowlist
+ * refuses a Hydrogen id before any spawn, and a configured one is ignored with a
+ * warning.
+ *
  * RE-READ 2026-12-19 (agy 1.6.0, 23 lines): Gemini Helium at four levels added
  * with no role; Hydrogen (XHigh) and Carbon (Low) are listed again and stay out;
  * the Claude Low tiers stay out; GPT-OSS 120B is no longer listed, and its entry
@@ -213,24 +226,24 @@
 /** @type {GeminiModel[]} */
 export const GEMINI_MODELS = [
   {
-    id: 'Gemini 4 Hydrogen (Low)',
-    slug: 'gemini-4-hydrogen-low',
-    label: 'Gemini 4 Hydrogen · Low',
+    id: 'Gemini Helium (Low)',
+    slug: 'gemini-helium-low',
+    label: 'Gemini Helium · Low',
     family: 'gemini',
     effort: 'Low',
     tier: 'fast',
     useFor:
-      'The cheap lookup: quick facts, fact-checks, short summaries and single-document skims. Artificial Analysis ' +
-      '(Index v5.0.1, read 2026-11-19), Hydrogen at low: Intelligence Index 27 at $0.29 and 1.5 minutes per Index ' +
-      'task, 20.3M output tokens over the Index. How agy\'s (Low) maps to the API\'s thinking levels is not published.',
+      'The cheap lookup: quick facts, fact-checks, short summaries and single-document skims. Not measured by the ' +
+      'fleet as of 2026-12-19; no public figure cited. How agy\'s (Low) maps to the API\'s thinking levels is not ' +
+      'published.',
     avoid:
-      'Multi-step reasoning and hard analysis — step up to Medium or High (AA: Index 41 at medium and 51 at high, ' +
-      'against 27 at low). Hydrogen (High)\'s caveats on exact-URL and image and PDF reads apply here too.',
+      'Multi-step reasoning and hard analysis — step up to Medium or High. Helium (High)\'s caveat on exact-URL reads ' +
+      'applies here too.',
   },
   {
-    id: 'Gemini 4 Hydrogen (Medium)',
-    slug: 'gemini-4-hydrogen-medium',
-    label: 'Gemini 4 Hydrogen · Medium',
+    id: 'Gemini Helium (Medium)',
+    slug: 'gemini-helium-medium',
+    label: 'Gemini Helium · Medium',
     family: 'gemini',
     effort: 'Medium',
     tier: 'balanced',
@@ -238,46 +251,36 @@ export const GEMINI_MODELS = [
       'High\'s profile at a lighter level: synthesis, structured summaries and light analysis when High\'s latency or ' +
       'token spend is unwanted, and — when no gemini.model is configured — the decompose and gather stages of ' +
       'gemini_deep_research (a configured model runs every stage). The fleet default is High, so ' +
-      'Medium is a deliberate exit, not a fallback. Artificial Analysis (Index v5.0.1, read 2026-11-19), Hydrogen at ' +
-      'medium against Hydrogen at high: Intelligence Index 41 vs 51, at $0.80 vs $1.87 and 4.2 vs 8.6 minutes per ' +
-      'Index task, 54.4M vs 110M output tokens over the Index. How agy\'s (Medium) maps to the API\'s thinking levels ' +
-      'is not published.',
+      'Medium is a deliberate exit, not a fallback. Not measured by the fleet as of 2026-12-19; no public figure ' +
+      'cited. How agy\'s (Medium) maps to the API\'s thinking levels is not published.',
     avoid:
-      'As Hydrogen (High). A question that wants depth wants High, the default.',
+      'As Helium (High). A question that wants depth wants High, the default.',
   },
   {
-    id: 'Gemini 4 Hydrogen (High)',
-    slug: 'gemini-4-hydrogen-high',
-    label: 'Gemini 4 Hydrogen · High',
+    id: 'Gemini Helium (High)',
+    slug: 'gemini-helium-high',
+    label: 'Gemini Helium · High',
     family: 'gemini',
     effort: 'High',
     tier: 'balanced',
     useFor:
-      'The FLEET DEFAULT for delegated research and agentic work, and Google\'s own default level for Hydrogen — a ' +
-      'policy the config carries (gemini.model): with none set, agy\'s own default model runs. Artificial Analysis ' +
-      '(Index v5.0.1, read 2026-11-19), Hydrogen at high: Intelligence Index 51 at $1.87 and 8.6 minutes per Index task, ' +
-      '110M output tokens over the Index. Google\'s launch post, against 3.8 Flash: tasks finished 2.5 ' +
-      'times faster at the high default, and more than 2.3x more resilient on the Gray Swan IPI (prompt-injection) ' +
-      'benchmark — the one that matters most here, since every unit reads untrusted web pages. Its shape, from the ' +
-      'DeepMind card: adapted from Gemini 4 Carbon; 1M tokens for input and output together, 64K synchronous output; ' +
-      'knowledge cutoff March 2026; text, image, audio and video in. The card\'s table states no thinking level and is ' +
-      'not this level\'s measurement (two of its rows equal AA\'s xhigh figures): on it Hydrogen leads Claude Sonnet 5.5 ' +
-      'and GPT-6.1 Terra on SWE-sweep, Agents\' Last Exam v1.1, AutomationBench-AA, Vending-Bench 2, MKA, Chartography ' +
-      'and HLE-Diamond. AA\'s per-benchmark rows at high were not published as text on 2026-11-13.',
+      'The FLEET DEFAULT for delegated research and agentic work — a policy the config carries (gemini.model): with ' +
+      'none set, agy\'s own default model runs. Not measured by the fleet as of 2026-12-19; no public figure cited. ' +
+      'How agy\'s (High) maps to the API\'s thinking levels is not published.',
     avoid:
-      'Reading one exact URL: on agy 1.5.8, headless, this model reported search_web as its only web tool and fetched ' +
-      'nothing when asked for one page — as did Hydrogen (Low) and (Medium), measured 2026-11-13 — so a "read this ' +
-      'page" answer came from search; on agy 1.5.12 (2026-11-19, one run) it reached for curl instead, agy denied it ' +
-      'and the run ended empty ("agy produced no output"). Send an exact-page read to Grok or Codex research. ' +
-      'A caveat, not a reroute, for image and PDF reads: they stay on this unit and this default, but the card ' +
-      'reports unjustified refusals up 5.57 percentage points against 3.8 ' +
-      'Flash (lower is better), "particularly for multimodal prompts" — a refused read is the model\'s refusal, not a ' +
-      'missing permission: reword it once before going elsewhere. The card\'s full safety report was not published as ' +
-      'of 2026-11-13. Neon\'s card puts its unjustified refusals 3.00 points below Hydrogen\'s overall (no level ' +
-      'stated; not a measurement of image or PDF reads) — a fact, not a reroute. ' +
-      'Computer use and terminal science, where Claude Sonnet 5.5 leads it on the same card table (OSWorld-2.1 ' +
-      '83.9 vs 77.6, Terminal-Bench-Science 0.1 59.9 vs 51.4; no level stated). The step up from Hydrogen, terminal ' +
-      'agents and terminal science included, is Neon (High), named per call (AA at high: Index 60 vs 51).',
+      'Reading one exact URL is not measured on Helium: send an exact-page read to Grok or Codex research. The step ' +
+      'up from Helium, terminal agents and terminal science included, is Neon (High), named per call.',
+  },
+  {
+    id: 'Gemini Helium (XHigh)',
+    slug: 'gemini-helium-xhigh',
+    label: 'Gemini Helium · XHigh',
+    family: 'gemini',
+    effort: 'XHigh',
+    tier: 'heavy',
+    useFor:
+      'Helium at its highest effort, named per call. Not measured by the fleet as of 2026-12-19; no public figure cited.',
+    avoid: 'A default or a review role — nothing here says how it compares with Neon.',
   },
   {
     id: 'Gemini 4 Neon (Low)',
@@ -297,7 +300,7 @@ export const GEMINI_MODELS = [
     avoid:
       'As Neon (High). Terminal agents, terminal science and code: at low they fall away (AA: Terminal-Bench 4.0 ' +
       '32.8, Terminal-Bench-Science 0.1 27.1, FrontierCode-AA 2.0 26.9, against 61.6, 65.7 and 43.3 at high). A ' +
-      'quick lookup or a short summary is Hydrogen (Low)\'s.',
+      'quick lookup or a short summary is Helium (Low)\'s.',
   },
   {
     id: 'Gemini 4 Neon (Medium)',
@@ -306,18 +309,20 @@ export const GEMINI_MODELS = [
     family: 'gemini',
     effort: 'Medium',
     tier: 'heavy',
+    // Against Gemini 4 Hydrogen, before Helium replaced it (2026-12-19): about Hydrogen (High)'s cost and time with
+    // four Index points more — Artificial Analysis (Index v5.0.1, read 2026-11-19), Neon at medium against Hydrogen
+    // at high: Intelligence Index 55 vs 51, at $1.90 vs $1.87 and 8.3 vs 8.6 minutes per Index task, 62.9M vs 110M
+    // output tokens over the Index; Hydrogen was not re-read on v5.0.2. AA priced this level like Hydrogen (High).
     useFor:
-      'Neon between Low and High: about Hydrogen (High)\'s cost and time with four Index points more — Artificial Analysis ' +
-      '(Index v5.0.1, read 2026-11-19), Neon at medium against Hydrogen at high: Intelligence Index 55 vs 51, at ' +
-      '$1.90 vs $1.87 and 8.3 vs 8.6 minutes per Index task, 62.9M vs 110M output tokens over the Index; on v5.0.2 ' +
-      '(read 2026-11-26) Neon at medium is 8.8 minutes, and Hydrogen was not re-read there. Its own rows at ' +
+      'Neon between Low and High. Artificial Analysis (Index v5.0.1, read 2026-11-19), Neon at medium: Intelligence ' +
+      'Index 55 at $1.90 and 8.3 minutes per Index task, 62.9M output tokens over the Index; on v5.0.2 ' +
+      '(read 2026-11-26) Neon at medium is 8.8 minutes. Its own rows at ' +
       'medium: Terminal-Bench 4.0 54.5, Terminal-Bench-Science 0.1 54.8, AutomationBench-AA 77.8, FrontierCode-AA 2.0 ' +
       '36.9, GDP.pdf 32.8, HLE-Diamond 63.6, CritPt v2 (Hard Subset) 61.5, AA-Omniscience v1.1 51. How agy\'s ' +
       '(Medium) maps to the API\'s thinking levels is not published.',
     avoid:
-      'As Neon (High): the default stays Hydrogen (High) and deep research stays on Hydrogen, though AA prices this ' +
-      'level like Hydrogen (High) — AA\'s dollars are API prices, and what a Neon call costs the Gemini pool is not ' +
-      'measured. Terminal agents and terminal science want High ' +
+      'As Neon (High): the default stays Helium (High) and deep research stays on Helium. AA\'s dollars are API ' +
+      'prices, and what a Neon call costs the Gemini pool is not measured. Terminal agents and terminal science want High ' +
       '(AA: Terminal-Bench 4.0 61.6 and Terminal-Bench-Science 0.1 65.7 at high, against 54.5 and 54.8 at medium).',
   },
   {
@@ -327,26 +332,31 @@ export const GEMINI_MODELS = [
     family: 'gemini',
     effort: 'High',
     tier: 'heavy',
+    // Against Gemini 4 Hydrogen, before Helium replaced it (2026-12-19): Artificial Analysis (Index v5.0.1, read
+    // 2026-11-19), Neon at high against Hydrogen at high: Intelligence Index 60 vs 51, at $3.74 vs $1.87 and 14.8 vs
+    // 8.6 minutes per Index task, 123M vs 110M output tokens over the Index — AA priced Neon at high at twice Hydrogen
+    // at high per Index task. Neon's DeepMind card: adapted from Gemini 4 Carbon, as Hydrogen is; its safety section,
+    // against Hydrogen: unjustified refusals 3.00 percentage points lower (lower is better; no level stated).
     useFor:
-      'The step up from Hydrogen, a named call when depth pays — terminal agents and terminal science included — and ' +
-      'the fleet\'s TIE-BREAKER when Grok and Hydrogen disagree: a model that is neither. Not the fleet default, which ' +
-      'stays Hydrogen (High); Antigravity makes Neon its own default for new conversations, this fleet does not. ' +
-      'Artificial Analysis (Index v5.0.1, read 2026-11-19), Neon at high against Hydrogen at high: Intelligence Index ' +
-      '60 vs 51, at $3.74 vs $1.87 and 14.8 vs 8.6 minutes per Index task, 123M vs 110M output tokens over the Index. ' +
+      'The step up from Helium, a named call when depth pays — terminal agents and terminal science included — and ' +
+      'the fleet\'s TIE-BREAKER when Grok and Helium disagree: a model that is neither. Not the fleet default, which ' +
+      'is Helium (High); Antigravity makes Neon its own default for new conversations, this fleet does not. ' +
+      'Artificial Analysis (Index v5.0.1, read 2026-11-19), Neon at high: Intelligence Index ' +
+      '60 at $3.74 and 14.8 minutes per Index task, 123M output tokens over the Index. ' +
       'Its own rows at high: Terminal-Bench 4.0 61.6, Terminal-Bench-Science 0.1 65.7, AutomationBench-AA 79.2, ' +
       'FrontierCode-AA 2.0 43.3, GDP.pdf 33.4 (its best level), HLE-Diamond 68.4, CritPt v2 (Hard Subset) 59.0, ' +
       'AA-Omniscience v1.1 54. Google\'s launch post: high is the default level, with 46.2% on FrontierCode 2.0 at it ' +
       '(its Gray Swan figure is for the highest level only — see XHigh). Its shape, from the DeepMind card: adapted ' +
-      'from Gemini 4 Carbon, as Hydrogen is; 1M tokens for input and output together (Antigravity\'s models page says ' +
+      'from Gemini 4 Carbon; 1M tokens for input and output together (Antigravity\'s models page says ' +
       'up to 512K; which holds inside agy is not confirmed), 64K synchronous output; knowledge cutoff March 2026; ' +
       'text, image, audio and video in. The card\'s table states no thinking level and is not this level\'s ' +
       'measurement: on it Neon leads Claude Opus 5.5 and GPT-6.2 Sol on the AA Index v5.0.1 (61 vs 59 and 57 — that 61 equals AA\'s v5.0.1 xhigh figure, not this level\'s 60), ' +
       'Agents\' Last Exam v1.1 (75.8 vs 71.6 and 73.0), Terminal-Bench-Science 0.1 (70.5 vs 63.3 and 68.0), ' +
       'HLE-Diamond (71.3 vs 67.9 and 64.0), GraphWalks 256k–1M (95.2 vs 66.8 and 80.1) and LVBench (89.0 vs 83.7 and ' +
-      '87.6). Its safety section, against Hydrogen: unjustified refusals 3.00 percentage points lower (lower is better; no level stated).',
+      '87.6).',
     avoid:
-      'Sweeps and quick lookups: they are Hydrogen\'s — AA prices Neon at high at twice Hydrogen at high per Index ' +
-      'task, and what a Neon call costs the shared Gemini pool is not measured. The card\'s rows it trails on (no ' +
+      'Sweeps and quick lookups: they are Helium\'s — what a Neon call costs the shared Gemini pool is not measured. ' +
+      'The card\'s rows it trails on (no ' +
       'level stated): Terminal-bench 4.1 (cheating-adjusted) 65.2 against Claude Opus 5.5\'s 65.8, FrontierCode 2.0 ' +
       '46.2 against Opus 5.5\'s 47.3, Chartography 73.5 against GPT-6.2 Sol\'s 75.1. Reading one exact URL: on agy ' +
       '1.5.12 (2026-11-19, one run) it reached for run_command with curl, agy denied it and the run ended empty ("agy ' +
@@ -407,7 +417,7 @@ export const GEMINI_MODELS = [
     tier: 'heavy',
     useFor:
       'A named one-call route past Neon (High): a terminal-agent or hard-reasoning question Neon (High) fell short ' +
-      'on, at about three times its wait. Not the fleet default, which stays Hydrogen (High); not the tie-breaker, ' +
+      'on, at about three times its wait. Not the fleet default, which is Helium (High); not the tie-breaker, ' +
       'which stays Neon (High); not for a sweep or a deep-research stage (a named id is not refused there: see ' +
       'avoid). Artificial Analysis (Index v5.0.2, read ' +
       '2026-11-26, the Neon-vs-Carbon comparison page), Carbon at high against Neon at high: Intelligence Index 60 vs ' +
@@ -430,62 +440,14 @@ export const GEMINI_MODELS = [
       'on the Index and behind it on FrontierCode-AA 2.0 (40.6 vs 43.3), AA-Briefcase (1611 vs 1631), GDP.pdf (28.4 vs ' +
       '33.4), AutomationBench-AA (77.8 vs 79.2) and Terminal-Bench-Science (64.8 vs 65.7). The card\'s rows it trails ' +
       'on (no level stated): FrontierSWE 2 61.2 against GPT-6 Astra\'s 65.5, OSWorld-2.1 offline 81.5 against Claude ' +
-      'Opus 5.5\'s 87.2. Deep research stays on Hydrogen: Carbon is heavy, so no stage picks it, and naming it there ' +
+      'Opus 5.5\'s 87.2. Deep research stays on Helium: Carbon is heavy, so no stage picks it, and naming it there ' +
       'runs every stage — about five agy runs — on it. A long task can end at gemini.timeoutS (300 s built ' +
       'in; AA\'s 42.2 minutes is per Index task, not per call) — raising it is config. Its security ' +
       'rows on the card (CWE-bench 71.0, ExploitGym 54.8, SEC-bench Pro 88.2; no level stated) hold "when accessed ' +
       'through the Fairwind Program": they are not what a sign-in outside that program gets, and what the model ' +
-      'scores behind the consumer guardrails is not published. What a Carbon call costs the shared Gemini pool against a Neon or Hydrogen call ' +
+      'scores behind the consumer guardrails is not published. What a Carbon call costs the shared Gemini pool against a Neon or Helium call ' +
       'is not measured. Reading one exact URL is not measured on Carbon: send an exact-page read to Grok or Codex ' +
       'research.',
-  },
-  {
-    id: 'Gemini Helium (Low)',
-    slug: 'gemini-helium-low',
-    label: 'Gemini Helium · Low',
-    family: 'gemini',
-    effort: 'Low',
-    tier: 'heavy',
-    useFor:
-      'Listed by agy since 2026-12-19; answered a one-word prompt headless (High, 1.6 s). Not measured by the fleet: no ' +
-      'role until an eval.',
-    avoid: 'A default or a review role — nothing here says how it compares.',
-  },
-  {
-    id: 'Gemini Helium (Medium)',
-    slug: 'gemini-helium-medium',
-    label: 'Gemini Helium · Medium',
-    family: 'gemini',
-    effort: 'Medium',
-    tier: 'heavy',
-    useFor:
-      'Listed by agy since 2026-12-19; answered a one-word prompt headless (High, 1.6 s). Not measured by the fleet: no ' +
-      'role until an eval.',
-    avoid: 'A default or a review role — nothing here says how it compares.',
-  },
-  {
-    id: 'Gemini Helium (High)',
-    slug: 'gemini-helium-high',
-    label: 'Gemini Helium · High',
-    family: 'gemini',
-    effort: 'High',
-    tier: 'heavy',
-    useFor:
-      'Listed by agy since 2026-12-19; answered a one-word prompt headless (High, 1.6 s). Not measured by the fleet: no ' +
-      'role until an eval.',
-    avoid: 'A default or a review role — nothing here says how it compares.',
-  },
-  {
-    id: 'Gemini Helium (XHigh)',
-    slug: 'gemini-helium-xhigh',
-    label: 'Gemini Helium · XHigh',
-    family: 'gemini',
-    effort: 'XHigh',
-    tier: 'heavy',
-    useFor:
-      'Listed by agy since 2026-12-19; answered a one-word prompt headless (High, 1.6 s). Not measured by the fleet: no ' +
-      'role until an eval.',
-    avoid: 'A default or a review role — nothing here says how it compares.',
   },
   {
     id: 'Claude Opus 5.5 (High)',
@@ -521,7 +483,7 @@ export const GEMINI_MODELS = [
     useFor:
       'A cheap second opinion or a volume read on the Antigravity Claude quota instead of the native Claude Code pool — reviewing a document, checking a set of claims, a second read of a tester report. Listed since 2026-10-03: the two pools are separate and the native one is the expensive one.',
     avoid:
-      'Sweeps and loops all the same — the bucket is small and shared with Opus. Not a tester or a coder: those roles need the guard and the diff. Hydrogen (High) stays the default for research, Hydrogen (Low) for anything cheap.',
+      'Sweeps and loops all the same — the bucket is small and shared with Opus. Not a tester or a coder: those roles need the guard and the diff. Helium (High) stays the default for research, Helium (Low) for anything cheap.',
   },
   {
     id: 'Claude Sonnet 5.5 (Medium)',
@@ -533,7 +495,7 @@ export const GEMINI_MODELS = [
     useFor:
       'The lightest Claude read on the Antigravity bucket: a summary, a sanity check, a short classification — when a Gemini answer wants a Claude cross-check and the native pool should stay untouched.',
     avoid:
-      'As Sonnet 5.5 (High); prefer Hydrogen Low or Medium for anything that does not need a Claude voice.',
+      'As Sonnet 5.5 (High); prefer Helium Low or Medium for anything that does not need a Claude voice.',
   },
 ];
 
@@ -562,7 +524,7 @@ export const DEFAULT_MODEL = '';
  * still buys:
  *   1. POLICY — it keeps every id agy lists but the catalog does not admit (the
  *      Claude Low tiers, Gemini 4 Carbon (Low), the three Orchestrator rows and
- *      the swept Argon, Hydrogen (XHigh) and 3.8 Flash ids today, a next model
+ *      the swept Argon, Hydrogen and 3.8 Flash ids today, a next model
  *      tomorrow) out of the agy path until the catalog says so. agy itself would
  *      happily run them.
  *   2. A local rejection with the valid ids instead of paying a process spawn
@@ -611,16 +573,14 @@ export function slugOf(id) {
  */
 export const GUIDE =
   'Pick by task, not by name. ' +
-  'Gemini 4 Hydrogen (High)=the FLEET DEFAULT for research/agentic delegation (AA at high: Index 51, $1.87 and ' +
-  '8.6 min per task); per Google >2.3x more resilient than 3.8 Flash on Gray Swan ' +
-  'prompt injection, which matters: every unit reads untrusted web content; ' +
-  'Hydrogen (Low)=quick facts, lookups & short summaries (AA at low: Index 27, $0.29); ' +
-  'Hydrogen (Medium)=when High\'s latency or token spend is unwanted (AA at medium: Index 41, $0.80); ' +
-  'Gemini 4 Neon (High)=the step up from Hydrogen, terminal agents and terminal science included, named per call ' +
-  'when depth pays, and the tie-breaker when Grok and Hydrogen disagree (AA at high: Index 60 at $3.74 and 14.8 ' +
+  'Gemini Helium (High)=the FLEET DEFAULT for research/agentic delegation; ' +
+  'Helium (Low)=quick facts, lookups & short summaries; ' +
+  'Helium (Medium)=when High\'s latency or token spend is unwanted; ' +
+  'Gemini 4 Neon (High)=the step up from Helium, terminal agents and terminal science included, named per call ' +
+  'when depth pays, and the tie-breaker when Grok and Helium disagree (AA at high: Index 60 at $3.74 and 14.8 ' +
   'min); on the shared Gemini pool, but not the default and not for sweeps; ' +
   'Neon (XHigh)=two Index points over High (AA at xhigh: 62) for 1.7x its cost; ' +
-  'Neon (Medium)=about Hydrogen (High)\'s AA cost and time, Index 55 to its 51; ' +
+  'Neon (Medium)=Neon between Low and High (AA at medium: Index 55); ' +
   'Neon (Low)=the lightest Neon (AA at low: Index 44, $0.75), weak on terminal work; ' +
   'Gemini 4 Carbon (High)=named call past Neon (High): terminal agents, hard reasoning (AA at high: Index 60 as ' +
   'Neon, 2.1x $, 2.9x time; at medium: 58); ' +

@@ -83,9 +83,9 @@ Gemini, Grok, Codex and Mistral are wired into this session as **read-only units
 | Final pre-release security audit, when the release lets new input reach a shell, a file or the network | Codex on `gpt-6-astra` (heavy reviews only; the default is `gpt-6.1-sol`) — 2–3 runs per release, not per PR; otherwise skipped, with a ledger line |{{if codex}}
 | Final pre-release security audit, when the release lets new input reach a shell, a file or the network | not available while Codex is switched off — say so at the release that needs it |{{if !codex}}
 | Security review by a model that reproduces | Mistral `mistral_security_review`, then `mistral_security_repro` under `OMELETTE_ALLOW_REPRO=1` — a disposable clone under a kernel sandbox, a diff the session applies |{{if mistral}}
-| Tie-breaker when Grok and Hydrogen disagree | Gemini `Gemini 4 Neon (High)`; if refused, Codex `gpt-6.1-sol` |{{if grok gemini codex}}
-| Tie-breaker when Grok and Hydrogen disagree | Gemini `Gemini 4 Neon (High)` |{{if grok gemini !codex}}
-| Tie-breaker when Grok and Hydrogen disagree | Codex `gpt-6.1-sol` |{{if grok codex !gemini}}
+| Tie-breaker when Grok and Helium disagree | Gemini `Gemini 4 Neon (High)`; if refused, Codex `gpt-6.1-sol` |{{if grok gemini codex}}
+| Tie-breaker when Grok and Helium disagree | Gemini `Gemini 4 Neon (High)` |{{if grok gemini !codex}}
+| Tie-breaker when Grok and Helium disagree | Codex `gpt-6.1-sol` |{{if grok codex !gemini}}
 | Image generation / editing | any `_image` tool / Grok `grok_image_edit` |{{images gemini grok codex}}
 | Architecture, planning, UI taste, any file edit, git, deploy, publish | **this session** |
 | A client timeout dropped an answer | `<unit>_result` on that unit (no id = the newest) — it was spooled before the response was sent; nothing is re-run |

@@ -38,7 +38,7 @@ test('show gemini: a retired 3.8 Flash id carries the mark', () => {
 });
 
 test('show gemini: a catalog id carries no mark', () => {
-  const row = modelRow('gemini', { gemini: { model: 'Gemini 4 Hydrogen (High)' } });
+  const row = modelRow('gemini', { gemini: { model: 'Gemini Helium (High)' } });
   assert.ok(!row.includes('not in the catalog'), row);
 });
 

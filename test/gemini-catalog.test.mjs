@@ -8,6 +8,9 @@
 // one — the catalog" and "Tests"): Gemini 4 Carbon enters at Medium and High, heavy,
 // between Neon and Claude; Carbon (Low) stays out. These tests pin what the catalog
 // does, not how it reads.
+// 2026-12-19 (spec .omelette/specs/2026-12-19-drop-gpt-oss-design.md, Task 2): Gemini Helium
+// replaces Gemini 4 Hydrogen — (Low|Medium|High) take its tiers and its place at the head,
+// (XHigh) stays heavy right after them; the three Hydrogen ids leave.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -20,10 +23,11 @@ import { createUnitRuntime } from '../core/unit.mjs';
 const made = [];
 after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
 
-const HYDROGEN = [
-  ['Gemini 4 Hydrogen (Low)', 'Low', 'fast'],
-  ['Gemini 4 Hydrogen (Medium)', 'Medium', 'balanced'],
-  ['Gemini 4 Hydrogen (High)', 'High', 'balanced'],
+const HELIUM = [
+  ['Gemini Helium (Low)', 'Low', 'fast'],
+  ['Gemini Helium (Medium)', 'Medium', 'balanced'],
+  ['Gemini Helium (High)', 'High', 'balanced'],
+  ['Gemini Helium (XHigh)', 'XHigh', 'heavy'],
 ];
 
 const NEON = [
@@ -41,14 +45,15 @@ const CARBON = [
 // agy lists it; the catalog does not admit it (decision 1 of the 1.14.0 spec).
 const CARBON_LOW = 'Gemini 4 Carbon (Low)';
 
-// What left the catalog: 3.1 Pro (1.7.1), 3.8 Flash (1.11.0), Argon and Hydrogen (XHigh) (1.12.0).
-const RETIRED = ['3.8 Flash', '3.1 Pro', 'Argon', 'Hydrogen (XHigh)'];
+// What left the catalog: 3.1 Pro (1.7.1), 3.8 Flash (1.11.0), Argon and Hydrogen (XHigh) (1.12.0), the rest of
+// Hydrogen (2026-12-19).
+const RETIRED = ['3.8 Flash', '3.1 Pro', 'Argon', 'Hydrogen'];
 
 const ids = () => GEMINI_MODELS.map((m) => m.id);
 
-test('the three Hydrogen ids head the catalog in order, Gemini family, with their efforts and tiers', () => {
-  assert.deepEqual(ids().slice(0, 3), HYDROGEN.map(([id]) => id));
-  for (const [id, effort, tier] of HYDROGEN) {
+test('the four Helium ids head the catalog in order, Gemini family, with their efforts and tiers', () => {
+  assert.deepEqual(ids().slice(0, 4), HELIUM.map(([id]) => id));
+  for (const [id, effort, tier] of HELIUM) {
     const m = GEMINI_MODELS.find((x) => x.id === id);
     assert.equal(m.family, 'gemini', id);
     assert.equal(m.effort, effort, id);
@@ -56,8 +61,8 @@ test('the three Hydrogen ids head the catalog in order, Gemini family, with thei
   }
 });
 
-test('the four Neon ids follow Hydrogen (High) in order, Gemini family, heavy, with their efforts', () => {
-  const at = ids().indexOf('Gemini 4 Hydrogen (High)');
+test('the four Neon ids follow Gemini Helium (XHigh) in order, Gemini family, heavy, with their efforts', () => {
+  const at = ids().indexOf('Gemini Helium (XHigh)');
   assert.ok(at >= 0);
   assert.deepEqual(ids().slice(at + 1, at + 5), NEON.map(([id]) => id));
   for (const [id, effort] of NEON) {
@@ -106,15 +111,15 @@ test('Gemini 4 Carbon (Low) is not in ALLOWLIST or modelEnum, and every tool tha
   assert.equal(spawns.length, 0);
 });
 
-test('stageModels with no model picks Hydrogen Medium for decompose and gather, Hydrogen High for the synthesis', () => {
+test('stageModels with no model picks Helium Medium for decompose and gather, Helium High for the synthesis', () => {
   assert.deepEqual(stageModels(catalog), {
-    decompose: 'Gemini 4 Hydrogen (Medium)',
-    gather: 'Gemini 4 Hydrogen (Medium)',
-    synth: 'Gemini 4 Hydrogen (High)',
+    decompose: 'Gemini Helium (Medium)',
+    gather: 'Gemini Helium (Medium)',
+    synth: 'Gemini Helium (High)',
   });
 });
 
-test('no 3.8 Flash, 3.1 Pro, Argon or Hydrogen (XHigh) id survives: the allowlist and modelEnum are exactly the catalog ids, and the old ids are refused', () => {
+test('no 3.8 Flash, 3.1 Pro, Argon or Hydrogen id survives: the allowlist and modelEnum are exactly the catalog ids, and the old ids are refused', () => {
   assert.deepEqual(ALLOWLIST, ids());
   assert.deepEqual(catalog.modelEnum(), ids());
   for (const gen of RETIRED) {
@@ -124,12 +129,13 @@ test('no 3.8 Flash, 3.1 Pro, Argon or Hydrogen (XHigh) id survives: the allowlis
   for (const old of [
     'Gemini 3.8 Flash (Low)', 'Gemini 3.8 Flash (Medium)', 'Gemini 3.8 Flash (High)', 'Gemini 3.1 Pro (Low)', 'Gemini 3.1 Pro (High)',
     'Gemini 4 Argon (Low)', 'Gemini 4 Argon (Medium)', 'Gemini 4 Argon (High)', 'Gemini 4 Hydrogen (XHigh)',
+    'Gemini 4 Hydrogen (Low)', 'Gemini 4 Hydrogen (Medium)', 'Gemini 4 Hydrogen (High)',
   ]) {
     assert.equal(isAllowedModel(old), false, old);
   }
 });
 
-test('every served tool that takes `model` offers the three Hydrogen, four Neon and two Carbon ids in its enum, and no retired id or Carbon (Low)', () => {
+test('every served tool that takes `model` offers the four Helium, four Neon and two Carbon ids in its enum, and no retired id or Carbon (Low)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-gemini-1110-'));
   writeFileSync(join(dir, 'fleet.config.json'), JSON.stringify({ units: { gemini: {} } }));
   const rt = createUnitRuntime(unit, { env: { ...process.env, OMELETTE_HOME: dir, AGY_BIN: process.execPath } });
@@ -137,7 +143,7 @@ test('every served tool that takes `model` offers the three Hydrogen, four Neon 
   assert.deepEqual(takers.map((t) => t.name).sort(), ['gemini_deep_research', 'gemini_image', 'gemini_research', 'gemini_test']);
   for (const t of takers) {
     const served = t.inputSchema.properties.model.enum;
-    for (const [id] of [...HYDROGEN, ...NEON, ...CARBON]) assert.ok(served.includes(id), t.name + ' / ' + id);
+    for (const [id] of [...HELIUM, ...NEON, ...CARBON]) assert.ok(served.includes(id), t.name + ' / ' + id);
     for (const gen of RETIRED) assert.ok(!served.some((id) => id.includes(gen)), t.name + ' / ' + gen);
     assert.ok(!served.includes(CARBON_LOW), t.name + ' / ' + CARBON_LOW);
   }

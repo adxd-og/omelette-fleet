@@ -454,8 +454,8 @@ test('each argument refusal comes before any spawn and leaves no run dir', STUB_
   assert.deepEqual(runs(), before);
 });
 
-test('with no model the run asks for gemini.testModel, and the feed and the spool name it while gemini.model is Hydrogen', STUB_ROW, async () => {
-  const w = toolWorld({ config: { model: 'Gemini 4 Hydrogen (High)' }, stub: (o) => (isAgy(o) ? agyOk() : testOk()) });
+test('with no model the run asks for gemini.testModel, and the feed and the spool name it while gemini.model is Helium', STUB_ROW, async () => {
+  const w = toolWorld({ config: { model: 'Gemini Helium (High)' }, stub: (o) => (isAgy(o) ? agyOk() : testOk()) });
   const r = await w.call();
   assert.equal(r.isError, undefined, r.text);
   const agy = w.spawns.filter(isAgy);

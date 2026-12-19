@@ -93,7 +93,7 @@ const aged = (path) => utimesSync(path, OLD, OLD);
 test('T1: a Gemini level word is read in any case, and a word that is not a level is refused by name', () => {
   assert.equal(parseArm('gemini:Gemini 4 Neon:High').model, 'Gemini 4 Neon (High)');
   assert.equal(parseArm('gemini:Gemini 4 Neon:XHIGH').model, 'Gemini 4 Neon (XHigh)');
-  assert.equal(parseArm('gemini:Gemini 4 Hydrogen:LOW').model, 'Gemini 4 Hydrogen (Low)');
+  assert.equal(parseArm('gemini:Gemini Helium:LOW').model, 'Gemini Helium (Low)');
   assert.throws(() => parseArm('gemini:Gemini 4 Neon:max'), /unknown effort "max"/);
 });
 
@@ -118,7 +118,7 @@ test('T3/T6 through the real gemini server and a fake agy: its quota error stops
   assert.equal(readLines(spent.file).length, 1, 'nothing is written for a call that was not made');
   assert.deepEqual(spent.lines[0].agyConversations, ['00000000-0000-4000-8000-0000000000aa.db'], 'a failed call names the conversation it opened');
 
-  const denied = await runArm({ suite: 'R', arm: parseArm('gemini:Gemini 4 Hydrogen:high'), dir, out: quiet, env: baseEnv(home, { AGY_BIN: fakeAgy(home, 'denied') }) });
+  const denied = await runArm({ suite: 'R', arm: parseArm('gemini:Gemini Helium:high'), dir, out: quiet, env: baseEnv(home, { AGY_BIN: fakeAgy(home, 'denied') }) });
   assert.equal(denied.stopped, null);
   assert.deepEqual(denied.lines.map((l) => [l.ok, l.empty]), [[false, true], [false, true]]);
   assert.match(denied.lines[0].error, /produced no output/);
@@ -142,7 +142,7 @@ test('T4: a database touched alone, a WAL touched alone, a new -journal or -shm,
     ops: [{ op: 'append', name: 'A.db' }, { op: 'append', name: 'B.db-wal' }, { op: 'append', name: 'E.db-journal' }, { op: 'append', name: 'F.db-shm' },
       { op: 'mkdir', name: 'G.db' }, { op: 'append', name: 'H.db' }],
   });
-  const { lines } = await runArm({ suite: 'R', arm: parseArm('gemini:Gemini 4 Hydrogen:high'), dir, serverPath: server, env: baseEnv(home, { AGY_BIN: fakeAgy(home, 'ok') }), out: quiet });
+  const { lines } = await runArm({ suite: 'R', arm: parseArm('gemini:Gemini Helium:high'), dir, serverPath: server, env: baseEnv(home, { AGY_BIN: fakeAgy(home, 'ok') }), out: quiet });
   assert.deepEqual(lines[0].agyConversations, ['A.db', 'B.db', 'E.db', 'F.db', 'H.db']);
 });
 
@@ -150,7 +150,7 @@ test('T4: no store at all is an empty list, not null; a failed call and each cal
   const home = tmp('omelette-tester-neon-a-home-');
   const dir = evalsDir();
   const env = baseEnv(home, { AGY_BIN: fakeAgy(home, 'ok') });
-  const arm = parseArm('gemini:Gemini 4 Hydrogen:high');
+  const arm = parseArm('gemini:Gemini Helium:high');
   const none = await runArm({ suite: 'R', arm, dir, env, out: quiet, serverPath: scriptedServer(home, { counter: join(home, 'n0'), replies: [{ text: 'An invented answer.' }] }) });
   assert.deepEqual(none.lines.map((l) => l.agyConversations), [[], []]);
   assert.equal(existsSync(join(home, '.gemini')), false, 'the runner makes no store of its own');

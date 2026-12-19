@@ -4,7 +4,7 @@
 // stub spawn standing in for agy: no agy runs.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import unit from '../units/gemini/adapter.mjs';
@@ -31,11 +31,9 @@ function world(config = {}) {
 
 const modelArg = (argv) => (argv.includes('--model') ? argv[argv.indexOf('--model') + 1] : null);
 
-// The spec's table, Task 1: the id (unchanged) and the slug agy receives.
+// The spec's table, Task 1: the id (unchanged) and the slug agy receives. The three Hydrogen rows left with Hydrogen
+// (2026-12-19, spec 2026-12-19-drop-gpt-oss-design.md, Task 2); Helium's are below.
 const SLUGS = [
-  ['Gemini 4 Hydrogen (Low)', 'gemini-4-hydrogen-low'],
-  ['Gemini 4 Hydrogen (Medium)', 'gemini-4-hydrogen-medium'],
-  ['Gemini 4 Hydrogen (High)', 'gemini-4-hydrogen-high'],
   ['Gemini 4 Neon (Low)', 'gemini-4-neon-low'],
   ['Gemini 4 Neon (Medium)', 'gemini-4-neon-medium'],
   ['Gemini 4 Neon (High)', 'gemini-4-neon-high'],
@@ -48,12 +46,15 @@ const SLUGS = [
   ['Claude Sonnet 5.5 (Medium)', 'claude-sonnet-5-5-medium'],
 ];
 
-test('a call on the configured default Gemini 4 Hydrogen (High) spawns agy with --model gemini-4-hydrogen-high, and the feed keeps the id', async () => {
-  const { rt, spawns, records } = world({ model: 'Gemini 4 Hydrogen (High)' });
+test('a call on the shipped default Gemini Helium (High) spawns agy with --model gemini-helium-high, and the feed keeps the id', async () => {
+  // The fleet default is the shipped example's gemini.model: the unit has no built-in one.
+  const shipped = JSON.parse(readFileSync(new URL('../examples/fleet.config.json', import.meta.url), 'utf8')).units.gemini.model;
+  assert.equal(shipped, 'Gemini Helium (High)');
+  const { rt, spawns, records } = world({ model: shipped });
   const r = await rt.callTool('gemini_research', { prompt: 'q' });
   assert.ok(!r.isError, r.text);
-  assert.deepEqual(spawns.map(modelArg), ['gemini-4-hydrogen-high']);
-  assert.equal(records.at(-1).model, 'Gemini 4 Hydrogen (High)');
+  assert.deepEqual(spawns.map(modelArg), ['gemini-helium-high']);
+  assert.equal(records.at(-1).model, 'Gemini Helium (High)');
 });
 
 test('every id of the spec\'s table, named in the call, reaches agy as its slug — Gemini 4 Neon (High) as gemini-4-neon-high', async () => {

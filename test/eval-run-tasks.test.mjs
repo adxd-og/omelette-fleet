@@ -223,7 +223,7 @@ test('V runs controls last, and a third-party file or diff comes from the privat
   writeTree(dir, 'third-party/x02/at-intro', { 'lib/widget.js': 'export const items = [1];\n' });
   writeFileSync(join(dir, 'suites', 'V', 'X02.diff'), DIFF);
   const { lines } = await withTmpdir(() => runArm({
-    suite: 'V', arm: parseArm('gemini:Gemini 4 Hydrogen:high'), dir, repo, out: quiet,
+    suite: 'V', arm: parseArm('gemini:Gemini Helium:high'), dir, repo, out: quiet,
     serverPath: echoServer(home, 'gemini_research'), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }),
   }));
   assert.deepEqual(lines.map((l) => l.taskIds[0]), ['V01', 'X01', 'X02', 'C01']);
@@ -241,7 +241,7 @@ test('V runs controls last, and a third-party file or diff comes from the privat
 test('a Gemini arm reads a tree\'s file as the kernel finds it: a link chain out of the tree, or a tree reached through a link, is refused before any call', async () => {
   const home = tmp('omelette-evals-tasks-home-');
   const gemini = (dir) => runArm({
-    suite: 'V', arm: parseArm('gemini:Gemini 4 Hydrogen:high'), dir, out: quiet,
+    suite: 'V', arm: parseArm('gemini:Gemini Helium:high'), dir, out: quiet,
     serverPath: echoServer(home, 'gemini_research'), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }),
   });
   const tree = (tasks) => {
@@ -407,7 +407,7 @@ function filesUnder(root) {
   return found.sort(([a], [b]) => (a < b ? -1 : 1));
 }
 
-const HYDROGEN = 'gemini:Gemini 4 Hydrogen:high';
+const HELIUM = 'gemini:Gemini Helium:high';
 
 test('P: the instruction sends the arm to the tree in its cwd and off the web, and the unit\'s intent gate lets it through', () => {
   // The research tool's preamble points a model at the web: without these words a P call rebuilt the file from search results.
@@ -422,14 +422,14 @@ test('P: the bug report with the diff instruction, a fresh copy of the tree as c
   const { dir, tasks: [p01] } = pSuite(['P01']);
   await withTmpdir(async (fresh) => {
     const { lines } = await runArm({
-      suite: 'P', arm: parseArm(HYDROGEN), dir, out: quiet,
+      suite: 'P', arm: parseArm(HELIUM), dir, out: quiet,
       serverPath: echoServer(home, 'gemini_research', { listing: true }), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }),
     });
     const copy = join(fresh, 'omelette-evals', 'snapshots', 'P01');
     assert.deepEqual(lines.map((l) => [l.suite, l.taskIds, l.ok]), [['P', ['P01'], true]]);
     // The whole of what the call sends: the report, a blank line, the instruction; the copy as cwd; nothing else.
     const { files, beside, ...sent } = JSON.parse(lines[0].answer);
-    assert.deepEqual(sent, { prompt: `${p01.prompt}\n\n${P_SUFFIX}`, model: 'Gemini 4 Hydrogen (High)', cwd: copy });
+    assert.deepEqual(sent, { prompt: `${p01.prompt}\n\n${P_SUFFIX}`, model: 'Gemini Helium (High)', cwd: copy });
     // What the cwd held during the call.
     assert.deepEqual(beside, ['P01']);
     assert.deepEqual(files.map(([rel]) => rel), ['widget/widget.go', 'widget/widget_test.go'], 'a copy of the tree, no more');
@@ -449,7 +449,7 @@ test('P refuses a task without a fresh gold proof before any call', async () => 
   const marker = join(home, 'server-started');
   const { dir, tasks: [p01] } = pSuite(['P01', 'P02'], { proven: ['P02'] });
   const run = (only) => withTmpdir(() => runArm({
-    suite: 'P', arm: parseArm(HYDROGEN), dir, only, out: quiet,
+    suite: 'P', arm: parseArm(HELIUM), dir, only, out: quiet,
     serverPath: echoServer(home, 'gemini_research', { marker }), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }),
   }));
   await assert.rejects(run(), { message: 'P01 has no fresh gold proof (missing): run node scripts/eval-patch.mjs prove --task P01 first' });
@@ -483,7 +483,7 @@ test('the P dry run names each task\'s proof, marks one without a fresh proof, a
   const { dir, tasks } = pSuite(['P01', 'P02'], { proven: ['P02'] });
   const said = [];
   await withTmpdir(async (fresh) => {
-    const code = await main(['--suite', 'P', '--arm', HYDROGEN, '--dir', dir, '--dry-run'], { out: (l) => said.push(l), err: (l) => said.push(l) });
+    const code = await main(['--suite', 'P', '--arm', HELIUM, '--dir', dir, '--dry-run'], { out: (l) => said.push(l), err: (l) => said.push(l) });
     assert.equal(code, 0, said.join('\n'));
     assert.equal(existsSync(join(fresh, 'omelette-evals')), false, 'no copy is made');
   });
@@ -628,7 +628,7 @@ test('--snapshot names a commit\'s tree only: a P or an I task is refused as a t
   for (const [suite, dir] of [['P', pDir], ['I', iDir]]) {
     await withTmpdir(async (fresh) => {
       await assert.rejects(
-        runArm({ suite, arm: parseArm(HYDROGEN), dir, snapshot, out: quiet, serverPath: echoServer(home, 'gemini_research'), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }) }),
+        runArm({ suite, arm: parseArm(HELIUM), dir, snapshot, out: quiet, serverPath: echoServer(home, 'gemini_research'), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }) }),
         { message: '--snapshot is for tasks at a commit of this repository' },
         suite,
       );
@@ -684,7 +684,7 @@ test('a copy is removed when its call fails or the server dies, and a P arm\'s c
   const { dir } = pSuite(['P01', 'P02']);
   await withTmpdir(async (fresh) => {
     const snaps = join(fresh, 'omelette-evals', 'snapshots');
-    const run = (serverPath) => runArm({ suite: 'P', arm: parseArm(HYDROGEN), dir, out: quiet, serverPath, env: baseEnv(home, { AGY_BIN: fakeAgy(home) }) });
+    const run = (serverPath) => runArm({ suite: 'P', arm: parseArm(HELIUM), dir, out: quiet, serverPath, env: baseEnv(home, { AGY_BIN: fakeAgy(home) }) });
     const { lines } = await run(echoServer(home, 'gemini_research', { listing: true }));
     assert.deepEqual(lines.map((l) => [l.taskIds[0], JSON.parse(l.answer).beside]), [['P01', ['P01']], ['P02', ['P02']]]);
     assert.equal(existsSync(snaps) && readdirSync(snaps).length, 0, 'no copy is left');

@@ -37,15 +37,15 @@ const ROW = {
   running: '| Research that depends on running things | Codex `codex_research` |',
   astra: '| Final pre-release security audit, when the release lets new input reach a shell, a file or the network | Codex on `gpt-6-astra` (heavy reviews only; the default is `gpt-6.1-sol`) — 2–3 runs per release, not per PR; otherwise skipped, with a ledger line |',
   repro: '| Security review by a model that reproduces | Mistral `mistral_security_review`, then `mistral_security_repro` under `OMELETTE_ALLOW_REPRO=1` — a disposable clone under a kernel sandbox, a diff the session applies |',
-  tie: '| Tie-breaker when Grok and Hydrogen disagree | Gemini `Gemini 4 Neon (High)`; if refused, Codex `gpt-6.1-sol` |',
+  tie: '| Tie-breaker when Grok and Helium disagree | Gemini `Gemini 4 Neon (High)`; if refused, Codex `gpt-6.1-sol` |',
   image: '| Image generation / editing | any `_image` tool / Grok `grok_image_edit` |',
   session: '| Architecture, planning, UI taste, any file edit, git, deploy, publish | **this session** |',
   result: '| A client timeout dropped an answer | `<unit>_result` on that unit (no id = the newest) — it was spooled before the response was sent; nothing is re-run |',
 };
 /** The rows that change with Codex, Gemini or an image unit off, as C2 words them. */
 const ASTRA_OFF = '| Final pre-release security audit, when the release lets new input reach a shell, a file or the network | not available while Codex is switched off — say so at the release that needs it |';
-const TIE_GEMINI = '| Tie-breaker when Grok and Hydrogen disagree | Gemini `Gemini 4 Neon (High)` |';
-const TIE_CODEX = '| Tie-breaker when Grok and Hydrogen disagree | Codex `gpt-6.1-sol` |';
+const TIE_GEMINI = '| Tie-breaker when Grok and Helium disagree | Gemini `Gemini 4 Neon (High)` |';
+const TIE_CODEX = '| Tie-breaker when Grok and Helium disagree | Codex `gpt-6.1-sol` |';
 const image = (route) => `| Image generation / editing | ${route} |`;
 const BASE_TABLE = Object.values(ROW);
 

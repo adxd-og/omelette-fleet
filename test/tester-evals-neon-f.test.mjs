@@ -67,7 +67,7 @@ function echoServer(dir, tool, marker) {
 }
 
 const N = 'gemini:Gemini 4 Neon (High)';
-const HYDROGEN = 'gemini:Gemini 4 Hydrogen:high';
+const HELIUM = 'gemini:Gemini Helium:high';
 
 // ─── suite P in the runner ───────────────────────────────────────────────────
 
@@ -119,7 +119,7 @@ test('the P gate in the runner, in eval-hand brief and in the dry run: every sta
     const { dir, tasks: [task] } = pSuite(['P01']);
     prepare(dir, task);
     await withTmpdir(async (fresh) => {
-      const arm = parseArm(HYDROGEN);
+      const arm = parseArm(HELIUM);
       await assert.rejects(
         runArm({ suite: 'P', arm, dir, out: quiet, serverPath: echoServer(home, 'gemini_research', marker), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }) }),
         new RegExp(`^Error: P01 has no fresh gold proof \\(${status}\\): run node scripts/eval-patch\\.mjs prove --task P01 first$`),
@@ -135,7 +135,7 @@ test('the P gate in the runner, in eval-hand brief and in the dry run: every sta
       assert.equal(existsSync(join(fresh, 'omelette-evals')), false, `${status}: brief copied nothing`);
       assert.equal(existsSync(join(dir, 'hand')), false, `${status}: no brief written`);
       const said = [];
-      assert.equal(await runMain(['--suite', 'P', '--arm', HYDROGEN, '--dir', dir, '--dry-run'], { out: (l) => said.push(l), err: (l) => said.push(l) }), 0, said.join('\n'));
+      assert.equal(await runMain(['--suite', 'P', '--arm', HELIUM, '--dir', dir, '--dry-run'], { out: (l) => said.push(l), err: (l) => said.push(l) }), 0, said.join('\n'));
       assert.match(said.join('\n'), new RegExp(`P01 gold proof ${status} — would be REFUSED`));
     });
   }
@@ -144,7 +144,7 @@ test('the P gate in the runner, in eval-hand brief and in the dry run: every sta
   const { dir, tasks: [task] } = pSuite(['P01']);
   writeProofFile(dir, 'P01', { task: 'P01', inputs: inputsOf(dir, task), ok: true, reps: [{ ok: true }, { ok: true }, { ok: true }] });
   await withTmpdir(async () => {
-    const { lines } = await runArm({ suite: 'P', arm: parseArm(HYDROGEN), dir, out: quiet, serverPath: echoServer(home, 'gemini_research', marker), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }) });
+    const { lines } = await runArm({ suite: 'P', arm: parseArm(HELIUM), dir, out: quiet, serverPath: echoServer(home, 'gemini_research', marker), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }) });
     assert.deepEqual(lines.map((l) => l.ok), [true]);
   });
 });
@@ -177,7 +177,7 @@ test('a P or I arm on a unit with no tool for the suite is refused with no call;
   writeProofFile(linked.dir, 'P01', { task: 'P01', inputs: '0123456789abcdef', ok: true, reps: [{ ok: true }] });
   await withTmpdir(async (fresh) => {
     await assert.rejects(
-      runArm({ suite: 'P', arm: parseArm(HYDROGEN), dir: linked.dir, out: quiet, serverPath: echoServer(home, 'gemini_research', marker), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }) }),
+      runArm({ suite: 'P', arm: parseArm(HELIUM), dir: linked.dir, out: quiet, serverPath: echoServer(home, 'gemini_research', marker), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }) }),
       /not a directory|link/,
     );
     assert.equal(existsSync(join(fresh, 'omelette-evals', 'snapshots', 'P01')), false, 'no copy of the gold\'s directory');
@@ -825,7 +825,7 @@ test('P: a second selected task without a proof is refused though the first hold
   writeProofFile(dir, 'P03', { task: 'P03', inputs: proofInputs({ dir, task: tasks[2] }), ok: true, reps: [{ ok: true }] });
   await withTmpdir(async (fresh) => {
     await assert.rejects(
-      runArm({ suite: 'P', arm: parseArm(HYDROGEN), dir, out: quiet, serverPath: echoServer(home, 'gemini_research', marker), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }) }),
+      runArm({ suite: 'P', arm: parseArm(HELIUM), dir, out: quiet, serverPath: echoServer(home, 'gemini_research', marker), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }) }),
       /^Error: P02 has no fresh gold proof \(missing\)/,
     );
     assert.equal(existsSync(join(fresh, 'omelette-evals')), false);
@@ -839,7 +839,7 @@ test('P: the prompt a model is sent asks for one unified diff in a ```diff fence
   const { dir, tasks: [task] } = pSuite(['P01']);
   writeProofFile(dir, 'P01', { task: 'P01', inputs: proofInputs({ dir, task }), ok: true, reps: [{ ok: true }] });
   await withTmpdir(async () => {
-    const { lines } = await runArm({ suite: 'P', arm: parseArm(HYDROGEN), dir, out: quiet, serverPath: echoServer(home, 'gemini_research', join(home, 'm')), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }) });
+    const { lines } = await runArm({ suite: 'P', arm: parseArm(HELIUM), dir, out: quiet, serverPath: echoServer(home, 'gemini_research', join(home, 'm')), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }) });
     const { prompt } = JSON.parse(lines[0].answer);
     assert.ok(prompt.startsWith(`${task.prompt}\n\n`), prompt);
     assert.match(prompt, /unified diff/);
