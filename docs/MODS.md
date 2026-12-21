@@ -50,7 +50,7 @@ ctx 31% · 5h 11% · 7d 71%
 |---|---|
 | Header | Context fill and the five-hour and seven-day windows. A figure the engine does not have is left out. The header has no cost: on a subscription it is the API price of the tokens, not a bill. |
 | Box, line 1 | A state glyph and the role (the `omelette-` prefix dropped). |
-| Box, line 2 | Model and effort (`claude-opus-5-5` reads `opus`). A unit shows its tool here. |
+| Box, line 2 | Model and effort (`claude-opus-5-6` reads `opus`). A unit shows its tool here. |
 | Box, line 3 | What it is doing now (`Bash: npm test`, `Edit adapter.mjs`), or its state with a time (`reported 3:10`, `idle 12m`). A unit shows its model and the elapsed time. |
 | Lines between boxes | Who called whom. Sub-agents above, the orchestrator in the middle, the units below. A line is bold and in the accent colour while the call is live; every other line is dim. |
 | Sub-agent row | One row, as many boxes as the width holds (one box per 18 columns: four at 71, up to six). Running and waiting ones come first; the rest fold into a last box, `+N more`. A sub-agent leaves the pane 10 minutes after it reported; the history keeps its role. Forgetting runs while the pane ticks, so a pane opened again drops at once whatever reported more than 10 minutes before. |
@@ -73,7 +73,7 @@ Four things the mod does draw as one dim line each under the graph (the newest s
 
 | Note | What it says |
 |---|---|
-| `coder: pinned opus → claude-opus-5-5` | The spawn asked for a model the role's definition does not name, and the mod set the definition's. A toast `pinned <role> to <id>` came with it. |
+| `coder: pinned opus → claude-opus-5-6` | The spawn asked for a model the role's definition does not name, and the mod set the definition's. A toast `pinned <role> to <id>` came with it. |
 | `coder: effort max (definition says xhigh)` | A guarded role's step reported an effort other than its definition's, once per agent. Nothing was changed; a toast `effort <x> on <role> (definition says <y>)` came with it. |
 | `touched: <file> — <n> files` | The touched record the guard wrote when the agent stopped ([CONFIG](CONFIG.md#the-touched-reports)); shown on a reported agent, and cut to its file name and count when the line is too long. |
 | `refused` | Not a note: the activity of a loop whose call the guard refused, for one tick. |

@@ -107,11 +107,11 @@ The full map of the top-level blocks and the common unit keys (each unit's extra
   "contract": "auto",
   "defaults": { "status": true },
   "agents": {
-    "coder":  { "model": "claude-opus-5-5", "effort": "xhigh" },
-    "coderMedium": { "model": "claude-opus-5-5", "effort": "medium" },
+    "coder":  { "model": "claude-opus-5-6", "effort": "xhigh" },
+    "coderMedium": { "model": "claude-opus-5-6", "effort": "medium" },
     "coderHard": { "model": "claude-fable-5-2", "effort": "high" },
-    "tester": { "model": "claude-sonnet-5-5", "effort": "high", "maxTurns": 80 },
-    "reviewer": { "model": "claude-opus-5-5", "effort": "xhigh" }
+    "tester": { "model": "claude-sonnet-5-6", "effort": "high", "maxTurns": 80 },
+    "reviewer": { "model": "claude-opus-5-6", "effort": "xhigh" }
   },
   "handoff": { "enabled": true },
   "workflow": { "merge": "session", "push": "operator" },
@@ -163,21 +163,21 @@ The `agents` block is the other top-level one, and it configures something diffe
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `agents.coder.model` | one printable line | `"claude-opus-5-5"` | The `model:` line of `omelette-coder.md` |
+| `agents.coder.model` | one printable line | `"claude-opus-5-6"` | The `model:` line of `omelette-coder.md` |
 | `agents.coder.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"xhigh"` | Its `effort:` line — the only place a sub-agent's effort can be set |
-| `agents.coderMedium.model` | one printable line | `"claude-opus-5-5"` | The `model:` line of `omelette-coder-medium.md` — the coder's own template, rendered under a second name |
+| `agents.coderMedium.model` | one printable line | `"claude-opus-5-6"` | The `model:` line of `omelette-coder-medium.md` — the coder's own template, rendered under a second name |
 | `agents.coderMedium.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"medium"` | Its `effort:` line; why medium: [ORCHESTRATION, Effort by role and model](ORCHESTRATION.md#effort-by-role-and-model) |
 | `agents.coderHard.model` | one printable line | `"claude-fable-5-2"` | The `model:` line of `omelette-coder-hard.md` — the coder's own template under a third name |
 | `agents.coderHard.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"high"` | Its `effort:` line; why high: [ORCHESTRATION, Effort by role and model](ORCHESTRATION.md#effort-by-role-and-model) |
-| `agents.tester.model` | one printable line | `"claude-sonnet-5-5"` | The `model:` line of `omelette-tester.md` |
+| `agents.tester.model` | one printable line | `"claude-sonnet-5-6"` | The `model:` line of `omelette-tester.md` |
 | `agents.tester.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"high"` | Its `effort:` line (`high` plus the second pass the template carries) |
 | `agents.tester.maxTurns` | positive int | `80` | Its `maxTurns:` line — how many turns the tester gets before the harness stops it. It is honoured: the agent stops at the limit and the orchestrator is told it can continue it (measured 2026-09-06). Raise it and continue: `omelette-fleet set agents.tester.maxTurns=<n> && omelette-fleet rules --agents` — the new definition is picked up by Claude Code's watcher, usually within seconds, sometimes minutes — then **continue the same tester** rather than re-dispatching, so its context is kept (in Claude Code, `SendMessage` to the tester's agent id). Do it yourself: it is a config change, not a code change. |
-| `agents.reviewer.model` | one printable line | `"claude-opus-5-5"` | The `model:` line of `omelette-reviewer.md` |
+| `agents.reviewer.model` | one printable line | `"claude-opus-5-6"` | The `model:` line of `omelette-reviewer.md` |
 | `agents.reviewer.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"xhigh"` | Its `effort:` line — review is judgement, the thing a release pays for |
 
 **Three coders, one text.** `omelette-coder-medium` and `omelette-coder-hard` are `omelette-coder`'s template rendered under other names: the body is the coder's word for word, the `description:` line names each one's route, and each one's `name:` and its block are its own. They ship *beside* the coder, not instead of it: one plan-driven trial suggests a medium bucket and does not license a new default, so `agents.coder.effort` stays `"xhigh"`, and the hard coder runs on Fable 5.2 as a named route from the session's own quota, never as a default. Which one a brief goes to is the rule in [ORCHESTRATION](ORCHESTRATION.md#what-each-agent-is-handed). The package does not check model access: an install without Fable points `agents.coderHard.model` at a model it has, and `doctor` does not probe it. `set` reads the role name without regard to case, so `agents.codermedium.effort` is the same key as `agents.coderMedium.effort`, and `agents.coderhard.effort` as `agents.coderHard.effort`. `agents.coderXhard` went with the `omelette-coder-xhard` definition in 1.15.0: a block left in the file is ignored with one warning at render, and `set agents.coderXhard.<key>=…` is refused by name.
 
-**Exact ids, not aliases.** The model defaults are exact ids (`claude-opus-5-5`, `claude-sonnet-5-5`, and `claude-fable-5-2` for the hard coder), not aliases: an alias follows the client's own mapping, which can lag a release. `omelette-fleet set agents.tester.model=sonnet` still renders the alias for an install that prefers it. These are first-party ids: on a provider that names models differently (Bedrock, Vertex, Foundry), set `agents.<role>.model` to that provider's id or back to the alias — not tested here. The measurement behind it and the effort each role runs at: [ORCHESTRATION, Effort by role and model](ORCHESTRATION.md#effort-by-role-and-model) and [Spawning sub-agents](ORCHESTRATION.md#spawning-sub-agents-model-and-effort).
+**Exact ids, not aliases.** The model defaults are exact ids (`claude-opus-5-6`, `claude-sonnet-5-6`, and `claude-fable-5-2` for the hard coder), not aliases: an alias follows the client's own mapping, which can lag a release. `omelette-fleet set agents.tester.model=sonnet` still renders the alias for an install that prefers it. These are first-party ids: on a provider that names models differently (Bedrock, Vertex, Foundry), set `agents.<role>.model` to that provider's id or back to the alias — not tested here. The measurement behind it and the effort each role runs at: [ORCHESTRATION, Effort by role and model](ORCHESTRATION.md#effort-by-role-and-model) and [Spawning sub-agents](ORCHESTRATION.md#spawning-sub-agents-model-and-effort).
 
 The templates carry `{{model}}`, `{{effort}}` and `{{maxTurns}}` where those values go, and **`rules --agents` renders from the config as it is at that moment**. So a change here does not reach a session until you re-render:
 
