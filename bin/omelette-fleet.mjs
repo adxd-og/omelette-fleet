@@ -48,7 +48,7 @@ import { accessSync, chmodSync, closeSync, constants, existsSync, fchmodSync, fs
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { absolutePathEntries, runProcess } from '../core/spawn.mjs';
+import { absolutePathEntries, killLiveGroups, runProcess } from '../core/spawn.mjs';
 import { describeStraggler, scanStragglers, stragglerNote } from '../core/stragglers.mjs';
 import { readRegularFile } from '../core/status.mjs';
 import { visible } from '../core/log.mjs';
@@ -2862,6 +2862,22 @@ function nextStep(prefix, registeredHere) {
   return null;
 }
 
+// ─── an interrupt ────────────────────────────────────────────────────────────
+
+/** The exit code a shell reports for a command a signal ended: 128 + the signal's number. */
+const SIGNAL_EXITS = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
+
+/**
+ * For a command with a vendor run under it: call `stop(signal, code)` instead
+ * of the default action, which ends this process alone — a vendor CLI leads a
+ * process group of its own, so neither a Ctrl-C nor a signal to this process
+ * reaches it, and its hard-kill timer dies with the process that set it. Never
+ * taken back: the commands that ask for it are the last thing this process does.
+ */
+function onInterrupt(stop) {
+  for (const [signal, code] of Object.entries(SIGNAL_EXITS)) process.on(signal, () => stop(signal, code));
+}
+
 // ─── doctor ──────────────────────────────────────────────────────────────────
 
 /**
@@ -3052,6 +3068,21 @@ async function probeUnit(unit, { cfg, env = process.env, log = () => {} }) {
   // mkdtemp(3) already creates the directory 0700; the chmod says so out loud
   // and covers a platform that ever decides otherwise.
   try { chmodSync(dir, 0o700); } catch { /* it is ours either way */ }
+  let rt = null;
+  // A unit that stripped the directory's own bits (the "could not inspect"
+  // case) would otherwise leave it behind: reopen it — by descriptor, never
+  // through a link (reopenProbeDir) — then remove it. A removal that fails is
+  // one line, never a lost diagnosis.
+  const removeDir = () => {
+    reopenProbeDir(dir);
+    try { rmSync(dir, { recursive: true, force: true }); }
+    catch (e) { log(`probe: could not remove ${dir}: ${(e && e.message) || e}`); }
+  };
+  // An interrupt ends doctor inside process.exit (cmdDoctor), where no
+  // `finally` runs and an exit listener does: the vendor run first, then the
+  // directory it was writing into.
+  const onExit = () => { if (rt) rt.shutdown(); removeDir(); };
+  process.on('exit', onExit);
   const started = Date.now();
   try {
     let text = '';
@@ -3062,7 +3093,6 @@ async function probeUnit(unit, { cfg, env = process.env, log = () => {} }) {
     // line, and the wait for the aborted call to settle is deliberately not
     // part of it: `timed out after N s` names the deadline the operator set.
     let decidedAt = 0;
-    let rt = null;
     try {
       // `cancel: 'kill'` for THIS runtime only (core/unit.mjs), whatever the
       // operator configured: it is what makes the signal below reach the
@@ -3150,13 +3180,9 @@ async function probeUnit(unit, { cfg, env = process.env, log = () => {} }) {
     return { verdict: 'held', reason: null, seconds, reply, path: dir };
   } finally {
     // EVERY path — verdict, timeout or throw: the directory does not outlive
-    // the probe. A removal that fails is one line, never a lost diagnosis.
-    // A unit that stripped the directory's own bits (the "could not inspect"
-    // case) would otherwise leave it behind: reopen it — by descriptor, never
-    // through a link (reopenProbeDir) — then remove it.
-    reopenProbeDir(dir);
-    try { rmSync(dir, { recursive: true, force: true }); }
-    catch (e) { log(`probe: could not remove ${dir}: ${(e && e.message) || e}`); }
+    // the probe.
+    process.off('exit', onExit);
+    removeDir();
   }
 }
 
@@ -3198,6 +3224,14 @@ async function cmdDoctor(argv) {
   if (positional.length) errors.push(`unexpected argument: ${positional[0]}`);
   const prefix = selectPrefix(flags.prefix, errors);
   if (errors.length) { errors.forEach((e) => err(`omelette-fleet doctor: ${e}`)); return 1; }
+
+  // Every CLI doctor probes is a child of this process, in a group of its own.
+  // process.exit runs what a sandbox probe still has to undo (probeUnit).
+  onInterrupt((signal, code) => {
+    killLiveGroups();
+    err(`omelette-fleet doctor: interrupted (${signal})`);
+    process.exit(code);
+  });
 
   const claude = readClaudeConfig();
   const mcpJson = readProjectMcp();
@@ -3871,6 +3905,13 @@ function cmdSet(argv) {
 
 // ─── call ────────────────────────────────────────────────────────────────────
 
+/**
+ * How long an interrupted `call` waits for its server to go before it kills it.
+ * The server ends the vendor group at once and exits within 1 s of that
+ * (core/jsonrpc.mjs); one that is still there is stuck, and nobody reads it.
+ */
+const SERVER_STOP_MS = 3000;
+
 async function cmdCall(argv) {
   const { flags, positional, errors } = parseArgv(argv, { options: ['timeout'] });
   const [name, tool, argsJson = '{}'] = positional;
@@ -3887,6 +3928,21 @@ async function cmdCall(argv) {
   if (parsed && !isObj(args)) errors.push(`json args must be a JSON object like '{"prompt":"…"}' — got ${jsonKind(args)}`);
   if (errors.length) { errors.forEach((e) => err(`omelette-fleet call: ${e}`)); return 1; }
 
+  // THE SERVER IS TOLD, AND THIS PROCESS ENDS AFTER IT: only the server can end
+  // the vendor group, the work directory and its snapshot. A closed stdin is
+  // not enough — the server drains its calls on that. From a terminal's Ctrl-C
+  // it has the signal already, and a second one changes nothing. Its exit
+  // settles the call below; after a `--timeout`, which has settled it, the
+  // server is still this process's child and the exit code is the one set here.
+  let interrupted = 0;
+  const stopOnInterrupt = (server) => onInterrupt((signal, code) => {
+    if (server.exitCode !== null || server.signalCode !== null) process.exit(code);
+    server.kill(signal);
+    setTimeout(() => server.kill('SIGKILL'), SERVER_STOP_MS).unref();
+    if (!interrupted) err(`omelette-fleet call: interrupted (${signal}) — stopping the server`);
+    interrupted = code;
+    process.exitCode = code;
+  });
   try {
     const res = await callUnitServer({
       serverPath: serverPathFor(name), tool, args, timeoutS,
@@ -3894,12 +3950,14 @@ async function cmdCall(argv) {
       // that phantom prefix would land in front of the next stdout line.
       onStderr: (c) => process.stderr.write(String(c).replace(/^(?!$)/gm, '  │ ')),
       onProgress: (line) => out(line),
+      onSpawn: stopOnInterrupt,
     });
     out(`tools/call → ${res.isError ? 'ERROR' : 'ok'} in ${(res.durationMs / 1000).toFixed(1)}s`);
     out();
     out(res.text);
-    return res.isError ? 2 : 0;
+    return interrupted || (res.isError ? 2 : 0);
   } catch (e) {
+    if (interrupted) return interrupted;
     err(`omelette-fleet call: ${(e && e.message) || e}`);
     return 1;
   }

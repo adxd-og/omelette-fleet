@@ -54,7 +54,10 @@ const rpcError = (m) => {
 
 /**
  * @param {{serverPath:string, tool:string, args?:object, timeoutS?:number, env?:object,
- *          onStderr?:(chunk:string)=>void, onProgress?:(line:string)=>void}} o
+ *          onStderr?:(chunk:string)=>void, onProgress?:(line:string)=>void,
+ *          onSpawn?:(server:import('node:child_process').ChildProcess)=>void}} o
+ *   `onSpawn` gets the server's process once, before this returns: a caller that
+ *   may be told to stop has to signal it, and `pid` below comes only with the answer.
  * @returns {Promise<{text:string, isError:boolean, durationMs:number, serverInfo:object, tools:string[], pid:number}>}
  *   `pid` is the server process's: a unit files each call's result under an id
  *   holding its own pid (core/unit.mjs makeResultId), so it is how a caller finds
@@ -62,7 +65,7 @@ const rpcError = (m) => {
  */
 export function callUnitServer({
   serverPath, tool, args = {}, timeoutS = 900, env = process.env,
-  onStderr = () => {}, onProgress = () => {},
+  onStderr = () => {}, onProgress = () => {}, onSpawn = () => {},
 }) {
   return new Promise((resolve, reject) => {
     const seconds = Math.min(Math.max(Number(timeoutS) || 0, 1), MAX_TIMEOUT_S);
@@ -73,6 +76,7 @@ export function callUnitServer({
       reject(new Error(`could not start ${serverPath}: ${(e && e.message) || e}`));
       return;
     }
+    onSpawn(child);
 
     const t0 = Date.now();
     let settled = false;

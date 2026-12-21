@@ -10,8 +10,8 @@
  * keeps it in an in-flight table keyed by its id, hands the tool a context
  * (id, progress token, abort signal, notify) and drops the response of a
  * request the client cancelled. `serve` drains that table before it exits
- * when stdin closes or stdout fails (the client stopped reading); on SIGTERM
- * or SIGHUP it exits at once.
+ * when stdin closes or stdout fails (the client stopped reading); on SIGTERM,
+ * SIGHUP or SIGINT it exits at once.
  */
 import { stderrClosed, stderrWritable } from './log.mjs';
 /**
@@ -218,7 +218,7 @@ export function createLineSplitter(onLine, onOverflow = () => {}) {
  * `instructions` is passed straight through to `createHandler`; `send` doubles
  * as the notification sink, so progress reaches the client on the same stream.
  * `onShutdown` runs right before every exit this function makes: after stdin
- * closed or stdout failed and the calls in flight drained, or on SIGTERM / SIGHUP.
+ * closed or stdout failed and the calls in flight drained, or on SIGTERM / SIGHUP / SIGINT.
  */
 export function serve({ serverInfo, tools, callTool, instructions, log = () => {}, env = process.env, onShutdown = () => {} }) {
   // THE CLIENT STOPPED READING (1.14.7): stdout's first `error` (EPIPE) sets this, and nothing is written there again —
@@ -318,11 +318,13 @@ export function serve({ serverInfo, tools, callTool, instructions, log = () => {
   });
   // A server TOLD to stop does not drain: Claude Code sends SIGTERM when a
   // server outlives its closed stdin, and `call --timeout` sends it after its
-  // cancel. Without a handler the default action kills this process alone and
+  // cancel. A terminal's Ctrl-C sends SIGINT to the whole foreground group: a
+  // server `call` started is in it, a vendor CLI (a group of its own) is not.
+  // Without a handler the default action kills this process alone and
   // leaves every vendor process group it started running with no bound.
   // The shutdown runs at once; the exit waits for what stdout already holds
   // (an answer written after stdin closed), 1 s at most.
-  for (const sig of ['SIGTERM', 'SIGHUP']) {
+  for (const sig of ['SIGTERM', 'SIGHUP', 'SIGINT']) {
     process.on(sig, () => {
       log(`${sig}: shutting down`);
       runShutdown();
