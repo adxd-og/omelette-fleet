@@ -73,7 +73,7 @@ Four things the mod does draw as one dim line each under the graph (the newest s
 
 | Note | What it says |
 |---|---|
-| `coder: pinned opus → claude-opus-5-6` | The spawn asked for a model the role's definition does not name, and the mod set the definition's. A toast `pinned <role> to <id>` came with it. |
+| `coder: pinned haiku → claude-opus-5-6` | The spawn asked for a model the role's definition does not name, and the mod set the definition's. A toast `pinned <role> to <id>` came with it. |
 | `coder: effort max (definition says xhigh)` | A guarded role's step reported an effort other than its definition's, once per agent. Nothing was changed; a toast `effort <x> on <role> (definition says <y>)` came with it. |
 | `touched: <file> — <n> files` | The touched record the guard wrote when the agent stopped ([CONFIG](CONFIG.md#the-touched-reports)); shown on a reported agent, and cut to its file name and count when the line is too long. |
 | `refused` | Not a note: the activity of a loop whose call the guard refused, for one tick. |
