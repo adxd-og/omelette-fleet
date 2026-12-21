@@ -499,8 +499,8 @@
   {
     "id": "mod-guard-unrecorded-runs",
     "file": "mods/omelette-fleet/hooks/guard.mjs",
-    "find": "if (sha256 === undefined) {",
-    "replace": "if (false) {",
+    "find": "if (sha256 !== undefined) {",
+    "replace": "if (true) {",
     "breaks": "a guard copy guards.json does not record stays a candidate with no hash: the mod spawns the loader naming it, a run whose hash never matches, where the copy should be passed over unread (spec T7)"
   },
   {
