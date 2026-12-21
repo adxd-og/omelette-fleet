@@ -186,7 +186,7 @@ test('round 2 texts: the verification sentence and the picker default', () => {
   assert.ok(!byId['Claude Opus 5.5 (High)'].useFor.includes('Verified headless'));
   assert.ok(byId['Claude Opus 5.5 (High)'].avoid.includes('every deep-research stage (gemini_deep_research refuses Claude ids) and never as the configured default (gemini_research and gemini_image refuse it): the Antigravity'));
   assert.ok(byId['Claude Opus 5.5 (Medium)'].useFor.startsWith("Antigravity's picker default for Claude (2026-10-03): an Opus-class second opinion where High's latency is not worth it — "));
-  assert.ok(GUIDE.includes('never a deep-research stage (gemini_deep_research refuses Claude ids), never configured as gemini.model (gemini_research and gemini_image refuse a Claude default); the same'));
+  assert.ok(GUIDE.includes('never a deep-research stage (gemini_deep_research refuses Claude ids), never configured as gemini.model (gemini_research and gemini_image refuse a Claude default); a generation behind'));
   assert.ok(!read('units/gemini/models.js').includes('(non-Claude)'));
 });
 
