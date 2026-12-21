@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.17.3 — 2026-12-21
+
+The shipped roles move to Claude Opus 5.6 and Claude Sonnet 5.6.
+
+- **New pins.** `omelette-coder`, `omelette-coder-medium` and `omelette-reviewer` default to `claude-opus-5-6`, `omelette-tester` to `claude-sonnet-5-6`. `omelette-coder-hard` stays on `claude-fable-5-2`; no effort and no turn limit changes.
+- **The mod's alias map follows:** `opus` is `claude-opus-5-6` and `sonnet` is `claude-sonnet-5-6`, so a spawn that names the alias of a role's family is still read as the definition's model.
+- **To upgrade:** run `omelette-fleet rules --agents` in each project, then reinstall the mod. A config that sets `agents.<role>.model` itself keeps its value: change it, or remove the key to take the default. Needs a Claude Code that knows the ids (checked on 2.1.354).
+- **Not measured.** The efforts the roles run at were measured on the 5.5 generation and are carried over; Anthropic says a level is not the same amount of thinking across the two. Sonnet 5.6's own default effort is `medium`; the tester's definition sets `high` itself.
+- **Unchanged:** the Gemini catalog's `Claude Opus 5.5 (…)` and `Claude Sonnet 5.5 (…)` entries — agy 1.6.1 lists no 5.6. Their text now says they are a generation behind the roles.
+
 ## 1.17.2 — 2026-12-19
 
 Gemini Helium replaces Gemini 4 Hydrogen, and GPT-OSS 120B leaves the catalog.
