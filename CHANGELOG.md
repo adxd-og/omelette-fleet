@@ -6,9 +6,10 @@ The shipped roles move to Claude Opus 5.6 and Claude Sonnet 5.6.
 
 - **New pins.** `omelette-coder`, `omelette-coder-medium` and `omelette-reviewer` default to `claude-opus-5-6`, `omelette-tester` to `claude-sonnet-5-6`. `omelette-coder-hard` stays on `claude-fable-5-2`; no effort and no turn limit changes.
 - **The mod's alias map follows:** `opus` is `claude-opus-5-6` and `sonnet` is `claude-sonnet-5-6`, so a spawn that names the alias of a role's family is still read as the definition's model.
-- **To upgrade:** run `omelette-fleet rules --agents` in each project, then reinstall the mod. A config that sets `agents.<role>.model` itself keeps its value: change it, or remove the key to take the default. Needs a Claude Code that knows the ids (checked on 2.1.354).
+- **To upgrade:** run `omelette-fleet rules --agents` in each project (with `--global` where the definitions are installed globally), then reinstall the mod. A config that sets `agents.<role>.model` itself keeps its value: change it, or remove the key to take the default. A definition left on a 5.5 id stays the pin: the new mod sets a spawn on `opus` or `sonnet` back to it.
+- **Who may not be able to run the ids.** Needs a Claude Code that knows them (checked on 2.1.354). Its changelog says Opus 5.6 and Sonnet 5.6 are off on Enterprise until an admin turns them on, refused by the Claude apps gateway until an admin lists them, not yet on Bedrock's Mantle endpoint, and that Opus 5.6 requires data retention unless the organization is confirmed for zero data retention with it. The package does not check model access; what a spawn on a refused id does is not tested here. The way back: `omelette-fleet set agents.<role>.model=claude-opus-5-5` (`claude-sonnet-5-5` for the tester), then `rules --agents`.
 - **Not measured.** The efforts the roles run at were measured on the 5.5 generation and are carried over; Anthropic says a level is not the same amount of thinking across the two. Sonnet 5.6's own default effort is `medium`; the tester's definition sets `high` itself.
-- **Unchanged:** the Gemini catalog's `Claude Opus 5.5 (…)` and `Claude Sonnet 5.5 (…)` entries — agy 1.6.1 lists no 5.6. Their text now says they are a generation behind the roles.
+- **Unchanged:** the Gemini catalog's `Claude Opus 5.5 (…)` and `Claude Sonnet 5.5 (…)` entries — agy 1.6.1 lists no 5.6. The Opus (High) entry and the guide now say they are a generation behind the roles.
 
 ## 1.17.2 — 2026-12-19
 
