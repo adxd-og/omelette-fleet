@@ -1000,7 +1000,7 @@ The same brief, snapshot and key, thinking high, `read_file` only, one run each 
 
 ### Mistral on the review suite (2026-12-18)
 
-Suite V of [evals](../evals/README.md) (two keyed files of ours, four public bugs, three controls), twice per arm at thinking high through `mistral_security_review` on Vibe 3.2.1, `read_file` only: 54 calls, none failed. Blinded (seed 1077972671), graded by two clean-context Opus graders on halves, 257 grade lines. The session re-ran or re-read every `fabricated` grade, every uncertain one and the public-bug credits that decide the rule, and overturned 7.
+Suite V of [evals](../evals/README.md) (two keyed files of ours, four public bugs, three controls), twice per arm at thinking high through `mistral_security_review` on Vibe 3.2.1, `read_file` only: 54 calls, none failed. Blinded (seed 1077972671), graded by two clean-context Opus graders on halves, 257 grade lines. Each answer carried the unit's footer naming its model, which the masking of that day did not remove (found 2026-12-22), so the graders could tell the arms apart. The session re-ran or re-read every `fabricated` grade, every uncertain one and the public-bug credits that decide the rule, and overturned 7.
 
 | Arm | Calls | Key defects, our two files | Fabricated | Public bugs found | Findings on controls | Median per call |
 |---|---:|---:|---:|---:|---:|---:|

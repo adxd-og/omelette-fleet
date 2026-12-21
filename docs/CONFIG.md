@@ -770,7 +770,7 @@ Two related guarantees, neither of them configurable:
 - **Closing the connection is not a cancellation.** When the client closes the
   server's stdin, the server stops reading, waits for the calls still in flight
   (each bounded by that unit's `timeoutS`, plus at most 5 s after a kill: see below) and only then exits. The drain runs
-  only if no stop signal arrives first. On `SIGTERM` or `SIGHUP`
+  only if no stop signal arrives first. On `SIGTERM`, `SIGHUP` or `SIGINT`
   — the code notes that Claude Code sends `SIGTERM` when a server outlives its
   closed stdin — the server stops its run sweep, kills the vendor process groups, removes the throwaway directories of the calls it was running (a research run's without a `cwd`, deep research's, an image run's, Mistral's review spool — never a `cwd` you passed, never a `run-*`) and exits within 1 s,
   without draining. `finish` therefore survives a client that closes stdin and

@@ -16,7 +16,7 @@
  *     key reaching a CLI silently switches it from subscription to metered API);
  *   - ENOENT surfaced as an actionable "install X" message, never a stack;
  *   - every live group listed in this process, so a server that is told to
- *     stop (SIGTERM/SIGHUP, see core/jsonrpc.mjs `serve`) can kill them all
+ *     stop (SIGTERM/SIGHUP/SIGINT, see core/jsonrpc.mjs `serve`) can kill them all
  *     with `killLiveGroups()` instead of leaving them to run unbounded — and
  *     every throwaway work directory a call takes (`takeWorkDir`), which the
  *     same server removes with `removeWorkDirs()` (1.14.7).
