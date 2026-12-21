@@ -1,14 +1,18 @@
 /**
  * omelette-fleet :: mods/omelette-fleet/hooks/roles.mjs
  * The guarded roles' definitions (1.8.0; six since 1.10.0): the `model:` and `effort:`
- * lines of each role's frontmatter, read once per session, so the mod can pin
- * a spawn to the definition's model and flag a step whose effort is not the
- * definition's. The definition decides; this file only reads it, and a file
- * that cannot be read or parsed leaves its role without one (no pin, no flag).
+ * lines of each role's frontmatter, read at the session's start and a role's
+ * again at each spawn of it (1.17.4: a re-render in an open session), so the
+ * mod can pin a spawn to the definition's model and flag a step whose effort is
+ * not the definition's. The definition decides; this file only reads it, and a
+ * file that cannot be read or parsed leaves its role without one: at a spawn
+ * the last one read then stands (register.tsx, definitionOf), and with none,
+ * no pin and no flag.
  *
  * `$` is always spelled `$.noun.method(...)` literally: the engine scans the
  * source and refuses a call it did not see.
  */
+import { trimmed } from './project.mjs';
 
 /** The roles `rules --agents` installs and the guard covers, matched whole (GUARDED_AGENTS). */
 export const ROLES = Object.freeze(['omelette-coder', 'omelette-coder-medium', 'omelette-coder-hard', 'omelette-coder-xhard', 'omelette-tester', 'omelette-reviewer']);
@@ -36,6 +40,24 @@ const resolved = (name) => (Object.hasOwn(ALIASES, name) ? ALIASES[name] : name)
  */
 export function namesModel(value, id) {
   return typeof value === 'string' && typeof id === 'string' && resolved(value) === resolved(id);
+}
+
+/** A model name without the context suffix it may carry (`claude-opus-5-6[1m]`): the same model. */
+const unsuffixed = (name) => (typeof name === 'string' ? name.replace(/\[1m\]$/i, '') : name);
+
+/**
+ * Whether an agent the engine runs on `model` runs on `id`, its definition's:
+ * namesModel with a `[1m]` left out on either side, since Claude Code drops it
+ * from an id where it has no effect. An `id` that is an alias is any model of
+ * its family (`claude-<alias>-…`, a provider's prefix before it or not): the
+ * client's own map says which generation, and need not be ALIASES.
+ * @param {unknown} model
+ * @param {unknown} id
+ * @returns {boolean}
+ */
+export function runsOn(model, id) {
+  const [ran, own] = [unsuffixed(model), unsuffixed(id)];
+  return namesModel(ran, own) || (typeof ran === 'string' && Object.hasOwn(ALIASES, own) && ran.includes(`claude-${own}-`));
 }
 
 /** The longest trimmed value a regex reads: VALUE's bound and a pair of quotes; anything longer is no value. */
@@ -80,28 +102,26 @@ export function frontmatterOf(text) {
   return {};
 }
 
-/** `dir` without its trailing slashes, so `${dir}/name` has one. */
-const trimmed = (dir) => dir.replace(/\/+$/, '');
-
 /**
- * Each guarded role's definition: `<cwd>/.claude/agents/<role>.md`, else
- * `<HOME>/.claude/agents/<role>.md` (the project's wins a name clash, as
- * Claude Code reads them); a role with neither file readable is left out.
- * Never rejects.
+ * Each guarded role's definition: `.claude/agents/<role>.md` in the first of
+ * the project's directories that holds it, else in HOME (the project's wins a
+ * name clash, as Claude Code reads them); a role with no file readable is left
+ * out. Never rejects.
  * @param {any} $ the engine interface
- * @param {string | undefined} cwd the session's directory, absolute
+ * @param {string | readonly string[] | undefined} project the project's directory, or its directories, nearest first (projectDirs)
+ * @param {readonly string[]} [names] the roles to read: all of them unless given
  * @returns {Promise<Map<string, { model?: string, effort?: string }>>}
  */
-export async function readRoleDefinitions($, cwd) {
+export async function readRoleDefinitions($, project, names = ROLES) {
   let home;
   try {
     home = await $.env.get('HOME');
   } catch {
     // No HOME to read: the project's definitions alone.
   }
-  const dirs = [cwd, home].filter((dir) => typeof dir === 'string' && dir.startsWith('/')).map((dir) => `${trimmed(dir)}/.claude/agents`);
+  const dirs = [project, home].flat().filter((dir) => typeof dir === 'string' && dir.startsWith('/')).map((dir) => `${trimmed(dir)}/.claude/agents`);
   const roles = new Map();
-  for (const role of ROLES) {
+  for (const role of names) {
     for (const dir of dirs) {
       let text;
       try {

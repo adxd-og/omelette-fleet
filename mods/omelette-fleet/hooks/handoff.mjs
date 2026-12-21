@@ -8,6 +8,7 @@
  * `$` is always spelled `$.noun.method(...)` literally: the engine scans the
  * source and refuses a call it did not see.
  */
+import { projectDirs, sessionRoot, trimmed } from './project.mjs';
 
 /** The guard's HANDOFF_MARKER, the same literal: a node test renders the guard and compares its first printed line. */
 export const HANDOFF_MARKER = '--- omelette-fleet · read before continuing ---';
@@ -67,6 +68,9 @@ export function lastHandoffFresh(text, now) {
 
 /** A ledger's file name, as core/ledger.mjs LEDGER_FILE reads it. */
 const LEDGER_FILE = /^ledger-.+\.md$/;
+
+/** The files that make an `.omelette/` a project's: a ledger, the backlog or the register. One that holds reports alone does not. */
+const PROJECT_FILE = /^(?:ledger-.+|backlog|decisions)\.md$/;
 
 /** The `branch:` header, as core/ledger.mjs parseLedgerHeader reads it: the first line of the first HEADER_LINES that starts with `branch:`. */
 const HEADER_LINES = 20;
@@ -133,25 +137,38 @@ async function isOpen($, cwd, branch) {
 }
 
 /**
- * The open ledgers under `<cwd>/.omelette`: regular files named `ledger-*.md`
- * (a link is not one), each read whole and kept while its header says open.
- * A ledger over READ_MAX cannot be read: its header unknown, it counts as open
- * and comes with no text, so it is stale. A ledger whose read fails is
- * skipped; a listing that fails is no ledger at all.
+ * The project whose ledgers a session in `cwd` keeps, with its `.omelette/`
+ * listed: the nearest directory from the cwd upward, then from the session's
+ * root (projectDirs), whose `.omelette/` holds a PROJECT_FILE; none when no
+ * directory does. A listing that fails is a directory without one.
  * @param {any} $ the engine interface
- * @param {string} cwd the session's directory, absolute
+ * @param {string | undefined} cwd the session's directory, absolute
+ * @returns {Promise<{ root: string, entries: any[] } | undefined>}
+ */
+export async function ledgerProject($, cwd) {
+  for (const root of await projectDirs($, [cwd, await sessionRoot($)])) {
+    const entries = await $.fs.list(`${trimmed(root)}/.omelette`).catch(() => []);
+    if (entries.some((entry) => PROJECT_FILE.test(entry.name))) return { root, entries };
+  }
+  return undefined;
+}
+
+/**
+ * The open ledgers of the session's project (ledgerProject): regular files
+ * named `ledger-*.md` (a link is not one), each read whole and kept while its
+ * header says open. A ledger over READ_MAX cannot be read: its header unknown,
+ * it counts as open and comes with no text, so it is stale. A ledger whose read
+ * fails is skipped; no project is no ledger at all.
+ * @param {any} $ the engine interface
+ * @param {string | undefined} cwd the session's directory, absolute
  * @returns {Promise<{ name: string, mtimeMs: number, text: string }[]>}
  */
 export async function openLedgers($, cwd) {
-  const dir = `${String(cwd).replace(/\/+$/, '')}/.omelette`;
-  let entries;
-  try {
-    entries = await $.fs.list(dir);
-  } catch {
-    return [];
-  }
+  const project = await ledgerProject($, cwd);
+  if (!project) return [];
+  const dir = `${trimmed(project.root)}/.omelette`;
   const open = [];
-  for (const entry of entries) {
+  for (const entry of project.entries) {
     if (entry.kind !== 'file' || entry.isLink || !LEDGER_FILE.test(entry.name)) continue;
     if (entry.size > READ_MAX) {
       open.push({ name: entry.name, mtimeMs: entry.mtimeMs, text: '' });
@@ -163,7 +180,7 @@ export async function openLedgers($, cwd) {
     } catch {
       continue;
     }
-    if (await isOpen($, cwd, headerBranch(text))) open.push({ name: entry.name, mtimeMs: entry.mtimeMs, text });
+    if (await isOpen($, project.root, headerBranch(text))) open.push({ name: entry.name, mtimeMs: entry.mtimeMs, text });
   }
   return open;
 }

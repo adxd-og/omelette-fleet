@@ -1438,14 +1438,14 @@ describe('pins, the effort flag and the effort variable (1.8.0)', () => {
 
   type Seen = { models: (string | undefined)[]; toasts: string[] }
 
-  /** The engine beneath: the model each spawn reached it with, and the toasts the plugin raised. */
-  function engineOf(on: On): Seen {
+  /** The engine beneath: the model each spawn reached it with, and the toasts the plugin raised; it answers `answer`. */
+  function engineOf(on: On, answer = SPAWNED): Seen {
     const seen: Seen = { models: [], toasts: [] }
 
     on('agent.spawn', ($, e) => {
       seen.models.push(e.model)
 
-      return SPAWNED
+      return answer
     })
     on('ui.toast', ($, e) => {
       seen.toasts.push(e.text)
@@ -1496,7 +1496,7 @@ describe('pins, the effort flag and the effort variable (1.8.0)', () => {
 
     expect(await $.agent.spawn({ ...SPAWN, subagentType: 'omelette-coder', model: 'haiku' } as never)).toEqual(answer)
     expect(seen.models, 'the pin went down').toEqual(['claude-opus-5-5'])
-    expect(seen.toasts).toEqual(['omelette-coder runs on claude-haiku-5-5: the session\'s forced subagent model outranks the definition\'s claude-opus-5-5'])
+    expect(seen.toasts).toEqual(['omelette-coder runs on claude-haiku-5-5, not its definition\'s claude-opus-5-5: the session\'s forced subagent model or the client\'s own alias decided it'])
     expect(world.fleet?.counts?.pins).toBeUndefined()
     expect(nodeOf(world, 'agent-c1')).toMatchObject({ role: 'omelette-coder', model: 'claude-haiku-5-5' })
     expect(nodeOf(world, 'agent-c1')?.pinned).toBeUndefined()
@@ -1506,7 +1506,7 @@ describe('pins, the effort flag and the effort variable (1.8.0)', () => {
     const world = worldOf(on, { files: { [`${CWD}/.claude/agents/omelette-coder.md`]: CODER.replace('claude-opus-5-5', 'claude-opus-5-6') } })
     mock.clock(on, { now: NOW })
     mock.env(on, { HOME })
-    const seen = engineOf(on)
+    const seen = engineOf(on, { ...SPAWNED, model: 'claude-opus-5-6' })
     await $.session.start(SESSION)
 
     await $.agent.spawn({ ...SPAWN, subagentType: 'omelette-coder', model: 'opus' } as never)
@@ -2020,15 +2020,15 @@ describe('tester 1.8.0 Task 8: pins, the effort flag and the effort notice at th
   type Seen = { models: (string | undefined)[]; calls: number; toasts: string[] }
 
   /** The engine beneath: each spawn's model as it arrived, a fresh agent id per spawn, the toasts raised. */
-  /** The engine beneath answers the model it was given, as it resolves a full id (a spawn with none: opus). */
-  function engineOf(on: On, answer: (n: number, model: string | undefined) => unknown = (n, model) => ({ model: model || 'claude-opus-5-5', agentId: `agent-${n}` })): Seen {
+  /** The engine beneath answers the model it was given, as it resolves a full id (a spawn with none: the definition's, sonnet for the tester, else opus). */
+  function engineOf(on: On, answer: (n: number, model: string | undefined, role: string) => unknown = (n, model, role) => ({ model: model || (role === 'omelette-tester' ? 'claude-sonnet-5-5' : 'claude-opus-5-5'), agentId: `agent-${n}` })): Seen {
     const seen: Seen = { models: [], calls: 0, toasts: [] }
 
     on('agent.spawn', ($, e) => {
       seen.models.push(e.model)
       seen.calls += 1
 
-      return answer(seen.calls, e.model) as never
+      return answer(seen.calls, e.model, e.subagentType) as never
     })
     on('ui.toast', ($, e) => {
       seen.toasts.push(e.text)

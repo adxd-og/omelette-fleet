@@ -10,10 +10,10 @@
  *
  * Only a copy this install rendered runs (spec T7). `omelette-fleet rules
  * --hooks` records each guard it writes in the fleet home's guards.json, path →
- * sha256; the mod looks up the project copy, then the home copy, keeps each
- * that exists AND has a record for its exact path, and never reads or runs one
- * that has none — a cloned repository shipping `.claude/hooks/omelette-guard.mjs`
- * is not ours. `node` runs VERIFY_SOURCE, a loader that reads the copy once,
+ * sha256; the mod looks up the project copy, from a subdirectory too
+ * (project.mjs), then the home copy, keeps each that exists AND has a record for
+ * its exact path, and never reads or runs one that has none — a cloned
+ * repository shipping `.claude/hooks/omelette-guard.mjs` is not ours. `node` runs VERIFY_SOURCE, a loader that reads the copy once,
  * hashes those bytes, exits UNVERIFIED_EXIT when they are not the recorded ones
  * and otherwise imports that same buffer, so what runs is what was hashed. A
  * copy that fails the check hands the call to the next copy; a project copy
@@ -27,6 +27,7 @@
  * `$` is always spelled `$.noun.method(...)` literally: the engine scans the
  * source and refuses a call it did not see.
  */
+import { projectDirs, sessionRoot, trimmed } from './project.mjs';
 
 /** One guard run's wall clock, the settings hook's git clock (GIT_TIMEOUT_MS). */
 export const GUARD_TIMEOUT_MS = 2000;
@@ -138,9 +139,6 @@ export function denyText(stderr) {
   return text;
 }
 
-/** `dir` without its trailing slashes, so `${dir}/name` has one. */
-const trimmed = (dir) => dir.replace(/\/+$/, '');
-
 /**
  * A PATH with its absolute entries only, joined again; '' when none is. A
  * relative entry would look `node` up in whatever directory the child starts in.
@@ -192,11 +190,13 @@ export async function readGuardRecords($) {
 }
 
 /**
- * The rendered guards the mod may run, in order: `<cwd>/.claude/hooks/omelette-guard.mjs`
- * (an absolute cwd only), then `<HOME>/.claude/hooks/omelette-guard.mjs` (an
- * absolute HOME only), each that exists and that guards.json records under its
- * exact path. A project copy that exists with no record is passed over — never
- * read or run — and said once (UNRECORDED); no copy at all is NO_SCRIPT, once.
+ * The rendered guards the mod may run, in order: the project's — the nearest
+ * `.claude/hooks/omelette-guard.mjs` from the cwd upward, then from the
+ * session's root (projectDirs) — and `<HOME>/.claude/hooks/omelette-guard.mjs`
+ * (an absolute HOME only), each that exists and that guards.json records under
+ * its exact path. A project copy that exists with no record is passed over —
+ * never read or run — and said once (UNRECORDED), the next directory up asked;
+ * no copy at all is NO_SCRIPT, once.
  * @param {any} $ the engine interface
  * @param {string | undefined} cwd the loop's directory, absolute
  * @returns {Promise<GuardCopy[] | undefined>}
@@ -206,16 +206,20 @@ export async function findGuardScript($, cwd) {
   const home = await $.env.get('HOME');
   /** @type {GuardCopy[]} */
   const copies = [];
-  for (const { dir, project } of [{ dir: cwd, project: true }, { dir: home, project: false }]) {
-    if (typeof dir !== 'string' || !dir.startsWith('/')) continue;
+  for (const dir of await projectDirs($, [cwd, await sessionRoot($)])) {
     const path = `${trimmed(dir)}/${SCRIPT}`;
-    if (copies.some((copy) => copy.path === path) || !(await $.fs.exists(path).catch(() => false))) continue;
+    if (!(await $.fs.exists(path).catch(() => false))) continue;
     const sha256 = records.get(path);
-    if (sha256 === undefined) {
-      if (project) sayOnce($, UNRECORDED);
-      continue;
+    if (sha256 !== undefined) {
+      copies.push({ path, sha256, project: true });
+      break;
     }
-    copies.push({ path, sha256, project });
+    sayOnce($, UNRECORDED);
+  }
+  if (typeof home === 'string' && home.startsWith('/')) {
+    const path = `${trimmed(home)}/${SCRIPT}`;
+    const sha256 = records.get(path);
+    if (sha256 !== undefined && !copies.some((copy) => copy.path === path) && (await $.fs.exists(path).catch(() => false))) copies.push({ path, sha256, project: false });
   }
   if (copies.length) return copies;
   sayOnce($, NO_SCRIPT);

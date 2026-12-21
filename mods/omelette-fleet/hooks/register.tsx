@@ -26,10 +26,11 @@ import type { AgentInfo, EngineInterface, Frozen, FsEntry, PluginOptions, Regist
 import type { FleetState, GateHold } from '../types'
 import { parseSnapshot, snapshotNames } from './feed.mjs'
 import { askGuard, findGuardScript, printHandoff, toPreToolUse, touchedLine, touchedPath } from './guard.mjs'
-import { HANDOFF_MARKER, lastHandoffFresh, openLedgers } from './handoff.mjs'
+import { HANDOFF_MARKER, lastHandoffFresh, ledgerProject, openLedgers } from './handoff.mjs'
 import { headerRow, historyRows, layout, statusLine } from './layout.mjs'
 import { initialState, MAIN, reduce, roleOf } from './model.mjs'
-import { namesModel, readRoleDefinitions } from './roles.mjs'
+import { projectDirs, sessionRoot } from './project.mjs'
+import { namesModel, readRoleDefinitions, ROLES, runsOn } from './roles.mjs'
 import { svgOf } from './svg.mjs'
 import { subjectOf } from './text.mjs'
 
@@ -92,8 +93,18 @@ let drawnOn: string | undefined
 /** A guarded role's definition, its frontmatter's `model:` and `effort:` (roles.mjs). */
 type RoleDefinition = { readonly model?: string; readonly effort?: string }
 
-/** The guarded roles' definitions, read at each `session.start` (a reload's too); none before one. */
+/** The directory the last `session.start` gave: where the definitions are looked up when the engine has no project root to give. */
+let startedIn: string | undefined
+/** The guarded roles' definitions, read at each `session.start` (a reload's too), for the agents whose spawn this module did not see; none before one. */
 let definitions: Promise<Map<string, RoleDefinition>> | undefined
+/** Each role's last definition that a spawn since the session's start read with a model (definitionOf); the start's own reads are `definitions`. */
+const lastRead = new Map<string, RoleDefinition>()
+/** The roles whose definition was said unreadable since this module loaded. */
+const unreadSaid = new Set<string>()
+/** What the definition of each agent spawned since this module loaded said at its spawn: a re-render after it changes nothing for that agent. */
+const spawnedFrom = new Map<string, RoleDefinition>()
+/** The runs on another model than the definition's said since this module loaded, a role and a model each. */
+const otherModelSaid = new Set<string>()
 /** The agents whose effort was flagged since this module loaded; the row's flag in the state keeps it once across a reload. */
 const flagged = new Set<string>()
 
@@ -438,31 +449,95 @@ const noticeEffortLevel = async ($: EngineInterface): Promise<void> => {
 }
 
 /**
- * The pin of a spawn, or none: a guarded role asked for by a model its
- * definition does not name (roles.mjs, namesModel) runs on the definition's.
- * None with no model asked for, no definition read, or a definition naming
- * no model; none for a fork (it inherits, its model ignored) or a resume (a
- * changed content key is ignored: `resume`, in the d.ts since 2.1.312). A
- * workflow agent is pinned (the d.ts: its `model` rewrite applies), and so is
- * a teammate (nothing says its `model` rewrite is dropped). The pin is asked
- * for here; whether it took is the engine's answer (the `agent.spawn` hook).
+ * The guarded roles' definitions (or `names`' alone) as their files read now,
+ * of the project the session is in: its root as the engine keeps it, else the
+ * directory it started in, and the directories above in its git work tree
+ * (project.mjs). Not the shell's: Claude Code does not take its agents from
+ * where a `cd` went.
  */
-const pinOf = async (e: { subagentType: string; model?: string; fork?: boolean; resume?: unknown }): Promise<{ from: string; to: string } | undefined> => {
-  if (!e.model || e.fork || e.resume !== undefined) {
+const definitionsNow = async ($: EngineInterface, names: readonly string[] = ROLES): Promise<Map<string, RoleDefinition>> =>
+  readRoleDefinitions($, await projectDirs($, [(await sessionRoot($)) ?? startedIn]), names)
+
+/**
+ * The definition a spawn runs under, read now, so a file re-rendered in an
+ * open session is the one that counts; none for a role that is not guarded,
+ * for a fork (it inherits, its model ignored) or a resume (a changed content
+ * key is ignored: `resume`, in the d.ts since 2.1.312). A file that gives no
+ * model now (unreadable, or cut off by a re-render in progress) and gave one
+ * since the session's start: the last definition that did, said once per role.
+ */
+const definitionOf = async ($: EngineInterface, e: { subagentType: string; fork?: boolean; resume?: unknown }): Promise<RoleDefinition | undefined> => {
+  const role = e.subagentType
+
+  if (!ROLES.includes(role) || e.fork || e.resume !== undefined) {
     return undefined
   }
 
-  const to = (await definitions)?.get(e.subagentType)?.model
+  const now = (await definitionsNow($, [role])).get(role)
 
-  return to !== undefined && !namesModel(e.model, to) ? { from: e.model, to } : undefined
+  if (now?.model !== undefined) {
+    lastRead.set(role, now)
+
+    return now
+  }
+
+  const last = lastRead.get(role) ?? (await definitions)?.get(role)
+
+  if (last?.model === undefined) {
+    return now
+  }
+
+  if (!unreadSaid.has(role)) {
+    unreadSaid.add(role)
+    toast($, `${role}: its definition could not be read for a model, so the last one read is used (${last.model})`)
+  }
+
+  return last
+}
+
+/**
+ * The pin of a spawn, or none: a guarded role asked for by a model its
+ * definition does not name (roles.mjs, namesModel) runs on the definition's.
+ * None with no model asked for, no definition (definitionOf), or a definition
+ * naming no model. A workflow agent is pinned (the d.ts: its `model` rewrite
+ * applies), and so is a teammate (nothing says its `model` rewrite is
+ * dropped). The pin is asked for here; whether it took is the engine's answer
+ * (the `agent.spawn` hook).
+ */
+const pinOf = (model: string | undefined, definition: RoleDefinition | undefined): { from: string; to: string } | undefined => {
+  const to = definition?.model
+
+  return model && to !== undefined && !namesModel(model, to) ? { from: model, to } : undefined
+}
+
+/**
+ * Says, once per role and model, that a spawn runs on a model its definition
+ * does not name (`own`, the definition's), whatever the call asked for. The
+ * engine's answer does not say why — the session forces one subagent model, or
+ * the client reads the alias the call named as another id than ALIASES does —
+ * so both are named and neither is asserted. An answer with no model says
+ * nothing.
+ */
+const noticeOtherModel = ($: EngineInterface, role: string, model: unknown, own: string | undefined): void => {
+  if (own === undefined || typeof model !== 'string' || !model || runsOn(model, own)) {
+    return
+  }
+
+  const key = `${role} ${model}`
+
+  if (!otherModelSaid.has(key)) {
+    otherModelSaid.add(key)
+    toast($, `${role} runs on ${model}, not its definition's ${own}: the session's forced subagent model or the client's own alias decided it`)
+  }
 }
 
 /**
  * A guarded role's step on an effort its definition does not say: one toast
  * and the row's flag, once per agent. Nothing is changed: the engine honours
  * the definition's `effort:`, and CLAUDE_CODE_EFFORT_LEVEL beats it; the flag
- * makes the exception visible. The role is the pane's (none for an agent it
- * never saw). Never throws.
+ * makes the exception visible. The definition is the one the agent was spawned
+ * from (spawnedFrom), else the session start's. The role is the pane's (none
+ * for an agent it never saw). Never throws.
  */
 const flagEffort = async ($: EngineInterface, agentId: string | undefined, effort: unknown): Promise<void> => {
   if (agentId === undefined || effort === undefined || flagged.has(agentId)) {
@@ -471,9 +546,10 @@ const flagEffort = async ($: EngineInterface, agentId: string | undefined, effor
 
   try {
     const roles = await definitions
-    const state = roles?.size ? await read($, fleet) : undefined
+    const spawned = spawnedFrom.get(agentId)
+    const state = spawned || roles?.size ? await read($, fleet) : undefined
     const role = state ? roleOf(state, agentId) : undefined
-    const expected = role === undefined ? undefined : roles?.get(role)?.effort
+    const expected = role === undefined ? undefined : (spawned ?? roles?.get(role))?.effort
     const actual = String(effort)
 
     if (expected === undefined || actual === expected) {
@@ -494,9 +570,12 @@ const flagEffort = async ($: EngineInterface, agentId: string | undefined, effor
 /**
  * The rendered guard's refusal of this call, or none: no script, no `node`,
  * an exit other than 2 or a run past the clock let it go on. The directory
- * is `$.session.cwd()`, "the directory the session runs in"; the 2.1.312 and
- * 2.1.316 declarations add that a value read inside the hook is the hook's
- * ("a subagent's own"), which no live run has confirmed yet. The role is the
+ * the script is told, as the settings hook tells it, is where the call runs
+ * (a relative path in the call is read there): `$.session.cwd()`, "the
+ * directory the session runs in"; the 2.1.312 and 2.1.316 declarations add
+ * that a value read inside the hook is the hook's ("a subagent's own"), which
+ * no live run has confirmed yet. It is not where the script is: a `cd` moves
+ * it, and findGuardScript walks up from it to the project's. The role is the
  * pane's (none on the main loop, or for an agent the pane never saw).
  */
 const guardRefusal = async ($: EngineInterface, e: { tool: unknown; agentId?: string; [key: string]: unknown }): Promise<string | undefined> => {
@@ -526,7 +605,7 @@ const touchedOf = async ($: EngineInterface, e: { agent_type: string; agent_id: 
 
 /** Whether the gate has a handoff to ask for: an open ledger, and none of them with a fresh last handoff (handoff.mjs). */
 const lacksHandoff = async ($: EngineInterface, now: number): Promise<boolean> => {
-  const ledgers = await openLedgers($, await $.session.cwd())
+  const ledgers = await openLedgers($, await $.session.cwd().catch(() => undefined))
 
   return ledgers.length > 0 && !ledgers.some(ledger => lastHandoffFresh(ledger.text, now))
 }
@@ -626,8 +705,10 @@ const tzOffsetAt = (at: number): number => {
 
 export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
-    // Not awaited: a spawn waits for the definitions, the session's start does not.
-    definitions = readRoleDefinitions($, e.cwd).catch(() => new Map())
+    startedIn = e.cwd
+    lastRead.clear()
+    // Not awaited: a step waits for the definitions, the session's start does not.
+    definitions = definitionsNow($).catch(() => new Map())
     await start($, options)
     await noticeEffortLevel($)
 
@@ -654,20 +735,27 @@ export const register: Register = (on, options) => {
   }).catch(() => ({ text: 'Fleet pane: the command failed (the debug log says why).' }))
 
   // The pin rewrites the spawn before the engine resolves its model, and took only when the engine's answer names
-  // the definition's model: a session that forces one subagent model outranks a hook's (the d.ts, AgentSpawnInput's
-  // `model`), said once in a toast and never counted; an answer with no model is not taken either, and says nothing.
+  // the definition's model (`inherit` names the parent's): a session that forces one subagent model outranks a hook's
+  // (the d.ts, AgentSpawnInput's `model`) and the definition's alike, said once per role and model whether or not
+  // there was a pin (noticeOtherModel), and never counted; an answer with no model is not taken either, and says nothing.
   // The bookkeeping follows the engine's answer.
   on('agent.spawn', async ($, e, next) => {
-    const pin = await pinOf(e).catch(() => undefined)
+    const definition = await definitionOf($, e).catch(() => undefined)
+    const pin = pinOf(e.model, definition)
     const result = await next(pin ? { ...e, model: pin.to } : e)
 
     if (result.deny === undefined) {
-      const took = pin !== undefined && namesModel(result.model, pin.to)
+      const own = definition?.model === 'inherit' ? e.parentModel : definition?.model
+      const took = pin !== undefined && runsOn(result.model, own)
 
       if (took) {
         toast($, `pinned ${e.subagentType} to ${pin.to}`)
-      } else if (pin && typeof result.model === 'string' && result.model) {
-        toast($, `${e.subagentType} runs on ${result.model}: the session's forced subagent model outranks the definition's ${pin.to}`)
+      } else {
+        noticeOtherModel($, e.subagentType, result.model, own)
+      }
+
+      if (definition && result.agentId !== undefined) {
+        spawnedFrom.set(result.agentId, definition)
       }
 
       const spawned: ModelEvent[] = result.agentId === undefined ? [] : [{ type: 'spawn', agentId: result.agentId, role: e.subagentType, parentId: e.parentAgentId, model: result.model }]
@@ -746,7 +834,9 @@ export const register: Register = (on, options) => {
     }
 
     const script = await findGuardScript($, e.cwd).catch(() => undefined)
-    const text = script ? await printHandoff($, script, e.cwd) : ''
+    // The print reads the `.omelette/` of the directory it is told: from a subdirectory, the project's.
+    const project = script ? await ledgerProject($, e.cwd).catch(() => undefined) : undefined
+    const text = script ? await printHandoff($, script, project?.root ?? e.cwd) : ''
 
     return text ? { ...result, additionalContext: [...(result.additionalContext ?? []), text] } : result
   }).catch(($, e, next) => next(e))
