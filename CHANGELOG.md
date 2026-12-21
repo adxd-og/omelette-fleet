@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.17.4 — 2026-12-22
+
+Four defects from the whole-project audit of 2026-12-22, each reproduced by a failing test first.
+
+- **An interrupt stops the vendor run.** A unit server now ends on `SIGINT` as it does on `SIGTERM` and `SIGHUP`: the vendor process group is killed, the work directory and the status snapshot removed. `omelette-fleet call` passes an interrupt to the server it started and kills it after 3 s if it stays; `doctor` stops the CLIs it is probing and removes its probe directory. Both exit 130, 143 or 129. Before, Ctrl-C on `call` left the vendor CLI running.
+- **Gemini deep research keeps what was paid for.** A synthesis that fails or is cut short no longer throws the gathers away: the call answers `ok` with `partial: true`, the fragment if there is one, and every gather under it. **A caller that treated a failed synthesis as an error now gets a partial answer.** An empty gather is listed as failed. When every gather and the synthesis fail, the call is still an error.
+- **Gemini quota is read from the right place:** stderr and the error fields of agy's envelope, never the answer's text — an answer that talks about quotas is no longer discarded as `quota exhausted`. A decomposition or an image run out of quota ends with the quota error, unretried.
+- **Refused tool calls are said.** `denied_actions` in agy's envelope becomes one line under the answer naming what was refused and how often.
+- **A prompt too long for the spawn** is refused before it on Linux (131071 bytes) and reported clearly, unretried, elsewhere, instead of a raw `spawn E2BIG`.
+- **The mod finds its project from a subdirectory.** The guard script and the ledgers for the compaction gate are looked up from the shell's directory upward to the nearest `.git`, then from the session's root, never above `$HOME`. Before, a shell that had moved into a subdirectory ran with no guard and no gate. A project outside git is found only from its own root.
+- **The mod reads the definitions it pins to at every spawn**, so a re-render in an open session takes effect; a definition caught half-written keeps the last one that parsed, said once. A role that runs on another model than its definition's is now said whether or not the spawn named a model; an alias definition (`opus`) is satisfied by any model of its family.
+- **`npm test` no longer deletes image results.** The pretest sweep skips `omelette-gemini-image-*` and `omelette-codex-image-*`.
+- **Docs:** the 2026-12-18 Mistral review round in MEASUREMENTS was published as blinded; its answers carried the unit's footer naming the model.
+- **To upgrade:** reinstall the mod.
+- **Known, not fixed here:** a server that ignores the interrupt is killed alone and its vendor group stays; where agy really writes its quota error and the live shape of `denied_actions` are not yet checked against a live run.
+
 ## 1.17.3 — 2026-12-21
 
 The shipped roles move to Claude Opus 5.6 and Claude Sonnet 5.6.
