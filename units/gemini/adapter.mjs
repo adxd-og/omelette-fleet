@@ -94,9 +94,27 @@
  *   image in the run's OWN temp directory (newestImage), partial.
  *
  * QUOTA — Antigravity exhaustion is detected ONLY on failed turns (non-zero
- * exit / empty output / hard-kill): a successful answer can legitimately
- * DISCUSS quotas and must never be misread as an empty bucket — that exact
- * false positive happened once.
+ * exit / empty output / hard-kill), and read ONLY from stderr and the envelope's
+ * own error fields (ERROR_FIELDS), never from the answer: an answer, whole or
+ * cut short, can legitimately DISCUSS quotas and must never be misread as an
+ * empty bucket — that exact false positive happened once. A run whose quota ran
+ * out with text already produced keeps the text, partial, the empty bucket named
+ * under it; only a run with no text throws. Two callers have no use for such a
+ * text and answer the quota error anyway: gemini_image with no file on disk, and
+ * a deep-research decomposition, whose every later stage would meet the same
+ * empty bucket.
+ *
+ * REFUSED TOOL CALLS — headless agy denies a tool call no rule allows and lists
+ * it in the envelope's `denied_actions`. An answer written after one says so in
+ * one line (deniedLine): how many calls, of which kind. It is still an answer:
+ * the line is prose, not a partial marker, and sets no flag. An empty research
+ * answer carries it too, and so does whatever a deep-research call returns, once,
+ * for every stage together.
+ *
+ * PROMPT SIZE — the prompt travels as one argv element. On Linux one past
+ * LINUX_ARG_MAX bytes is refused before the spawn; elsewhere the spawn is tried,
+ * and an E2BIG from the system is answered with the same error (promptTooLong).
+ * Neither is retried.
  *
  * MULTIMODAL — agy can read local files INCLUDING IMAGES and PDFs (verified
  * 2026-08-02). Give the ABSOLUTE path in the prompt and say "view the file
@@ -132,6 +150,10 @@
  * not started are skipped, and the synthesis is either never started or killed
  * inside it — either way what comes back is the raw findings under a
  * cancellation note, never an error that loses what was already paid for.
+ * A synthesis that fails for any other reason, or answers nothing, ends the same
+ * way: the raw findings, partial, under a note that names the reason. One cut
+ * short with part of the report written returns that part and the raw findings
+ * under it. A gather that answers nothing on its retry too is a failed gather.
  * The stage ids are REPORTED through ctx.usedModel the moment stageModels
  * resolves and before the first stage spawns, so the spooled result names them
  * whether the run finished, was cancelled or died on the output cap:
@@ -228,13 +250,69 @@ const DEFAULT_MODE_PIN = JSON.stringify({ agentMode: '' });
 export { parseAgyResult };
 
 /**
+ * The most bytes a prompt may have ON LINUX, which refuses to start a process (E2BIG) when ONE argument passes
+ * MAX_ARG_STRLEN — 32 pages, execve(2) — 131072 bytes at 4 KiB a page, the smallest page Linux uses, the terminating
+ * NUL included. No other platform is held to it: macOS bounds only the whole command line with its environment (about
+ * 1 MB), so what fits is not known before the spawn and the system's own E2BIG is the answer there.
+ */
+const LINUX_ARG_MAX = 32 * 4096 - 1;
+
+/** A prompt no process can be started with. isDeterministic knows it by its first words. */
+const promptTooLong = (size, why) =>
+  new Error(`the prompt is too long: ${size} bytes with the unit's own preamble, and ${why} — shorten it or split the task`);
+
+/**
+ * Where agy's JSON envelope says how a run ended, as against `response`, what the model wrote: agy's changelog names
+ * `error` (1.5.22) and `finished_reason` (1.4.11). `error` is read whole, whatever its shape.
+ */
+const ERROR_FIELDS = ['status', 'error', 'finished_reason'];
+
+/** Does a failed run say its quota is empty? Read from stderr and the envelope's error fields, never from an answer. */
+function saysExhausted(stderr, parsed) {
+  const fields = parsed ? ERROR_FIELDS.map((k) => parsed[k]).filter(Boolean) : [];
+  const said = [stderr, ...fields.map((v) => (typeof v === 'string' ? v : JSON.stringify(v)))].join('\n');
+  return EXHAUSTED_PATTERNS.some((re) => re.test(said));
+}
+
+/**
+ * The kind of every tool call agy refused, one per entry of `denied_actions`: an entry that is a string, or the first
+ * of an object's `tool`, `name` and `action` (the shapes gemini_test reads) that holds text, cut to its leading name —
+ * `command(ls …)` is `command`, and no argument, path or line break of the model's gets into the unit's own line.
+ */
+function deniedKinds(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map((d) => {
+    const fields = d && typeof d === 'object' ? [d.tool, d.name, d.action] : [d];
+    const named = fields.map((v) => (typeof v === 'string' ? v.trim() : '')).find(Boolean) || '';
+    return (/^\w[\w.:-]{0,79}/.exec(named) || ['unnamed'])[0];
+  });
+}
+
+/** The one line an answer carries when tool calls were refused on the way to it, or '' when none was. */
+function deniedLine(kinds) {
+  if (!kinds.length) return '';
+  const counts = new Map();
+  for (const k of kinds) counts.set(k, (counts.get(k) || 0) + 1);
+  const names = [...counts].map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)).join(', ');
+  return `_(${kinds.length} tool call${kinds.length > 1 ? 's were' : ' was'} refused in this run: ${names})_`;
+}
+
+/** What core/unit.mjs answers for an empty text, spelled here for the one empty answer that has a line to carry. */
+const EMPTY_RESPONSE = '(empty response from Gemini)';
+
+/** A research answer with that line under it; an empty one that was refused nothing stays empty. */
+const withDenied = (r) => (r.denied.length ? `${r.text || EMPTY_RESPONSE}\n\n${deniedLine(r.denied)}` : r.text);
+
+/**
  * Interpret one finished agy run. Exported for tests.
  * @param {{stdout:string, stderr:string, code:number|null, killed:boolean, capped?:boolean, cancelled?:boolean}} res
  * @param {{timeoutS:number, capped?:boolean, outputCap?:number, claude?:boolean}} o
  *   claude marks a run on a Claude id, so an empty bucket is named as Claude's.
  *   capped defaults to the run's own flag; outputCap is the tail cap the run was
  *   spawned under and is quoted in the messages, because raising it is the fix.
- * @returns {{text:string, structured:*, usage:*, status:string, partial?:boolean}}
+ * @returns {{text:string, structured:*, usage:*, status:string, denied:string[], partial?:boolean, exhausted?:string}}
+ *   denied: the kinds of the tool calls agy refused (deniedKinds); the text does not mention them.
+ *   exhausted: the quota error a run with no text throws, on a run that kept its text; absent on every other.
  */
 export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = OUTPUT_CAP, claude = false }) {
   const { stdout: out, stderr: errBuf, code, killed } = res;
@@ -249,6 +327,7 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
     structured: parsed ? parsed.structured_output ?? null : null,
     usage: usage ? { input: usage.input_tokens ?? null, output: usage.output_tokens ?? null } : null,
     status: status || 'SUCCESS',
+    denied: deniedKinds(parsed && parsed.denied_actions),
   };
   // THE TAIL CAP DROPS THE BEGINNING of stdout, so a capped run is never a whole
   // answer: every path out of here that returns text marks it and flags it partial.
@@ -263,12 +342,18 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
   if (code === 0 && answer && !killed && !fragmentOnly && (!status || status === 'SUCCESS')) {
     return cap(result);
   }
-  // Failed turn — now the exhaustion patterns disambiguate the CAUSE.
-  if (EXHAUSTED_PATTERNS.some((re) => re.test(`${errBuf}\n${out}`))) {
+  // Failed turn — now the exhaustion patterns disambiguate the CAUSE. With text
+  // in hand the empty bucket is a line under it, above the markers every path
+  // below adds; with none it is the error.
+  if (saysExhausted(errBuf, parsed)) {
     // A Claude run draws on Antigravity's separate Claude bucket, not Gemini's.
     // Both messages keep "quota exhausted" so isDeterministic skips the retry.
-    if (claude) throw new Error('Claude quota exhausted — Antigravity\'s Claude bucket is empty (separate from Gemini\'s, and small); try after it resets.');
-    throw new Error('Gemini quota exhausted — the Antigravity bucket is empty; try after the window resets.');
+    const exhausted = claude
+      ? 'Claude quota exhausted — Antigravity\'s Claude bucket is empty (separate from Gemini\'s, and small); try after it resets.'
+      : 'Gemini quota exhausted — the Antigravity bucket is empty; try after the window resets.';
+    if (!answer || fragmentOnly) throw new Error(exhausted);
+    result.text = `${answer}\n\n_(${exhausted})_`;
+    result.exhausted = exhausted;
   }
   // A hard kill discards nothing it had already produced: `answer` came out of
   // the same envelope reading the clean path uses, so it is returned marked.
@@ -318,16 +403,22 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
 
 /**
  * Deterministic failures a retry cannot fix — including the cap (the same run
- * hits the same cap) and a run the client cancelled (nobody is waiting for it).
+ * hits the same cap), a prompt refused for its size, and a run the client
+ * cancelled (nobody is waiting for it).
  */
-const isDeterministic = (e) => /quota exhausted|permission|hard-killed|not found in PATH|output exceeded|cancelled by the client/i.test((e && e.message) || '');
+const isDeterministic = (e) => /quota exhausted|permission|hard-killed|not found in PATH|output exceeded|prompt is too long|cancelled by the client/i.test((e && e.message) || '');
 
 /**
- * One agy one-shot through the runtime.
+ * One agy one-shot through the runtime. The error of a run that ended with no
+ * answer carries `denied`, the kinds of the tool calls agy refused in it.
  * @param {{prompt:string, model?:string, acceptEdits?:boolean, schema?:object, cwd?:string}} a
  */
 async function runAgyRaw(ctx, { prompt, model, acceptEdits = false, schema, cwd }) {
   const timeoutS = ctx.cfg.timeoutS;
+  const size = Buffer.byteLength(prompt, 'utf8');
+  if (process.platform === 'linux' && size > LINUX_ARG_MAX) {
+    throw promptTooLong(size, `Linux takes at most ${LINUX_ARG_MAX} in one argument`);
+  }
   const args = [
     '-p', prompt, '--output-format', 'json', '--print-timeout', `${timeoutS}s`,
     // No headless run needs slash-command / skill expansion of prompt text,
@@ -342,9 +433,22 @@ async function runAgyRaw(ctx, { prompt, model, acceptEdits = false, schema, cwd 
   else args.push('--settings', DEFAULT_MODE_PIN);
   if (schema) args.push('--json-schema', JSON.stringify(schema));
   ctx.log(`agy spawn · model=${model || '(agy default)'} · acceptEdits=${acceptEdits} · schema=${schema ? 'yes' : 'no'} · cwd=${cwd || '(process cwd)'}`);
-  const res = await ctx.spawn({ args, cwd, hardKillMs: timeoutS * 1000 + HARD_KILL_GRACE_MS });
+  let res;
+  try {
+    res = await ctx.spawn({ args, cwd, hardKillMs: timeoutS * 1000 + HARD_KILL_GRACE_MS });
+  } catch (e) {
+    if (/\bE2BIG\b/.test((e && e.message) || '')) throw promptTooLong(size, 'the operating system refused the argument list (E2BIG)');
+    throw e;
+  }
   const entry = typeof model === 'string' && model.trim() ? ctx.catalog.find(model.trim()) : null;
-  const r = interpretAgy(res, { timeoutS, outputCap: ctx.cfg.outputCap, claude: !!entry && entry.family === 'claude' });
+  let r;
+  try {
+    r = interpretAgy(res, { timeoutS, outputCap: ctx.cfg.outputCap, claude: !!entry && entry.family === 'claude' });
+  } catch (e) {
+    const parsed = parseAgyResult(res.stdout);
+    e.denied = deniedKinds(parsed && parsed.denied_actions);
+    throw e;
+  }
   if (r.usage) ctx.log(`agy done · status=${r.status} · tokens in=${r.usage.input ?? '?'} out=${r.usage.output ?? '?'}`);
   return { out: r, res };
 }
@@ -418,6 +522,23 @@ const CANCELLED_MID_SYNTH_NOTE =
   'follows is the raw per-sub-question findings; the partial synthesis, as far as ' +
   'it got, is appended after them.\n\n';
 
+/** The synthesis failed or answered nothing, and nobody cancelled it: the reason, on one line of the note. */
+const synthesisFailedNote = (reason) =>
+  '> **The synthesis stage failed.** What follows is the raw per-sub-question ' +
+  `findings, unsynthesised.\n> Reason: ${reason.replace(/\s+/g, ' ').trim()}\n\n`;
+
+/** The synthesis came back partial, and not by a cancel: the markers its text ends on say why. */
+const PARTIAL_SYNTHESIS_NOTE =
+  '> **The synthesis stage came back partial.** What follows is the report as far ' +
+  'as it got, with the reason at its end, and under it the raw per-sub-question ' +
+  'findings, unsynthesised.\n\n';
+
+/** Between two findings, and between the findings and a piece of the report. */
+const RULE = '\n\n---\n\n';
+
+/** Why a stage whose run ended cleanly with no text, and whose retry did too, counts as failed. */
+const NO_TEXT = 'agy returned no text, after one retry';
+
 /** Printed verbatim when decomposition failed and the "deep" run is one shallow pass. */
 const DEGRADED_BANNER =
   '> **Degraded run — decomposition failed.** What follows is a SINGLE-PASS answer to '
@@ -430,14 +551,21 @@ const DEGRADED_BANNER =
  * output-capped envelope). A report synthesized out of partial stages is a
  * partial report: the count is stated under the title and the flag travels out
  * with it, because a reader who cannot see the stages cannot see the gap.
- * A gather that THREW ran and produced nothing: it is counted as a FAILED
- * gather, named in the `gathers failed` header with its sub-question, and
- * makes the report partial — the synthesis was written over a hole, and a
- * reader who cannot see the stages cannot see the hole.
+ * A gather that THREW, or answered nothing on its retry too, ran and produced
+ * nothing: it is counted as a FAILED gather, named in the `gathers failed`
+ * header with its sub-question, and makes the report partial — the synthesis
+ * was written over a hole, and a reader who cannot see the stages cannot see
+ * the hole.
  * A cancelled run has no synthesis to speak of — the stage is never started,
  * killed with nothing printed, or killed after a fragment — so all three come
  * back as the FINDINGS, partial, with any fragment appended under a marker.
  * The findings are what was paid for; a half-written report is not a report.
+ * A synthesis that failed on its own, or answered nothing, comes back the same
+ * way, under the headers a report would carry and a note that names the reason —
+ * unless every gather failed as well, which leaves nothing to return and throws.
+ * One cut short with text in hand comes back as that text, the findings under it.
+ * Whatever is returned opens with the headers that apply to it, the last of them
+ * the one line counting the tool calls refused in every stage.
  * @returns {Promise<{text:string, partial:boolean}>}
  */
 async function runDeepResearch(ctx, { question, maxSubquestions, model, cwd }) {
@@ -464,6 +592,8 @@ async function runDeepResearch(ctx, { question, maxSubquestions, model, cwd }) {
     schema: SUBQUESTIONS_SCHEMA,
     cwd,
   });
+  // Every later stage draws on the same bucket: the text this one kept buys nothing.
+  if (decompose.exhausted) throw new Error(decompose.exhausted);
 
   const fromSchema = decompose.structured && Array.isArray(decompose.structured.subquestions)
     ? decompose.structured.subquestions.filter((q) => typeof q === 'string' && q.trim()).map((q) => q.trim()).slice(0, cap)
@@ -478,6 +608,8 @@ async function runDeepResearch(ctx, { question, maxSubquestions, model, cwd }) {
   // Indexed by sub-question, so the header names them in the order they were
   // asked, not the order their failures landed (a retried gather fails later).
   const failedGathers = [];
+  // The kinds of the tool calls refused, by stage: decompose, one entry per sub-question, the synthesis.
+  const denied = [decompose.denied];
   const findings = await Promise.all(subs.map(async (sq, i) => {
     if (cancelled()) return { text: `### Sub-question ${i + 1}: ${sq}\n\n_(cancelled before this sub-question ran)_`, partial: false };
     try {
@@ -489,20 +621,48 @@ async function runDeepResearch(ctx, { question, maxSubquestions, model, cwd }) {
         model: stage.gather,
         cwd,
       });
-      return { text: `### Sub-question ${i + 1}: ${sq}\n\n${r.text}`, partial: !!r.partial };
+      denied[i + 1] = r.denied;
+      if (!r.text) throw new Error(NO_TEXT);
+      return { text: `### Sub-question ${i + 1}: ${sq}\n\n${r.text}`, refused: deniedLine(r.denied), partial: !!r.partial };
     } catch (e) {
+      if (e && e.denied) denied[i + 1] = e.denied;
       // Brackets become parentheses: a sub-question can never close the marker early, nor open a fake one.
       failedGathers[i] = sq.slice(0, 80).replace(/[\[\]]/g, (c) => (c === '[' ? '(' : ')'));
       return { text: `### Sub-question ${i + 1}: ${sq}\n\n_(gather failed: ${(e && e.message) || e})_`, partial: false };
     }
   }));
 
+  const rawFindings = findings.map((f) => f.text).join(RULE);
+  // What stands above any text returned from here on: the headers that apply, then the refusals of every stage
+  // (`flat` skips the hole of a stage that never ran).
+  const head = (...headers) => [...headers, deniedLine(denied.flat())].filter(Boolean).map((h) => `${h}\n\n`).join('');
+
   if (cancelled()) {
     ctx.log('deep research · cancelled — the synthesis stage was not started');
     // A report that never reached synthesis is partial whatever its stages did.
-    return withPartial({ text: CANCELLED_NOTE + findings.map((f) => f.text).join('\n\n---\n\n') }, partialMark('gemini', 'cancelled'));
+    return withPartial({ text: head() + CANCELLED_NOTE + rawFindings }, partialMark('gemini', 'cancelled'));
   }
 
+  const failedNamed = failedGathers.filter(Boolean);
+  const gathersMarked = failedNamed.length ? partialMark('gemini', 'gathers', { n: failedNamed.length, m: subs.length, subs: failedNamed.join('; ') }) : null;
+
+  // The findings without their synthesis. The marker is the `status` kind: the
+  // pipeline is what ended early, and its status is the stage that failed. With
+  // no gather that answered there is nothing to keep, and the call is an error.
+  const unsynthesised = (reason) => {
+    if (failedNamed.length === subs.length) {
+      throw new Error(`deep research found nothing: ${failedNamed.length} of ${subs.length} gathers failed, and the synthesis too — ${reason}`);
+    }
+    ctx.log(`deep research · the synthesis failed — the findings are returned unsynthesised (${reason})`);
+    return withPartial(
+      { text: head(degraded && DEGRADED_BANNER, gathersMarked) + synthesisFailedNote(reason) + rawFindings },
+      partialMark('gemini', 'status', { status: 'synthesis failed' }),
+    );
+  };
+
+  // The synthesis reads what each gather was refused beside its finding; a caller handed the raw findings has the
+  // one line above them all.
+  const forSynthesis = findings.map((f) => (f.refused ? `${f.text}\n\n${f.refused}` : f.text)).join(RULE);
   let synth;
   try {
     synth = await runAgyWithRetry(ctx, {
@@ -511,18 +671,22 @@ async function runDeepResearch(ctx, { question, maxSubquestions, model, cwd }) {
         'Synthesize the research findings below into a markdown report with the ' +
         'sections: Summary, Findings, Sources, Gaps & Confidence. Merge duplicate ' +
         'sources, flag contradictions, and be explicit about uncertainty.\n\n' +
-        `Original question: ${question}\n\n${findings.map((f) => f.text).join('\n\n---\n\n')}`,
+        `Original question: ${question}\n\n${forSynthesis}`,
       model: stage.synth,
       cwd,
     });
+    denied[subs.length + 1] = synth.denied;
   } catch (e) {
+    if (e && e.denied) denied[subs.length + 1] = e.denied;
     // The cancel can land INSIDE the synthesis: the SIGKILL leaves that stage
     // with no text of its own, and letting the error out would throw away every
     // gather the operator already paid for. Same salvage as the pre-synthesis
-    // return above — the findings, unsynthesised, under the same note.
-    if (!cancelled() && !/cancelled by the client|^cancelled$/i.test((e && e.message) || '')) throw e;
+    // return above — the findings, unsynthesised, under the same note. Any other
+    // failure keeps them too, under a note of its own.
+    const why = String((e && e.message) || e);
+    if (!cancelled() && !/cancelled by the client|^cancelled$/i.test(why)) return unsynthesised(why);
     ctx.log('deep research · cancelled during synthesis — the findings are returned unsynthesised');
-    return withPartial({ text: CANCELLED_NOTE + findings.map((f) => f.text).join('\n\n---\n\n') }, partialMark('gemini', 'cancelled'));
+    return withPartial({ text: head() + CANCELLED_NOTE + rawFindings }, partialMark('gemini', 'cancelled'));
   }
 
   // A cancel that lands MID-SYNTHESIS while agy had already printed something
@@ -536,10 +700,9 @@ async function runDeepResearch(ctx, { question, maxSubquestions, model, cwd }) {
     // The note follows the FRAGMENT, not the path: a salvage that came back
     // empty-handed is a run whose synthesis produced nothing, and that is what
     // CANCELLED_NOTE says.
-    const fragment = synth.text ? `\n\n---\n\n[gemini: partial synthesis, cancelled]\n\n${synth.text}` : '';
+    const fragment = synth.text ? `${RULE}[gemini: partial synthesis, cancelled]\n\n${synth.text}` : '';
     const report = {
-      text: (fragment ? CANCELLED_MID_SYNTH_NOTE : CANCELLED_NOTE)
-        + findings.map((f) => f.text).join('\n\n---\n\n') + fragment,
+      text: head() + (fragment ? CANCELLED_MID_SYNTH_NOTE : CANCELLED_NOTE) + rawFindings + fragment,
     };
     // A fragment the kill salvaged already ends on interpretAgy's cancel
     // marker: a second one would say nothing new. Any other marker (a gather's
@@ -548,21 +711,19 @@ async function runDeepResearch(ctx, { question, maxSubquestions, model, cwd }) {
     return report.text.endsWith(cancelMark) ? { ...report, partial: true } : withPartial(report, cancelMark);
   }
 
+  if (!synth.text) return unsynthesised(NO_TEXT);
+
   // The stages that RAN: decompose, one per sub-question, synthesis. A gather
-  // that threw is counted here (it ran, it was paid for), never in the partial
+  // that failed is counted here (it ran, it was paid for), never in the partial
   // count, and named in the `gathers failed` header instead.
   const stages = [!!decompose.partial, ...findings.map((f) => f.partial), !!synth.partial];
   const partialCount = stages.filter(Boolean).length;
   // The headers go ABOVE the synthesis, so withPartial (which appends) is not
   // used here: the flag is set by hand, from the markers the head carries.
   const stagesMarked = partialCount ? partialMark('gemini', 'stages', { n: partialCount, m: stages.length }) : null;
-  const failedNamed = failedGathers.filter(Boolean);
-  const gathersMarked = failedNamed.length ? partialMark('gemini', 'gathers', { n: failedNamed.length, m: subs.length, subs: failedNamed.join('; ') }) : null;
-  const head = [];
-  if (degraded) head.push(DEGRADED_BANNER);
-  if (stagesMarked) head.push(stagesMarked);
-  if (gathersMarked) head.push(gathersMarked);
-  return { text: [...head, synth.text].join('\n\n'), partial: !!(stagesMarked || gathersMarked) };
+  // A partial synthesis is not the whole report: the findings it was written from stand under it.
+  const report = synth.partial ? PARTIAL_SYNTHESIS_NOTE + synth.text + RULE + rawFindings : synth.text;
+  return { text: head(degraded && DEGRADED_BANNER, stagesMarked, gathersMarked) + report, partial: !!(stagesMarked || gathersMarked) };
 }
 
 // --- tool table ---------------------------------------------------------------
@@ -680,7 +841,7 @@ export default defineUnit({
           // run that came back empty may still have made its edits. Codex's
           // codex_code_review follows the same rule.
           const r = acceptEdits ? await runAgy(ctx, a) : await runAgyWithRetry(ctx, a);
-          return { text: r.text, usage: r.usage, ...(r.partial ? { partial: true } : {}) };
+          return { text: withDenied(r), usage: r.usage, ...(r.partial ? { partial: true } : {}) };
         } finally {
           if (!c.cwd) releaseWorkDir(cwd);
         }
@@ -760,6 +921,8 @@ export default defineUnit({
             ctx.log(`gemini_image · artifact=${file} (the run named none)`);
             return { text: file, usage: out.usage, partial: true };
           }
+          // The empty bucket is why there is no image, whatever the run said before it.
+          if (out.exhausted) throw new Error(out.exhausted);
           const miss = artifactMiss('gemini', res, {
             outputCap: ctx.cfg.outputCap,
             // agy's process-group kill sits 60 s above the timeout it is
@@ -836,7 +999,7 @@ export default defineUnit({
         }
         // A report standing on a partial stage is partial: the flag reaches the
         // status feed next to the count line the text already carries.
-        return { text: r.text || '(empty deep-research report)', ...(r.partial ? { partial: true } : {}) };
+        return { text: r.text, ...(r.partial ? { partial: true } : {}) };
       },
     },
     {

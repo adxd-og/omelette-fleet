@@ -40,9 +40,10 @@ test('interpretAgy: a hard kill with a captured answer returns it under a partia
   assert.deepEqual(r.usage, { input: 10, output: 3 });
   // Non-JSON stdout is salvaged the same way the clean path reads it.
   assert.match(interpretAgy(ok({ stdout: 'plain half answer', code: null, killed: true }), { timeoutS: 300 }).text, /^plain half answer/);
-  // Nothing captured: still an error, and quota exhaustion still wins over it.
+  // Nothing captured: still an error, and quota exhaustion still wins over it. With text the text is kept (1.17.4).
   assert.throws(() => interpretAgy(ok({ stdout: '   ', code: null, killed: true }), { timeoutS: 300 }), /hard-killed after 360s/);
-  assert.throws(() => interpretAgy(ok({ stdout: envelope({}), stderr: 'RESOURCE_EXHAUSTED', code: null, killed: true }), { timeoutS: 300 }), /quota exhausted/);
+  assert.throws(() => interpretAgy(ok({ stdout: '   ', stderr: 'RESOURCE_EXHAUSTED', code: null, killed: true }), { timeoutS: 300 }), /quota exhausted/);
+  assert.match(interpretAgy(ok({ stdout: envelope({}), stderr: 'RESOURCE_EXHAUSTED', code: null, killed: true }), { timeoutS: 300 }).text, /^answer\n[\s\S]*quota exhausted[\s\S]*hard-killed after 360s/);
 });
 
 test('interpretAgy: a non-zero exit WITH text keeps the text under a partial marker', () => {
@@ -91,8 +92,10 @@ test('interpretAgy: a front-truncated envelope is a marked partial answer, or a 
   // An explicit `capped: false` wins over the run's own flag: an uncapped run
   // whose stdout is not JSON still fails open to the raw text.
   assert.equal(interpretAgy(ok({ stdout: 'plain old answer', capped: true }), { timeoutS: 300, capped: false }).text, 'plain old answer');
-  // Quota exhaustion still wins: it names the actual cause, and no cap explains it.
-  assert.throws(() => interpretAgy(ok({ stdout: 'RESOURCE_EXHAUSTED', capped: true, code: 1 }), opts), /quota exhausted/);
+  // Quota exhaustion on stderr still wins: it names the actual cause, and no cap explains it. On stdout the words are
+  // the answer's own (1.17.4).
+  assert.throws(() => interpretAgy(ok({ stdout: 'fragment', stderr: 'RESOURCE_EXHAUSTED', capped: true, code: 1 }), opts), /quota exhausted/);
+  assert.throws(() => interpretAgy(ok({ stdout: 'RESOURCE_EXHAUSTED', capped: true, code: 1 }), opts), /exceeded the 2000 char cap/);
 });
 
 test('interpretAgy: a run that was hard-killed AND capped answers the kill first', () => {
