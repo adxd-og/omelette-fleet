@@ -107,7 +107,7 @@ test('agents.coderHard: claude-fable-5-2 at high by default, model and effort on
   assert.deepEqual(s.coderHard, { model: FABLE, effort: 'high' });
   assert.equal(s.coderXhard, undefined);
   assert.equal(s.sources.coderXhard, undefined);
-  assert.deepEqual(s.coder, { model: 'claude-opus-5-5', effort: 'xhigh' }, 'the coder does not move');
+  assert.deepEqual(s.coder, { model: 'claude-opus-5-6', effort: 'xhigh' }, 'the coder does not move');
   assert.deepEqual(s.warnings, []);
 });
 

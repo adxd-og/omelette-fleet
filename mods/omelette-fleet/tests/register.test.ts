@@ -1503,7 +1503,7 @@ describe('pins, the effort flag and the effort variable (1.8.0)', () => {
   })
 
   test('(b) omelette-coder spawned on opus, the alias of its model: unchanged, no toast, no pin', async ($, on) => {
-    const world = worldOf(on, { files: FILES })
+    const world = worldOf(on, { files: { [`${CWD}/.claude/agents/omelette-coder.md`]: CODER.replace('claude-opus-5-5', 'claude-opus-5-6') } })
     mock.clock(on, { now: NOW })
     mock.env(on, { HOME })
     const seen = engineOf(on)
@@ -2105,16 +2105,21 @@ describe('tester 1.8.0 Task 8: pins, the effort flag and the effort notice at th
   })
 
   test('no pin where the call names the definition\'s model: its id, its alias, or a definition that spells an alias', async ($, on) => {
-    const files = { ...FOUR, [PROJECT('omelette-reviewer')]: definition('omelette-reviewer', 'opus', 'xhigh') }
+    const files = {
+      ...FOUR,
+      [PROJECT('omelette-coder-medium')]: definition('omelette-coder-medium', 'claude-opus-5-6', 'medium'),
+      [PROJECT('omelette-tester')]: definition('omelette-tester', 'claude-sonnet-5-6', 'high'),
+      [PROJECT('omelette-reviewer')]: definition('omelette-reviewer', 'opus', 'xhigh'),
+    }
     const { world, seen } = await started(on, files)
     await $.session.start(SESSION)
 
     await $.agent.spawn({ ...SPAWN, subagentType: 'omelette-coder-medium', model: 'opus' } as never)
     await $.agent.spawn({ ...SPAWN, subagentType: 'omelette-coder', model: 'claude-opus-5-5' } as never)
     await $.agent.spawn({ ...SPAWN, subagentType: 'omelette-tester', model: 'sonnet' } as never)
-    await $.agent.spawn({ ...SPAWN, subagentType: 'omelette-reviewer', model: 'claude-opus-5-5' } as never)
+    await $.agent.spawn({ ...SPAWN, subagentType: 'omelette-reviewer', model: 'claude-opus-5-6' } as never)
 
-    expect(seen.models).toEqual(['opus', 'claude-opus-5-5', 'sonnet', 'claude-opus-5-5'])
+    expect(seen.models).toEqual(['opus', 'claude-opus-5-5', 'sonnet', 'claude-opus-5-6'])
     expect(seen.toasts).toEqual([])
     expect(world.fleet?.counts?.pins).toBeUndefined()
   })
@@ -2196,15 +2201,19 @@ describe('tester 1.8.0 Task 8: pins, the effort flag and the effort notice at th
   })
 
   test('an engine answer that names the pin by its alias (or the alias\'s id) is a pin taken, not an override', async ($, on) => {
-    const files = { ...FOUR, [PROJECT('omelette-reviewer')]: definition('omelette-reviewer', 'opus', 'xhigh') }
-    const { world, seen } = await started(on, files, {}, (n, model) => ({ model: model === 'opus' ? 'claude-opus-5-5' : 'opus', agentId: `agent-${n}` }))
+    const files = {
+      ...FOUR,
+      [PROJECT('omelette-coder')]: definition('omelette-coder', 'claude-opus-5-6', 'xhigh'),
+      [PROJECT('omelette-reviewer')]: definition('omelette-reviewer', 'opus', 'xhigh'),
+    }
+    const { world, seen } = await started(on, files, {}, (n, model) => ({ model: model === 'opus' ? 'claude-opus-5-6' : 'opus', agentId: `agent-${n}` }))
     await $.session.start(SESSION)
 
     await $.agent.spawn({ ...SPAWN, subagentType: 'omelette-reviewer', model: 'haiku' } as never)
     await $.agent.spawn({ ...SPAWN, subagentType: 'omelette-coder', model: 'haiku' } as never)
 
-    expect(seen.models).toEqual(['opus', 'claude-opus-5-5'])
-    expect(seen.toasts).toEqual(['pinned omelette-reviewer to opus', 'pinned omelette-coder to claude-opus-5-5'])
+    expect(seen.models).toEqual(['opus', 'claude-opus-5-6'])
+    expect(seen.toasts).toEqual(['pinned omelette-reviewer to opus', 'pinned omelette-coder to claude-opus-5-6'])
     expect(world.fleet?.counts?.pins).toBe(2)
   })
 

@@ -232,7 +232,7 @@ const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
  */
 export const AGENT_SETTINGS_SCHEMA = {
   coder: {
-    model: { type: 'line', default: 'claude-opus-5-5' },
+    model: { type: 'line', default: 'claude-opus-5-6' },
     effort: { type: 'enum', values: EFFORT_LEVELS, default: 'xhigh' },
   },
   // The coder's own template under a second name (1.3.0): same instructions,
@@ -241,7 +241,7 @@ export const AGENT_SETTINGS_SCHEMA = {
   // high, xhigh on one task"); `coder` keeps xhigh until a judgement-heavy
   // repeat says otherwise.
   coderMedium: {
-    model: { type: 'line', default: 'claude-opus-5-5' },
+    model: { type: 'line', default: 'claude-opus-5-6' },
     effort: { type: 'enum', values: EFFORT_LEVELS, default: 'medium' },
   },
   // The coder's template under a third name (1.10.0), on Fable 5.2 at high: a
@@ -263,14 +263,14 @@ export const AGENT_SETTINGS_SCHEMA = {
   // carries that pass (docs/MEASUREMENTS.md, "The tester's effort, a second pass
   // and an advisor"). 80 turns: a two-pass high run took 42.
   tester: {
-    model: { type: 'line', default: 'claude-sonnet-5-5' },
+    model: { type: 'line', default: 'claude-sonnet-5-6' },
     effort: { type: 'enum', values: EFFORT_LEVELS, default: 'high' },
     maxTurns: { type: 'posint', default: 80 },
   },
   // The clean-context reviewer (1.3.0): one review of one thing. Opus at xhigh
   // by default — review is judgement, the thing a release pays for.
   reviewer: {
-    model: { type: 'line', default: 'claude-opus-5-5' },
+    model: { type: 'line', default: 'claude-opus-5-6' },
     effort: { type: 'enum', values: EFFORT_LEVELS, default: 'xhigh' },
   },
 };

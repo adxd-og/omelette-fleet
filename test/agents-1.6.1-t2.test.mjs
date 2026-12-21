@@ -45,8 +45,8 @@ function section(md, heading) {
 /** A rendered definition with the schema defaults (an empty settings object: nothing configured). */
 const rendered = (file) => renderAgentFile(file, '1.6.1', {});
 
-const OPUS = 'claude-opus-5-5';
-const SONNET = 'claude-sonnet-5-5';
+const OPUS = 'claude-opus-5-6';
+const SONNET = 'claude-sonnet-5-6';
 
 // ── the defaults ─────────────────────────────────────────────────────────────
 
@@ -76,9 +76,9 @@ const STOP_TAIL = 'Say at the end of your report what you think is worth doing i
 const TESTER_STOP = `${STOP_CORE}, and no second pass unless the brief or the orchestrator asks for one. ${STOP_TAIL}`;
 const CODER_STOP = `${STOP_CORE} — the task's scope is the brief, and a fix you noticed along the way is outside it. ${STOP_TAIL}`;
 
-test('the rendered tester: claude-sonnet-5-5 at high, 80 turns, and the second pass in three parts after the Procedure list', () => {
+test('the rendered tester: claude-sonnet-5-6 at high, 80 turns, and the second pass in three parts after the Procedure list', () => {
   const text = rendered('omelette-tester.md');
-  assert.match(text, /^model: claude-sonnet-5-5$/m);
+  assert.match(text, /^model: claude-sonnet-5-6$/m);
   assert.match(text, /^effort: high$/m);
   assert.match(text, /^maxTurns: 80$/m);
   const lines = text.split('\n');
@@ -98,16 +98,16 @@ test('the rendered tester carries the stop paragraph, and the second pass is the
   assert.ok(stop > lines.indexOf(SECOND_PASS_HEAD), 'after the second pass, covering both');
 });
 
-test('both coders carry the stop paragraph and claude-opus-5-5; the reviewer claude-opus-5-5 at xhigh', () => {
+test('both coders carry the stop paragraph and claude-opus-5-6; the reviewer claude-opus-5-6 at xhigh', () => {
   for (const [file, effort] of [['omelette-coder.md', 'xhigh'], ['omelette-coder-medium.md', 'medium']]) {
     const text = rendered(file);
-    assert.match(text, /^model: claude-opus-5-5$/m, file);
+    assert.match(text, /^model: claude-opus-5-6$/m, file);
     assert.match(text, new RegExp(`^effort: ${effort}$`, 'm'), file);
     assert.ok(text.split('\n').includes(CODER_STOP), `${file}: the stop paragraph, in the coder's words`);
     assert.ok(!text.includes('Second pass'), `${file}: the second pass is the tester's alone`);
   }
   const reviewer = rendered('omelette-reviewer.md');
-  assert.match(reviewer, /^model: claude-opus-5-5$/m);
+  assert.match(reviewer, /^model: claude-opus-5-6$/m);
   assert.match(reviewer, /^effort: xhigh$/m);
 });
 
@@ -126,8 +126,8 @@ test('rules --agents in a throwaway project writes the pinned ids and the tester
   const r = spawnSync(process.execPath, [BIN, 'rules', '--agents'], { cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } });
   assert.equal(r.status, 0, r.stderr);
   const agent = (name) => readFileSync(join(dir, '.claude', 'agents', name), 'utf8');
-  assert.match(agent('omelette-tester.md'), /^model: claude-sonnet-5-5\neffort: high\nmaxTurns: 80$/m);
-  for (const name of ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-reviewer.md']) assert.match(agent(name), /^model: claude-opus-5-5$/m, name);
+  assert.match(agent('omelette-tester.md'), /^model: claude-sonnet-5-6\neffort: high\nmaxTurns: 80$/m);
+  for (const name of ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-reviewer.md']) assert.match(agent(name), /^model: claude-opus-5-6$/m, name);
 });
 
 // Harness 2026-12-10, G5: the tester's body names its turn limit, the configured one.
@@ -148,7 +148,7 @@ test('the rendered tester names its turn limit in the body: 80 by default, the c
 // Harness 2026-12-10, rules line 51: the second pass rides the tester's one run.
 const SECOND_PASS_STEP = '4. **The mutation check and the reviewer\'s read ride the tester\'s one run** — say so in its brief ("Second pass in the same run") — before arbitration. Skipped, with a ledger line, for a docs-only diff or a data-only task.';
 // Harness 2026-12-10, G1: five definitions, the xhard entry and its subagent_type out.
-const DEFINITIONS_1_6_1 = "- `omelette-fleet rules --agents` installs five definitions — **`omelette-coder`** (Opus 5.5, `effort: xhigh`), **`omelette-coder-medium`** (Opus 5.5, `effort: medium`), **`omelette-coder-hard`** (Fable 5.2, `effort: high`), **`omelette-tester`** (Sonnet 5.5, `effort: high`, `maxTurns: 80` by default (config)) and **`omelette-reviewer`** (Opus 5.5, `effort: xhigh`), each model pinned by exact id (`claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5`) — plus the `/omelette-test` skill. Select a definition with `subagent_type: omelette-coder` / `omelette-coder-medium` / `omelette-coder-hard` / `omelette-tester` / `omelette-reviewer`.";
+const DEFINITIONS_1_6_1 = "- `omelette-fleet rules --agents` installs five definitions — **`omelette-coder`** (Opus 5.6, `effort: xhigh`), **`omelette-coder-medium`** (Opus 5.6, `effort: medium`), **`omelette-coder-hard`** (Fable 5.2, `effort: high`), **`omelette-tester`** (Sonnet 5.6, `effort: high`, `maxTurns: 80` by default (config)) and **`omelette-reviewer`** (Opus 5.6, `effort: xhigh`), each model pinned by exact id (`claude-opus-5-6`, `claude-fable-5-2`, `claude-sonnet-5-6`) — plus the `/omelette-test` skill. Select a definition with `subagent_type: omelette-coder` / `omelette-coder-medium` / `omelette-coder-hard` / `omelette-tester` / `omelette-reviewer`.";
 
 for (const merge of ['session', 'pr']) {
   test(`the rules' tester flow gains the second pass between the real runner and arbitration, six steps in order (${merge})`, () => {
@@ -164,7 +164,7 @@ for (const merge of ['session', 'pr']) {
     assert.ok(flow.some((l) => l.startsWith('1. ') && l.includes('(the shipped `omelette-tester`)')), 'step 1 names the shipped tester');
   });
 
-  test(`the definitions line names Sonnet 5.5 at high and the exact ids (${merge})`, () => {
+  test(`the definitions line names Sonnet 5.6 at high and the exact ids (${merge})`, () => {
     const lines = section(renderRulesFile('1.6.1', { merge }), '## Spawning sub-agents: model and effort').split('\n');
     assert.ok(lines.includes(DEFINITIONS_1_6_1), 'the definitions line, whole');
   });
