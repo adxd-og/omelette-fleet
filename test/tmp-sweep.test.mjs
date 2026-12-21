@@ -58,6 +58,30 @@ test('the table', () => {
   assert.ok(existsSync(join(target, 'f')), 'and its target is untouched');
 });
 
+/** A root holding a stale result directory of each image tool and a stale test directory. */
+const rootWithImages = () => {
+  const root = rootOf();
+  dir(root, 'omelette-gemini-image-Ab12Cd', OLD);
+  dir(root, 'omelette-codex-image-Ab12Cd', OLD);
+  dir(root, 'omelette-cli-Ab12Cd', OLD);
+  return root;
+};
+
+test("the image tools' result directories stay", () => {
+  const root = rootWithImages();
+  const { removed } = sweep({ root, now: NOW });
+  for (const name of ['omelette-gemini-image-Ab12Cd', 'omelette-codex-image-Ab12Cd']) {
+    assert.ok(existsSync(join(root, name)), `${name} stays`);
+    assert.ok(!removed.includes(name), `${name} is not reported removed`);
+  }
+});
+
+test("a stale test directory beside the image tools' goes", () => {
+  const root = rootWithImages();
+  assert.ok(sweep({ root, now: NOW }).removed.includes('omelette-cli-Ab12Cd'));
+  assert.equal(existsSync(join(root, 'omelette-cli-Ab12Cd')), false);
+});
+
 test('the boundary', () => {
   const root = rootOf();
   dir(root, 'omelette-day-Ab3xYz', MAX_AGE_MS);

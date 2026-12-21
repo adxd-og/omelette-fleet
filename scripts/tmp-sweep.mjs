@@ -15,7 +15,9 @@
  * belongs to this user; its modification time is more than MAX_AGE_MS old. The
  * units' fixed parents (`omelette-evals`, `omelette-mistral-repro`,
  * `omelette-gemini-test`) stay whatever their age, as does everything not
- * ours. A root that group or others can write and that lacks the sticky bit is
+ * ours. The image tools' result directories (`omelette-gemini-image-*`,
+ * `omelette-codex-image-*`) stay too, because they hold the operator's
+ * generated images. A root that group or others can write and that lacks the sticky bit is
  * not swept at all: there another user could swap an entry between the `lstat`
  * and the removal. The clock is read before each matching name, so after
  * BUDGET_MS it leaves the rest to the next run; one directory's removal is
@@ -30,6 +32,8 @@ import { pathToFileURL } from 'node:url';
 
 /** A test's mkdtemp under the temp directory: `omelette-<anything>-<six characters>`. */
 export const SWEEP_NAME = /^omelette-.*-[A-Za-z0-9]{6}$/;
+/** The image tools' result directories: the operator's generated images live there by design, so they are never swept. */
+export const KEPT_NAME = /^omelette-(?:gemini|codex)-image-/;
 /** A matching directory last modified longer ago than this is stale. */
 export const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 /** The wall clock a sweep may spend before it stops. */
@@ -37,7 +41,7 @@ export const BUDGET_MS = 5000;
 
 /**
  * Remove the stale directories directly under `root` (see the header): each
- * entry whose name matches SWEEP_NAME, that `lstat` says is a directory owned
+ * entry whose name matches SWEEP_NAME and not KEPT_NAME, that `lstat` says is a directory owned
  * by `uid`, and whose `now - mtimeMs` is more than `maxAgeMs`. An entry `lstat`
  * cannot read is skipped; one whose removal throws is named in `failed`. The
  * clock is read before each matching name is looked at, so the budget covers
@@ -54,6 +58,7 @@ export function sweep({ root, now = Date.now(), maxAgeMs = MAX_AGE_MS, budgetMs 
   const failed = [];
   for (const name of readdirSync(root)) {
     if (!SWEEP_NAME.test(name)) continue;
+    if (KEPT_NAME.test(name)) continue;
     if (Date.now() - began >= budgetMs) return { removed, failed, stopped: true };
     const path = join(root, name);
     let st;
