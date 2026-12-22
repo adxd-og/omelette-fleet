@@ -18,7 +18,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, uptime } from 'node:os';
 import { basename, resolve } from 'node:path';
 import { visible } from './log.mjs';
 
@@ -53,6 +53,13 @@ export function parsePs(text) {
   }
   return rows;
 }
+
+/** Slack over the machine's uptime, in seconds: `ps` and `os.uptime()` read two clocks. */
+const UPTIME_SLACK_S = 60;
+/** The machine's uptime in seconds; Infinity where a sandbox refuses it (EPERM on macOS), so no age is dropped. */
+const machineUpS = () => { try { return uptime(); } catch { return Infinity; } };
+/** `rows` with an age past the machine's uptime `upS` set to null: procps has printed `441077234-…` for a process that had just started, and nothing is older than the boot. */
+export const dropImpossibleAges = (rows, upS = machineUpS()) => rows.map((r) => (r.ageS !== null && r.ageS > upS + UPTIME_SLACK_S ? { ...r, ageS: null } : r));
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -130,10 +137,11 @@ export function psBinary() {
 /**
  * One scan: `{ ok: true, found }` (classifyStragglers' rows) or `{ ok: false, why }` — no ps, a ps that could not
  * start, ran past `timeoutMs` (SIGKILL) or exited non-zero. `ps` runs with no shell, `PATH=/usr/bin:/bin` and
- * `LC_ALL=C` only. `root` is the package whose servers class 1 names; `tmpRoot` the temp root class 2 reads.
+ * `LC_ALL=C` only. `root` is the package whose servers class 1 names; `tmpRoot` the temp root class 2 reads;
+ * `upS` the machine's uptime in seconds, past which (and UPTIME_SLACK_S) a row's age is dropped.
  * Never throws.
  */
-export function scanStragglers({ root, tmpRoot = tmpdir(), timeoutMs = DOCTOR_PS_MS, minAgeS = SCRATCH_MIN_AGE_S, ps = psBinary(), self = process.pid } = {}) {
+export function scanStragglers({ root, tmpRoot = tmpdir(), timeoutMs = DOCTOR_PS_MS, minAgeS = SCRATCH_MIN_AGE_S, ps = psBinary(), self = process.pid, upS = machineUpS() } = {}) {
   if (!ps) return { ok: false, why: 'no ps at /bin/ps or /usr/bin/ps' };
   let r;
   try {
@@ -148,7 +156,7 @@ export function scanStragglers({ root, tmpRoot = tmpdir(), timeoutMs = DOCTOR_PS
   if (r.error) return { ok: false, why: `ps: ${r.error.code || r.error.message}` };
   if (r.status !== 0) return { ok: false, why: `ps exited ${r.status === null ? r.signal : r.status}` };
   try {
-    return { ok: true, found: classifyStragglers(parsePs(r.stdout), { roots: spellings(root), tmpRoots: spellings(tmpRoot), minAgeS, self }) };
+    return { ok: true, found: classifyStragglers(dropImpossibleAges(parsePs(r.stdout), upS), { roots: spellings(root), tmpRoots: spellings(tmpRoot), minAgeS, self }) };
   } catch (e) {
     return { ok: false, why: `the scan failed: ${(e && e.message) || e}` };
   }

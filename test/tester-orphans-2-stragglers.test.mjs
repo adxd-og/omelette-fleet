@@ -31,7 +31,7 @@ test('scanStragglers drops a row of another uid with no seam given: the default 
   const ps = join(dir, 'ps');
   writeFileSync(ps, `#!${process.execPath}\nprocess.stdout.write(${JSON.stringify(text)});\n`);
   chmodSync(ps, 0o755);
-  const r = scanStragglers({ root: '/opt/fleet', tmpRoot: T, ps, self: 900 });
+  const r = scanStragglers({ root: '/opt/fleet', tmpRoot: T, ps, self: 900, upS: Infinity });
   assert.equal(r.ok, true);
   assert.deepEqual(r.found.map((s) => s.pid).sort(), [4242, 4245]);
 });

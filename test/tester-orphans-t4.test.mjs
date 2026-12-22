@@ -103,7 +103,7 @@ test('the temp root and the package root are read as given and as their real pat
   chmodSync(ps, 0o755);
   // Given as a link: the link's spelling and its real path both count. Given as the real path: that one only.
   for (const [root, tmpRoot, want] of [[linkPkg, linkTmp, [1, 2, 3, 4]], [realPkg, realTmp, [1, 3]]]) {
-    const r = scanStragglers({ root, tmpRoot, ps, self: 900, timeoutMs: 3000 });
+    const r = scanStragglers({ root, tmpRoot, ps, self: 900, upS: Infinity, timeoutMs: 3000 });
     assert.equal(r.ok, true, r.why);
     assert.deepEqual(r.found.map((s) => s.pid).sort(), want, `root ${root}`);
   }

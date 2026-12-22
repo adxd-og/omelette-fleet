@@ -8,7 +8,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { syncBuiltinESMExports } from 'node:module';
+import os, { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PS_ARGV, classifyStragglers, etimeSeconds, formatAge, parsePs, psBinary, scanStragglers, stragglerLine } from '../core/stragglers.mjs';
 
@@ -111,7 +112,7 @@ function fakePs(dir, body) {
 
 test("scanStragglers runs ps with the spec's arguments and reads its rows; a missing, slow or failing ps is { ok: false }", { timeout: 15_000 }, () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-strag-ps-')));
-  const r = scanStragglers({ root: '/opt/fleet', tmpRoot: '/var/folders/xy/T', ps: fakePs(dir, `process.stdout.write(${JSON.stringify(PS_TEXT)});`), self: 900 });
+  const r = scanStragglers({ root: '/opt/fleet', tmpRoot: '/var/folders/xy/T', ps: fakePs(dir, `process.stdout.write(${JSON.stringify(PS_TEXT)});`), self: 900, upS: Infinity });
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'argv'), 'utf8')), ['-axo', 'pid=,ppid=,uid=,etime=,command=']);
   assert.deepEqual([...PS_ARGV], ['-axo', 'pid=,ppid=,uid=,etime=,command=']);
   assert.equal(r.ok, true);
@@ -121,6 +122,43 @@ test("scanStragglers runs ps with the spec's arguments and reads its rows; a mis
   assert.deepEqual(scanStragglers({ root: '/opt/fleet', ps: join(dir, 'no-such-ps') }), { ok: false, why: 'ps: ENOENT' });
   assert.deepEqual(scanStragglers({ root: '/opt/fleet', ps: fakePs(dir, 'setTimeout(() => {}, 3000);'), timeoutMs: 1000 }), { ok: false, why: 'ps ran past 1 s' });
   assert.deepEqual(scanStragglers({ root: '/opt/fleet', ps: fakePs(dir, 'process.exit(1);') }), { ok: false, why: 'ps exited 1' });
+});
+
+test('an age past the uptime by more than 60 s is no age: a scratch process is not listed, an orphan server is, with ?', { timeout: 15_000 }, () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-strag-boot-')));
+  const scan = (lines, o) => {
+    const r = scanStragglers({ root: '/opt/fleet', tmpRoot: '/var/folders/xy/T', ps: fakePs(dir, `process.stdout.write(${JSON.stringify(lines.join('\n'))});`), self: 900, ...o });
+    assert.equal(r.ok, true, r.why);
+    return r;
+  };
+  // procps on a CI runner printed this age for a process seconds old; the uptime here is the machine's own.
+  const fresh = scan([
+    ` 4270     5 ${ME} 441077234-00:12:34 node /var/folders/xy/T/omelette-a/x`,
+    ` 4271     1 ${ME} 441077234-00:12:34 node /opt/fleet/servers/gemini.mjs`,
+  ]);
+  assert.equal(stragglerLine(fresh), `stragglers: 1 — 4271 ? unit server with no parent /opt/fleet/servers/gemini.mjs${NOTE}`);
+  // Up 1000 s: 17:40 is 1060 s, the last age kept; 17:41 is past the slack.
+  const edge = scan([
+    ` 4272     5 ${ME}      16:40 node /var/folders/xy/T/omelette-a/x`,
+    ` 4273     5 ${ME}      17:40 node /var/folders/xy/T/omelette-a/x`,
+    ` 4274     5 ${ME}      17:41 node /var/folders/xy/T/omelette-a/x`,
+    ` 4275     1 ${ME}      17:41 node /opt/fleet/servers/grok.mjs`,
+  ], { upS: 1000 });
+  assert.deepEqual(edge.found.map((s) => [s.pid, s.ageS]), [[4273, 1060], [4272, 1000], [4275, null]]);
+});
+
+test('where the uptime cannot be read, the scan answers and drops no age', { timeout: 15_000 }, () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-strag-noup-')));
+  const ps = fakePs(dir, `process.stdout.write(${JSON.stringify(` 4270     5 ${ME} 9999-00:00:00 node /var/folders/xy/T/omelette-a/x\n`)});`);
+  const real = os.uptime;
+  os.uptime = () => { throw new Error('EPERM'); };
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(scanStragglers({ root: '/opt/fleet', tmpRoot: '/var/folders/xy/T', ps, self: 900 }).found.map((s) => s.pid), [4270]);
+  } finally {
+    os.uptime = real;
+    syncBuiltinESMExports();
+  }
 });
 
 test('a live orphan made here is found: a server of the package when its parent became pid 1, a scratch node otherwise', { timeout: 15_000 }, (t) => {
