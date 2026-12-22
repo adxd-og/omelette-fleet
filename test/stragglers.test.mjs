@@ -59,6 +59,28 @@ test("the two classes: a server of this package whose parent is pid 1, a node ol
   ]);
 });
 
+test('a ps row whose command holds U+2028 is parsed, the whole command kept', () => {
+  assert.deepEqual(parsePs(` 4251     1 ${ME}       11:00 node /opt/a\u2028b/x.mjs\n`).map((r) => [r.pid, r.command]), [[4251, 'node /opt/a\u2028b/x.mjs']]);
+});
+
+test("a server row is a node's: `node`, or the scanner's own node at a path with a space — not an editor holding the file open", (t) => {
+  const own = process.execPath;
+  t.after(() => { process.execPath = own; });
+  process.execPath = '/opt/My Tools/bin/node';
+  const rows = parsePs([
+    ` 4260     1 ${ME}       03:00 node /opt/fleet/servers/gemini.mjs`,
+    ` 4261     1 ${ME}       02:00 /opt/My Tools/bin/node /opt/fleet/servers/grok.mjs`,
+    ` 4262     1 ${ME}       01:00 vim /opt/fleet/servers/codex.mjs`,
+  ].join('\n'));
+  assert.deepEqual(classifyStragglers(rows, WHERE).map((s) => [s.pid, s.kind, s.path]), [
+    [4260, 'server', '/opt/fleet/servers/gemini.mjs'],
+    [4261, 'server', '/opt/fleet/servers/grok.mjs'],
+  ]);
+  // The spaced node is the scanner's own only: under another one the same row is not a node's.
+  process.execPath = '/usr/local/bin/node';
+  assert.deepEqual(classifyStragglers(rows, WHERE).map((s) => s.pid), [4260]);
+});
+
 test('the scanning process and its ancestors are never listed, though they match', () => {
   const rows = parsePs(`${PS_TEXT}\n 5000  4245 ${ME}       00:01 node /var/folders/xy/T/omelette-t7-Ab12Cd/child\n`);
   assert.deepEqual(classifyStragglers(rows, { ...WHERE, self: 5000 }).map((s) => s.pid), [4247, 4249, 4242]);

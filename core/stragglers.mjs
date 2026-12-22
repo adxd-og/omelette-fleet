@@ -4,8 +4,8 @@
  * one `ps -axo pid=,ppid=,uid=,etime=,command=`, no shell, bounded (5 s for doctor, 1 s for the guard), read for two
  * classes among this user's processes (orphans-2 T3) — and nothing is killed: a pid's command line is not proof of
  * ownership.
- *   1. a unit server with no parent: the command names `<root>/servers/<unit>.mjs` of this package as a word of its
- *      own, and the parent is pid 1;
+ *   1. a unit server with no parent: a node process whose command names `<root>/servers/<unit>.mjs` of this package
+ *      as a word of its own, and the parent is pid 1;
  *   2. a node process under a fleet scratch, older than 10 minutes: the command names a path under the temp root's
  *      `omelette-<name>`, a name the fleet could have written (1–64 of `[A-Za-z0-9._-]`) — the root as given and as
  *      its real path (on macOS /var is /private/var).
@@ -48,7 +48,7 @@ export function etimeSeconds(etime) {
 export function parsePs(text) {
   const rows = [];
   for (const line of String(text ?? '').split('\n')) {
-    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(line);
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/s.exec(line);
     if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), uid: Number(m[3]), etime: m[4], ageS: etimeSeconds(m[4]), command: m[5] });
   }
   return rows;
@@ -88,8 +88,11 @@ function scratchNamed(command, tmpRoots) {
   return '';
 }
 
-/** A command whose first word is node: `node` or `nodejs`, bare or by path. */
-const isNode = (command) => /^(node|nodejs)$/.test(basename(command.split(/\s/, 1)[0] || ''));
+/**
+ * A command run by node: its first word is `node` or `nodejs`, bare or by path, or it starts with this process's own
+ * node, whose path may hold a space.
+ */
+const isNode = (command) => /^(node|nodejs)$/.test(basename(command.split(/\s/, 1)[0] || '')) || command === process.execPath || command.startsWith(`${process.execPath} `);
 
 /**
  * The stragglers among `rows` (parsePs's), oldest first: `{ pid, ppid, ageS, kind, path }` — kind `server` (class 1,
@@ -107,7 +110,7 @@ export function classifyStragglers(rows, { roots = [], tmpRoots = [], minAgeS = 
   for (const r of rows) {
     if (uid !== null && r.uid !== uid) continue;
     if (mine.has(r.pid)) continue;
-    const server = r.ppid === 1 ? serverNamed(r.command, roots) : '';
+    const server = r.ppid === 1 && isNode(r.command) ? serverNamed(r.command, roots) : '';
     if (server) { found.push({ pid: r.pid, ppid: r.ppid, ageS: r.ageS, kind: 'server', path: server }); continue; }
     if (!isNode(r.command) || !(typeof r.ageS === 'number' && r.ageS > minAgeS)) continue;
     const scratch = scratchNamed(r.command, tmpRoots);
