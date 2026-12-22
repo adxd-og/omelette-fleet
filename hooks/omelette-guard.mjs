@@ -7454,10 +7454,10 @@ function runSweep(mod, cwd) {
   }
 }
 
-/** The ledgers a sweep found closed and left in the root (a collision, a file it could not move). */
-function closedNames(swept) {
+/** The ledgers of a sweep no block goes to: the closed ones left in the root (a collision, a file it could not move), and the foreign ones, which git tracks. */
+function unstampedNames(swept) {
   const ledgers = swept && Array.isArray(swept.ledgers) ? swept.ledgers : [];
-  return new Set(ledgers.filter((l) => isObject(l) && l.state === 'closed').map((l) => l.name));
+  return new Set(ledgers.filter((l) => isObject(l) && (l.state === 'closed' || l.state === 'foreign')).map((l) => l.name));
 }
 
 /**
@@ -7584,7 +7584,7 @@ async function stampLedgers(event) {
   if (!found.exists || !ledgerNames(found.dir).length) return;
   const mod = await loadLedgerModule();
   const swept = mod ? runSweep(mod, str(event.cwd, process.cwd())) : null;
-  const skip = closedNames(swept);
+  const skip = unstampedNames(swept);
   const { branch, head, dirty } = repoFacts(str(event.cwd, process.cwd()));
   appendToLedgers(found, `\n## Compaction ${new Date().toISOString()} (trigger: ${triggerOf(event)}) — branch ${branch} · HEAD ${head} · ${dirty} dirty files — re-read this ledger before continuing\n`, skip);
   if (!ledgerNames(found.dir).some((n) => !skip.has(n))) return;
