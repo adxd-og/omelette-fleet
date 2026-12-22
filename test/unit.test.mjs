@@ -970,6 +970,22 @@ const oneTool = (run, overrides = {}) => fakeUnit({
   tools: [{ name: 'fake_one', kind: 'research', description: 'd', inputSchema: { type: 'object', properties: {} }, run }], ...overrides,
 });
 
+test('after shutdown a call still unwinding starts no other process: a pipeline\'s next stage would outlive the server', async () => {
+  const { dir, env: e } = env(null);
+  const [ready, second] = [join(dir, 'ready'), join(dir, 'second')];
+  let rt;
+  const run = async (_a, ctx) => {
+    const first = ctx.spawn({ args: ['-e', `require('fs').writeFileSync(${JSON.stringify(ready)}, ''); setTimeout(() => {}, 10000)`] });
+    const poll = setInterval(() => { if (existsSync(ready)) { clearInterval(poll); rt.shutdown(); } }, 10);
+    await first;
+    return (await ctx.spawn({ args: ['-e', `require('fs').writeFileSync(${JSON.stringify(second)}, '')`] })).stdout;
+  };
+  rt = createUnitRuntime(oneTool(run), { env: e });
+  const r = await rt.callTool('fake_one', {});
+  assert.equal(existsSync(second), false, 'the second stage ran');
+  assert.equal(r.isError, true);
+});
+
 test('the warning for a configured model outside the catalog names what runs instead', async () => {
   const run = (_a, ctx) => `model=${ctx.model}`;
   const config = { units: { fake: { model: 'm-gone' } } };

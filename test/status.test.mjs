@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, existsSync, statSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, existsSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createStatus, previewText, STATUS_SCHEMA } from '../core/status.mjs';
 
 function make(enabled = true) {
@@ -172,4 +174,33 @@ test('the log line carries schema 2', () => {
   const lines = readFileSync(join(dir, 'fleet-log.ndjson'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(lines.length, 2);
   assert.ok(lines.every((l) => l.schema === 2), JSON.stringify(lines));
+});
+
+test('a SIGTERM the moment a server\'s first snapshot appears is handled: exit 0, no snapshot left', { timeout: 20_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'omelette-status-term-'));
+  // The server signals itself inside the rename that puts its snapshot in place: no later moment is the first.
+  const preload = join(dir, 'preload.mjs');
+  writeFileSync(preload, [
+    "import fs from 'node:fs';",
+    "import { syncBuiltinESMExports } from 'node:module';",
+    'const rename = fs.renameSync;',
+    'let first = true;',
+    'fs.renameSync = (from, to) => {',
+    '  rename(from, to);',
+    "  if (first && /status-gemini-\\d+\\.json$/.test(to)) { first = false; process.kill(process.pid, 'SIGTERM'); }",
+    '};',
+    'syncBuiltinESMExports();',
+  ].join('\n'));
+  const server = fileURLToPath(new URL('../servers/gemini.mjs', import.meta.url));
+  const env = { ...process.env, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' };
+  delete env.OMELETTE_STATUS;
+  const child = spawn(process.execPath, ['--import', preload, server], { cwd: dir, env, stdio: ['pipe', 'ignore', 'pipe'] });
+  let err = '';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (c) => { err += c; });
+  const killer = setTimeout(() => child.kill('SIGKILL'), 10_000);
+  const exit = await new Promise((resolve) => child.on('close', (code, signal) => resolve({ code, signal })));
+  clearTimeout(killer);
+  assert.deepEqual(readdirSync(dir).filter((n) => n.startsWith('status-')), []);
+  assert.deepEqual(exit, { code: 0, signal: null }, err);
 });

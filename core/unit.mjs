@@ -321,8 +321,10 @@ function answerResult(store, args, unitName) {
  * probe would walk away from a child that keeps running on the operator's
  * subscription. Anything else — undefined included — means "whatever the
  * config says", which is what every unit server gets.
+ * `bootStatus: false` leaves the first status snapshot to the caller
+ * (`status.boot()`): startUnit writes it once its signal handlers are there.
  */
-export function createUnitRuntime(unit, { env = process.env, progressEveryMs = PROGRESS_EVERY_MS, onResult = null, cancel = null } = {}) {
+export function createUnitRuntime(unit, { env = process.env, progressEveryMs = PROGRESS_EVERY_MS, onResult = null, cancel = null, bootStatus = true } = {}) {
   const log = makeLog(unit.name);
   const warnOnce = makeOnceLog(log);
   // ONCE, at unit start, in the SERVER's own cwd: a relative override is
@@ -378,17 +380,21 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
     spawnTools,
     resolve: () => { const c = cfgFor(); return { dir: c.home, enabled: c.values.status }; },
   });
-  status.boot();
+  if (bootStatus) status.boot();
   // The feed tokens of the calls running now: added when status.start() hands
   // one out, removed in finish(). shutdown() closes whatever is left, so a
   // signal during a call leaves an `end` beside its `start`, never a lone one.
   const openTokens = new Set();
+  // Set by shutdown(): a call that is still unwinding when its process was
+  // killed (a pipeline between two stages) must not start another one.
+  let stopped = false;
   // Retention runs at boot as well as after every write: a `resultsKeep`
   // lowered while this server was down should not wait for the next call.
   const bootCfg = cfgFor();
   if (bootCfg.values.results) storeFor(bootCfg).prune();
 
   function spawnFor(cfg, { args, cwd, stdinText, extraEnv, hardKillMs, outputCap, killGroupOnExit, outFd, wrap }, signal) {
+    if (stopped) return Promise.reject(new Error('the server is shutting down — nothing more is started'));
     // Held to what a timer can hold: a timeout key is refused above it, and an
     // adapter's own sum (gemini's grace on top of `timeoutS`) is not.
     const timeoutMs = Math.min(hardKillMs ?? cfg.values.timeoutS * 1000, MAX_TIMER_MS);
@@ -692,7 +698,8 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
   // tools/list must show only the public MCP shape.
   const tools = allTools.map(({ run, kind, mutateGate, modelKey, ...pub }) => pub);
   /**
-   * The server is going away: the calls still running end in the feed first,
+   * The server is going away: no call starts another vendor process from here
+   * on; the calls still running end in the feed first,
    * as `cancelled` (no spool record: there is no answer to keep), then the
    * runs sweeper stops (core/runs.mjs's stopSweeps: no further chmod or rm), then the
    * vendor process groups it still runs go (their hard-kill timers die with
@@ -701,6 +708,7 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
    * then this process's status snapshot. Never throws.
    */
   function shutdown() {
+    stopped = true;
     for (const token of openTokens) {
       status.end(token, 'cancelled', 'server shut down before the call finished', { resultId: token.resultId });
     }
@@ -734,7 +742,7 @@ export function startUnit(unit, opts = {}) {
     process.exitCode = 1;
     return null;
   }
-  const rt = createUnitRuntime(unit, opts);
+  const rt = createUnitRuntime(unit, { ...opts, bootStatus: false });
   const cfg = rt.cfgFor();
   rt.warnConfig(cfg);
   // WHERE THIS SERVER STANDS decides how much contract it sends: Claude Code
@@ -775,5 +783,9 @@ export function startUnit(unit, opts = {}) {
     env: opts.env || process.env,
     onShutdown: () => rt.shutdown(),
   });
+  // After `serve` installed the signal handlers: a signal that comes as the
+  // snapshot appears still ends in shutdown(), which removes it. No frame has
+  // been read yet — stdin's events come after this function returns.
+  rt.status.boot();
   return rt;
 }
