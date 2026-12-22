@@ -1,13 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, unlinkSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   unitConfig, effectiveMode, allowWriteUnits, loadFleetConfig, writeFleetConfig, fleetHome, fleetSettings,
   coerce, AGENT_SETTINGS_SCHEMA, HANDOFF_SCHEMA, SETTINGS_SCHEMA, handoffSettings, CONFIG_VERSION, KEY_SCHEMA,
-  WORKFLOW_SCHEMA, workflowSettings,
+  WORKFLOW_SCHEMA, workflowSettings, configRefusal,
 } from '../core/config.mjs';
+import { recordGuard } from '../core/guards.mjs';
+import { createStatus, makeFleetHome } from '../core/status.mjs';
+import { cachedCheck } from '../core/update.mjs';
 
 function home(config) {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-cfg-'));
@@ -457,4 +460,99 @@ test('an agent model holding a C1 control or a bidi override is rejected — def
   const good = agentSettings({ OMELETTE_HOME: home({ agents: { coder: { model: 'opus' } } }) });
   assert.equal(good.sources.coder.model, 'file');
   assert.deepEqual(good.warnings, []);
+});
+
+// ── the config layer, 2026-12-23 ─────────────────────────────────────────────
+
+test('a key every object inherits is an unknown key like any other: units, defaults, handoff and workflow warn about it', () => {
+  const env = { OMELETTE_HOME: home('{"defaults":{"valueOf":1},"units":{"codex":{"toString":1,"__proto__":1}},"handoff":{"constructor":1},"workflow":{"toString":1}}') };
+  const said = [unitConfig({ unit: 'codex', env }), handoffSettings(env), workflowSettings(env)].flatMap((r) => r.warnings);
+  assert.deepEqual(said.sort(), [
+    'defaults.valueOf', 'handoff.constructor', 'units.codex.__proto__', 'units.codex.toString', 'workflow.toString',
+  ].map((key) => `fleet config: ${key} is not a known key — ignored`));
+});
+
+test('the cached parse is reused only for the same file: a link moved to another of the same mtime and size, and an edit that keeps the mtime, are read', { skip: process.platform === 'win32' && 'POSIX links' }, () => {
+  const dir = home();
+  const env = { OMELETTE_HOME: dir };
+  const path = join(dir, 'fleet.config.json');
+  const at = new Date('2026-12-01T00:00:00Z');
+  const plant = (name, keep) => {
+    writeFileSync(join(dir, name), JSON.stringify({ units: { codex: { resultsKeep: keep } } }));
+    utimesSync(join(dir, name), at, at);
+  };
+  const keep = () => loadFleetConfig(env).config.units.codex.resultsKeep;
+  plant('a.json', 1);
+  plant('b.json', 2);
+  symlinkSync('a.json', path);
+  assert.equal(keep(), 1);
+  assert.equal(loadFleetConfig(env).config, loadFleetConfig(env).config, 'an unchanged file is not parsed again');
+  unlinkSync(path);
+  symlinkSync('b.json', path);
+  assert.equal(keep(), 2, 'another inode');
+  plant('b.json', 33);
+  assert.equal(keep(), 33, 'another size');
+});
+
+test('a fleet home this package makes is 0700 at every writer, and one that exists keeps its mode', { skip: process.platform === 'win32' && 'POSIX modes' }, async () => {
+  const root = home();
+  const feed = (dir) => createStatus({ unit: 'codex', spawnTools: new Set(), resolve: () => ({ dir, enabled: true }) }).boot();
+  const offline = async () => { throw new Error('offline'); };
+  const writers = {
+    config: (dir) => writeFleetConfig({}, { OMELETTE_HOME: dir }),
+    guards: (dir) => recordGuard(join(root, 'guard.mjs'), 'x', '1.0.0', { OMELETTE_HOME: dir }),
+    status: feed,
+    update: (dir) => cachedCheck({ home: dir, current: '0.1.0', fetchImpl: offline }),
+  };
+  const before = process.umask(0o022);
+  try {
+    for (const [name, write] of Object.entries(writers)) {
+      const made = join(root, name);
+      await write(made);
+      assert.equal(statSync(made).mode & 0o777, 0o700, `${name}: made`);
+      const kept = join(root, `${name}-kept`);
+      mkdirSync(kept);
+      chmodSync(kept, 0o755);
+      await write(kept);
+      assert.equal(statSync(kept).mode & 0o777, 0o755, `${name}: kept`);
+    }
+  } finally { process.umask(before); }
+});
+
+test('a relative OMELETTE_HOME makes no directory, whoever writes', () => {
+  const env = { OMELETTE_HOME: '~/fleet-c2' };
+  assert.match(configRefusal(env), /"~\/fleet-c2".*not an absolute path/);
+  // From a directory of its own: a directory named `~` in the checkout is one `rm -rf ~` away from the reader's home.
+  const from = process.cwd();
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-relative-home-')));
+  process.chdir(cwd);
+  try {
+    for (const write of [() => writeFleetConfig({}, env), () => recordGuard('/x/guard.mjs', 'x', '1.0.0', env), () => makeFleetHome(fleetHome(env))]) {
+      assert.throws(write, /~\/fleet-c2 is not an absolute path/);
+    }
+    assert.deepEqual(readdirSync(cwd), []);
+  } finally { process.chdir(from); }
+});
+
+test('a JSON error names the place where the file stops being JSON and holds no byte of it', () => {
+  for (const [text, position, line, column] of [
+    ['{"units": sk-SECRET}', 10, 1, 11],
+    ['{\n  "a": 1,\n  "b": [1, 2, sk-SECRET]\n}', 26, 3, 15],
+    ['{"a": {"b": true,}}', 17, 1, 18],
+    ['{"a": "sk-SECRET', 6, 1, 7], // the string nobody closed
+    ['{"a": "\\q sk-SECRET"}', 6, 1, 7],
+    ['{"a": "\\u00e9\\n" sk-SECRET}', 17, 1, 18],
+    ['{"a" "sk-SECRET"}', 5, 1, 6],
+    ['{sk-SECRET: 1}', 1, 1, 2],
+    ['{"a": 01}', 7, 1, 8],
+    ['{"a": -1.5e+3, "b": [], "c": {}, "d": null} sk-SECRET', 44, 1, 45],
+    ['[1, 2}', 5, 1, 6],
+    ['{"a": 1', 7, 1, 8],
+    ['', 0, 1, 1],
+    ['\ufeff{}', 0, 1, 1],
+  ]) {
+    assert.throws(() => JSON.parse(text), undefined, text);
+    const dir = home(text);
+    assert.equal(loadFleetConfig({ OMELETTE_HOME: dir }).error, `${join(dir, 'fleet.config.json')}: not valid JSON at position ${position} (line ${line}, column ${column})`, text);
+  }
 });

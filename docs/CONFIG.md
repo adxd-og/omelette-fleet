@@ -61,6 +61,8 @@ $OMELETTE_HOME/fleet.config.json      # OMELETTE_HOME set
 
 `OMELETTE_HOME` (the fleet home) also holds the status feed (`status-<unit>-<pid>.json`, `fleet-log.ndjson`), the result spool (`results/<unit>/<resultId>.md`, and `results/mistral/exports/`), Mistral's two Vibe homes (`vibe/review/`, `vibe/repro/`, [below](#the-mistral-unit-keys-and-homes)), the update-check cache (`update-check.json`) and the record of the guard scripts `rules --hooks` rendered (`guards.json`, [below](#guards-json)). The file is optional: with no file at all, every unit runs on built-in defaults, read-only, with no warnings. `omelette-fleet set` writes it atomically (temp file + rename) with mode `0600` and `"version": 1`; through a symlinked config it writes the link's target and leaves the link a link.
 
+`OMELETTE_HOME` must be an absolute path. A relative one, `~/fleet` included (nothing expands `~` in a JSON `env` block), would name another directory in every project, so it is refused like a broken config ([Live reload](#live-reload)): no unit server starts and nothing is rendered. A fleet home the package makes is `0700`, as is any missing directory above it; one that exists keeps its mode.
+
 ## Shape
 
 The shipped `examples/fleet.config.json`, which `install` copies into a new fleet home, carries only what an operator decides — which units run, their mode, timeouts and web search, the status feed, Gemini's model, which has no built-in default, and Mistral's timeout and `reproKeep` — and every key it omits follows the package's defaults, release by release:
@@ -672,7 +674,7 @@ Fleet-wide:
 
 | Variable | Effect |
 |---|---|
-| `OMELETTE_HOME` | The fleet home: [Location](#location) lists what it holds. Default `~/.omelette` |
+| `OMELETTE_HOME` | The fleet home, an absolute path: [Location](#location) lists what it holds. Default `~/.omelette` |
 | `OMELETTE_STATUS` | Overrides `status` for **every** unit (boolean words accepted). Source is reported as `env:OMELETTE_STATUS` |
 | `OMELETTE_ALLOW_WRITE` | Comma-separated list of units whose `workspace-write` request is honoured. **The second key of the write ceiling** — see [SECURITY.md](SECURITY.md) |
 | `ORION_ALLOW_GEMINI_MUTATE=1` | Legacy alias: opens the ceiling for `gemini` only |
@@ -719,9 +721,9 @@ The mod's three options (`autoOpen`, `animate`, `handoffGate`) are not in `fleet
 
 ## Live reload
 
-The file is `stat`ed on **every** resolution and re-parsed only when its mtime changes. A toggle therefore takes effect on the next tool call — no server restart, no session restart.
+The file is `stat`ed on **every** resolution and re-parsed only when it is another file (device or inode) or its size or mtime changed. A toggle therefore takes effect on the next tool call — no server restart, no session restart.
 
-A file that cannot be read as a JSON object is **broken**: unparsable (a byte-order mark and an empty file count), or a path that exists but cannot be resolved (a dangling link, a link loop). So is a config whose fleet home is a dangling link, or lies below one (a moved dotfiles directory, a link into a volume that is not mounted); the message names the link and where it ends. A path with nothing at it and no such link on the way is an absent file, which runs on the built-in defaults: a fleet home that does not exist yet, and also a home written as a plain path on a volume that is not mounted, which looks the same. A running server keeps the last good parse of that same file. With no good parse, `rules` and `install --rules` write nothing, a unit server refuses to start, a running server refuses the tools that run its vendor CLI (`<unit>_models` and `<unit>_result` still answer), and `doctor` prints a `FAULT` and exits 1. The config layer cannot throw into a tool call. Warnings are logged once per process (stderr, prefixed with the unit name) rather than repeated on every call.
+A file that cannot be read as a JSON object is **broken**: unparsable (a byte-order mark and an empty file count; the message gives the position, line and column, and quotes nothing of the file), or a path that exists but cannot be resolved (a dangling link, a link loop). So is a config whose fleet home is a dangling link, or lies below one (a moved dotfiles directory, a link into a volume that is not mounted); the message names the link and where it ends. A path with nothing at it and no such link on the way is an absent file, which runs on the built-in defaults: a fleet home that does not exist yet, and also a home written as a plain path on a volume that is not mounted, which looks the same. A running server keeps the last good parse of that same file. With no good parse, `rules` and `install --rules` write nothing, a unit server refuses to start, a running server refuses the tools that run its vendor CLI (`<unit>_models` and `<unit>_result` still answer), and `doctor` prints a `FAULT` and exits 1. The config layer cannot throw into a tool call. Warnings are logged once per process (stderr, prefixed with the unit name) rather than repeated on every call.
 
 `contract` is read when a unit server starts, and the `agents`, `handoff` and `workflow` blocks are the other exception, for a plain reason: nothing reads any of them at call time. They are rendered into files on disk — `agents` into the sub-agent definitions by `rules --agents`, `handoff` into the guard script by `rules --hooks`, `workflow` into the rules file by `rules` — and until you run that command, the config and the files a session is reading disagree. (`hygiene` is read at every sweep and is not an exception.)
 

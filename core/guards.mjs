@@ -9,9 +9,10 @@
  * the recorded value — a guard a cloned repository ships is not one of ours.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, renameSync, unlinkSync, writeSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fleetHome } from './config.mjs';
+import { makeFleetHome } from './status.mjs';
 
 export const GUARDS_FILE = 'guards.json';
 
@@ -100,7 +101,7 @@ export function recordGuard(path, text, version, env = process.env) {
   const records = readGuardRecords(env);
   const sha256 = sha256Of(Buffer.from(text, 'utf8'));
   for (const key of guardKeys(path)) records[key] = { sha256, version };
-  mkdirSync(home, { recursive: true });
+  makeFleetHome(home);
   const tmp = `${target}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   const fd = openSync(tmp, 'wx', 0o600);
   let open = true;

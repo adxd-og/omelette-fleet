@@ -27,11 +27,11 @@
  * `detectInstall` and the `update` command, and by nothing else.
  */
 import { randomBytes } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fleetHome, fleetSettings } from './config.mjs';
-import { readRegularFile } from './status.mjs';
+import { makeFleetHome, readRegularFile } from './status.mjs';
 
 export const RELEASES_URL = 'https://api.github.com/repos/adxd-og/omelette-fleet/releases/latest';
 export const RELEASES_PAGE = 'https://github.com/adxd-og/omelette-fleet/releases/latest';
@@ -201,7 +201,7 @@ function writeCache(file, data) {
   let tmp = null;
   let fd = null;
   try {
-    mkdirSync(dirname(file), { recursive: true });
+    makeFleetHome(dirname(file));
     const name = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
     fd = openSync(name, 'wx', 0o600);
     tmp = name; // ours from here on: any later failure removes it

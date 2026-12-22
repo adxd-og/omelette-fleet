@@ -57,7 +57,7 @@ import { basename, dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { STDERR_CAP, absolutePathEntries, killLiveGroups, runProcess } from '../core/spawn.mjs';
 import { describeStraggler, scanStragglers, stragglerNote } from '../core/stragglers.mjs';
-import { readRegularFile } from '../core/status.mjs';
+import { makeFleetHome, readRegularFile } from '../core/status.mjs';
 import { visible } from '../core/log.mjs';
 import { callUnitServer } from '../core/client.mjs';
 import { AGENT_SETTINGS_SCHEMA, HANDOFF_SCHEMA, HYGIENE_SCHEMA, KEY_SCHEMA, SETTINGS_SCHEMA, WORKFLOW_SCHEMA, coerce, configPath, configRefusal, fileWarnings, fleetHome, fleetSettings, handoffSettings, hygieneSettings, unitConfig, workflowSettings, writeFleetConfig } from '../core/config.mjs';
@@ -939,7 +939,7 @@ function probeHome(env = process.env) {
   const dir = fleetHome(env);
   const probe = join(dir, `.doctor-${process.pid}.tmp`);
   try {
-    mkdirSync(dir, { recursive: true });
+    makeFleetHome(dir);
     writeFileSync(probe, 'ok', { mode: 0o600, flag: 'wx' });
     unlinkSync(probe);
     return { dir, writable: true, error: null };
@@ -1774,7 +1774,7 @@ function planConfig(env = process.env) {
 }
 
 function writeConfigFromExample(plan) {
-  mkdirSync(dirname(plan.target), { recursive: true });
+  makeFleetHome(dirname(plan.target));
   // 'wx': planConfig's existsSync follows a link, so a DANGLING one reads as
   // absent — and a plain write would then create the file it points at. O_EXCL
   // refuses any name that exists, a link included.

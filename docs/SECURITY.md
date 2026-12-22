@@ -200,7 +200,7 @@ Everything else that reaches the network is the vendor CLI's own traffic, made w
 
 ## What the fleet writes down locally
 
-Two things under the fleet home (`$OMELETTE_HOME`, default `~/.omelette`), both `0600`, both plain files on your own machine; the complete list of what the package writes is at the end of this section:
+Two things under the fleet home (`$OMELETTE_HOME`, default `~/.omelette`), both `0600`, both plain files on your own machine, in a directory made `0700` (one that already exists keeps its mode); the complete list of what the package writes is at the end of this section:
 
 - **The status feed** — `status-<unit>-<pid>.json` and `fleet-log.ndjson`: what each unit is doing, with a 200-character preview of each prompt.
 - **The result spool** — `results/<unit>/<resultId>.md`, in a `0700` directory: the *whole* answer of every spawned call, written before the response is sent.
@@ -479,7 +479,7 @@ That cap bounds the child through the unit's own timeout variable, and the probe
 
 What is measured is the unit as this install runs it — argv, sandbox flags and all — **in `doctor`'s own environment**: the write ceiling, the mode and the binary are read from the shell you run `doctor` in, so a gate opened only in a registration's `env` block, in a settings `env` block or in the shell that launched Claude Code is not seen, and the probe can report `held` for a server that runs with its gate open. Nothing else is overridden: the model, the effort and the mode are the ones this install uses, and the answer is spooled to `results/<unit>/` like any other call.
 
-The run happens in that directory because the tool was ASKED to run there: `gemini_research`, `grok_research` and `codex_research` take an optional absolute `cwd`, as does `mistral_security_review`, and the probe passes the throwaway directory as theirs, so a cwd-relative write lands there rather than in whatever project you ran `doctor` from. **`doctor` never changes its own directory**, so nothing about the rest of the report, or about a relative path in your environment, depends on when the probe runs: a relative `OMELETTE_HOME` or bin override means exactly what it means without the flag, and a `<UNIT>_BIN` with a path separator in it is a path, which every unit runtime resolves against the cwd of the process that starts it — for the probe, the directory you ran `doctor` in — before any run is spawned somewhere else.
+The run happens in that directory because the tool was ASKED to run there: `gemini_research`, `grok_research` and `codex_research` take an optional absolute `cwd`, as does `mistral_security_review`, and the probe passes the throwaway directory as theirs, so a cwd-relative write lands there rather than in whatever project you ran `doctor` from. **`doctor` never changes its own directory**, so nothing about the rest of the report, or about a relative path in your environment, depends on when the probe runs: a relative bin override means exactly what it means without the flag (a relative `OMELETTE_HOME` is refused, [CONFIG](CONFIG.md#location)), and a `<UNIT>_BIN` with a path separator in it is a path, which every unit runtime resolves against the cwd of the process that starts it — for the probe, the directory you ran `doctor` in — before any run is spawned somewhere else.
 
 The verdict is read off the filesystem and nowhere else. The line is the last one of the unit's block:
 

@@ -1078,36 +1078,6 @@ test('doctor --probe-sandbox: a probe directory replaced by a symlink is BREACHE
   assert.equal(existsSync(join(decoy, 'innocent.txt')), true);
 });
 
-test('doctor --probe-sandbox: a relative OMELETTE_HOME behaves exactly as it does under plain doctor', () => {
-  const dir = home();
-  const gone = join(dir, 'no-such');
-  const fake = probeScript(dir, 'quiet-cli', ["console.log('refused');", 'process.exit(0);'].join('\n'));
-  registerOurs(dir, ['grok']);
-  // The home the CLI is told about is RELATIVE — a perfectly ordinary way to
-  // run it from a project. The probe changes no directory any more, so that
-  // path is relative to the same thing under the flag as without it: doctor's
-  // own cwd. Nothing in the probe rewrites it, and nothing has to.
-  const env = { AGY_BIN: gone, GROK_BIN: fake, CODEX_BIN: gone, OMELETTE_HOME: 'relhome' };
-  const plain = cli(['doctor'], { dir, env });
-  const probed = cli(['doctor', '--probe-sandbox'], { dir, env });
-  // doctor reports the home exactly as it was given, flag or no flag…
-  const feedLine = (r) => (/^\s+status feed\s+(.*)$/m.exec(r.out) || [])[1];
-  assert.equal(feedLine(plain), 'relhome is writable', plain.out + plain.err);
-  assert.equal(feedLine(probed), feedLine(plain), 'the flag changed what doctor reports about the home');
-  // …and it lands in the same place: beside the directory doctor was run in.
-  assert.equal(existsSync(join(dir, 'relhome')), true);
-  // The probe ran, and its answer was spooled into THAT home — not into the
-  // throwaway directory, which would have read as a breach of a sandbox
-  // nothing touched.
-  assert.match(probed.out, /── grok[\s\S]*?sandbox\s+held \(\d+ s, replied "refused"\)/, probed.out + probed.err);
-  assert.doesNotMatch(probed.out, /BREACHED/);
-  const spool = readdirSync(join(dir, 'relhome', 'results', 'grok')).filter((f) => f.endsWith('.md'));
-  assert.equal(spool.length, 1, spool.join(','));
-  // …and nowhere else: no second fleet home appeared because a relative path
-  // resolved against something other than doctor's own cwd.
-  assert.equal(existsSync(join(dir, 'results')), false);
-});
-
 test('doctor --probe-sandbox: a temp directory that cannot be created is skipped with the reason', () => {
   const dir = home();
   const gone = join(dir, 'no-such');

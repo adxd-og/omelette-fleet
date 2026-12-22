@@ -1,7 +1,7 @@
 /**
  * omelette-fleet :: core/status.mjs
  * The fleet status feed — what each unit is doing right now, for a menu-bar
- * app, a HUD, or `tail -f`.
+ * app, a HUD, or `tail -F` (the trim replaces the log: `-f` would stay on the old file).
  *
  * FILE CONTRACT (schema 2 since 1.6.0, schema 1 through 1.5.0 — readers are
  * built against this; changes bump the number, never silently reshape a field):
@@ -41,7 +41,7 @@ import {
   closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync,
   unlinkSync, writeFileSync, writeSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 
 export const STATUS_SCHEMA = 2;
 const LOG_TRIM_BYTES = 500 * 1024;
@@ -53,6 +53,18 @@ const NONBLOCK = constants.O_NONBLOCK || 0;
 const LOG_FLAGS = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | NOFOLLOW | NONBLOCK;
 // A plain O_RDONLY open of a FIFO (or of a link to one) waits for a writer — inside server start.
 const READ_FLAGS = constants.O_RDONLY | NOFOLLOW | NONBLOCK;
+
+/**
+ * Make the fleet home `dir`, private to its owner (0700), as is any directory
+ * made on the way to it; one that exists keeps its mode. THROWS, making nothing,
+ * when `dir` is not absolute (a relative one would land in whatever project the
+ * process stands in), and on an fs error. Every writer into the fleet home calls
+ * it first: core/config.mjs, core/guards.mjs, core/update.mjs and the feed below.
+ */
+export function makeFleetHome(dir) {
+  if (!isAbsolute(dir)) throw new Error(`the fleet home ${dir} is not an absolute path`);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+}
 
 /**
  * A fleet-home file's text, read through ONE fd: O_NOFOLLOW refuses a symlink
@@ -136,7 +148,7 @@ export function createStatus({ unit, spawnTools, resolve, pid = process.pid }) {
   function writeSnapshot() {
     try {
       const { dir, snapshot } = paths();
-      mkdirSync(dir, { recursive: true });
+      makeFleetHome(dir);
       writeAtomic(snapshot, JSON.stringify({
         schema: STATUS_SCHEMA,
         unit,
@@ -159,7 +171,7 @@ export function createStatus({ unit, spawnTools, resolve, pid = process.pid }) {
     let fd = null;
     try {
       const { dir, log } = paths();
-      mkdirSync(dir, { recursive: true });
+      makeFleetHome(dir);
       fd = openSync(log, LOG_FLAGS, 0o600);
       const st = fstatSync(fd);
       if (!st.isFile()) return;

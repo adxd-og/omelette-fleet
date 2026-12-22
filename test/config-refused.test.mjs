@@ -31,7 +31,7 @@ const GOOD = JSON.stringify({
   units: { codex: { enabled: false } },
 });
 const BROKEN = GOOD.replace(/\}$/, ',}'); // the trailing comma a hand edit leaves
-const PARSE_ERROR = (() => { try { JSON.parse(BROKEN); } catch (e) { return e.message; } throw new Error('BROKEN parses'); })();
+const PARSE_ERROR = `not valid JSON at position ${BROKEN.length - 1} (line 1, column ${BROKEN.length})`;
 
 function setup(config) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-config-refused-')));
@@ -256,6 +256,26 @@ test('a fleet home that does not exist is an absent config, below a link that re
     assert.match(cli(p, ['install', '--units', 'codex', '--force', '--dry-run'], { env }).out, /^config {2}would write /m);
     assert.equal(cli(p, ['install', '--units', 'codex', '--force'], { env }).code, 0);
     assert.ok(existsSync(join(env.OMELETTE_HOME, 'fleet.config.json')));
+  }
+});
+
+test('an OMELETTE_HOME that is not an absolute path is refused by name everywhere, no unit runs and no directory is made', { skip: !posix && 'a shebang' }, () => {
+  for (const home of ['~/.omelette', 'fleet', './fleet/']) {
+    const p = setup();
+    const o = { env: { OMELETTE_HOME: home } };
+    const sentence = refusalOf(p, o);
+    assert.ok(sentence.includes(`OMELETTE_HOME is ${JSON.stringify(home)}`) && /not an absolute path/.test(sentence) && /`env` block/.test(sentence), sentence);
+    const s = serve(p, 'codex', o);
+    assert.deepEqual([s.code, s.out, s.err], [1, '', `[codex] ${sentence}\n`]);
+    assert.equal(count(cli(p, ['show', 'codex'], o).out, sentence), 1);
+    assert.notEqual(cli(p, ['set', 'codex.timeoutS=700'], o).code, 0);
+    assert.equal(cli(p, ['install', '--rules'], o).code, 1);
+    assert.deepEqual(readdirSync(p.proj), [], home);
+    const { ran, env } = registerFakeCodex(p);
+    const d = cli(p, ['doctor', '--probe-sandbox'], { env: { ...env, ...o.env } });
+    assert.equal(d.code, 1, d.out);
+    assert.equal(d.out.split('\n')[1], `FAULT         ${sentence}`);
+    assert.equal(existsSync(ran), false, 'the vendor CLI ran');
   }
 });
 

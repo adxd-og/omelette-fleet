@@ -23,14 +23,15 @@
  * config value is visible instead of mysterious.
  *
  * READ PER CALL: the file is stat'ed on every resolution (parsed again only
- * when mtime changes), so a toggle takes effect on the next tool call without
- * restarting the session. A file that breaks under a RUNNING server is a
+ * when it is another file, or its size or mtime changed), so a toggle takes
+ * effect on the next tool call without restarting the session. A file that breaks under a RUNNING server is a
  * WARNING, never an exception: the last good parse stays in force. With no good
  * parse to keep — a server's start, a call that would run the unit, `rules`,
  * `doctor` — a file that cannot be read is refused (configRefusal): nobody knows
  * what it says, and the built-in defaults would switch a disabled unit back on.
  * Only a path with nothing at it, and no dangling link on the way to it, is an
- * absent file, and runs on the defaults.
+ * absent file, and runs on the defaults. An OMELETTE_HOME that is not absolute is
+ * refused the same way: it would name another file in every directory.
  *
  * THE CEILING — the one rule that keeps a config file from being a foot-gun:
  * the config ALONE opens no writing and no tool that runs code (what a run may
@@ -42,11 +43,11 @@
  * not implement a mode (supportedModes[mode] falsy) refuses it explicitly.
  * ORION_ALLOW_GEMINI_MUTATE=1 is honoured as a legacy alias for `gemini`.
  */
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { INVISIBLE_CHARS } from './log.mjs';
-import { readRegularFile } from './status.mjs';
+import { makeFleetHome, readRegularFile } from './status.mjs';
 import { SERVER_UNITS } from './stragglers.mjs';
 
 export const CONFIG_VERSION = 1;
@@ -169,7 +170,11 @@ export function hasFormatChar(value) {
   return INVISIBLE_CHARS.test(String(value));
 }
 
-let cache = { path: null, mtimeMs: -1, data: null, error: null, broken: false };
+/** `file`: which file the parse is of, and in what state (fileState); null when nothing was read. */
+let cache = { path: null, file: null, data: null, error: null, broken: false };
+
+/** What tells one state of one file from another: a link moved to a file of the same mtime is another file. */
+const fileState = ({ dev, ino, size, mtimeMs }) => `${dev}:${ino}:${size}:${mtimeMs}`;
 
 /** Is anything at `path`, a dangling link included? A failure to look other than ENOENT is not absence. */
 function isThere(path) {
@@ -209,51 +214,134 @@ function readFailure(path, e) {
 }
 
 /**
- * Read the fleet config (cached by mtime). Never throws. `broken` is true when
- * something is at the path and could not be read as a JSON object — a link that
- * leads nowhere, there or above it, and a directory that cannot be entered
- * included; a newer `version` is an `error` to report and not a broken file. A
- * broken file is read again every time: what mends it (a chmod, a link's target)
- * may leave the mtime.
+ * The offset at which `text`, which JSON.parse refused, stops being JSON: of the
+ * first token that cannot stand there, or its length when it only ends too
+ * early. Counted here because V8 gives a position for some errors only, and for
+ * the others quotes the text around them.
+ */
+function jsonErrorAt(text) {
+  const SPACE = /[ \t\n\r]*/y;
+  const SCALAR = /true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+  const ESCAPE = /\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4})/y;
+  let at = 0;
+  const take = (re) => {
+    re.lastIndex = at;
+    if (!re.test(text)) return false;
+    at = re.lastIndex;
+    return true;
+  };
+  /** Past the string that opens at `at`; false, and `at` left on its quote, when it is not a whole one. */
+  const takeString = () => {
+    const start = at;
+    for (at += 1; at < text.length && text[at] >= ' ';) {
+      if (text[at] === '"') { at += 1; return true; }
+      if (text[at] !== '\\') at += 1;
+      else if (!take(ESCAPE)) break;
+    }
+    at = start;
+    return false;
+  };
+  const closers = []; // of the blocks open at `at`, innermost last
+  let next = 'value'; // or 'key', or 'after' a value; `first`: the block just opened, so it may close here
+  let first = false;
+  for (;;) {
+    take(SPACE);
+    const c = text[at];
+    if (c === undefined) return at;
+    const closer = closers[closers.length - 1];
+    if (c === closer && (next === 'after' || first)) {
+      closers.pop();
+      at += 1;
+      next = 'after';
+      first = false;
+    } else if (next === 'after') {
+      if (c !== ',' || !closer) return at;
+      at += 1;
+      next = closer === '}' ? 'key' : 'value';
+    } else if (next === 'key') {
+      if (c !== '"' || !takeString()) return at;
+      take(SPACE);
+      if (text[at] !== ':') return at;
+      at += 1;
+      next = 'value';
+      first = false;
+    } else if (c === '{' || c === '[') {
+      closers.push(c === '{' ? '}' : ']');
+      at += 1;
+      next = c === '{' ? 'key' : 'value';
+      first = true;
+    } else {
+      if (!(c === '"' ? takeString() : take(SCALAR))) return at;
+      next = 'after';
+      first = false;
+    }
+  }
+}
+
+/** JSON.parse whose error says where, and never quotes the text: a config can hold what does not belong in a log. */
+function parseJson(text) {
+  try { return JSON.parse(text); } catch {
+    const at = jsonErrorAt(text);
+    const lines = text.slice(0, at).split('\n');
+    throw new Error(`not valid JSON at position ${at} (line ${lines.length}, column ${lines[lines.length - 1].length + 1})`);
+  }
+}
+
+/** Why OMELETTE_HOME names no fleet home: it is set and not absolute. Null when it is absolute, unset or blank. */
+function homeError(env) {
+  const given = String(env.OMELETTE_HOME || '').trim();
+  return !given || isAbsolute(given) ? null
+    : `OMELETTE_HOME is ${JSON.stringify(given)}, which is not an absolute path (nothing expands \`~\` in a JSON \`env\` block)`;
+}
+
+/**
+ * Read the fleet config (cached while its device, inode, size and mtime stand).
+ * Never throws. `broken` is true when something is at the path and could not be
+ * read as a JSON object — a link that leads nowhere, there or above it, and a
+ * directory that cannot be entered included; a newer `version` is an `error` to
+ * report and not a broken file. A broken file is read again every time: what mends it (a chmod, a link's target)
+ * may leave the mtime. Under an OMELETTE_HOME that is not absolute nothing is
+ * read: that is `broken` too, and `cure` says what ends it.
  */
 export function loadFleetConfig(env = process.env) {
   const path = configPath(env);
-  let mtimeMs = -1;
+  const noHome = homeError(env);
+  if (noHome) return { config: null, path, error: noHome, broken: true, cure: 'it is an absolute path, or unset for ~/.omelette' };
   try {
-    ({ mtimeMs } = statSync(path));
-    if (!cache.broken && cache.path === path && cache.mtimeMs === mtimeMs) return { config: cache.data, path, error: cache.error, broken: false };
+    const file = fileState(statSync(path));
+    if (!cache.broken && cache.path === path && cache.file === file) return { config: cache.data, path, error: cache.error, broken: false };
     // Through one O_NONBLOCK fd that must fstat as a regular file (core/status.mjs):
     // a FIFO at the config's name, or a link to one, would otherwise hold the server's start.
     const text = readRegularFile(path, () => true, { follow: true }); // a symlinked config is the operator's choice (stow, chezmoi); a FIFO at its end is still refused
     if (text === null) throw new Error('not a regular file');
-    const parsed = JSON.parse(text);
+    const parsed = parseJson(text);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('top-level must be an object');
     const error = typeof parsed.version === 'number' && parsed.version > CONFIG_VERSION
       ? `${path}: version ${parsed.version} is newer than this fleet understands (${CONFIG_VERSION}) — unknown keys will be ignored`
       : null;
-    cache = { path, mtimeMs, data: parsed, error, broken: false };
+    cache = { path, file, data: parsed, error, broken: false };
     return { config: parsed, path, error, broken: false };
   } catch (e) {
     if (isAbsent(path)) {
-      cache = { path, mtimeMs: -1, data: null, error: null, broken: false };
+      cache = { path, file: null, data: null, error: null, broken: false };
       return { config: null, path, error: null, broken: false };
     }
     const error = `${path}: ${readFailure(path, e)}`;
     // keep the last good parse of the SAME file; a different path starts clean
-    cache = { path, mtimeMs, data: cache.path === path ? cache.data : null, error, broken: true };
+    cache = { path, file: null, data: cache.path === path ? cache.data : null, error, broken: true };
     return { config: cache.data, path, error, broken: true };
   }
 }
 
 /** The refusal of one loadFleetConfig answer: null unless the file is broken and this process holds no good parse of it. */
-const refusalFor = ({ config, error, broken }) => (broken && !config
-  ? `fleet config: ${error} — no unit server will start and nothing is rendered until it is fixed, or removed to run on the built-in defaults`
+const refusalFor = ({ config, error, broken, cure = 'it is fixed, or removed to run on the built-in defaults' }) => (broken && !config
+  ? `fleet config: ${error} — no unit server will start and nothing is rendered until ${cure}`
   : null);
 
 /**
  * Why nothing may start or be rendered from the config file, as one sentence
- * naming the file and the reason — or null when it reads, or is absent. Said in
- * the same words by `rules`, `doctor` and `show`, by a unit server's start, and
+ * naming the file (or the OMELETTE_HOME that is not absolute) and the reason —
+ * or null when it reads, or is absent. Said in the same words by `rules`, `doctor` and `show`, by a unit server's start, and
  * (as `unitConfig`'s `refusal`) by a running one's calls that would run the unit.
  */
 export function configRefusal(env = process.env) {
@@ -691,7 +779,7 @@ function linkEnd(path) {
  */
 export function writeFleetConfig(config, env = process.env) {
   const path = configPath(env);
-  mkdirSync(fleetHome(env), { recursive: true });
+  makeFleetHome(fleetHome(env));
   const target = linkEnd(path);
   const tmp = `${target}.${process.pid}.tmp`;
   let fd;
@@ -708,6 +796,6 @@ export function writeFleetConfig(config, env = process.env) {
     try { unlinkSync(tmp); } catch { /* already gone */ }
     throw e;
   }
-  cache = { path: null, mtimeMs: -1, data: null, error: null, broken: false };
+  cache = { path: null, file: null, data: null, error: null, broken: false };
   return path;
 }
