@@ -55,7 +55,7 @@ import { accessSync, chmodSync, closeSync, constants, existsSync, fchmodSync, fs
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { absolutePathEntries, killLiveGroups, runProcess } from '../core/spawn.mjs';
+import { STDERR_CAP, absolutePathEntries, killLiveGroups, runProcess } from '../core/spawn.mjs';
 import { describeStraggler, scanStragglers, stragglerNote } from '../core/stragglers.mjs';
 import { readRegularFile } from '../core/status.mjs';
 import { visible } from '../core/log.mjs';
@@ -1717,6 +1717,8 @@ const addFromCopy = (id) => `claude mcp add-json -s user ${id} "$(cat '${copyPat
  * What `claude` said went wrong, one line. Its message may repeat the JSON it
  * was given, so each value of `env` in it is `…`: written plain, or with the
  * escapes of a JSON string. A short value is one only where it stands alone.
+ * Of a longer message runProcess keeps the end, and that may open in the
+ * middle of a value: with values to hide, none of it is shown.
  */
 function claudeSaid(r, env = {}) {
   const forms = Object.values(env).filter(Boolean)
@@ -1724,6 +1726,7 @@ function claudeSaid(r, env = {}) {
     .sort((a, b) => b.length - a.length)
     // Only a short value goes into a pattern: one of 40,000 characters is refused as too large, in an error that prints it.
     .map((v) => (v.length < 8 ? new RegExp(`(?<![A-Za-z0-9])${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9])`, 'g') : v));
+  if (forms.length && String(r.stderr || '').length >= STDERR_CAP) return `a message of ${STDERR_CAP} characters or more, not shown: it may hold part of a value`;
   const line = (s) => firstLine(forms.reduce((said, form) => said.replaceAll(form, '…'), String(s || '')));
   return line(r.stderr) || line(r.stdout) || 'no output';
 }
