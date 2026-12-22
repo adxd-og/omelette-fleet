@@ -145,6 +145,21 @@ test('caughtBy lists test files, uniqueCatches leaves out a mutant two files cat
   assert.equal(readFileSync(join(sb.dir, 'scratch', 'work', 'lib', 'core.mjs'), 'utf8'), LIB, 'the scratch copy is restored');
 });
 
+test('a report cut short does not look whole: every write says how many mutants were selected, only the last says finished', async (t) => {
+  const sb = sandbox(t);
+  const cataloguePath = join(sb.dir, 'catalogue.json');
+  const outFile = join(sb.dir, 'report.json');
+  writeFileSync(cataloguePath, JSON.stringify([ONLY_A, CAUGHT_BY_BOTH, ONLY_B]));
+  const state = () => { const r = JSON.parse(readFileSync(outFile, 'utf8')); return [r.selected, r.mutants.length, r.finished]; };
+  // A mutant's progress line comes before its write: the file then holds what a run killed there leaves.
+  const seen = [];
+  const err = (line) => { if (/^\[\d\/2\]/.test(line)) seen.push(state()); };
+  const code = await main(['--only', 'm-only-a,m-only-b', '--out', outFile], { root: sb.root, cataloguePath, entries: ENTRIES, out: () => {}, err });
+  assert.equal(code, 0);
+  assert.deepEqual(seen, [[2, 0, false], [2, 1, false]]);
+  assert.deepEqual(state(), [2, 2, true]);
+});
+
 test('--only and --files narrow the run: a mutant two files catch is unique once the other file is not run', async (t) => {
   const sb = sandbox(t);
   const { code, io, report } = await run(sb, [ONLY_A, CAUGHT_BY_BOTH, ONLY_B], ['--only', 'm-both,m-only-b', '--files', 'a.test.mjs']);

@@ -78,8 +78,10 @@
  * OUTPUT: `.omelette/mutants/<YYYY-MM-DD>T<HHMM>.json` (gitignored; `--out`
  * overrides), rewritten after every mutant so a long run that dies keeps what
  * it measured: `{ date, baseline: { files, tests, wallMs }, timeoutMs,
- * mutants: [{ id, file, caughtBy, caughtByTimeout, timedOut, wallMs }],
+ * selected, finished, mutants: [{ id, file, caughtBy, caughtByTimeout, timedOut, wallMs }],
  * uniqueCatches: { <test file>: [ids only it catches] }, uncaught: [ids] }`.
+ * `selected` is how many mutants the run set out to measure, and `finished` is
+ * true only once every one of them is in the file.
  * Progress goes to stderr, one line per mutant; a summary to stdout at the end.
  * An uncaught mutant is a hole in the suite: reported, not fixed.
  */
@@ -101,8 +103,8 @@ export const COPY_ENTRIES = [
   'CONTRIBUTING.md', 'LICENSE', '.gitignore', '.editorconfig',
 ];
 const NEVER_COPIED = new Set(['.git', '.omelette', 'node_modules']);
-/** What no child inherits: the test runner's own marker, the write gates, the fleet-wide passthrough. */
-const DROPPED_ENV = ['NODE_TEST_CONTEXT', 'OMELETTE_ALLOW_WRITE', 'ORION_ALLOW_GEMINI_MUTATE', 'OMELETTE_ENV_PASSTHROUGH'];
+/** What no child inherits: the test runner's own marker, the write gates, the repro gate, the fleet-wide passthrough. */
+const DROPPED_ENV = ['NODE_TEST_CONTEXT', 'OMELETTE_ALLOW_WRITE', 'ORION_ALLOW_GEMINI_MUTATE', 'OMELETTE_ALLOW_REPRO', 'OMELETTE_ENV_PASSTHROUGH'];
 /** The suite runs in flight, so a signal can kill their process groups. */
 const LIVE_SUITES = new Set();
 const SCRATCH_MARK = '.omelette-mutants';
@@ -655,11 +657,13 @@ export function uniqueCatches(results) {
   return Object.fromEntries(Object.keys(out).sort().map((k) => [k, out[k]]));
 }
 
-function buildReport({ date, baseline, timeoutMs, results }) {
+function buildReport({ date, baseline, timeoutMs, selected, results }) {
   return {
     date,
     baseline,
     timeoutMs,
+    selected,
+    finished: results.length === selected,
     mutants: results,
     uniqueCatches: uniqueCatches(results),
     uncaught: results.filter((r) => !r.caughtBy.length).map((r) => r.id),
@@ -719,7 +723,8 @@ export async function runMutants({
     progress(`baseline: ${files.length} file(s), ${base.tests ?? '?'} test(s), ${(base.wallMs / 1000).toFixed(1)}s — green; cap per mutant ${(timeoutMs / 1000).toFixed(0)}s${baseStrays ? `  ${baseStrays}` : ''}`);
 
     const results = [];
-    if (out) writeReport(out, buildReport({ date, baseline, timeoutMs, results }));
+    const report = () => buildReport({ date, baseline, timeoutMs, selected: catalogue.length, results });
+    if (out) writeReport(out, report());
     for (const [i, m] of catalogue.entries()) {
       restoreFiles(paths, touched); // from pristine at the START of every mutant, not only after the last
       applyMutant(paths.work, m);
@@ -737,9 +742,9 @@ export async function runMutants({
         ? `timed out, caught by ${caughtBy.length} file(s) (${run.stillRunning.length} still running)`
         : caughtBy.length ? `caught by ${caughtBy.length} file(s)` : 'UNCAUGHT';
       progress(`[${String(i + 1).padStart(String(catalogue.length).length)}/${catalogue.length}] ${m.id}  ${verdict}  ${(run.wallMs / 1000).toFixed(1)}s${strays ? `  ${strays}` : ''}`);
-      if (out) writeReport(out, buildReport({ date, baseline, timeoutMs, results }));
+      if (out) writeReport(out, report());
     }
-    return buildReport({ date, baseline, timeoutMs, results });
+    return report();
   } finally {
     const strays = stragglerNote(sweepStragglers(own));
     if (strays) progress(strays);

@@ -48,7 +48,7 @@ const PROBE = [
   'if (e.MUT_ENVFILE) {',
   '  appendFileSync(e.MUT_ENVFILE, JSON.stringify({',
   '    home: e.HOME, omelette: e.OMELETTE_HOME, gitDir: e.GIT_DIR, gitWorkTree: e.GIT_WORK_TREE, gitIndex: e.GIT_INDEX_FILE,',
-  '    allow: e.OMELETTE_ALLOW_WRITE, mutate: e.ORION_ALLOW_GEMINI_MUTATE, passthrough: e.OMELETTE_ENV_PASSTHROUGH, hasPath: !!e.PATH,',
+  '    allow: e.OMELETTE_ALLOW_WRITE, mutate: e.ORION_ALLOW_GEMINI_MUTATE, repro: e.OMELETTE_ALLOW_REPRO, passthrough: e.OMELETTE_ENV_PASSTHROUGH, hasPath: !!e.PATH,',
   "    homeListing: readdirSync(e.HOME), parent: execFileSync('ps', ['-o', 'command=', '-p', String(process.ppid)], { encoding: 'utf8' }).trim(),",
   "  }) + '\\n');",
   "  writeFileSync(join(e.HOME, 'left-by-a-test'), 'x');",
@@ -113,7 +113,7 @@ const withEnv = async (vars, fn) => {
 };
 const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_') && k !== 'NODE_TEST_CONTEXT'));
 
-test('a suite child gets HOME and OMELETTE_HOME on <scratch>/home, emptied before every run, no GIT_* and no write gate, loads the reporter copy from the scratch, and has the cap as its --test-timeout', async (t) => {
+test('a suite child gets HOME and OMELETTE_HOME on <scratch>/home, emptied before every run, no GIT_* and no write or repro gate, loads the reporter copy from the scratch, and has the cap as its --test-timeout', async (t) => {
   const sb = sandbox(t);
   const scratch = join(sb.dir, 'scratch');
   const envfile = join(sb.dir, 'env.ndjson');
@@ -122,7 +122,7 @@ test('a suite child gets HOME and OMELETTE_HOME on <scratch>/home, emptied befor
   const io = capture();
   const code = await withEnv({
     MUT_ENVFILE: envfile, GIT_DIR: '/nonexistent/.git', GIT_WORK_TREE: '/nonexistent', GIT_INDEX_FILE: '/nonexistent/index',
-    OMELETTE_ALLOW_WRITE: 'gemini,grok,codex,mistral', ORION_ALLOW_GEMINI_MUTATE: '1', OMELETTE_ENV_PASSTHROUGH: 'SOMETHING',
+    OMELETTE_ALLOW_WRITE: 'gemini,grok,codex,mistral', ORION_ALLOW_GEMINI_MUTATE: '1', OMELETTE_ALLOW_REPRO: '1', OMELETTE_ENV_PASSTHROUGH: 'SOMETHING',
   }, () => main(['--scratch', scratch, '--out', join(sb.dir, 'report.json')], { root: sb.root, cataloguePath, entries: ENTRIES, out: io.out, err: io.err }));
   assert.equal(code, 0, io.lines.err.join('\n'));
   assert.equal(process.env.MUT_ENVFILE, undefined, 'the runner does not touch its own environment');
@@ -132,7 +132,7 @@ test('a suite child gets HOME and OMELETTE_HOME on <scratch>/home, emptied befor
   for (const r of records) {
     assert.equal(r.home, join(scratch, 'home'));
     assert.equal(r.omelette, join(scratch, 'home'));
-    for (const k of ['gitDir', 'gitWorkTree', 'gitIndex', 'allow', 'mutate', 'passthrough']) assert.equal(r[k], undefined, k);
+    for (const k of ['gitDir', 'gitWorkTree', 'gitIndex', 'allow', 'mutate', 'repro', 'passthrough']) assert.equal(r[k], undefined, k);
     assert.equal(r.hasPath, true);
     assert.deepEqual(r.homeListing, [], 'HOME starts empty, whatever the run before left in it');
     assert.ok(r.parent.includes(`--test-reporter=${reporterUrl}`), `the reporter is the scratch copy, saw: ${r.parent.slice(0, 300)}`);
