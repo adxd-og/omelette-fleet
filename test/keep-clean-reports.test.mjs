@@ -255,11 +255,9 @@ test('a fleet config that is not JSON: no report removed, one line names why, th
   p.write('.omelette/ledger-gone.md', ledger('feat/gone', '- 2026-12-01 nothing to keep'));
   aged(p, '.omelette/reports/old.md', 100);
   const env = fleet('{not json');
-  let message;
-  try { JSON.parse('{not json'); } catch (e) { message = e.message; }
   const lines = [
     'closed: ledger-gone.md (feat/gone gone) — 0 binding rulings → .omelette/decisions.md, moved to .omelette/archive/',
-    unread(`fleet config: ${join(env.OMELETTE_HOME, 'fleet.config.json')}: ${message}`.slice(0, 200)),
+    unread(`fleet config: ${join(env.OMELETTE_HOME, 'fleet.config.json')}: not valid JSON at position 1 (line 1, column 2)`.slice(0, 200)),
   ];
   const before = p.snapshot();
   assert.deepEqual(fromConfig(p, env, { dryRun: true }).lines, lines);

@@ -179,9 +179,7 @@ test('a fleet config that cannot be read whole: a ledger that would be cut is no
   const p = project({ git: false });
   p.write('.omelette/ledger-lane.md', LANE);
   const env = fleet('{not json');
-  let message;
-  try { JSON.parse('{not json'); } catch (e) { message = e.message; }
-  const warning = `fleet config: ${join(env.OMELETTE_HOME, 'fleet.config.json')}: ${message}`.slice(0, 200);
+  const warning = `fleet config: ${join(env.OMELETTE_HOME, 'fleet.config.json')}: not valid JSON at position 1 (line 1, column 2)`.slice(0, 200);
   const refused = [`lane: ledger-lane.md not cut — the hygiene settings could not be read whole (${warning})`];
   const before = p.snapshot();
   assert.deepEqual(sweepLedgers(p.dir, { now: NOW, env, dryRun: true }).lines, refused);
