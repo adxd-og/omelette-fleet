@@ -255,6 +255,29 @@ test('an image run with no file names the exit code and stderr\'s last line besi
   assert.equal(r.spawns, 1);
 });
 
+test('a failure reported as an object is shown as its text, never as [object Object]', async () => {
+  const failed = (o) => ndjson(SYSTEM, { type: 'result', subtype: 'error_during_execution', is_error: true, ...o });
+  for (const [line, said] of [
+    [failed({ errors: [{ code: 'rate_limit' }, null, 'slow down'] }), '{"code":"rate_limit"}; slow down'],
+    [failed({ errors: [], result: { code: 'rate_limit' } }), '{"code":"rate_limit"}'],
+  ]) {
+    const out = await rig({ stdout: line, code: 1 }).call('grok_code_review');
+    assert.equal(out.text, `Grok error: grok CLI error: ${said} — grok exited 1: (no stderr)`);
+  }
+});
+
+test('a run Grok cancelled itself, with no answer, is not bought a second time', async () => {
+  for (const reason of ['cancelled', 'Cancelled']) {
+    const r = rig({ stdout: ndjson(SYSTEM, stopped(reason)) });
+    const out = await r.call('grok_research');
+    assert.ok(out.text.includes(`run ended with no answer (stopReason=${reason})`), out.text);
+    assert.equal(r.spawns, 1, reason);
+  }
+  const other = rig({ stdout: ndjson(SYSTEM, stopped('refusal')) });
+  await other.call('grok_research');
+  assert.equal(other.spawns, 2, 'another stop keeps its one retry');
+});
+
 // --- 4. a prompt too long to start a process with ------------------------------------
 
 /** Run `fn` as if this machine were `platform`: the bound must not depend on where the tests run. */

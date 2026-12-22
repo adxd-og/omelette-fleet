@@ -603,7 +603,7 @@ export function parseStream(stdout) {
       // not — a maxTurns-capped run puts its PAID partial answer there.
       if (typeof o.result === 'string' && o.result.trim()) { takeFinal(o.result); closed = true; }
       if (o.is_error) {
-        error = (Array.isArray(o.errors) && o.errors.filter(Boolean).join('; ')) || String(o.result || o.subtype || 'run failed').slice(0, 300);
+        error = (Array.isArray(o.errors) && o.errors.map(errorText).filter(Boolean).join('; ')) || (errorText(o.result) || errorText(o.subtype) || 'run failed').slice(0, 300);
         takeStop(o.subtype || 'error'); // a failed result carries stop_reason null; the subtype is what names the stop
       } else {
         // A successful result with text CLOSES the run, so the only stop_reason
@@ -811,9 +811,10 @@ function imageAnswer(ctx, out, res, artifact) {
 
 // `output exceeded`: an answer that outgrew the cap once will outgrow it again,
 // so the retry is a second full paid run that cannot end differently. Same for
-// a run the client cancelled — nobody is waiting for the second one — a prompt
-// refused for its size, and a sandbox grok cannot apply where this server runs.
-const isDeterministic = (e) => /not authenticated|hard-killed|CLI error|not found in PATH|output exceeded|prompt is too long|cancelled by the client|could not apply the '[^'\n]*' sandbox/i.test((e && e.message) || '');
+// a run the client cancelled — nobody is waiting for the second one — one the CLI
+// cancelled because a tool call needed approval, a prompt refused for its size,
+// and a sandbox grok cannot apply where this server runs.
+const isDeterministic = (e) => /not authenticated|hard-killed|CLI error|not found in PATH|output exceeded|prompt is too long|cancelled by the client|no answer \(stopReason=cancelled\)|could not apply the '[^'\n]*' sandbox/i.test((e && e.message) || '');
 const researchTools = (ctx) => (ctx.cfg.webSearch ? RESEARCH_TOOLS : NO_TOOLS);
 
 const MODEL_PROP = {
