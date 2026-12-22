@@ -97,11 +97,15 @@ export function newestImage(dir, since = 0) {
  */
 export function extractImagePath(text, excludePath = '', since = 0) {
   const tokens = (text || '').match(/\/[^\s"'`)\]]+/g) || [];
+  // The source is known by its file, not by its spelling: `//x`, `/./x` and another letter case name it too.
+  let source = null;
+  try { source = excludePath ? statSync(excludePath) : null; } catch { /* gone: its spelling alone tells */ }
   for (let i = tokens.length - 1; i >= 0; i--) {
-    const p = tokens[i].replace(/[.,;:]+$/, '');
+    const p = tokens[i].replace(/[.,;:!?*_~<>|]+$/, '').replace(/^\/{2,}/, '/');
     if (!p || p === excludePath || !IMAGE_EXT_RE.test(p)) continue;
     try {
       const st = statSync(p);
+      if (source && st.dev === source.dev && st.ino === source.ino) continue;
       if (st.isFile() && st.mtimeMs >= since - MTIME_SKEW_MS) return p;
     } catch { /* not on disk */ }
   }

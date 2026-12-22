@@ -27,6 +27,20 @@ test('extractImagePath: a path the model asserts but never wrote is not an artif
   assert.equal(extractImagePath(`Done: [image](${real}).`), real);
 });
 
+test('extractImagePath: the markup around an existing path is dropped, the same characters inside a name are kept', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'omelette-artifact-'));
+  const P = join(dir, 'art.png');
+  writeFileSync(P, 'PNG');
+  const written = [`**${P}**`, `<${P}>`, `_${P}_`, `${P}!`, `${P}?`, `|${P}|`, `~~${P}~~`, `file://${P}`, `[i](file://${P})`];
+  assert.deepEqual(written.map((w) => [w, extractImagePath(`Saved: ${w}`)]), written.map((w) => [w, P]));
+  // An edit's source image stays excluded however it is written.
+  assert.deepEqual(written.map((w) => extractImagePath(`Read ${w}`, P)), written.map(() => ''));
+  const odd = join(dir, 'a_b*c.png');
+  writeFileSync(odd, 'PNG');
+  assert.equal(extractImagePath(`Saved: **${odd}**`), odd);
+  assert.equal(extractImagePath(`Saved: ${odd}`), odd);
+});
+
 test('extractImagePath: only an IMAGE file counts, and only one the run itself wrote', () => {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-artifact-'));
   // Prose naming a real file that is not an image: a run that read /etc/hosts
