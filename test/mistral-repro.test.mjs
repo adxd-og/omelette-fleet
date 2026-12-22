@@ -978,9 +978,9 @@ test('a temp root under /private/tmp: the per-user temp area is still denied —
 /* ── T3 round 3 (F2): modes fixed under the sandbox, no walk in the adapter ── */
 
 /** A real run of `d` (prepareClone) and the repro wrapper's env for it, as reproOnce builds it; `home` is the HOME the profile sees. */
-function sandboxedRun(name, home) {
+function sandboxedRun(name, home, files = {}) {
   const d = join(BASE, name);
-  gitRepo(d);
+  gitRepo(d, { files });
   const run = prepareClone({ cwd: d });
   const fleet = join(BASE, `${name}-fleet`);
   const { dir } = ensureHome({ home: fleet, profile: 'repro' });
@@ -1210,6 +1210,16 @@ test('removeRun clears the clone through the wrapper: a directory replaced by a 
   assert.equal(removeRun(run.runDir, { log: (m) => logs.push(m), clear }), true, logs.join('\n'));
   assert.equal(existsSync(run.runDir), false);
   assert.equal(readFileSync(join(home, 'victim', 'keep'), 'utf8'), 'operator file\n');
+});
+
+// The profile refuses writing the clone's agent-config directories; the clear, under the same profile, must still empty them.
+test('removeRun clears a clone that holds a committed .gemini through the wrapper', { skip: !KERNEL }, () => {
+  const { run, wrapper, env } = sandboxedRun('rm-config', BASE, { '.gemini/committed.md': 'committed\n' });
+  assert.equal(existsSync(join(run.clone, '.gemini', 'committed.md')), true);
+  const logs = [];
+  const clear = () => clearRun({ wrapper, env, paths: [run.clone, run.tmp] });
+  assert.equal(removeRun(run.runDir, { log: (m) => logs.push(m), clear }), true, logs.join('\n'));
+  assert.equal(existsSync(run.runDir), false);
 });
 
 // …and the adapter never walks the clone itself: what the sandboxed clear left there stays, named in one log line.

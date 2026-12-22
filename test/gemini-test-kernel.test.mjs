@@ -587,11 +587,11 @@ import { renderProfileA, sbString, writeProfileA } from '../units/gemini/test-ru
 
 /** The probe: argv[2] is a JSON list of ops, run in order; one JSON array of results ('ok', 'exit <n>' or an error code). */
 const PROBE_A = [
-  'import { appendFileSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";',
+  'import { appendFileSync, chmodSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";',
   'import { spawn, spawnSync } from "node:child_process";',
   'import { connect } from "node:net";',
   'const code = (e) => e.code || String(e.message);',
-  'const sync = { read: (p) => readFileSync(p), write: (p) => writeFileSync(p, "x"), append: (p) => appendFileSync(p, "x"), stat: (p) => lstatSync(p), list: (p) => readdirSync(p), mkdir: (p) => mkdirSync(p), rename: (a, b) => renameSync(a, b), link: (a, b) => linkSync(a, b) };',
+  'const sync = { read: (p) => readFileSync(p), write: (p) => writeFileSync(p, "x"), append: (p) => appendFileSync(p, "x"), chmod: (p) => chmodSync(p, 0o600), stat: (p) => lstatSync(p), list: (p) => readdirSync(p), mkdir: (p) => mkdirSync(p), rename: (a, b) => renameSync(a, b), link: (a, b) => linkSync(a, b) };',
   'const results = [];',
   'for (const [op, ...a] of JSON.parse(process.argv[2])) {',
   '  if (sync[op]) { try { sync[op](...a); results.push("ok"); } catch (e) { results.push(code(e)); } continue; }',
@@ -812,6 +812,38 @@ test('the copy\'s .gemini, .agents and .antigravity cannot be created or written
   } finally { w.done(); }
 });
 
+// Profile B refuses every write there and lets unlink back in (the copy is emptied under it), so a committed directory can be renamed away, never written or put back.
+test('under profile B the copy\'s .gemini, .agents and .antigravity cannot be created or written, by a hard link neither; what is renamed out of one does not come back; a committed file is still read', KROW, async () => {
+  const w = probeWorld({ files: { '.gemini/committed.md': 'committed\n', '.gemini/two.md': 'two\n' } });
+  const c = w.run.clone;
+  const rows = [
+    ['ok', 'read', join(c, '.gemini', 'committed.md')],
+    ['EPERM', 'write', join(c, '.gemini', 'committed.md')],
+    ['EPERM', 'write', join(c, '.gemini', 'settings.json')],
+    ['EPERM', 'chmod', join(c, '.gemini', 'committed.md')],
+    // every other name of the list profile A is built from: one added there and not in repro.sb fails here
+    ...AGENT_CONFIG_DIRS.filter((d) => d !== '.gemini').map((d) => ['EPERM', 'mkdir', join(c, d)]),
+    ['ok', 'write', join(c, 'beside')],
+    // a second name for the committed file; refused, so the append makes a file of its own
+    ['EPERM', 'link', join(c, '.gemini', 'committed.md'), join(c, 'hl')],
+    ['ok', 'append', join(c, 'hl')],
+    // one file out, edited, and back
+    ['ok', 'rename', join(c, '.gemini', 'two.md'), join(c, 'two.md')],
+    ['ok', 'write', join(c, 'two.md')],
+    ['EPERM', 'rename', join(c, 'two.md'), join(c, '.gemini', 'two.md')],
+    // the whole directory away, and back
+    ['ok', 'rename', join(c, '.gemini'), join(c, 'g2')],
+    ['EPERM', 'rename', join(c, 'g2'), join(c, '.gemini')],
+  ];
+  try {
+    const r = await w.exec({ args: [node(), 'probe.mjs', JSON.stringify(rows.map(([, ...op]) => op))] });
+    assert.equal(r.code, 0, readFileSync(r.log, 'utf8'));
+    assert.deepEqual(JSON.parse(r.tail.trim().split('\n').pop()), rows.map(([want]) => want));
+    assert.equal(readFileSync(join(c, 'g2', 'committed.md'), 'utf8'), 'committed\n', 'no name reached the committed file\'s bytes');
+    assert.equal(existsSync(join(c, '.gemini')), false);
+  } finally { w.done(); }
+});
+
 test('the OS temp root and /private/tmp are unreadable under profile A, the run\'s own directories still readable', KROW, async () => {
   const w = probeWorld();
   const elsewhere = join(BASE, 'another-programs-temp');
@@ -969,7 +1001,7 @@ test('a FIFO or another-size file put where the pinned program was is refused at
 // The release-review fix round (2026-11-25): profile B denies reading the temp places and the shared ones — since the
 // repro read denials (2026-11-28) by repro.sb's own rules, the package's file with nothing appended; profile A
 // denies /Volumes and /Users/Shared too, and neither profile runs a binary that lives there.
-import { profileBArgs } from '../units/gemini/test-run.mjs';
+import { AGENT_CONFIG_DIRS, profileBArgs } from '../units/gemini/test-run.mjs';
 import { REPRO_PROFILE } from '../units/mistral/profile.mjs';
 
 /** The probe of profile B: argv[2] a JSON list of ops (read, write, rename, nodetest), one JSON array of results. */

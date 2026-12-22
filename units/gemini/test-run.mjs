@@ -1336,6 +1336,9 @@ export function sbString(s) {
   return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
+/** agy's workspace-level config directories: no profile lets a command write one in the copy. Profile A's deny is built from this list; units/mistral/repro.sb (profile B) is a static file and names each one itself (test/gemini-test-kernel.test.mjs holds the two together). */
+export const AGENT_CONFIG_DIRS = ['.gemini', '.agents', '.antigravity'];
+
 /**
  * Profile A — agy whole under the kernel (variant N, G0 2026-11-24): writes
  * only the run's clone, tmp and scratch home (never a copied dependency, never
@@ -1422,7 +1425,7 @@ export function renderProfileA({ clone, tmp, shome, home, agyExe, src, fleet, ru
     '; the copied dependencies: read, never written (git ignores them, and the test program may live there)',
     ...deps.map((d) => `(deny file-write* ${subpaths(d)})`),
     '; agy\'s workspace-level config directories in the copy: read, never written — Neon plants no agent config (rules, hooks, plugins) for its own next round (Measured 8)',
-    `(deny file-write* ${subpaths(join(clone, '.gemini'), join(clone, '.agents'), join(clone, '.antigravity'))})`,
+    `(deny file-write* ${subpaths(...AGENT_CONFIG_DIRS.map((d) => join(clone, d)))})`,
   ];
   return `${lines.join('\n')}\n`;
 }

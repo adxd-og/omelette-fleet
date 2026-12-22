@@ -86,7 +86,8 @@
  *                unit's temp dir — and no file flag (uchg, uappnd) set there, so
  *                the run can always be removed; the clone and tmp directories
  *                themselves never unlinked, renamed or replaced, and nothing
- *                written under the clone's `.vibe`. The file's header lists it.
+ *                written under the clone's `.vibe`, nor created or written under
+ *                its `.gemini`, `.agents` or `.antigravity`. The file's header lists it.
  *
  * Rendering is `ensureHome`: before every spawn, in the order config, profile, wrapper, a file whose bytes differ (a
  * changed catalog, a new package version in the marker) is rewritten through

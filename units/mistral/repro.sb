@@ -29,7 +29,9 @@
 ;   - no signal and no process info (argv, environment) outside its sandbox,
 ;     nor the process list through sysmond (pgrep, pkill);
 ;   - no file flag in the clone or tmp, no unlink, rename or replacement of the
-;     clone and tmp directories themselves, no write under the clone's .vibe.
+;     clone and tmp directories themselves, no write under the clone's .vibe;
+;   - nothing created or written under the clone's .gemini, .agents or
+;     .antigravity (a delete or a rename out of them is let through).
 ; The wrapper prefers the developer dir's binaries; the shims under /usr/bin
 ; keep no cache inside the sandbox.
 (allow default)
@@ -93,3 +95,6 @@
 (deny file-write-unlink (literal (param "CLONE")) (literal (param "TMP")))
 ; the clone's .vibe is the adapter's to drop, never the model's to write: Vibe ranks a project config over its home
 (deny file-write* (subpath (string-append (param "CLONE") "/.vibe")))
+; nor does a command plant or edit an agent config there for a later run (AGENT_CONFIG_DIRS, units/gemini/test-run.mjs): every write refused, then unlink alone let back in — the clone is emptied under this same profile. Operations named one by one do not hold: utimes and lchmod got past file-write-times and file-write-mode (macOS 27.3)
+(deny file-write* (subpath (string-append (param "CLONE") "/.gemini")) (subpath (string-append (param "CLONE") "/.agents")) (subpath (string-append (param "CLONE") "/.antigravity")))
+(allow file-write-unlink (subpath (string-append (param "CLONE") "/.gemini")) (subpath (string-append (param "CLONE") "/.agents")) (subpath (string-append (param "CLONE") "/.antigravity")))

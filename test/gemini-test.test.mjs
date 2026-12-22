@@ -679,6 +679,15 @@ test('a directory the test left mode 000 is in the diff, and the run is still re
   assert.deepEqual(runs(), []);
 });
 
+// The copy is emptied under profile B, which refuses writing the copy's agent-config directories: it must still let them go.
+test('a run whose copy holds a committed .gemini is removed by the call itself, under profile B', KROW, async () => {
+  const w = toolWorld({ files: { '.gemini/committed.md': 'committed\n' } });
+  const r = await w.call();
+  assert.equal(r.isError, undefined, r.text);
+  assert.deepEqual(w.logs.filter((l) => l.includes('not removed')), []);
+  assert.deepEqual(runs(), []);
+});
+
 // ─── T12: the loop ────────────────────────────────────────────────────────────
 // Darwin rows over a stub ctx.spawn that answers agy rounds and test runs from a script, told apart by
 // `--output-format` in the argv; each agy round writes test/r<k>.test.mjs in its cwd, each test run writes its
