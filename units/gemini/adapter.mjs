@@ -359,7 +359,8 @@ const withDenied = (r) => (r.denied.length ? `${r.text || EMPTY_RESPONSE}\n\n${d
 function ownListNote(stderr, allow) {
   if (!allow || !/required the "[^"\n]+" permission|allow-rule under permissions\.allow/.test(stderr)) return '';
   const own = ' — the unit runs agy under its own allow list: an allow-rule in settings.json changes nothing here';
-  if (!/\bread_file\b/.test(stderr)) return own;
+  // The refused tool, not a word of its argument: `command(cat read_file.txt)` is no file read.
+  if (!/"read_file" permission|\(e\.g\. read_file\(/.test(stderr)) return own;
   return allow.includes(READ_ANY_FILE)
     ? `${own}; gemini.allowRead is on already, and a deny rule in settings.json still holds`
     : `${own}; set gemini.allowRead=true in the fleet config to let it read local files`;

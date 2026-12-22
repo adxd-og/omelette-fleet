@@ -75,7 +75,9 @@ test('with gemini.allowRead on, a refused file read is not told to turn it on', 
 
 test('an empty run that was refused any other tool says the list is the unit\'s, and names no key', async () => {
   const adviceAlone = refusal('command').replace(/^.*?\. /, '');
-  for (const stderr of [refusal('command'), refusal('read_url'), adviceAlone]) {
+  const onReadFile = refusal('command').replace('command(<target>)', 'command(cat read_file.txt)');
+  assert.match(onReadFile, /cat read_file/);
+  for (const stderr of [refusal('command'), refusal('read_url'), adviceAlone, onReadFile]) {
     assert.equal(await ended({ stderr }), `Gemini error: agy produced no output: ${stderr}${OWN_LIST}`);
   }
 });
