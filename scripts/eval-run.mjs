@@ -31,7 +31,7 @@
  * the model id the unit reports.
  *
  * THE V SNAPSHOT is `git archive` of the task's commit, extracted with no
- * `.git`, or for a task of another project (`tree`) a fresh copy of its
+ * `.git` and compared with the commit each time it is found again, or for a task of another project (`tree`) a fresh copy of its
  * directory, which sits strictly under the private dir's `third-party/` (a
  * shown diff is a `.diff` file), refused when a link in it points out of it as
  * the kernel follows it.
@@ -63,6 +63,7 @@
  * (core/spawn.mjs, with the unit's env allowlist and billing scrub).
  */
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import {
   appendFileSync, closeSync, cpSync, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync,
@@ -266,22 +267,66 @@ function nearestExisting(path) {
   return d;
 }
 
+/** The id git gives a file of these bytes, in the hash (SHA-1 or SHA-256) `like`, another id of the repository, is written in. */
+const blobId = (bytes, like) => createHash(like.length === 64 ? 'sha256' : 'sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+
+/** Every entry under `dir` with its path there. A link is an entry, never a way in: Node 24's recursive `readdirSync` follows one. */
+function* entriesUnder(dir, below = '') {
+  for (const e of readdirSync(join(dir, below), { withFileTypes: true })) {
+    const name = join(below, e.name);
+    yield [name, e];
+    if (e.isDirectory()) yield* entriesUnder(dir, name);
+  }
+}
+
+/**
+ * The first path at which the directory `path` is not the tree of `commit` in
+ * `repo`, as a message; null when every path and content is the commit's. Links
+ * are compared as links, by their target; permissions are not compared.
+ */
+function snapshotDifference({ repo, commit, path }) {
+  if (!statSync(path).isDirectory()) return 'it is not a directory';
+  const r = spawnSync('git', ['ls-tree', '-r', '-z', commit], { cwd: repo, env: gitEnv(), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (r.error || r.status !== 0) throw new Error(`git ls-tree ${commit} failed: ${(r.error && r.error.message) || r.stderr.trim()}`);
+  /** path → `{link, id}` for a file or a link, null for a directory (a submodule is an empty one in an archive). */
+  const wanted = new Map();
+  for (const entry of r.stdout.split('\0').filter(Boolean)) {
+    const tab = entry.indexOf('\t');
+    const [mode, type, id] = entry.slice(0, tab).split(' ');
+    const name = entry.slice(tab + 1);
+    wanted.set(name, type === 'blob' ? { link: mode === '120000', id } : null);
+    for (let d = dirname(name); d !== '.'; d = dirname(d)) wanted.set(d, null);
+  }
+  for (const [name, e] of entriesUnder(path)) {
+    const at = join(path, name);
+    const want = wanted.get(name);
+    if (want === undefined) return `${JSON.stringify(name)} is not in the commit`;
+    const same = want === null
+      ? e.isDirectory()
+      : (want.link ? e.isSymbolicLink() : e.isFile()) && blobId(want.link ? readlinkSync(at, { encoding: 'buffer' }) : readFileSync(at), want.id) === want.id;
+    if (!same) return `${JSON.stringify(name)} is not the commit's`;
+    wanted.delete(name);
+  }
+  const [missing] = wanted.keys();
+  return missing === undefined ? null : `${JSON.stringify(missing)} is missing`;
+}
+
 /**
  * The tree of `commit` in `repo`, extracted at `path` with no `.git`; made when
- * absent, reused when present. With `guard` (the default) the snapshot is
- * refused when git history is reachable from it — always, for a review's cwd.
- * Returns `path`.
+ * absent, reused when it is still the commit's tree. One that differs (the OS's
+ * temp cleaning takes files; a path can hold another commit's tree) is made
+ * again, or, when `given` (the operator's own `--snapshot`), refused and left
+ * as it is. With `guard` (the default) the snapshot is refused when git history
+ * is reachable from it — always, for a review's cwd. Returns `path`.
  */
-export function ensureSnapshot({ repo = ROOT, commit, path, guard = true }) {
+export function ensureSnapshot({ repo = ROOT, commit, path, guard = true, given = false }) {
   if (!COMMIT_RE.test(String(commit ?? ''))) throw new Error(`"${commit}" is not a commit id`);
   if (!isAbsolute(path)) throw new Error(`snapshot path ${path} is not absolute`);
   if (existsSync(path)) {
     if (guard) assertNoHistory(path);
-    // The OS's temp cleaning takes a snapshot's files and leaves its
-    // directories: one that holds nothing but directories is made again.
-    const hollow = statSync(path).isDirectory()
-      && readdirSync(path, { recursive: true, withFileTypes: true }).every((e) => e.isDirectory());
-    if (!hollow) return path;
+    const difference = snapshotDifference({ repo, commit, path });
+    if (!difference) return path;
+    if (given) throw new Error(`--snapshot ${path} differs from commit ${commit}: ${difference} — remove it, or name another path; it is left as it is`);
     rmSync(path, { recursive: true });
   }
   // A file, not a pipe: a tar that stops reading at the end-of-archive marker
@@ -291,7 +336,8 @@ export function ensureSnapshot({ repo = ROOT, commit, path, guard = true }) {
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging, { recursive: true, mode: 0o700 });
   try {
-    const a = spawnSync('git', ['archive', '--format=tar', `--output=${archive}`, commit], { cwd: repo, env: gitEnv(), encoding: 'utf8' });
+    // The commit's bytes, whatever line endings the operator's git writes: they are compared with its blobs later.
+    const a = spawnSync('git', ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'archive', '--format=tar', `--output=${archive}`, commit], { cwd: repo, env: gitEnv(), encoding: 'utf8' });
     if (a.error || a.status !== 0) throw new Error(`git archive ${commit} failed: ${(a.error && a.error.message) || a.stderr.trim()}`);
     const x = spawnSync('tar', ['-x', '-f', archive, '-C', staging], { encoding: 'utf8' });
     if (x.error || x.status !== 0) throw new Error(`tar could not extract the snapshot: ${(x.error && x.error.message) || x.stderr.trim()}`);
@@ -453,7 +499,7 @@ export function snapshotFor({ task, dir, repo = ROOT, snapshot, extract = true }
     return extract ? materializeTree({ dir, rel: task.tree, id: task.id, under: V_TREES }) : treeCopyPath(task.id);
   }
   const path = snapshot ? resolve(snapshot) : join(tmpdir(), 'omelette-evals', 'snapshots', task.commit);
-  if (extract) return ensureSnapshot({ repo, commit: task.commit, path });
+  if (extract) return ensureSnapshot({ repo, commit: task.commit, path, given: Boolean(snapshot) });
   if (existsSync(path)) assertNoHistory(path);
   return path;
 }
@@ -742,7 +788,7 @@ export function prepareTasks(suite, tasks, { arm, dir, repo, snapshot, extract =
         // Outside every work tree by default: under the private dir, git would walk up to the live .git and its later fixes.
         const path = snapshot ? resolve(snapshot) : join(tmpdir(), 'omelette-evals', 'snapshots', t.commit);
         const present = existsSync(path);
-        if (extract) ensureSnapshot({ repo, commit: t.commit, path, guard: false });
+        if (extract) ensureSnapshot({ repo, commit: t.commit, path, guard: false, given: Boolean(snapshot) });
         return { ...t, snapshot: path, snapshotPresent: present, fileText: extract || present ? readInside(path, t.file, t.id) : null, diffText };
       });
     }

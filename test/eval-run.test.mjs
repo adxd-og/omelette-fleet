@@ -4,13 +4,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callUnitServer } from '../core/client.mjs';
 import { renderResult } from '../core/results.mjs';
-import { cliVersion, ensureSnapshot, parseArm, planCalls, runArm, UNITS, V_UNIT_PREFIX } from '../scripts/eval-run.mjs';
+import { cliVersion, ensureSnapshot, parseArm, planCalls, prepareTasks, runArm, UNITS, V_UNIT_PREFIX } from '../scripts/eval-run.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SCRIPT = join(ROOT, 'scripts', 'eval-run.mjs');
@@ -257,10 +257,77 @@ test('the V snapshot is the commit\'s tree with no .git, and no git history is r
   assert.equal(existsSync(join(path, '.git')), false);
   const probe = spawnSync('git', ['rev-parse', '--git-dir'], { cwd: path, encoding: 'utf8', env: { PATH: process.env.PATH } });
   assert.notEqual(probe.status, 0, 'git finds no repository from the snapshot');
-  // Present: reused as it is, not extracted again.
-  writeFileSync(join(path, 'kept'), 'x');
+});
+
+/** A fixture commit holding what a tree can: a nested file, an executable, a link, an empty file and a name git would quote. */
+function variedRepo() {
+  const { repo } = fixtureRepo();
+  mkdirSync(join(repo, 'src', 'deep'));
+  writeFileSync(join(repo, 'src', 'deep', 'имя \t"x".txt'), 'one\ntwo\n');
+  writeFileSync(join(repo, 'run.sh'), '#!/bin/sh\n', { mode: 0o755 });
+  writeFileSync(join(repo, 'empty'), '');
+  symlinkSync('src/thing.js', join(repo, 'link'));
+  git(repo, ['add', '.']);
+  git(repo, ['commit', '-q', '-m', 'three']);
+  return { repo, commit: git(repo, ['rev-parse', '--short', 'HEAD']), earlier: git(repo, ['rev-parse', '--short', 'HEAD~2']) };
+}
+
+/** What can happen to a snapshot between two rounds: each leaves it something other than its commit's tree. */
+const DAMAGE = {
+  'a file cleaned away': (p) => rmSync(join(p, 'run.sh')),
+  'a file changed, its size kept': (p) => writeFileSync(join(p, 'src', 'thing.js'), readFileSync(join(p, 'src', 'thing.js'), 'utf8').replace('2', '3')),
+  'a file added': (p) => writeFileSync(join(p, 'src', 'extra.js'), 'x'),
+  'a directory added': (p) => mkdirSync(join(p, 'src', 'gone')),
+  'a link led elsewhere': (p) => { rmSync(join(p, 'link')); symlinkSync('run.sh', join(p, 'link')); },
+  'a link made the file it named': (p) => { rmSync(join(p, 'link')); writeFileSync(join(p, 'link'), 'src/thing.js'); },
+};
+
+test('a snapshot that is its commit\'s tree is reused; one that differs in a path or its content is made again', () => {
+  const { repo, commit, earlier } = variedRepo();
+  // The operator's line-ending setting must not make a snapshot other than its commit.
+  git(repo, ['config', 'core.autocrlf', 'true']);
+  const path = join(tmp('omelette-evals-snap-'), 'snap');
+  const made = () => statSync(path).ino;
   ensureSnapshot({ repo, commit, path });
-  assert.equal(existsSync(join(path, 'kept')), true);
+  const first = made();
+  ensureSnapshot({ repo, commit, path });
+  assert.equal(made(), first, 'reused');
+  assert.equal(readFileSync(join(path, 'empty'), 'utf8'), '');
+  for (const [what, damage] of Object.entries(DAMAGE)) {
+    damage(path);
+    ensureSnapshot({ repo, commit, path });
+    assert.equal(readFileSync(join(path, 'link'), 'utf8'), 'export const thing = 2; // the later fix\n', what);
+    assert.deepEqual(readdirSync(path).sort(), ['empty', 'link', 'run.sh', 'src'], what);
+    assert.deepEqual(readdirSync(join(path, 'src')).sort(), ['deep', 'thing.js'], what);
+    const again = made();
+    ensureSnapshot({ repo, commit, path });
+    assert.equal(made(), again, `${what}: whole again, so reused`);
+  }
+  // Another commit's tree at this path is not this commit's.
+  ensureSnapshot({ repo, commit: earlier, path });
+  assert.deepEqual(readdirSync(path), ['src']);
+  assert.equal(readFileSync(join(path, 'src', 'thing.js'), 'utf8'), 'export const thing = 1; // the reviewed state\n');
+});
+
+test('a directory given by --snapshot that differs from the task\'s commit is refused and left as it is, for a cwd arm and for Gemini', () => {
+  const { repo, commit, earlier } = variedRepo();
+  const given = (arm, task, snapshot) => prepareTasks('V', [{ id: 'v1', commit: task, file: 'src/thing.js', prompt: 'Invented brief.' }], { arm: parseArm(arm), dir: tmp('omelette-evals-'), repo, snapshot });
+  for (const arm of ['codex:gpt-6.1-sol', 'gemini:Gemini Helium:low']) {
+    const path = join(tmp('omelette-evals-snap-'), 'snap');
+    given(arm, commit, path); // absent: made there
+    const { ino } = statSync(path);
+    given(arm, commit, path);
+    assert.throws(() => given(arm, earlier, path), /--snapshot[^]*differs from commit/, 'filled for another commit');
+    writeFileSync(join(path, 'notes.txt'), 'the operator\'s own');
+    assert.throws(() => given(arm, commit, path), /--snapshot[^]*differs from commit[^]*notes\.txt/);
+    assert.equal(readFileSync(join(path, 'notes.txt'), 'utf8'), 'the operator\'s own');
+    assert.equal(statSync(path).ino, ino);
+    // Directories and no file: made again at the default path, refused here.
+    const hollow = join(tmp('omelette-evals-snap-'), 'snap');
+    mkdirSync(join(hollow, 'src'), { recursive: true });
+    assert.throws(() => given(arm, commit, hollow), /differs from commit/);
+    assert.equal(existsSync(join(hollow, 'src')), true);
+  }
 });
 
 test('a snapshot left with directories and no file, as the OS\'s temp cleaning leaves one, is made again', () => {
