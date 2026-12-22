@@ -35,7 +35,8 @@ const HEAD = 'gpt-6.1-sol';
 //   --version                 -> codex-cli 0.159.2
 //   login status              -> stderr text + exit code, or a sleep past doctor's 20 s
 //   debug models --bundled    -> drains stdin to EOF (an open stdin would hang into the
-//                                20 s kill), then prints debug-out.txt; optional sleep
+//                                20 s kill), then prints debug-out.txt; optional sleep,
+//                                which writes debug-own-exit if it lives to its end
 //   exec ...                  -> JSONL answer, or a turn.failed for spec.rejectModels
 const FAKE = [
   `#!${process.execPath}`,
@@ -56,7 +57,7 @@ const FAKE = [
   '  }',
   "  if (cmd === 'debug models --bundled') {",
   "    process.stdin.on('data', () => {}).on('end', () => {",
-  '      if (spec.debugSleepMs) { setTimeout(() => process.exit(0), spec.debugSleepMs); return; }',
+  "      if (spec.debugSleepMs) { setTimeout(() => { fs.writeFileSync(path.join(__dirname, 'debug-own-exit'), ''); process.exit(0); }, spec.debugSleepMs); return; }",
   '      if (spec.debugErr) process.stderr.write(spec.debugErr);',
   "      process.stdout.write(fs.readFileSync(path.join(__dirname, 'debug-out.txt'), 'utf8'));",
   '      process.exitCode = spec.debugExit || 0;',
@@ -405,8 +406,9 @@ test('doctor: when `codex login status` hangs past 20 s the models probe never r
   // 20 s and a timer cannot fire early. The ceiling is a hang detector over the
   // run's variable part only: 20 s is what this test demands, the rest measured
   // at most 0.3 s, so 60 s leaves over 100x that. Neither tells the kill from
-  // the fake's own silent exit at 30 s: that the kill fires is
-  // tester-t2c-doctor-kill.test.mjs's. "Once, not twice" is the call count above.
+  // the fake's own silent exit at 30 s: the file it writes there does.
+  // "Once, not twice" is the call count above.
+  assert.equal(existsSync(join(debugHang.dir, 'debug-own-exit')), false, 'the probe was killed before its own exit: doctor does not wait a hung probe out');
   assert.ok(b.ms >= 19000 && b.ms < 60000, `not killed before its 20 s, and doctor then ended: ${b.ms} ms`);
 });
 
