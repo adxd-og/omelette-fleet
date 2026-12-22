@@ -177,7 +177,7 @@ function cliFixture() {
   return { dir, proj, cli, G, P, guardLine };
 }
 
-test('rules --hooks keeps the records of a guards.json of exactly the cap and drops one a byte over; invalid entries are gone after the rewrite', () => {
+test('rules --hooks keeps the records of a guards.json of exactly the cap and refuses one a byte over; invalid entries are gone after the rewrite', () => {
   const f = cliFixture();
   mkdirSync(dirname(f.G), { recursive: true });
   const H = 'b'.repeat(64);
@@ -191,8 +191,8 @@ test('rules --hooks keeps the records of a guards.json of exactly the cap and dr
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(f.G, 'utf8'))).sort(), [other, f.P].sort(), 'the cap exactly: the other record is kept');
 
   writeFileSync(f.G, sized(CAP + 1));
-  assert.equal(f.cli('rules', '--hooks').status, 0);
-  assert.deepEqual(Object.keys(JSON.parse(readFileSync(f.G, 'utf8'))), [f.P], 'a byte over: no record, replaced');
+  assert.equal(f.cli('rules', '--hooks').status, 1);
+  assert.equal(readFileSync(f.G, 'utf8'), sized(CAP + 1), 'a byte over: refused, and left as it was');
 
   const junk = `,"rel/x":{"sha256":"${H}"},"/up":{"sha256":"${H.toUpperCase()}"},"/dots/../x":{"sha256":"${H}"},"constructor":{"sha256":"${H}"},"__proto__":{"sha256":"${H}"}`;
   writeFileSync(f.G, sized(2000, junk));
@@ -280,13 +280,15 @@ test('rules --global --hooks with HOME reached through a link records both spell
   }
 });
 
-test('a FIFO at guards.json, or as the project guard, never parks rules or doctor: the record is replaced, the guard is named unrecorded', () => {
+test('a FIFO at guards.json, or as the project guard, never parks rules or doctor: the record is refused, the guard is named unrecorded', () => {
   const f = cliFixture();
   mkdirSync(dirname(f.G), { recursive: true });
   assert.equal(spawnSync('mkfifo', [f.G], { timeout: 5000 }).status, 0);
   const r = f.cli('rules', '--hooks');
-  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
-  assert.deepEqual(Object.keys(JSON.parse(readFileSync(f.G, 'utf8'))), [f.P]);
+  assert.equal(r.status, 1, `${r.stdout}\n${r.stderr}`);
+  assert.ok(r.stderr.includes(`${f.G} is not a regular file`), r.stderr);
+  unlinkSync(f.G);
+  assert.equal(f.cli('rules', '--hooks').status, 0);
 
   writeFileSync(join(f.proj, '.claude', 'settings.json'), hookSettingsSnippet(f.P).join('\n'));
   unlinkSync(f.P);

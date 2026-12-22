@@ -66,17 +66,26 @@ test('rules --hooks --dry-run and --print record nothing', () => {
   assert.equal(existsSync(f.G), false);
 });
 
-test('a guards.json that is not JSON, not an object, or past the 1 MiB cap is no record at all: the next run writes a fresh one', () => {
+test('a guards.json that is there and does not read as an object is refused and left as it was: rules names the file and exits 1', () => {
   const f = fixture();
   mkdirSync(dirname(f.G), { recursive: true });
-  // Past the cap the file is not read: the record it holds, valid JSON and all, is gone after the run.
-  const elsewhere = '/elsewhere/.claude/hooks/omelette-guard.mjs';
-  const oversized = `{"${elsewhere}": {"sha256": "${'a'.repeat(64)}", "version": "0"}, "x":${' '.repeat(2 * 1024 * 1024)}1}`;
-  for (const text of ['not json', '[1, 2]', oversized]) {
+  // The other project's record is what a rewrite would lose: a hand edit is a comma away from being good.
+  const other = `{"/elsewhere/.claude/hooks/omelette-guard.mjs": {"sha256": "${'a'.repeat(64)}", "version": "0"}`;
+  for (const text of [`${other},}`, '[1, 2]', '', `${other},"x":${' '.repeat(2 * 1024 * 1024)}1}`]) {
     writeFileSync(f.G, text);
-    ok(f.cli('rules', '--hooks'));
-    assert.deepEqual(records(f.G), { [f.P]: { sha256: sha(f.P), version: PKG_VERSION } }, text.slice(0, 20));
+    const r = f.cli('rules', '--hooks');
+    assert.equal(r.status, 1, r.stdout);
+    assert.ok(r.stderr.includes(f.G), r.stderr);
+    assert.equal(r.stderr.includes('elsewhere'), false, 'no byte of the file is printed');
+    assert.equal(readFileSync(f.G, 'utf8'), text);
   }
+  unlinkSync(f.G);
+  symlinkSync(join(f.dir, 'gone.json'), f.G);
+  assert.equal(f.cli('rules', '--hooks').status, 1);
+  assert.equal(lstatSync(f.G).isSymbolicLink(), true, 'a link that leads nowhere: the record it named is not known to be empty');
+  unlinkSync(f.G);
+  ok(f.cli('rules', '--hooks'));
+  assert.deepEqual(records(f.G), { [f.P]: { sha256: sha(f.P), version: PKG_VERSION } }, 'an absent one is created');
 });
 
 test('a symlink at guards.json is replaced by the record, never written through', () => {

@@ -54,28 +54,44 @@ function readRegularBytes(path, max) {
 }
 
 /**
- * The records in the fleet home's guards.json: absent, not a regular file,
- * past GUARDS_READ_MAX, not JSON or not an object is no record at all; an entry
- * whose key is not absolute or whose sha256 is not 64 lowercase hex digits is
- * dropped. Never throws.
- * @returns {Record<string, { sha256: string, version: string }>}
+ * What guards.json holds, as an object: empty when nothing is at the name.
+ * THROWS, naming the file and quoting none of it, when something is there and
+ * does not read as one (a link that leads nowhere included).
  */
-export function readGuardRecords(env = process.env) {
-  const records = {};
-  let parsed;
+function readGuardsFile(env) {
+  const path = guardsPath(env);
+  let bytes;
   try {
-    const bytes = readRegularBytes(guardsPath(env), GUARDS_READ_MAX);
-    if (bytes === null) return records;
-    parsed = JSON.parse(bytes.toString('utf8'));
-  } catch {
-    return records;
+    bytes = readRegularBytes(path, GUARDS_READ_MAX);
+  } catch (e) {
+    if (e && e.code === 'ENOENT' && lstatSync(path, { throwIfNoEntry: false }) === undefined) return {};
+    throw new Error(`${path} cannot be read (${(e && e.code) || 'error'})`);
   }
-  if (!isObject(parsed)) return records;
+  if (bytes === null) throw new Error(`${path} is not a regular file of ${GUARDS_READ_MAX} bytes at most`);
+  let parsed;
+  try { parsed = JSON.parse(bytes.toString('utf8')); } catch { throw new Error(`${path} is not valid JSON`); }
+  if (!isObject(parsed)) throw new Error(`${path} is not a JSON object`);
+  return parsed;
+}
+
+/** The entries of a parsed guards.json; one whose key is not absolute or whose sha256 is not 64 lowercase hex digits is dropped. */
+function validRecords(parsed) {
+  const records = {};
   for (const [key, value] of Object.entries(parsed)) {
     if (!isAbsolute(key) || !isObject(value) || typeof value.sha256 !== 'string' || !SHA256.test(value.sha256)) continue;
     records[key] = { sha256: value.sha256, version: typeof value.version === 'string' ? value.version : '' };
   }
   return records;
+}
+
+/**
+ * The records in the fleet home's guards.json: absent, not a regular file,
+ * past GUARDS_READ_MAX, not JSON or not an object is no record at all, and an
+ * invalid entry is dropped (validRecords). Never throws.
+ * @returns {Record<string, { sha256: string, version: string }>}
+ */
+export function readGuardRecords(env = process.env) {
+  try { return validRecords(readGuardsFile(env)); } catch { return {}; }
 }
 
 /** The keys a guard at `path` is recorded under: the resolved path, and its real path when that differs. */
@@ -93,12 +109,16 @@ export function guardKeys(path) {
  * guardKeys(path), with `version`: the current records read, the keys set, the
  * whole object written to a tmp beside guards.json (`wx`, 0600: a file planted
  * at the tmp fails the write) and renamed over it, which replaces a link at the
- * name rather than following it. THROWS, the tmp removed, on any failure.
+ * name rather than following it. THROWS, the tmp removed, on any failure — and
+ * before writing when guards.json is there and does not read as an object:
+ * a rewrite would lose the record of every other project.
  */
 export function recordGuard(path, text, version, env = process.env) {
   const home = fleetHome(env);
   const target = join(home, GUARDS_FILE);
-  const records = readGuardRecords(env);
+  let records;
+  try { records = validRecords(readGuardsFile(env)); }
+  catch (e) { throw new Error(`${e.message}; nothing was written, so the other guards recorded in it are not lost — fix the file, or remove it and render each guard again`); }
   const sha256 = sha256Of(Buffer.from(text, 'utf8'));
   for (const key of guardKeys(path)) records[key] = { sha256, version };
   makeFleetHome(home);
