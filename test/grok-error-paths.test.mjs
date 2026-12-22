@@ -255,6 +255,30 @@ test('an image run with no file names the exit code and stderr\'s last line besi
   assert.equal(r.spawns, 1);
 });
 
+test('a cancelled, killed or capped image run with no path says where an image saved before that is', async () => {
+  const NOTE = "an image saved before that is under Grok's session directory (~/.grok/sessions, or GROK_HOME)";
+  const NO_PATH = 'image run finished without a saved image path on disk';
+  for (const stdout of ['', 'Generating the image.']) {
+    const killed = await rig({ stdout, hang: true }, { timeoutS: 1 }).call('grok_image');
+    assert.equal(killed.isError, true);
+    assert.ok(killed.text.startsWith(`Grok error: ${stdout ? NO_PATH : 'grok hard-killed after 1s'}`), killed.text);
+    assert.equal(killed.text.split(NOTE).length, 2, killed.text);
+
+    const r = rig({ stdout, hang: true }, { cancel: 'kill' });
+    const stop = new AbortController();
+    const watch = setInterval(() => { if (existsSync(r.printed)) { clearInterval(watch); stop.abort(); } }, 10);
+    const cancelled = await r.call('grok_image', { prompt: 'q' }, { id: 1, signal: stop.signal }).finally(() => clearInterval(watch));
+    assert.equal(cancelled.isError, true);
+    assert.equal(cancelled.text.split(NOTE).length, 2, cancelled.text);
+  }
+  const capped = await rig({ stdout: 'n'.repeat(2000) }, { outputCap: 300 }).call('grok_image');
+  assert.ok(capped.text.startsWith(`Grok error: ${NO_PATH}`), capped.text);
+  assert.equal(capped.text.split(NOTE).length, 2, capped.text);
+  // A review has no image to look for.
+  const review = await rig({ hang: true }, { timeoutS: 1 }).call('grok_code_review');
+  assert.ok(!review.text.includes('session directory'), review.text);
+});
+
 test('a failure reported as an object is shown as its text, never as [object Object]', async () => {
   const failed = (o) => ndjson(SYSTEM, { type: 'result', subtype: 'error_during_execution', is_error: true, ...o });
   for (const [line, said] of [

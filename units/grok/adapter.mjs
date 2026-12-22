@@ -116,7 +116,8 @@
  * empty temp directory created for the call (passed as --cwd and used as the
  * spawn cwd) and removed after it: folder trust and instruction loading are
  * per directory, and the MCP server's own cwd is the operator's project. A
- * caller's `cwd` opts the run into that directory. Review is unchanged.
+ * caller's `cwd` opts the run into that directory. Review is unchanged. An image
+ * run always stands in such a directory (runImage).
  *
  * NO_TOOLS — research under `webSearch: false` would need an EMPTY allowlist,
  * and the CLI has none. Probed 2026-09-25, grok 1.0.41: `grok -p ... --tools ''`
@@ -198,7 +199,8 @@
  *      answer.
  * Image runs keep plain mode and NO allow rules — image_gen/image_edit
  * auto-approve headless (see below), and their path-extraction contract is
- * built on plain stdout.
+ * built on plain stdout. They send no `--reasoning-effort`: the image is the
+ * tool's work, and the model only calls it.
  *
  * AUTO-UPDATE: the CLI updates itself by operator policy — live on fresh
  * versions, fix breakage reactively. On any unexplained regression, suspect a
@@ -223,7 +225,8 @@
  * with the incompleteness carried by `partial: true` into the status feed and
  * the spooled record — never by a marker stapled to a string the caller is
  * about to stat. A run with no file on disk is an error instead, naming the
- * bound that explains it (core/artifact.mjs, artifactMiss).
+ * bound that explains it (core/artifact.mjs, artifactMiss) and, when the run was
+ * cut short, where an image saved before that is (SAVED_BEFORE).
  * NO retry on image runs: a re-issued generation bills image quota twice.
  * MUTATE_RE is NOT applied to image prompts ("commit"/"deploy" could be
  * literal scene text; the image-only toolset makes mutation impossible
@@ -274,11 +277,11 @@
  */
 import { statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 import { defineUnit } from '../../core/unit.mjs';
 import { releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
 import { makeCatalog } from '../../core/catalog.mjs';
-import { artifactMiss, extractImagePath, unfinishedRun } from '../../core/artifact.mjs';
+import { artifactMiss, extractImagePath, newestImage, unfinishedRun } from '../../core/artifact.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
 import { visible } from '../../core/log.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
@@ -480,7 +483,7 @@ export function buildArgs({ prompt, model, effort, cwd, tools, maxTurns }) {
   if (tools === RESEARCH_TOOLS) for (const rule of ALLOW_RULES) args.push('--allow', rule);
   if (tools === REVIEW_TOOLS) args.push('--sandbox', REVIEW_SANDBOX);
   if (typeof model === 'string' && model.trim()) args.push('--model', model.trim());
-  if (typeof effort === 'string' && effort.trim()) args.push('--reasoning-effort', effort.trim().toLowerCase());
+  if (streaming && typeof effort === 'string' && effort.trim()) args.push('--reasoning-effort', effort.trim().toLowerCase());
   if (typeof cwd === 'string' && cwd) args.push('--cwd', cwd);
   return args;
 }
@@ -765,7 +768,7 @@ async function runGrokRaw(ctx, { prompt, cwd, tools, maxTurns }) {
     throw promptTooLong(size, `Linux takes at most ${LINUX_ARG_MAX} in one argument`);
   }
   const args = buildArgs({ prompt, model: ctx.model, effort: ctx.effort, cwd, tools, maxTurns });
-  ctx.log(`grok spawn · tools=${tools} · model=${ctx.model || '(grok default)'} · effort=${ctx.effort || '(default)'} · cwd=${cwd || '(process cwd)'}`);
+  ctx.log(`grok spawn · tools=${tools} · model=${ctx.model || '(grok default)'} · effort=${jsonMode ? ctx.effort || '(default)' : '(not sent)'} · cwd=${cwd || '(process cwd)'}`);
   let res;
   try {
     res = await ctx.spawn({ args, cwd: cwd || undefined, extraEnv: { ...(tools === REVIEW_TOOLS ? {} : { GROK_WEB_FETCH: '1' }), ...HOOKS_AND_MCPS_OFF, ...(jsonMode ? CLAUDE_FILES_OFF : {}) } });
@@ -773,7 +776,13 @@ async function runGrokRaw(ctx, { prompt, cwd, tools, maxTurns }) {
     if (/\bE2BIG\b/.test((e && e.message) || '')) throw promptTooLong(size, 'the operating system refused the argument list (E2BIG)');
     throw e;
   }
-  const out = interpretGrok(res, { jsonMode, timeoutS: ctx.cfg.timeoutS, outputCap: ctx.cfg.outputCap });
+  let out;
+  try {
+    out = interpretGrok(res, { jsonMode, timeoutS: ctx.cfg.timeoutS, outputCap: ctx.cfg.outputCap });
+  } catch (e) {
+    if (!jsonMode) e.message += savedBefore(res);
+    throw e;
+  }
   if (out && out.usage) {
     const n = (v) => (v === null || v === undefined ? '?' : v); // a count the run never reported
     ctx.log(`grok done · tokens in=${n(out.usage.input)} out=${n(out.usage.output)}`);
@@ -786,6 +795,10 @@ const runGrok = async (ctx, o) => (await runGrokRaw(ctx, o)).out;
 
 /** The text of a run, whether it came back plain or as a salvaged-kill result. */
 const runText = (r) => (typeof r === 'string' ? r : (r && r.text) || '');
+
+/** What an image run that was cut short and named no path adds to its error; nothing for one that ended by itself. */
+const SAVED_BEFORE = "an image saved before that is under Grok's session directory (~/.grok/sessions, or GROK_HOME)";
+const savedBefore = (res) => (res.killed || res.cancelled || res.capped || res.signal ? ` — ${SAVED_BEFORE}` : '');
 
 /**
  * An image run's answer: THE BARE PATH of the artifact on disk, and nothing
@@ -804,9 +817,39 @@ function imageAnswer(ctx, out, res, artifact) {
   if (artifact) return { text: artifact, ...(partial ? { partial: true } : {}) };
   const miss = artifactMiss('grok', res, { outputCap: ctx.cfg.outputCap, timeoutS: ctx.cfg.timeoutS });
   throw new Error(
-    `image run finished without a saved image path on disk${miss ? ` (${miss})` : ''}${res.killed ? '' : ` — ${exitNote(res)}`}. Raw output: `
+    `image run finished without a saved image path on disk${miss ? ` (${miss})` : ''}${res.killed ? '' : ` — ${exitNote(res)}`}${savedBefore(res)}. Raw output: `
     + printable((runText(out) || '(empty)').slice(-1000)),
   );
+}
+
+/**
+ * One image run, in a fresh empty directory of its own: the CLI loads trust and
+ * instructions per directory, and the server's own cwd is the operator's project.
+ * The CLI saves under its session directory, not here, so the directory goes
+ * after the run; an image that is in it all the same is the answer when the run
+ * named no other or failed, and keeps the directory. `source` is an edit's own
+ * input, which is never the answer.
+ */
+async function runImage(ctx, { prompt, tools, source = '' }) {
+  const cwd = takeWorkDir(join(tmpdir(), 'omelette-grok-image-'));
+  // The run's own start: an image file older than it is one the CLI
+  // merely named, never one it saved (core/artifact.mjs).
+  const since = Date.now();
+  let artifact = '';
+  try {
+    const { out, res } = await runGrokRaw(ctx, { prompt, cwd, tools, maxTurns: ctx.cfg.imageMaxTurns });
+    artifact = extractImagePath(runText(out), source, since) || newestImage(cwd, since);
+    return imageAnswer(ctx, out, res, artifact);
+  } catch (e) {
+    // A run that failed after it had saved the image here: the file is what the call paid for.
+    artifact = newestImage(cwd, since);
+    if (!artifact) throw e;
+    ctx.log(`grok image · artifact=${artifact} (the run itself failed: ${(e && e.message) || e})`);
+    return { text: artifact, partial: true };
+  } finally {
+    // One rmdir when an image is in it: the directory stays with its image, and with the path just answered.
+    releaseWorkDir(cwd, { ifEmpty: artifact.includes(`/${basename(cwd)}/`) || newestImage(cwd, since) !== '' });
+  }
 }
 
 // `output exceeded`: an answer that outgrew the cap once will outgrow it again,
@@ -1004,11 +1047,7 @@ export default defineUnit({
       async run(args, ctx) {
         const prompt = String(args.prompt || '').trim();
         if (!prompt) return { text: 'Error: "prompt" is required.', isError: true };
-        // The run's own start: an image file older than it is one the CLI
-        // merely named, never one it saved (core/artifact.mjs).
-        const since = Date.now();
-        const { out, res } = await runGrokRaw(ctx, { prompt: IMAGE_GEN_PREFIX + neutraliseAt(prompt), tools: IMAGE_GEN_TOOLS, maxTurns: ctx.cfg.imageMaxTurns });
-        return imageAnswer(ctx, out, res, extractImagePath(runText(out), '', since));
+        return runImage(ctx, { prompt: IMAGE_GEN_PREFIX + neutraliseAt(prompt), tools: IMAGE_GEN_TOOLS });
       },
     },
     {
@@ -1044,11 +1083,9 @@ export default defineUnit({
         try { st = statSync(imagePath); } catch { st = null; }
         if (!st || !st.isFile()) return { text: `Error: "imagePath" is not an existing file: ${imagePath}`, isError: true };
         if (imagePath.includes('@')) return { text: 'Error: "imagePath" must not contain "@" — the grok CLI reads "@<path>" in a prompt as a file to attach; rename or copy the image to a path without it.', isError: true };
-        const since = Date.now();
-        const { out, res } = await runGrokRaw(ctx, { prompt: imageEditPrompt(imagePath, prompt), tools: IMAGE_EDIT_TOOLS, maxTurns: ctx.cfg.imageMaxTurns });
         // The SOURCE path is never the answer: the edit's artifact is a NEW
         // file, and one written since the run started.
-        return imageAnswer(ctx, out, res, extractImagePath(runText(out), imagePath, since));
+        return runImage(ctx, { prompt: imageEditPrompt(imagePath, prompt), tools: IMAGE_EDIT_TOOLS, source: imagePath });
       },
     },
     {

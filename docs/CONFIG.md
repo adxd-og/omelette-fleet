@@ -486,7 +486,7 @@ Booleans accept JSON booleans and the strings `1/true/on/yes` and `0/false/off/n
 |---|---|---|---|---|
 | `enabled`, `status`, `model`, `results`, `resultsKeep`, `resultsMaxBytes` | yes | yes | yes | yes |
 | `mode` | `workspace-write` → `--mode accept-edits`, only when the call passes `cwd` | declared unsupported; always read-only | `workspace-write` → OS sandbox, review-with-`cwd` only | declared unsupported; always read-only. Repro is its own gate, `OMELETTE_ALLOW_REPRO`, not a mode |
-| `effort` | **ignored** — the catalog bakes effort into the model id and declares no effort levels | `--reasoning-effort` (`low`/`medium`/`high`/`xhigh`) | `model_reasoning_effort` (`low`/`medium`/`high`/`xhigh`/`max`/`ultra`) | moves the alias within the model's family: `low`/`medium`/`high`/`max` (Large 4 offers the first three) |
+| `effort` | **ignored** — the catalog bakes effort into the model id and declares no effort levels | `--reasoning-effort` (`low`/`medium`/`high`/`xhigh`); image runs send none | `model_reasoning_effort` (`low`/`medium`/`high`/`xhigh`/`max`/`ultra`) | moves the alias within the model's family: `low`/`medium`/`high`/`max` (Large 4 offers the first three) |
 | `timeoutS` | yes (see below) | yes | yes | review: yes. Repro reads `reproTimeoutS` instead (see below) |
 | `maxTurns` | — | `--max-turns` | — | `--max-turns` (built-in `150`) |
 | `outputCap` | bounds stdout; a capped run is marked partial or refused — see below | bounds stdout (built-in `10000000`); same — see below | bounds stdout (built-in `4000000`); same — see below | bounds stdout (built-in `400000`); same, marked `capped` |
