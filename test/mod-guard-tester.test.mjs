@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { NO_NODE, NO_SCRIPT, UNRECORDED, VERIFY_SOURCE, askGuard, denyText, findGuardScript, touchedLine } from '../mods/omelette-fleet/hooks/guard.mjs';
+import { NO_NODE, NO_SCRIPT, VERIFY_SOURCE, askGuard, denyText, findGuardScript, touchedLine, unrecordedAt } from '../mods/omelette-fleet/hooks/guard.mjs';
 import { initialState, reduce } from '../mods/omelette-fleet/hooks/model.mjs';
 import { ROLES } from '../mods/omelette-fleet/hooks/roles.mjs';
 
@@ -56,6 +56,15 @@ test('the script lookup: the recorded copies, the project first, then HOME; a re
   assert.equal(await findGuardScript(none.$, '/p'), undefined);
   assert.equal(await findGuardScript(none.$, '/p'), undefined);
   assert.deepEqual(none.logs, [NO_SCRIPT]);
+});
+
+test('the unrecorded copies of the walk are each said once, by a path without its control characters', async () => {
+  const deep = '/w/a\x1b[31m\nb\u202e';
+  const at = (dir) => `${dir}/.claude/hooks/omelette-guard.mjs`;
+  const { $, logs } = fake({ exists: ['/w/.git', at('/w'), at(deep)], env: { HOME: '/h' } });
+  for (let i = 0; i < 2; i++) await findGuardScript($, deep);
+  const said = (path) => `omelette-guard: the project's guard was not rendered by this install — run omelette-fleet rules --hooks (${path})`;
+  assert.deepEqual(logs.filter((line) => line !== NO_SCRIPT), [said(at('/w/a[31mb')), said(at('/w'))]);
 });
 
 test('askGuard: exit 2 denies with the trimmed stderr, stdout and the other exits never do, a failed run lets the call go', async () => {
@@ -118,7 +127,7 @@ test('askGuard: a copy whose bytes are not the recorded ones (exit 64) hands the
   const copies = [...COPIES, { path: HOME_SCRIPT, sha256: SHA, project: false }];
   assert.deepEqual(await askGuard($, copies, {}), { deny: 'no' });
   assert.deepEqual(runs.map((run) => run.argv[3]), [SCRIPT, HOME_SCRIPT]);
-  assert.deepEqual(logs, [UNRECORDED]);
+  assert.deepEqual(logs, [unrecordedAt(SCRIPT)]);
 });
 
 test('touchedLine: no listed path reads 0 files; only lines that start with "- " count', () => {

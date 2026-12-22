@@ -9,7 +9,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On, SessionStartInput } from 'claude-code'
 
-import { NO_SCRIPT, UNRECORDED, UNVERIFIED_EXIT, VERIFY_SOURCE } from '../hooks/guard.mjs'
+import { NO_SCRIPT, unrecordedAt, UNVERIFIED_EXIT, VERIFY_SOURCE } from '../hooks/guard.mjs'
 
 const NOW = Date.UTC(2026, 11, 22, 9, 0, 0)
 const HOME = '/home/op'
@@ -130,12 +130,12 @@ describe('the guard from a subdirectory', () => {
     expect(seen.logs).toEqual([])
   })
 
-  test('a copy in the subdirectory that this install did not render is passed over, said once, and the project root\'s answers', async ($, on) => {
+  test('a copy in the subdirectory that this install did not render is passed over, said once by its path, and the project root\'s answers', async ($, on) => {
     const seen = engineOf(on, { files: { ...gitIn(WORK), [guardIn(SUB)]: 'cloned', [guardIn(WORK)]: 'guard', ...recorded(WORK) }, cwd: SUB, ran: REFUSED })
 
     expect(await $.tool.call(TRUNCATE)).toMatchObject({ deny: REFUSED.stderr })
     expect(seen.runs.map(run => run.argv[3])).toEqual([guardIn(WORK)])
-    expect(seen.logs).toEqual([UNRECORDED])
+    expect(seen.logs).toEqual([unrecordedAt(guardIn(SUB))])
   })
 
   test('the nearest rendered guard answers: one further up that this install did not render is not looked at', async ($, on) => {
@@ -165,7 +165,7 @@ describe('the guard from a subdirectory', () => {
       expect(await $.tool.call(TRUNCATE)).toMatchObject({ deny: REFUSED.stderr })
       expect(await $.tool.call(TRUNCATE)).toMatchObject({ deny: REFUSED.stderr })
       expect(seen.runs.map(run => run.argv[3])).toEqual([guardIn(near), guardIn(WORK), guardIn(near), guardIn(WORK)])
-      expect(seen.logs).toEqual([UNRECORDED])
+      expect(seen.logs).toEqual([unrecordedAt(guardIn(near))])
     })
   }
 

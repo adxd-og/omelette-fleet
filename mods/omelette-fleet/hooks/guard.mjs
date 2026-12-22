@@ -19,7 +19,7 @@
  * hashes those bytes, exits UNVERIFIED_EXIT when they are not the recorded ones
  * and otherwise imports that same buffer, so what runs is what was hashed. A
  * copy that fails the check hands the call to the next copy; a project copy
- * passed over is said once (UNRECORDED), and no copy left is NO_SCRIPT.
+ * passed over is said once, by its path (unrecordedAt), and no copy left is NO_SCRIPT.
  *
  * Also the touched record's line for the pane: the file the script's
  * SubagentStop writes, named and counted, never written here; and the
@@ -31,13 +31,15 @@
  */
 import { projectDirs, sessionRoot, trimmed } from './project.mjs';
 import { ROLES } from './roles.mjs';
+import { clean } from './text.mjs';
 
 /** One guard run's wall clock, the settings hook's git clock (GIT_TIMEOUT_MS). */
 export const GUARD_TIMEOUT_MS = 2000;
 
 export const NO_SCRIPT = 'guard v2: no rendered script — omelette-fleet rules --hooks';
 export const NO_NODE = 'guard v2: node not found on PATH';
-export const UNRECORDED = "omelette-guard: the project's guard was not rendered by this install — run omelette-fleet rules --hooks";
+/** The notice of a project copy passed over: which one to re-render, its path without the characters a terminal acts on (a cloned repository names its own directories). */
+export const unrecordedAt = (path) => `omelette-guard: the project's guard was not rendered by this install — run omelette-fleet rules --hooks (${clean(path)})`;
 
 /** The loader's exit when the copy cannot be read or its bytes are not the recorded ones. */
 export const UNVERIFIED_EXIT = 64;
@@ -203,7 +205,7 @@ export async function readGuardRecords($) {
  * its exact path. All of them, since only the run itself reads a copy's bytes:
  * one changed after it was recorded hands the call to the next (askGuard). A
  * project copy that exists with no record is passed over — never read or run —
- * and said once (UNRECORDED) when none nearer is recorded; no copy at all is
+ * and said once (unrecordedAt) when none nearer is recorded; no copy at all is
  * NO_SCRIPT, once.
  * @param {any} $ the engine interface
  * @param {string | undefined} cwd the loop's directory, absolute
@@ -221,7 +223,7 @@ export async function findGuardScript($, cwd) {
     if (sha256 !== undefined) {
       copies.push({ path, sha256, project: true });
     } else if (copies.length === 0) {
-      sayOnce($, UNRECORDED);
+      sayOnce($, unrecordedAt(path));
     }
   }
   if (typeof home === 'string' && home.startsWith('/')) {
@@ -268,7 +270,7 @@ const verifiedRun = (copy) => ['node', '-e', VERIFY_SOURCE, copy.path, copy.sha2
  * Asks the copies in order, each through the loader (`node` looked up in PATH's
  * absolute entries) with `event` on stdin under GUARD_TIMEOUT_MS: a copy whose
  * bytes are not its recorded ones (UNVERIFIED_EXIT) hands the call to the next,
- * a project copy saying so once (UNRECORDED). The first copy that runs
+ * a project copy saying so once (unrecordedAt). The first copy that runs
  * answers: `{ deny }` with its stderr on exit 2 (denyText: no ANSI, 2 KB at
  * most), `{}` on any other exit. A run that rejects outlasted the clock or did
  * not start: with no `node` in PATH, `{}`, said once; else `{ deny }` for a
@@ -306,7 +308,7 @@ export async function askGuard($, copies, event) {
     }
     if (ran.exitCode !== UNVERIFIED_EXIT) return ran.exitCode === 2 ? { deny: denyText(ran.stderr ?? '') || UNSAID } : {};
     // Not the bytes this install rendered: the next copy answers.
-    if (copy.project) sayOnce($, UNRECORDED);
+    if (copy.project) sayOnce($, unrecordedAt(copy.path));
   }
   sayOnce($, NO_SCRIPT);
   return {};

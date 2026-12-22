@@ -26,7 +26,7 @@ const sha = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
 let loads = 0;
 /** The mod's guard module, loaded afresh: a notice is said once per module load, and each test counts its own. */
 const fresh = () => import(`${GUARD_MODULE}?load=${++loads}`);
-const { NO_SCRIPT, UNRECORDED, VERIFY_SOURCE } = await fresh();
+const { NO_SCRIPT, VERIFY_SOURCE, unrecordedAt } = await fresh();
 
 /** `$` over the real filesystem: `env.get` from `env`, real files, real children; `logs` the notices, `runs` each argv. */
 function engine(env) {
@@ -90,7 +90,7 @@ test('a project copy changed after recording: the home copy answers every call, 
   appendFileSync(f.P, ' ');
   for (let i = 0; i < 2; i++) assert.deepEqual(await askGuard($, copies, eventIn(f.proj, 'git commit -m x')), { deny: REFUSAL });
   assert.deepEqual(runs.map((argv) => argv[3]), [f.P, f.H, f.P, f.H]);
-  assert.deepEqual(logs.filter((line) => line === UNRECORDED), [UNRECORDED]);
+  assert.deepEqual(logs.filter((line) => line === unrecordedAt(f.P)), [unrecordedAt(f.P)]);
 });
 
 test('a project copy guards.json does not name is passed over unread: only the home copy, said once, never a run naming it', async () => {
@@ -100,7 +100,7 @@ test('a project copy guards.json does not name is passed over unread: only the h
   const { $, logs, runs } = engine(f.env);
   const copies = await findGuardScript($, f.proj);
   assert.deepEqual(copies, [{ path: f.H, sha256: sha(f.H), project: false }]);
-  assert.deepEqual(logs, [UNRECORDED]);
+  assert.deepEqual(logs, [unrecordedAt(f.P)]);
   assert.deepEqual(await askGuard($, copies, eventIn(f.proj, 'git commit -m x')), { deny: REFUSAL });
   assert.equal(runs.some((argv) => argv.includes(f.P)), false);
 });
@@ -117,7 +117,7 @@ test('no record to run: guards.json absent, its hashes malformed, or the fleet h
     const { $, logs, runs } = engine({ ...f.env, ...env });
     assert.equal(await findGuardScript($, f.proj), undefined, name);
     assert.ok(logs.includes(NO_SCRIPT), `${name}: ${logs}`);
-    if (name === 'absent') assert.ok(logs.includes(UNRECORDED), `${name}: ${logs}`);
+    if (name === 'absent') assert.ok(logs.includes(unrecordedAt(f.P)), `${name}: ${logs}`);
     assert.deepEqual(runs, [], name);
   }
 });

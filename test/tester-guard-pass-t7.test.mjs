@@ -25,7 +25,7 @@ const CAP = 1024 * 1024;
 
 let loads = 0;
 const fresh = () => import(`${GUARD_MODULE}?t7tester=${++loads}`);
-const { VERIFY_SOURCE, UNRECORDED } = await fresh();
+const { VERIFY_SOURCE } = await fresh();
 
 /** `$` over the real filesystem and real children; a run past its clock rejects, as the engine's does. */
 function engine(env) {
@@ -234,14 +234,14 @@ test('the mod\'s fleet home: a relative OMELETTE_HOME is never read (no record),
 });
 
 test('a home copy with no record, no project copy: NO_SCRIPT, and the notice about the project\'s guard is not said', async () => {
-  const { findGuardScript, NO_SCRIPT, UNRECORDED: said } = await fresh();
+  const { findGuardScript, NO_SCRIPT, unrecordedAt } = await fresh();
   const f = fixture();
   unlinkSync(f.P);
   f.record({});
   const { $, logs } = engine(f.env);
   assert.equal(await findGuardScript($, f.proj), undefined);
   assert.deepEqual(logs, [NO_SCRIPT]);
-  assert.equal(logs.includes(said), false);
+  assert.equal(logs.includes(unrecordedAt(f.H)), false);
 });
 
 test('printHandoff: a project copy changed after recording hands the SessionStart print to the home copy', async () => {
