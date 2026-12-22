@@ -9,9 +9,11 @@
  * one refusal it answers is the rendered guard's (guard v2, 1.8.0, guard.mjs):
  * exit 2 from the script is `{ deny }`, and so is no answer from it on a
  * guarded role's call; anything else, the mod's own failures included, lets
- * the call go on. The one rewrite is the pin (1.8.0, roles.mjs):
+ * the call go on. The one rewrite is a spawn's model (1.8.0, roles.mjs):
  * a guarded role spawned on a model its definition does not name runs on the
- * definition's. The handoff (1.8.0, handoff.mjs) adds to what the session is
+ * definition's (the pin), and one spawned on the alias of its definition's id
+ * goes down with that id, unsaid. The handoff (1.8.0, handoff.mjs) adds to
+ * what the session is
  * sent: the rendered guard's print as a SessionStart context entry, when the
  * settings hook's own is not there already; and, with `handoffGate` on, a
  * compaction is held while the nearest project of the session's that holds a ledger has open ledgers and no
@@ -33,7 +35,7 @@ import { gateReading, HANDOFF_MARKER, heldNote, ledgerProject, writtenInstructio
 import { headerRow, historyRows, layout, statusLine } from './layout.mjs'
 import { initialState, MAIN, reduce, roleOf } from './model.mjs'
 import { projectDirs, sessionRoot } from './project.mjs'
-import { namesModel, readRoleDefinitions, ROLES, runsOn } from './roles.mjs'
+import { ALIASES, namesModel, readRoleDefinitions, ROLES, runsOn } from './roles.mjs'
 import { svgOf } from './svg.mjs'
 import { subjectOf } from './text.mjs'
 
@@ -537,6 +539,15 @@ const pinOf = (model: string | undefined, definition: RoleDefinition | undefined
 }
 
 /**
+ * The definition's exact id, for a spawn asked for by an alias that stands for
+ * it (ALIASES), or none: the client may read the alias as another generation.
+ * It is the model that was asked for, so nothing is said of it or counted. A
+ * definition that spells an alias itself has no exact id to give.
+ */
+const exactIdOf = (model: string | undefined, definition: RoleDefinition | undefined): string | undefined =>
+  Object.entries(ALIASES).find(([alias, id]) => alias === model && id === definition?.model)?.[1]
+
+/**
  * Says, once per role and model, that a spawn runs on a model its definition
  * does not name (`own`, the definition's), whatever the call asked for. The
  * engine's answer does not say why — the session forces one subagent model, or
@@ -842,7 +853,8 @@ export const register: Register = (on, options) => {
   on('agent.spawn', async ($, e, next) => {
     const definition = await definitionOf($, e).catch(() => undefined)
     const pin = pinOf(e.model, definition)
-    const result = await next(pin ? { ...e, model: pin.to } : e)
+    const model = pin?.to ?? exactIdOf(e.model, definition)
+    const result = await next(model === undefined ? e : { ...e, model })
 
     if (result.deny === undefined) {
       const own = definition?.model === 'inherit' ? e.parentModel : definition?.model

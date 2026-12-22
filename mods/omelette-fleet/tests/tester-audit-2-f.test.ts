@@ -95,7 +95,7 @@ describe('tester audit-2 Task F: an agent the list does not name', () => {
     background: false,
     fork: false,
   }
-  const SPAWNED = { model: 'claude-opus-5-5', agentId: 'agent-c1' }
+  const SPAWNED = { model: 'claude-opus-5-6', agentId: 'agent-c1' }
   const LISTED = { id: 'agent-c1', type: 'Explore', status: 'running', description: 'Run the suite' } as AgentInfo
 
   type World = { fleet: FleetState | undefined; agents: AgentInfo[]; held: Promise<void> | undefined; lists: number }
@@ -139,7 +139,7 @@ describe('tester audit-2 Task F: an agent the list does not name', () => {
 
   const node = (world: World) => world.fleet?.nodes.find(one => one.id === 'agent-c1')
   const mainStep = async ($: { turn: { step: (e: never) => AsyncGenerator<unknown, unknown> } }) => {
-    const stream = $.turn.step({ turnId: 't1', index: 0, model: 'claude-opus-5-5', effort: 'high', messageCount: 3 } as never)
+    const stream = $.turn.step({ turnId: 't1', index: 0, model: 'claude-opus-5-6', effort: 'high', messageCount: 3 } as never)
 
     while (!(await stream.next()).done) {
       // read to the end

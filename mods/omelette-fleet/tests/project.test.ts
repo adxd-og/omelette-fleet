@@ -529,14 +529,13 @@ describe('a spawn that runs on another model than its definition\'s', () => {
     })
   }
 
-  test('a client whose own opus is another model than the definition\'s: said of the spawn on the alias, not of one on the definition\'s id', async ($, on) => {
+  test('a client whose own opus is another model than the definition\'s: a spawn on the alias runs on the definition\'s id all the same, and nothing is said', async ($, on) => {
     const seen = engineOf(on, { files: FILES, cwd: WORK, runsOn: model => (model === 'opus' ? 'claude-opus-5-5' : 'claude-opus-5-6') })
     await $.session.start(startIn(WORK))
-    await $.agent.spawn(spawnOf(CODER, { model: 'claude-opus-5-6' }))
-    expect(seen.toasts).toEqual([])
-
     await $.agent.spawn(spawnOf(CODER, { model: 'opus' }))
-    expect(seen.toasts).toEqual([said(CODER, 'claude-opus-5-5')])
+
+    expect(seen.models).toEqual(['claude-opus-5-6'])
+    expect(seen.toasts).toEqual([])
   })
 
   test('said once per role and model, whatever each spawn named', async ($, on) => {

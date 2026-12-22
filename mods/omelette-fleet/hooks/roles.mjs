@@ -20,7 +20,9 @@ export const ROLES = Object.freeze(['omelette-coder', 'omelette-coder-medium', '
 /**
  * The aliases the `Agent` tool takes, as the ids they stand for: kept by hand
  * beside the catalogs and bumped with them. An alias of the definition's
- * family is its model, not an override.
+ * family is its model, not an override. The client's own map may read an alias
+ * as another id, so a spawn on one that stands here for its definition's exact
+ * id goes down with that id (register.tsx, exactIdOf).
  */
 export const ALIASES = Object.freeze({ opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-6', haiku: 'claude-haiku-5-5', fable: 'claude-fable-5-2' });
 
