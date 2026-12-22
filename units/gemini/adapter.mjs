@@ -807,7 +807,7 @@ export default defineUnit({
   bin: { env: 'AGY_BIN', default: 'agy' },
   // The agy version this release's live gate ran on (docs/MEASUREMENTS.md, the vendor CLI matrix; a test compares the
   // two), and the oldest whose flags every research spawn passes: doctor notes a newer agy, and makes an older one a problem.
-  measured: '1.6.1',
+  measured: '1.6.2',
   floor: { version: '1.5.7', need: 'the Default-mode pin (--settings) every research spawn passes' },
   riskEnv: RISK_ENV,
   // exact names (PASSTHROUGH above); the scrub runs after the passthrough.
