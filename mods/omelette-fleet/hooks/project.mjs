@@ -4,7 +4,9 @@
  * `$.session.cwd()` for the calls after it, and a session may start in a
  * subdirectory, so nothing of the project's — the rendered guard, the ledgers,
  * the role definitions — is looked up in that directory alone: each reader
- * walks projectDirs, nearest first, and takes the first that holds its file.
+ * walks projectDirs, nearest first. A role's definition and the handoff print
+ * are the first directory's that has one; the guard runs the first copy that is
+ * still as rendered; the compaction gate reads the ledgers of the nearest that holds one.
  * The walk goes up inside the start's own git work tree, below HOME, and
  * nowhere else. The rendered guard's own lookup differs: for what it curates
  * it takes every `.omelette/` from a cwd upward but the fleet home, eight at
@@ -66,13 +68,16 @@ async function workTreeDirs($, start, stop) {
  * Each of `starts` with the directories above it in its git work tree
  * (workTreeDirs), nearest first and each directory once. A walk stops below
  * HOME, whose own `.claude/` and `.omelette/` are the user's, not a project's,
- * a HOME kept in git included; a start that is HOME itself is kept, alone. A
- * start that is not an absolute path is left out. Never rejects.
+ * a HOME kept in git included, and a start that is HOME itself is left out:
+ * what its reader has of HOME's, it asks for by that name. `withHome` keeps
+ * such a start, alone — the ledgers', which a session in HOME has nowhere else.
+ * A start that is not an absolute path is left out. Never rejects.
  * @param {any} $ the engine interface
  * @param {readonly (string | undefined)[]} starts
+ * @param {{ withHome?: boolean }} [options]
  * @returns {Promise<string[]>}
  */
-export async function projectDirs($, starts) {
+export async function projectDirs($, starts, { withHome = false } = {}) {
   let home;
   try {
     home = await $.env.get('HOME');
@@ -83,6 +88,7 @@ export async function projectDirs($, starts) {
   const dirs = new Set();
   for (const start of new Set(starts)) {
     if (typeof start !== 'string' || !start.startsWith('/')) continue;
+    if (trimmed(start) === stop && !withHome) continue;
     for (const dir of await workTreeDirs($, trimmed(start), stop)) dirs.add(dir || '/');
   }
   return [...dirs];

@@ -69,7 +69,7 @@ export function lastHandoffFresh(text, now) {
 /** A ledger's file name, as core/ledger.mjs LEDGER_FILE reads it. */
 const LEDGER_FILE = /^ledger-.+\.md$/;
 
-/** The files that make an `.omelette/` a project's: a ledger, the backlog or the register. One that holds reports alone does not. */
+/** The files that make an `.omelette/` a project's for the handoff print: a ledger, the backlog or the register. One that holds reports alone does not. */
 const PROJECT_FILE = /^(?:ledger-.+|backlog|decisions)\.md$/;
 
 /** The `branch:` header, as core/ledger.mjs parseLedgerHeader reads it: the first line of the first HEADER_LINES that starts with `branch:`. */
@@ -137,50 +137,84 @@ async function isOpen($, cwd, branch) {
 }
 
 /**
- * The project whose ledgers a session in `cwd` keeps, with its `.omelette/`
- * listed: the nearest directory from the cwd upward, then from the session's
- * root (projectDirs), whose `.omelette/` holds a PROJECT_FILE; none when no
- * directory does. A listing that fails is a directory without one.
- * @param {any} $ the engine interface
- * @param {string | undefined} cwd the session's directory, absolute
- * @returns {Promise<{ root: string, entries: any[] } | undefined>}
+ * Where a session in `cwd` may keep ledgers, nearest first: the directories
+ * from the cwd upward, then from the session's root (projectDirs), a HOME the
+ * session stands in included.
  */
-export async function ledgerProject($, cwd) {
-  for (const root of await projectDirs($, [cwd, await sessionRoot($)])) {
-    const entries = await $.fs.list(`${trimmed(root)}/.omelette`).catch(() => []);
-    if (entries.some((entry) => PROJECT_FILE.test(entry.name))) return { root, entries };
+async function ledgerDirs($, cwd) {
+  return projectDirs($, [cwd, await sessionRoot($)], { withHome: true });
+}
+
+/** The regular files of `root`'s `.omelette/` whose name `names` matches: a link or a directory is not one, and a listing that fails holds none. */
+async function omeletteFiles($, root, names) {
+  const entries = await $.fs.list(`${trimmed(root)}/.omelette`).catch(() => []);
+  return entries.filter((entry) => entry.kind === 'file' && !entry.isLink && names.test(entry.name));
+}
+
+/**
+ * The nearest of a session's directories (ledgerDirs) whose `.omelette/` holds
+ * a file `names` matches (omeletteFiles), with those files; none when no
+ * directory does.
+ */
+async function nearestHolding($, cwd, names) {
+  for (const root of await ledgerDirs($, cwd)) {
+    const files = await omeletteFiles($, root, names);
+    if (files.length > 0) return { root, files };
   }
   return undefined;
 }
 
 /**
- * The open ledgers of the session's project (ledgerProject): regular files
- * named `ledger-*.md` (a link is not one), each read whole and kept while its
- * header says open. A ledger over READ_MAX cannot be read: its header unknown,
- * it counts as open and comes with no text, so it is stale. A ledger whose read
- * fails is skipped; no project is no ledger at all.
+ * The project a session in `cwd` has its handoff printed for: the nearest of
+ * its directories whose `.omelette/` holds a PROJECT_FILE, or none.
+ * @param {any} $ the engine interface
+ * @param {string | undefined} cwd the session's directory, absolute
+ * @returns {Promise<string | undefined>}
+ */
+export async function ledgerProject($, cwd) {
+  return (await nearestHolding($, cwd, PROJECT_FILE))?.root;
+}
+
+/**
+ * The open ledgers of the one project the compaction gate reads: the nearest of
+ * the session's directories whose `.omelette/` holds a ledger, open or closed (a
+ * backlog or a register alone is passed over, unlike for the print). Each is
+ * read whole and kept while its header says open. A ledger over READ_MAX cannot
+ * be read: its header unknown, it counts as open and comes with no text, so it
+ * is stale. A ledger whose read fails is skipped.
  * @param {any} $ the engine interface
  * @param {string | undefined} cwd the session's directory, absolute
  * @returns {Promise<{ name: string, mtimeMs: number, text: string }[]>}
  */
 export async function openLedgers($, cwd) {
-  const project = await ledgerProject($, cwd);
+  const project = await nearestHolding($, cwd, LEDGER_FILE);
   if (!project) return [];
-  const dir = `${trimmed(project.root)}/.omelette`;
   const open = [];
-  for (const entry of project.entries) {
-    if (entry.kind !== 'file' || entry.isLink || !LEDGER_FILE.test(entry.name)) continue;
-    if (entry.size > READ_MAX) {
-      open.push({ name: entry.name, mtimeMs: entry.mtimeMs, text: '' });
+  for (const { name, mtimeMs, size } of project.files) {
+    if (size > READ_MAX) {
+      open.push({ name, mtimeMs, text: '' });
       continue;
     }
     let text;
     try {
-      text = String(await $.fs.read(`${dir}/${entry.name}`));
+      text = String(await $.fs.read(`${trimmed(project.root)}/.omelette/${name}`));
     } catch {
       continue;
     }
-    if (await isOpen($, project.root, headerBranch(text))) open.push({ name: entry.name, mtimeMs: entry.mtimeMs, text });
+    if (await isOpen($, project.root, headerBranch(text))) open.push({ name, mtimeMs, text });
   }
   return open;
+}
+
+/**
+ * Whether the compaction gate has a handoff to ask for: the project it reads
+ * (openLedgers) has open ledgers, and none of them a fresh last handoff.
+ * @param {any} $ the engine interface
+ * @param {string | undefined} cwd the session's directory, absolute
+ * @param {number} now milliseconds since the epoch
+ * @returns {Promise<boolean>}
+ */
+export async function lacksHandoff($, cwd, now) {
+  const ledgers = await openLedgers($, cwd);
+  return ledgers.length > 0 && !ledgers.some((ledger) => lastHandoffFresh(ledger.text, now));
 }

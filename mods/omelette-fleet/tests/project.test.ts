@@ -9,7 +9,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On, SessionStartInput } from 'claude-code'
 
-import { NO_SCRIPT, UNRECORDED, VERIFY_SOURCE } from '../hooks/guard.mjs'
+import { NO_SCRIPT, UNRECORDED, UNVERIFIED_EXIT, VERIFY_SOURCE } from '../hooks/guard.mjs'
 
 const NOW = Date.UTC(2026, 11, 22, 9, 0, 0)
 const HOME = '/home/op'
@@ -39,16 +39,20 @@ type World = {
   files: Files
   /** Where the session's shell stands. */
   cwd: string
-  /** The session's project root (`$.session.root()`); left out, the engine has none to give. */
-  root?: string
+  /** The session's project root (`$.session.root()`), or how to read one that moves; left out, the engine has none to give. */
+  root?: string | (() => string)
   /** What the guard's run answers. */
   ran?: { exitCode: number; stdout?: string; stderr?: string }
+  /** The guards whose bytes are no longer the recorded ones: the loader exits UNVERIFIED_EXIT for them. */
+  changed?: readonly string[]
+  /** The paths a listing says are links. */
+  links?: readonly string[]
   /** What the engine runs a spawn on; left out, the model it was given, else `claude-opus-5-6`. */
   runsOn?: (model: string | undefined, n: number) => string
 }
 
 /** The engine beneath the mod: a disk in memory, the shell's directory, the guard's runs, the spawns and the toasts. */
-function engineOf(on: On, { files, cwd, root, ran = { exitCode: 0 }, runsOn = model => model ?? 'claude-opus-5-6' }: World): Seen {
+function engineOf(on: On, { files, cwd, root, ran = { exitCode: 0 }, changed = [], links = [], runsOn = model => model ?? 'claude-opus-5-6' }: World): Seen {
   const seen: Seen = { runs: [], logs: [], toasts: [], models: [], tools: 0 }
   const under = (dir: string) => Object.keys(files).filter(path => path.startsWith(`${dir}/`))
   const absent = (path: string) => ({ deny: `ENOENT: ${path}` }) as never
@@ -58,7 +62,7 @@ function engineOf(on: On, { files, cwd, root, ran = { exitCode: 0 }, runsOn = mo
   on('session.cwd', () => ({ value: cwd }))
 
   if (root !== undefined) {
-    on('session.root', () => ({ value: root }))
+    on('session.root', () => ({ value: typeof root === 'string' ? root : root() }))
   }
 
   on('session.start', ($, e) => ({ cwd: e.cwd }))
@@ -75,12 +79,13 @@ function engineOf(on: On, { files, cwd, root, ran = { exitCode: 0 }, runsOn = mo
 
     return names.length === 0
       ? absent(dir)
-      : ({ value: names.map(name => ({ name, kind: files[`${dir}/${name}`] === undefined ? 'dir' : 'file', size: 1, mtimeMs: NOW, isLink: false })) } as never)
+      : ({ value: names.map(name => ({ name, kind: files[`${dir}/${name}`] === undefined ? 'dir' : 'file', size: 1, mtimeMs: NOW, isLink: links.includes(`${dir}/${name}`) })) } as never)
   })
   on('process.run', ($, e) => {
     seen.runs.push({ argv: e.argv, stdin: JSON.parse(e.init?.stdin ?? 'null') })
+    const answer: NonNullable<World['ran']> = changed.includes(String(e.argv[3])) ? { exitCode: UNVERIFIED_EXIT } : ran
 
-    return { value: { exitCode: ran.exitCode, stdout: ran.stdout ?? '', stderr: ran.stderr ?? '', isStdoutTruncated: false, isStderrTruncated: false } }
+    return { value: { exitCode: answer.exitCode, stdout: answer.stdout ?? '', stderr: answer.stderr ?? '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.status', () => ({ value: undefined }))
   on('ui.log', ($, e) => {
@@ -149,6 +154,49 @@ describe('the guard from a subdirectory', () => {
     expect(seen.logs).toEqual([])
   })
 
+  for (const [name, near, git, cwd, root] of [
+    ['a worktree\'s copy changed since it was recorded, the session\'s root the main checkout', SUB, gitFileIn(SUB), `${SUB}/src`, WORK],
+    ['a copy in a subdirectory changed since it was recorded', SUB, gitIn(WORK), SUB, undefined],
+  ] as [string, string, Files, string, string | undefined][]) {
+    test(`${name}: the next recorded copy of the walk answers, and the changed one is said once`, async ($, on) => {
+      const files: Files = { ...git, [guardIn(near)]: 'edited', [guardIn(WORK)]: 'guard', ...recorded(near, WORK) }
+      const seen = engineOf(on, { files, cwd, root, changed: [guardIn(near)], ran: REFUSED })
+
+      expect(await $.tool.call(TRUNCATE)).toMatchObject({ deny: REFUSED.stderr })
+      expect(await $.tool.call(TRUNCATE)).toMatchObject({ deny: REFUSED.stderr })
+      expect(seen.runs.map(run => run.argv[3])).toEqual([guardIn(near), guardIn(WORK), guardIn(near), guardIn(WORK)])
+      expect(seen.logs).toEqual([UNRECORDED])
+    })
+  }
+
+  test('every recorded copy of the walk is asked before HOME\'s, nearest first', async ($, on) => {
+    const files: Files = { ...gitIn(WORK), [guardIn(SUB)]: 'edited', [guardIn(WORK)]: 'edited', [guardIn(HOME)]: 'guard', ...recorded(SUB, WORK, HOME) }
+    const seen = engineOf(on, { files, cwd: SUB, changed: [guardIn(SUB), guardIn(WORK)], ran: REFUSED })
+
+    expect(await $.tool.call(TRUNCATE)).toMatchObject({ deny: REFUSED.stderr })
+    expect(seen.runs.map(run => run.argv[3])).toEqual([guardIn(SUB), guardIn(WORK), guardIn(HOME)])
+  })
+
+  test('the shell in HOME, the session\'s root a project: the project\'s guard answers, and HOME\'s is asked only after it', async ($, on) => {
+    const changed: string[] = []
+    const seen = engineOf(on, { files: { [guardIn(HOME)]: 'guard', [guardIn(WORK)]: 'guard', ...recorded(HOME, WORK) }, cwd: HOME, root: WORK, changed, ran: REFUSED })
+
+    expect(await $.tool.call(TRUNCATE)).toMatchObject({ deny: REFUSED.stderr })
+    expect(seen.runs.map(run => run.argv[3])).toEqual([guardIn(WORK)])
+
+    changed.push(guardIn(WORK))
+    expect(await $.tool.call(TRUNCATE)).toMatchObject({ deny: REFUSED.stderr })
+    expect(seen.runs.slice(1).map(run => run.argv[3])).toEqual([guardIn(WORK), guardIn(HOME)])
+  })
+
+  test('HOME\'s guard is never a project\'s: one there that this install did not render is not said to be', async ($, on) => {
+    const seen = engineOf(on, { files: { [guardIn(HOME)]: 'edited', ...recorded(WORK) }, cwd: HOME, root: HOME, ran: REFUSED })
+
+    expect(await $.tool.call(TRUNCATE)).toMatchObject({ text: 'ok' })
+    expect(seen.runs).toEqual([])
+    expect(seen.logs).toEqual([NO_SCRIPT])
+  })
+
   test('outside a project nothing changes: a neighbour\'s guard and one above HOME are not looked up, and the notice is said once', async ($, on) => {
     const seen = engineOf(on, { files: { ...gitIn(WORK), ...gitIn('/home'), [guardIn(WORK)]: 'guard', [guardIn('/home')]: 'guard', ...recorded(WORK, '/home') }, cwd: `${HOME}/other/deep`, ran: REFUSED })
 
@@ -186,6 +234,7 @@ describe('the ledgers from a subdirectory', () => {
   const COMPACTED = { messages: [{ role: 'user' as const, text: 'the summary', toolUses: [] }] }
   const SKIP = { skip: 'no handoff in the last 30 minutes: write one, then compact again' }
   const STALE = '# ledger\nbranch: main\n\n## Handoff (2026-09-01 — old)\nnext: run npm test\n'
+  const FRESH = '# ledger\nbranch: main\n\n## Handoff (2026-12-22T09:00Z — now)\nnext: run npm test\n'
   const compact = { trigger: 'auto', messages: [{ role: 'user', text: 'Implement Task 2', toolUses: [] }] } as never
 
   function gateOf(on: On, world: World): Seen {
@@ -209,8 +258,44 @@ describe('the ledgers from a subdirectory', () => {
     expect(await $.session.compact(compact)).toEqual(SKIP)
   })
 
-  test('a project inside another, with a backlog and no ledger, has no handoff to ask for: the outer one\'s ledger is not its own', GATE, async ($, on) => {
-    gateOf(on, { files: { ...gitIn(WORK), [`${WORK}/.omelette/ledger-x.md`]: STALE, [`${SUB}/.omelette/backlog.md`]: '# backlog' }, cwd: SUB })
+  for (const [name, cwd, root] of [['a subdirectory', SUB, undefined], ['the fleet home, the shell in HOME and the session\'s root the project', HOME, WORK]] as const) {
+    for (const file of ['backlog.md', 'decisions.md']) {
+      test(`an .omelette/ in ${name}, holding ${file} and no ledger: the project's stale ledger still holds`, GATE, async ($, on) => {
+        gateOf(on, { files: { ...gitIn(WORK), [`${WORK}/.omelette/ledger-x.md`]: STALE, [`${cwd}/.omelette/${file}`]: '# x' }, cwd, root })
+
+        expect(await $.session.compact(compact)).toEqual(SKIP)
+      })
+    }
+  }
+
+  const OTHER = `${HOME}/other`
+  for (const [name, near, git, root] of [
+    ['two projects in one walk', SUB, {}, undefined],
+    ['the shell in another project than the session\'s root', OTHER, gitIn(OTHER), WORK],
+  ] as [string, string, Files, string | undefined][]) {
+    test(`${name}, each with an open ledger: the nearer one alone decides`, GATE, async ($, on) => {
+      const files: Files = { ...gitIn(WORK), ...git, [`${WORK}/.omelette/ledger-x.md`]: STALE, [`${near}/.omelette/ledger-y.md`]: FRESH }
+      gateOf(on, { files, cwd: near, root })
+      expect(await $.session.compact(compact), 'the farther one stale').toEqual(COMPACTED)
+
+      files[`${WORK}/.omelette/ledger-x.md`] = FRESH
+      files[`${near}/.omelette/ledger-y.md`] = STALE
+      expect(await $.session.compact(compact), 'the nearer one stale').toEqual(SKIP)
+
+      files[`${near}/.omelette/ledger-y.md`] = FRESH
+      expect(await $.session.compact(compact), 'both fresh').toEqual(COMPACTED)
+    })
+  }
+
+  test('the nearer project\'s only ledger is closed: it still decides, and the outer one\'s stale ledger holds nothing', GATE, async ($, on) => {
+    const closed = STALE.replace('branch: main', 'branch: feat/gone')
+    gateOf(on, { files: { ...gitIn(WORK), [`${WORK}/.omelette/ledger-x.md`]: STALE, [`${SUB}/.omelette/ledger-y.md`]: closed }, cwd: SUB, ran: { exitCode: 1 } })
+
+    expect(await $.session.compact(compact)).toEqual(COMPACTED)
+  })
+
+  test('two open ledgers in one project, one of them fresh: the compaction goes on', GATE, async ($, on) => {
+    gateOf(on, { files: { ...gitIn(WORK), [`${WORK}/.omelette/ledger-x.md`]: STALE, [`${WORK}/.omelette/ledger-y.md`]: FRESH }, cwd: SUB })
 
     expect(await $.session.compact(compact)).toEqual(COMPACTED)
   })
@@ -260,6 +345,34 @@ describe('the ledgers from a subdirectory', () => {
 
     expect(await $.classic.SessionStart({ source: 'compact', cwd: SUB } as never)).toEqual({ additionalContext: [print] })
     expect(seen.runs.map(run => run.stdin.cwd)).toEqual([WORK])
+  })
+})
+
+describe('which .omelette/ the handoff is printed from', () => {
+  const LEDGER = '# ledger\nbranch: main\n'
+
+  for (const [name, near, links] of [
+    ['a directory named like a ledger', { [`${SUB}/.omelette/ledger-x.md/notes.txt`]: 'x' }, []],
+    ['a directory named like the backlog', { [`${SUB}/.omelette/backlog.md/notes.txt`]: 'x' }, []],
+    ['a link named like the register', { [`${SUB}/.omelette/decisions.md`]: 'x' }, [`${SUB}/.omelette/decisions.md`]],
+  ] as [string, Files, string[]][]) {
+    test(`${name} makes no project: the print is the outer one's`, async ($, on) => {
+      const seen = engineOf(on, { files: { ...gitIn(WORK), [guardIn(WORK)]: 'guard', [`${WORK}/.omelette/ledger-x.md`]: LEDGER, ...near, ...recorded(WORK) }, cwd: SUB, links })
+      on('classic.SessionStart', () => ({}))
+      await $.classic.SessionStart({ source: 'compact', cwd: SUB } as never)
+
+      expect(seen.runs.map(run => run.stdin.cwd)).toEqual([WORK])
+    })
+  }
+
+  test('two projects in one walk with ledgers: the nearer one\'s; a session in HOME: HOME\'s own', async ($, on) => {
+    const files: Files = { ...gitIn(WORK), [guardIn(HOME)]: 'guard', [`${WORK}/.omelette/ledger-x.md`]: LEDGER, [`${SUB}/.omelette/ledger-y.md`]: LEDGER, [`${HOME}/.omelette/ledger-z.md`]: LEDGER, ...recorded(HOME) }
+    const seen = engineOf(on, { files, cwd: SUB })
+    on('classic.SessionStart', () => ({}))
+    await $.classic.SessionStart({ source: 'compact', cwd: SUB } as never)
+    await $.classic.SessionStart({ source: 'compact', cwd: HOME } as never)
+
+    expect(seen.runs.map(run => run.stdin.cwd)).toEqual([SUB, HOME])
   })
 })
 
@@ -336,6 +449,32 @@ describe('the definitions a spawn is pinned to', () => {
 
     expect(seen.models).toEqual([undefined, 'haiku'])
     expect(seen.toasts).toEqual([])
+  })
+
+  test('the session moves to another project with no start of its own: a spawn there gets neither the model of the project before it nor its toast', async ($, on) => {
+    const OTHER = `${HOME}/other`
+    const files: Files = { [agentIn(WORK, CODER)]: definition(CODER, 'claude-opus-5-6') }
+    let root = WORK
+    const seen = engineOf(on, { files, cwd: WORK, root: () => root })
+    await $.session.start(startIn(WORK))
+
+    // Before any spawn: what the session's start read is the project's before the move, too.
+    root = OTHER
+    await $.agent.spawn(spawnOf(CODER, { model: 'haiku' }))
+    root = WORK
+    await $.agent.spawn(spawnOf(CODER))
+    root = OTHER
+    await $.agent.spawn(spawnOf(CODER, { model: 'haiku' }))
+    files[agentIn(OTHER, CODER)] = '---\nname: omelette-coder\nmodel: claude-op'
+    await $.agent.spawn(spawnOf(CODER, { model: 'haiku' }))
+    expect(seen.models).toEqual(['haiku', undefined, 'haiku', 'haiku'])
+    expect(seen.toasts).toEqual([])
+
+    files[agentIn(OTHER, CODER)] = definition(CODER, 'claude-sonnet-5-6')
+    await $.agent.spawn(spawnOf(CODER, { model: 'haiku' }))
+    files[agentIn(OTHER, CODER)] = ''
+    await $.agent.spawn(spawnOf(CODER, { model: 'haiku' }))
+    expect(seen.models.slice(4), 'inside one project the last definition read still stands').toEqual(['claude-sonnet-5-6', 'claude-sonnet-5-6'])
   })
 
   test('a definition re-rendered in an open session is the one the next spawn is pinned to', async ($, on) => {

@@ -132,12 +132,12 @@ test('the loader never runs a copy for a hash that is not the lowercase hex of i
   assert.equal(loader(file).status, 64);
 });
 
-test('cwd equal to HOME: one copy, recorded once, not asked twice', async () => {
+test('cwd equal to HOME: one copy, the home one (HOME is never a project), not asked twice', async () => {
   const { findGuardScript, askGuard } = await fresh();
   const f = fixture({ projName: 'home' });
   const { $, runs } = engine(f.env);
   const copies = await findGuardScript($, f.home);
-  assert.deepEqual(copies, [{ path: f.H, sha256: sha(readFileSync(f.H)), project: true }]);
+  assert.deepEqual(copies, [{ path: f.H, sha256: sha(readFileSync(f.H)), project: false }]);
   assert.deepEqual(await askGuard($, copies, eventIn(f.home)), { deny: REFUSAL });
   assert.equal(runs.length, 1);
 });

@@ -13,9 +13,9 @@
  * definition's. The handoff (1.8.0, handoff.mjs) adds to what the session is
  * sent: the rendered guard's print as a SessionStart context entry, when the
  * settings hook's own is not there already; and, with `handoffGate` on, a
- * compaction is held while no open ledger has a fresh handoff, three requests
- * at most in a hold of ten minutes, the model told once per hold by a row of
- * the conversation.
+ * compaction is held while the nearest project of the session's that holds a ledger has open ledgers and no
+ * fresh handoff in any of them, three requests at most in a hold of ten
+ * minutes, the model told once per hold by a row of the conversation.
  *
  * `$` is always spelled `$.noun.method(...)` literally: the engine scans this
  * source and refuses a call it did not see.
@@ -26,7 +26,7 @@ import type { AgentInfo, EngineInterface, Frozen, FsEntry, PluginOptions, Regist
 import type { FleetState, GateHold } from '../types'
 import { parseSnapshot, snapshotNames } from './feed.mjs'
 import { askGuard, findGuardScript, printHandoff, toPreToolUse, touchedLine, touchedPath } from './guard.mjs'
-import { HANDOFF_MARKER, lastHandoffFresh, ledgerProject, openLedgers } from './handoff.mjs'
+import { HANDOFF_MARKER, lacksHandoff, ledgerProject } from './handoff.mjs'
 import { headerRow, historyRows, layout, statusLine } from './layout.mjs'
 import { initialState, MAIN, reduce, roleOf } from './model.mjs'
 import { projectDirs, sessionRoot } from './project.mjs'
@@ -95,10 +95,12 @@ type RoleDefinition = { readonly model?: string; readonly effort?: string }
 
 /** The directory the last `session.start` gave: where the definitions are looked up when the engine has no project root to give. */
 let startedIn: string | undefined
-/** The guarded roles' definitions, read at each `session.start` (a reload's too), for the agents whose spawn this module did not see; none before one. */
-let definitions: Promise<Map<string, RoleDefinition>> | undefined
+/** The guarded roles' definitions, read at each `session.start` (a reload's too), for the agents whose spawn this module did not see, and the project root they were read under; none before one. */
+let definitions: Promise<{ readonly root?: string; readonly roles: Map<string, RoleDefinition> }> | undefined
 /** Each role's last definition that a spawn since the session's start read with a model (definitionOf); the start's own reads are `definitions`. */
 const lastRead = new Map<string, RoleDefinition>()
+/** The project root `lastRead` was filled under: a spawn under another one drops it. */
+let lastReadUnder: string | undefined
 /** The roles whose definition was said unreadable since this module loaded. */
 const unreadSaid = new Set<string>()
 /** What the definition of each agent spawned since this module loaded said at its spawn: a re-render after it changes nothing for that agent. */
@@ -451,12 +453,15 @@ const noticeEffortLevel = async ($: EngineInterface): Promise<void> => {
 /**
  * The guarded roles' definitions (or `names`' alone) as their files read now,
  * of the project the session is in: its root as the engine keeps it, else the
- * directory it started in, and the directories above in its git work tree
- * (project.mjs). Not the shell's: Claude Code does not take its agents from
- * where a `cd` went.
+ * directory it started in, handed back beside them, and the directories above
+ * in its git work tree (project.mjs). Not the shell's: Claude Code does not
+ * take its agents from where a `cd` went.
  */
-const definitionsNow = async ($: EngineInterface, names: readonly string[] = ROLES): Promise<Map<string, RoleDefinition>> =>
-  readRoleDefinitions($, await projectDirs($, [(await sessionRoot($)) ?? startedIn]), names)
+const definitionsNow = async ($: EngineInterface, names: readonly string[] = ROLES): Promise<{ root?: string; roles: Map<string, RoleDefinition> }> => {
+  const root = (await sessionRoot($)) ?? startedIn
+
+  return { root, roles: await readRoleDefinitions($, await projectDirs($, [root]), names) }
+}
 
 /**
  * The definition a spawn runs under, read now, so a file re-rendered in an
@@ -464,7 +469,8 @@ const definitionsNow = async ($: EngineInterface, names: readonly string[] = ROL
  * for a fork (it inherits, its model ignored) or a resume (a changed content
  * key is ignored: `resume`, in the d.ts since 2.1.312). A file that gives no
  * model now (unreadable, or cut off by a re-render in progress) and gave one
- * since the session's start: the last definition that did, said once per role.
+ * since the session's start, under the project root the session has now: the
+ * last definition that did, said once per role.
  */
 const definitionOf = async ($: EngineInterface, e: { subagentType: string; fork?: boolean; resume?: unknown }): Promise<RoleDefinition | undefined> => {
   const role = e.subagentType
@@ -473,7 +479,13 @@ const definitionOf = async ($: EngineInterface, e: { subagentType: string; fork?
     return undefined
   }
 
-  const now = (await definitionsNow($, [role])).get(role)
+  const { root, roles } = await definitionsNow($, [role])
+  const now = roles.get(role)
+
+  if (lastReadUnder !== root) {
+    lastRead.clear()
+    lastReadUnder = root
+  }
 
   if (now?.model !== undefined) {
     lastRead.set(role, now)
@@ -481,7 +493,8 @@ const definitionOf = async ($: EngineInterface, e: { subagentType: string; fork?
     return now
   }
 
-  const last = lastRead.get(role) ?? (await definitions)?.get(role)
+  const started = await definitions
+  const last = lastRead.get(role) ?? (started?.root === root ? started?.roles.get(role) : undefined)
 
   if (last?.model === undefined) {
     return now
@@ -545,7 +558,7 @@ const flagEffort = async ($: EngineInterface, agentId: string | undefined, effor
   }
 
   try {
-    const roles = await definitions
+    const roles = (await definitions)?.roles
     const spawned = spawnedFrom.get(agentId)
     const state = spawned || roles?.size ? await read($, fleet) : undefined
     const role = state ? roleOf(state, agentId) : undefined
@@ -603,13 +616,6 @@ const touchedOf = async ($: EngineInterface, e: { agent_type: string; agent_id: 
   return touchedLine(path, await $.fs.read(`${e.cwd.replace(/\/+$/, '')}/${path}`))
 }
 
-/** Whether the gate has a handoff to ask for: an open ledger, and none of them with a fresh last handoff (handoff.mjs). */
-const lacksHandoff = async ($: EngineInterface, now: number): Promise<boolean> => {
-  const ledgers = await openLedgers($, await $.session.cwd().catch(() => undefined))
-
-  return ledgers.length > 0 && !ledgers.some(ledger => lastHandoffFresh(ledger.text, now))
-}
-
 /**
  * Whether the context leaves the gate room to hold a compaction (gate-tells
  * C): the larger of the summary breakdown's estimate and the last response's
@@ -658,9 +664,9 @@ const holdOf = (value: unknown): GateHold | undefined => {
  * hold an automatic compaction is skipped until the hold has made
  * GATE_AUTO_SKIPS skips, and a `/compact` is not skipped again. Whatever the
  * hold, an attempt passes when the context leaves no room (hasRoom) or the
- * gate has no handoff to ask for (lacksHandoff). A pass ends the hold. The
- * first skip of a hold tells the model (tellModel) before the hold is written:
- * a model not told is not held.
+ * gate has no handoff to ask for (handoff.mjs, lacksHandoff). A pass ends the
+ * hold. The first skip of a hold tells the model (tellModel) before the hold is
+ * written: a model not told is not held.
  */
 const gateSkip = async ($: EngineInterface, isAuto: boolean): Promise<string | undefined> => {
   const now = await $.clock.now()
@@ -668,7 +674,7 @@ const gateSkip = async ($: EngineInterface, isAuto: boolean): Promise<string | u
   const hold = stored !== undefined && now - stored.at <= GATE_PASS_MS ? stored : undefined
   const isSpent = hold !== undefined && hold.skips >= (isAuto ? GATE_AUTO_SKIPS : 1)
 
-  if (isSpent || !(await hasRoom($)) || !(await lacksHandoff($, now))) {
+  if (isSpent || !(await hasRoom($)) || !(await lacksHandoff($, await $.session.cwd().catch(() => undefined), now))) {
     if (stored !== undefined) {
       await $.state.set(handoffHold, { at: now, skips: 0 })
     }
@@ -708,7 +714,7 @@ export const register: Register = (on, options) => {
     startedIn = e.cwd
     lastRead.clear()
     // Not awaited: a step waits for the definitions, the session's start does not.
-    definitions = definitionsNow($).catch(() => new Map())
+    definitions = definitionsNow($).catch(() => ({ roles: new Map() }))
     await start($, options)
     await noticeEffortLevel($)
 
@@ -836,13 +842,14 @@ export const register: Register = (on, options) => {
     const script = await findGuardScript($, e.cwd).catch(() => undefined)
     // The print reads the `.omelette/` of the directory it is told: from a subdirectory, the project's.
     const project = script ? await ledgerProject($, e.cwd).catch(() => undefined) : undefined
-    const text = script ? await printHandoff($, script, project?.root ?? e.cwd) : ''
+    const text = script ? await printHandoff($, script, project ?? e.cwd) : ''
 
     return text ? { ...result, additionalContext: [...(result.additionalContext ?? []), text] } : result
   }).catch(($, e, next) => next(e))
 
-  // The handoff gate, off by default: a manual or automatic compaction of the main conversation is held while no open
-  // ledger has a handoff of the last 30 minutes (gateSkip). A sub-agent's own, a plugin's and a precompute pass.
+  // The handoff gate, off by default: a manual or automatic compaction of the main conversation is held while the nearest project
+  // of the session's that holds a ledger has open ledgers and no handoff of the last 30 minutes in any of them (gateSkip). A sub-agent's
+  // own, a plugin's and a precompute pass.
   on('session.compact', async ($, e, next) => {
     if (options.handoffGate !== true || (e.trigger !== 'manual' && e.trigger !== 'auto') || e.agentId !== undefined) {
       return next(e)

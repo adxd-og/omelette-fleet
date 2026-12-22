@@ -10,7 +10,7 @@
  *
  * Only a copy this install rendered runs (spec T7). `omelette-fleet rules
  * --hooks` records each guard it writes in the fleet home's guards.json, path →
- * sha256; the mod looks up the project copy, from a subdirectory too
+ * sha256; the mod looks up the project's copies, from a subdirectory too
  * (project.mjs), then the home copy, keeps each that exists AND has a record for
  * its exact path, and never reads or runs one that has none — a cloned
  * repository shipping `.claude/hooks/omelette-guard.mjs` is not ours. `node` runs VERIFY_SOURCE, a loader that reads the copy once,
@@ -190,13 +190,15 @@ export async function readGuardRecords($) {
 }
 
 /**
- * The rendered guards the mod may run, in order: the project's — the nearest
+ * The rendered guards the mod may run, in order: the project's — every
  * `.claude/hooks/omelette-guard.mjs` from the cwd upward, then from the
  * session's root (projectDirs) — and `<HOME>/.claude/hooks/omelette-guard.mjs`
  * (an absolute HOME only), each that exists and that guards.json records under
- * its exact path. A project copy that exists with no record is passed over —
- * never read or run — and said once (UNRECORDED), the next directory up asked;
- * no copy at all is NO_SCRIPT, once.
+ * its exact path. All of them, since only the run itself reads a copy's bytes:
+ * one changed after it was recorded hands the call to the next (askGuard). A
+ * project copy that exists with no record is passed over — never read or run —
+ * and said once (UNRECORDED) when none nearer is recorded; no copy at all is
+ * NO_SCRIPT, once.
  * @param {any} $ the engine interface
  * @param {string | undefined} cwd the loop's directory, absolute
  * @returns {Promise<GuardCopy[] | undefined>}
@@ -212,9 +214,9 @@ export async function findGuardScript($, cwd) {
     const sha256 = records.get(path);
     if (sha256 !== undefined) {
       copies.push({ path, sha256, project: true });
-      break;
+    } else if (copies.length === 0) {
+      sayOnce($, UNRECORDED);
     }
-    sayOnce($, UNRECORDED);
   }
   if (typeof home === 'string' && home.startsWith('/')) {
     const path = `${trimmed(home)}/${SCRIPT}`;
