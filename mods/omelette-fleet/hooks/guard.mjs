@@ -239,7 +239,7 @@ export async function findGuardScript($, cwd) {
 /**
  * The PreToolUse event the script reads, from a `tool.call` input: the tool,
  * its own arguments as `tool_input`, the loop's role as `agent_type` when the
- * pane knows one (nothing on the main loop, as Claude Code sends it), the cwd.
+ * mod knows one (nothing on the main loop, as Claude Code sends it), the cwd.
  * @param {{ tool: unknown, [key: string]: unknown }} e `tool.call`'s input
  * @param {string | undefined} role
  * @param {string | undefined} cwd

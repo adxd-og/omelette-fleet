@@ -61,6 +61,9 @@ const FAST_MS = 250
 const SLOW_MS = 1000
 const FEED_MS = 2000
 
+/** How long a tool call waits for the agent list that names its loop's role: under the guard's own clock (guard.mjs, GUARD_TIMEOUT_MS). */
+const ROLE_LIST_MS = 1000
+
 /** A fleet-model event before its time is stamped (model.mjs, FleetEvent). */
 type ModelEvent = { readonly type: string; readonly [field: string]: unknown }
 type Tone = 'plain' | 'live' | 'dim'
@@ -591,6 +594,36 @@ const flagEffort = async ($: EngineInterface, agentId: string | undefined, effor
 }
 
 /**
+ * The role of a loop: the pane's, without asking the engine, else the type the
+ * engine's own list gives that agent — the pane's state may be lost, or older
+ * than the agent. None when the list fails, does not come within ROLE_LIST_MS
+ * or does not name the agent.
+ */
+const loopRole = async ($: EngineInterface, agentId: string): Promise<string | undefined> => {
+  const state = await read($, fleet).catch(() => undefined)
+  const known = state && roleOf(state, agentId)
+
+  if (known !== undefined) {
+    return known
+  }
+
+  let timer: Timer | undefined
+
+  try {
+    const late = new Promise<undefined>(resolve => {
+      timer = $.clock.after(ROLE_LIST_MS, () => resolve(undefined))
+    })
+    const agents = await Promise.race([$.agent.list(), late])
+
+    return agents?.find(agent => agent.id === agentId)?.type
+  } catch {
+    return undefined
+  } finally {
+    timer?.cancel()
+  }
+}
+
+/**
  * The rendered guard's refusal of this call, or none: no script, no `node` or
  * an exit other than 2 let it go on; a run past the clock refuses a guarded
  * role's call and no other. The directory
@@ -599,8 +632,8 @@ const flagEffort = async ($: EngineInterface, agentId: string | undefined, effor
  * directory the session runs in"; the 2.1.312 and 2.1.316 declarations add
  * that a value read inside the hook is the hook's ("a subagent's own"), which
  * no live run has confirmed yet. It is not where the script is: a `cd` moves
- * it, and findGuardScript walks up from it to the project's. The role is the
- * pane's (none on the main loop, or for an agent the pane never saw).
+ * it, and findGuardScript walks up from it to the project's. The role is
+ * loopRole's (none on the main loop, or for an agent nobody can name).
  */
 const guardRefusal = async ($: EngineInterface, e: { tool: unknown; agentId?: string; [key: string]: unknown }): Promise<string | undefined> => {
   const cwd = await $.session.cwd().catch(() => undefined)
@@ -610,8 +643,7 @@ const guardRefusal = async ($: EngineInterface, e: { tool: unknown; agentId?: st
     return undefined
   }
 
-  const state = e.agentId === undefined ? undefined : await read($, fleet).catch(() => undefined)
-  const role = state && e.agentId !== undefined ? roleOf(state, e.agentId) : undefined
+  const role = e.agentId === undefined ? undefined : await loopRole($, e.agentId)
 
   return (await askGuard($, script, toPreToolUse(e, role, cwd))).deny
 }

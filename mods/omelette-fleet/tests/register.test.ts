@@ -43,6 +43,8 @@ type World = {
   heldAsk: Promise<{ id: string; isPlaced: boolean }[]> | undefined
   /** What `$.agent.list()` answers, as of the call; a list `'refused'` is one the engine does not give. */
   agents: AgentInfo[] | 'refused'
+  /** How many times the plugin asked for the agent list. */
+  agentLists: number
   /** An agent list held open until the test lets it go. */
   heldList: Promise<void> | undefined
 }
@@ -62,7 +64,7 @@ type Engine = {
 
 /** The engine beneath the plugin, in memory: what it registers, opens and shows, and the fleet home's files. */
 function worldOf(on: On, { files = {}, placed = true, denyClose = false, keepOnClose = false, panes = [] }: Engine = {}): World {
-  const world: World = { fleet: undefined, writes: 0, commands: [], opened: [], closed: [], statuses: [], panes: [...panes], lists: 0, hold: undefined, asks: 0, heldAsk: undefined, agents: [], heldList: undefined }
+  const world: World = { fleet: undefined, writes: 0, commands: [], opened: [], closed: [], statuses: [], panes: [...panes], lists: 0, hold: undefined, asks: 0, heldAsk: undefined, agents: [], agentLists: 0, heldList: undefined }
 
   on('state.set', ($, e, next) => {
     if (e.plugin === PLUGIN && e.key === 'fleet') {
@@ -81,6 +83,7 @@ function worldOf(on: On, { files = {}, placed = true, denyClose = false, keepOnC
   on('agent.list', async () => {
     const agents = world.agents
 
+    world.agentLists += 1
     await world.heldList
 
     return agents === 'refused' ? ({ deny: 'no session is bound' } as never) : { value: agents }
@@ -2085,7 +2088,7 @@ describe('tester 1.8.0 Task 7: the guard hook at the engine edge', () => {
     expect(spy.ran, 'every call, guarded or not, went through').toEqual(['Bash', 'Write', 'Edit', 'NotebookEdit', 'Read', 'Grep'])
   })
 
-  test('a call by an agent the pane never saw sends no agent_type; one by a forgotten agent still sends its role', async ($, on) => {
+  test('a call by an agent neither the pane nor the engine\'s list knows sends no agent_type; one by a forgotten agent still sends its role', async ($, on) => {
     const world = worldOf(on, RECORDED)
     const clock = mock.clock(on, { now: NOW })
     mock.env(on, { HOME, PATH: '/opt/node/bin' })
@@ -2102,6 +2105,67 @@ describe('tester 1.8.0 Task 7: the guard hook at the engine edge', () => {
 
     await $.tool.call({ tool: 'Bash', command: 'b', agentId: 'agent-c1', tool_use_id: 'toolu_u2' } as never)
     expect(JSON.parse(spy.stdin[1] ?? 'null').agent_type).toBe('omelette-coder')
+  })
+
+  /** An agent the engine's list names and the pane does not: listed after the pane last read the list. */
+  const UNSEEN = { id: 'agent-never-seen', type: 'omelette-coder', status: 'running', description: 'Run the suite' } as AgentInfo
+  const unseenCall = (id: string) => ({ tool: 'Bash', command: 'git commit -m wip', agentId: UNSEEN.id, tool_use_id: id }) as never
+
+  test('a call by an agent the pane never saw and the engine lists carries the listed type as agent_type; the main thread\'s call and one by an agent the pane knows ask for no list', async ($, on) => {
+    const world = worldOf(on, RECORDED)
+    const clock = mock.clock(on, { now: NOW })
+    mock.env(on, { HOME, PATH: '/opt/node/bin' })
+    const spy = engine(on)
+    await coder($, on)
+    await clock.settle()
+    world.agents = [LISTED, UNSEEN]
+    const before = world.agentLists
+
+    await $.tool.call({ tool: 'Bash', command: 'a', tool_use_id: 'toolu_l1' } as never)
+    await $.tool.call({ tool: 'Bash', command: 'b', agentId: 'agent-c1', tool_use_id: 'toolu_l2' } as never)
+    expect(world.agentLists - before).toBe(0)
+
+    await $.tool.call(unseenCall('toolu_l3'))
+    expect(world.agentLists - before).toBe(1)
+    expect(spy.stdin.map(text => JSON.parse(text).agent_type)).toEqual([undefined, 'omelette-coder', 'omelette-coder'])
+  })
+
+  test('a role the engine\'s list names is a guarded one when the guard gives no answer: the call is refused', async ($, on) => {
+    const world = worldOf(on, RECORDED)
+    const clock = mock.clock(on, { now: NOW })
+    mock.env(on, { HOME, PATH: '/opt/node/bin' })
+    const spy = engine(on, { answer: () => ({ reject: 'still running after 2000 ms' }) })
+    await $.session.start(SESSION)
+    await clock.settle()
+    world.agents = [UNSEEN]
+
+    expect((await $.tool.call(unseenCall('toolu_l4'))).deny).toContain('omelette-coder: the guard gave no answer on this call')
+    expect(spy.ran, 'the tool never ran').toEqual([])
+  })
+
+  test('a list the engine refuses, or one that does not come within its second: the guard is asked with no agent_type', async ($, on) => {
+    const world = worldOf(on, RECORDED)
+    const clock = mock.clock(on, { now: NOW })
+    mock.env(on, { HOME, PATH: '/opt/node/bin' })
+    const spy = engine(on)
+    await $.session.start(SESSION)
+    await clock.settle()
+
+    world.agents = 'refused'
+    expect(await $.tool.call(unseenCall('toolu_l5'))).toMatchObject(BASH_RESULT)
+    expect(JSON.parse(spy.stdin[0] ?? 'null')).not.toHaveProperty('agent_type')
+
+    world.agents = [UNSEEN]
+    world.heldList = new Promise(() => undefined)
+    const call = $.tool.call(unseenCall('toolu_l6'))
+
+    await clock.settle()
+    await clock.advance(999)
+    expect(spy.calls, 'still waiting for the list').toBe(1)
+    await clock.advance(1)
+    expect(await call).toMatchObject(BASH_RESULT)
+    expect(spy.calls).toBe(2)
+    expect(JSON.parse(spy.stdin[1] ?? 'null')).not.toHaveProperty('agent_type')
   })
 
   test('exit 2 with no stderr denies with a fallback text; multi-line stderr is trimmed whole; stdout is not the reason', async ($, on) => {

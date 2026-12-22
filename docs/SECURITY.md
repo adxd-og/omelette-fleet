@@ -720,7 +720,7 @@ The guard is **containment for a delegated agent, not a boundary against a hosti
 
 **Text a project hands the session.** At `SessionStart` on `compact` and `clear` (through the mod, on every source) the guard prints the open ledger's last handoff, the decisions register and the backlog's first table into the session's context. They are the project's own files: a repository you cloned carries whatever its author wrote there, so treat a fresh clone's `.omelette/` as untrusted text.
 
-Two details bound what the mod passes on. The **role** it hands the script comes from the pane's own state (`agent.spawn` maps an agent id to its role), and it hands none for the main thread or an agent it never saw, as Claude Code does; the script's own role gate decides, and for a role the pane missed, `agent_type` from the engine on the settings hook is the backstop. And the **deny text** is the script's stderr with ANSI escapes and control characters stripped and cut at 2 KB, so a refusal reaches the model as a reason, not as terminal output.
+Two details bound what the mod passes on. The **role** it hands the script comes from the pane's own state (`agent.spawn` maps an agent id to its role) and, for an agent that state has no role for, from the engine's agent list, waited for one second at most. It hands none for the main thread, as Claude Code does, nor for an agent the list does not name or when the list fails; the script's own role gate decides, and for a role both missed, `agent_type` from the engine on the settings hook is the backstop. And the **deny text** is the script's stderr with ANSI escapes and control characters stripped and cut at 2 KB, so a refusal reaches the model as a reason, not as terminal output.
 
 ## The fleet pane mod
 
