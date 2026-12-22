@@ -83,9 +83,10 @@
  * IT NEVER THROWS AND IT NEVER BLOCKS ANYTHING ELSE. Malformed stdin, an
  * unknown event, a ledger it may not write, stdin that never closes: exit 0.
  * A hook that crashes is a session that stops working, and this one guards
- * exactly one thing. The one exception is stdin past the 8 MiB cap (1.9.0):
- * it cannot be read, so it cannot be let through — exit 2, refused unread,
- * whatever the event and the caller (MAX_STDIN).
+ * exactly one thing. Two exceptions. Stdin past the 8 MiB cap (1.9.0) cannot
+ * be read, so it cannot be let through: exit 2, refused unread, whatever the
+ * event and the caller (MAX_STDIN). And a guarded role's PreToolUse call on
+ * which the guard itself fails: exit 2, the error named.
  *
  * Zero dependencies, Node >= 20, ESM — it is spawned as `node <this file>`.
  */
@@ -7005,6 +7006,9 @@ const OVERSIZED_REFUSAL = 'omelette-guard: event over 8 MiB — refused unread';
 
 const str = (v, fallback = '') => (typeof v === 'string' && v ? v : fallback);
 
+/** Where the event says it runs; the process's own directory, which throws once it is gone, only when it says nothing. */
+const eventCwd = (event) => str(event.cwd) || process.cwd();
+
 /** A plain object — what every record this guard reads has to be before it is read. */
 const isObject = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
 
@@ -7270,7 +7274,7 @@ function reviewerBashWrite(cwd, found) {
  */
 async function preToolUse(event) {
   const input = event.tool_input && typeof event.tool_input === 'object' ? event.tool_input : {};
-  const cwd = resolve(str(event.cwd, process.cwd()));
+  const cwd = resolve(eventCwd(event));
   let reason = await curatedRefusal(event, input, cwd);
   let held = null;
   if (isObject(reason)) { held = reason.held; reason = null; }
@@ -7325,7 +7329,7 @@ async function preToolUse(event) {
  *   brace is the renderer's placeholder syntax and never survives rendering.
  */
 function ledgerDir(event) {
-  const dir = join(str(event.cwd, process.cwd()), '.omelette');
+  const dir = join(eventCwd(event), '.omelette');
   let st = null;
   try { st = lstatSync(dir); } catch (e) { return e && e.code === 'ENOENT' ? { dir, exists: false } : null; }
   return st.isDirectory() && !st.isSymbolicLink() ? { dir, exists: true } : null;
@@ -7420,7 +7424,7 @@ async function unitsOffLine(event) {
   const mod = rulesModule;
   if (!mod) return '';
   try {
-    const at = { cwd: str(event.cwd, process.cwd()), configMaxBytes: LEDGER_READ_MAX };
+    const at = { cwd: eventCwd(event), configMaxBytes: LEDGER_READ_MAX };
     const drifts = typeof mod.unitsOffDrifts === 'function' ? mod.unitsOffDrifts(at)
       : typeof mod.unitsOffDrift === 'function' ? [mod.unitsOffDrift(at)] : [];
     if (!Array.isArray(drifts)) return '';
@@ -7583,9 +7587,9 @@ async function stampLedgers(event) {
   // to sweep or stamp, so nothing is announced: the ledger is the opt-in.
   if (!found.exists || !ledgerNames(found.dir).length) return;
   const mod = await loadLedgerModule();
-  const swept = mod ? runSweep(mod, str(event.cwd, process.cwd())) : null;
+  const swept = mod ? runSweep(mod, eventCwd(event)) : null;
   const skip = unstampedNames(swept);
-  const { branch, head, dirty } = repoFacts(str(event.cwd, process.cwd()));
+  const { branch, head, dirty } = repoFacts(eventCwd(event));
   appendToLedgers(found, `\n## Compaction ${new Date().toISOString()} (trigger: ${triggerOf(event)}) — branch ${branch} · HEAD ${head} · ${dirty} dirty files — re-read this ledger before continuing\n`, skip);
   if (!ledgerNames(found.dir).some((n) => !skip.has(n))) return;
   say(process.stdout, `${HANDOFF}\n`);
@@ -7989,7 +7993,7 @@ async function handoffPrint(event, lead = '') {
   if (!AUTO_HANDOFF.enabled) return false;
   const found = ledgerDir(event);
   if (!found || !found.exists) return false;
-  const cwd = str(event.cwd, process.cwd());
+  const cwd = eventCwd(event);
   const printing = PRINT_SOURCES.has(str(event.source));
   const names = ledgerNames(found.dir);
   if (!names.length && !printing) return false;
@@ -8213,7 +8217,7 @@ function subagentStop(event) {
   if (!AGENT_ID.test(id)) return fail('agent_id is missing or not a plain id');
   const found = ledgerDir(event);
   if (!found || !found.exists) return fail('no .omelette/ directory of ours in the cwd');
-  const cwd = resolve(str(event.cwd, process.cwd()));
+  const cwd = resolve(eventCwd(event));
   const given = str(event.agent_transcript_path);
   const path = given ? resolve(given) : '';
   if (!path || !transcriptAllowed(path)) return fail(`transcript ${clean(given || '(none)')} is not under ~/.claude/projects or $CLAUDE_CONFIG_DIR/projects`);
@@ -8306,8 +8310,8 @@ if (event === OVERSIZED) {
 }
 // Wrapped whole: nothing this guard reads — a cwd that is not a directory, a
 // ledger that changed under it, a stream that went away — may reach the harness
-// as a crash. A PreToolUse refusal is the ONE non-zero exit here, and it has
-// already set the code by the time anything can throw.
+// as a crash. A PreToolUse refusal is the ONE non-zero exit here: the handler's
+// own, or the catch's for a guarded role.
 try {
   if (event && event !== OVERSIZED) {
     const name = str(event.hook_event_name);
@@ -8317,4 +8321,12 @@ try {
     else if (name === 'SubagentStop') subagentStop(event);
     // Anything else: this guard has no opinion about it.
   }
-} catch { /* a guard that crashes is a session that stops working */ }
+} catch (e) {
+  // For the main session and any other agent a guard that crashes is a session that stops working: it passes. A guarded
+  // role's call is refused, since what the guard did not get to read may be what it refuses.
+  const agent = str(event.agent_type);
+  if (str(event.hook_event_name) === 'PreToolUse' && GUARDED_AGENTS.has(agent)) {
+    process.exitCode = 2;
+    say(process.stderr, `${agent}: the guard failed on this call (${clean(firstLine((e && e.message) || e))}) — refused; report it\n`);
+  }
+}

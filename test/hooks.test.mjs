@@ -475,6 +475,68 @@ test('PreCompact falls back to the process cwd when the event carries none', () 
   assert.match(readFileSync(join(proj, '.omelette', 'ledger-x.md'), 'utf8'), /## Compaction .* \(trigger: unknown\) —/);
 });
 
+/**
+ * The guard run from a working directory that is gone: the shell removes it and becomes node, so `process.cwd()`
+ * throws ENOENT in the guard from its first line.
+ */
+function fireFromGone(path, input) {
+  const gone = mkdtempSync(join(tmpdir(), 'omelette-guard-gone-'));
+  const r = spawnSync('/bin/sh', ['-c', 'rmdir "$1" && exec "$2" "$3"', 'sh', gone, process.execPath, path], {
+    input: JSON.stringify(input), encoding: 'utf8', cwd: gone, timeout: 5000,
+  });
+  assert.equal(r.signal, null, `the guard hung: ${r.stdout}${r.stderr}`);
+  assert.equal(existsSync(gone), false, 'the working directory is gone');
+  const out = r.stdout || '';
+  return { code: r.status, out: input.hook_event_name === 'SessionStart' ? printed(out) : out, err: r.stderr || '' };
+}
+
+test('a throw on PreToolUse refuses a guarded role and names the error; the main session, any other agent and any other event pass', () => {
+  const g = guard();
+  // No cwd in the event and none in the process: the guard cannot say where the call runs.
+  const calls = [['Bash', { command: 'ls' }], ['Write', { file_path: '/tmp/x', content: 'x' }]];
+  for (const agent of ['omelette-coder', 'omelette-coder-medium', 'omelette-coder-hard', 'omelette-coder-xhard', 'omelette-tester', 'omelette-reviewer']) {
+    for (const [tool_name, tool_input] of calls) {
+      const r = fireFromGone(g.path, { hook_event_name: 'PreToolUse', agent_type: agent, tool_name, tool_input });
+      assert.equal(r.code, 2, `${agent} ${tool_name}: ${r.err}`);
+      assert.match(r.err, new RegExp(`^${agent}: the guard failed on this call \\(ENOENT[^\\n]*\\) — refused; report it\\n$`));
+    }
+  }
+  for (const agent_type of [undefined, 'general-purpose', 'omelette-coder-2']) {
+    for (const [tool_name, tool_input] of calls) {
+      const r = fireFromGone(g.path, { hook_event_name: 'PreToolUse', agent_type, tool_name, tool_input });
+      assert.deepEqual([r.code, r.out, r.err], [0, '', ''], `${agent_type ?? 'main thread'} ${tool_name}`);
+    }
+  }
+  for (const hook_event_name of ['PreCompact', 'SessionStart', 'SubagentStop']) {
+    const r = fireFromGone(g.path, { hook_event_name, source: 'clear', agent_type: 'omelette-coder', agent_id: 'a1b2c3d4' });
+    assert.equal(r.code, 0, `${hook_event_name}: ${r.err}`);
+  }
+});
+
+test("every handler takes the event's cwd and never asks for the process's, which may be gone", () => {
+  const g = guard();
+  const proj = join(g.dir, 'elsewhere');
+  const ledger = join(proj, '.omelette', 'ledger-x.md');
+  mkdirSync(join(proj, '.omelette'), { recursive: true });
+  writeFileSync(ledger, '# ledger\n\n## Handoff (2026-12-23 — where it stands)\n- **State**: here\n');
+  const bash = (command, over = {}) => fireFromGone(g.path, preToolUse({ cwd: proj, tool_input: { command }, ...over }));
+
+  const commit = bash('git commit -m x');
+  assert.deepEqual([commit.code, commit.err.trim()], [2, REFUSAL('omelette-coder')]);
+  assert.equal(bash('git status').code, 0);
+  const curated = bash('echo x > .omelette/ledger-x.md', { agent_type: undefined });
+  assert.equal(curated.code, 2, "the main session's curated rule");
+  assert.match(curated.err, /^\.omelette\/ledger-x\.md is appended to, never rewritten/);
+
+  const start = fireFromGone(g.path, { hook_event_name: 'SessionStart', source: 'clear', cwd: proj });
+  assert.match(start.out, /where it stands/);
+  assert.equal(fireFromGone(g.path, { hook_event_name: 'PreCompact', trigger: 'auto', cwd: proj }).code, 0);
+  assert.match(readFileSync(ledger, 'utf8'), /\n## Compaction .* \(trigger: auto\) —/);
+  // The touched record gets past the project to the transcript it was not given.
+  const stop = fireFromGone(g.path, { hook_event_name: 'SubagentStop', cwd: proj, agent_type: 'omelette-coder', agent_id: 'a1b2c3d4' });
+  assert.match(stop.err, /transcript \(none\) is not under/);
+});
+
 test('the guard never throws: malformed, empty, hostile and unknown input all exit 0 in silence', () => {
   const g = guard();
   for (const input of [
