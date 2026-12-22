@@ -896,7 +896,7 @@ test('a test run sandbox-exec could not start says so, a kill names the limit th
 test('before each spawn the clone and tmp are put back to 0700, and the test time limit never passes what a timer holds', STUB_ROW, async () => {
   const modes = [];
   const w = toolWorld({
-    config: { testTimeoutS: 4000000, testRunTimeoutS: 4000000 },
+    config: { testTimeoutS: 2147483, testRunTimeoutS: 2147483 }, // the most either key can be (core/config.mjs, MAX_TIMER_MS)
     stub: scripted({
       agy: [(o) => { modes.push([statSync(o.cwd).mode & 0o777, statSync(join(dirname(o.cwd), 'tmp')).mode & 0o777]); return NO_DONE; }],
       test: [(o) => { chmodSync(o.cwd, 0o500); chmodSync(join(dirname(o.cwd), 'tmp'), 0); return { code: 0 }; }],
@@ -905,7 +905,7 @@ test('before each spawn the clone and tmp are put back to 0700, and the test tim
   const r = await w.call({ rounds: 2 });
   assert.equal(r.isError, undefined, r.text);
   assert.deepEqual(modes, [[0o700, 0o700], [0o700, 0o700]]);
-  for (const o of w.spawns.filter((s) => !isAgy(s))) assert.equal(o.hardKillMs, 2147483647);
+  for (const o of w.spawns.filter((s) => !isAgy(s))) assert.ok(o.hardKillMs > 2147000000 && o.hardKillMs <= 2147483647, String(o.hardKillMs));
 });
 
 // ─── The fix round after the T11–T12 tester (2026-11-25) ─────────────────────

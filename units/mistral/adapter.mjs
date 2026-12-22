@@ -112,6 +112,7 @@
 import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { KEY_SCHEMA } from '../../core/config.mjs';
 import { defineUnit } from '../../core/unit.mjs';
 import { releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
 import { makeCatalog } from '../../core/catalog.mjs';
@@ -841,7 +842,7 @@ export default defineUnit({
   envMap: { model: 'MISTRAL_DEFAULT_MODEL', effort: 'MISTRAL_EFFORT', timeoutS: 'MISTRAL_TIMEOUT_S' },
   builtin: { model: 'mistral-large-4-0-3', effort: 'high', timeoutS: 1500, maxTurns: 150, outputCap: 400000 },
   extraSchema: {
-    reproTimeoutS: { type: 'posint', default: 2400 },
+    reproTimeoutS: { type: 'posint', max: KEY_SCHEMA.timeoutS.max, default: 2400 },
     // Dollars, Vibe's estimate: a stop for a runaway run on a priced row, not a bill (GLM-5.3's replay was est. $2.84 at the catalog's rates of its day, $1.88 at the ones rendered now).
     maxPrice: { type: 'posint', default: 10 },
     reproMaxPrice: { type: 'posint', default: 10 },

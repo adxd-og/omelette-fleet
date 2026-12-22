@@ -926,8 +926,9 @@ export const KINDS = {
     // The two configurable sentences and the switched-off units come from the
     // CURRENT config, like every other rendered value: `set workflow.merge=pr`
     // or `set codex.enabled=false` reaches a session on the next
-    // `omelette-fleet rules` and not before. A config that cannot be read
-    // renders every unit on, as a fresh unit server would run.
+    // `omelette-fleet rules` and not before. A config that cannot be read is
+    // refused there (core/config.mjs, configRefusal) before anything is written;
+    // only `--remove`, which writes none of this text, renders without one.
     render: (name, version) => {
       const { merge, push } = workflowSettings();
       return renderRulesFile(version, { merge, push }, unitsOffInConfig() || []);

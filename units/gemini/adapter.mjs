@@ -190,6 +190,7 @@ import { OUTPUT_CAP, releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
 // agy has no cwd flag of its own, so a caller's `cwd` reaches the run as the
 // SPAWN cwd alone — validated the way every other tool in the fleet does it.
 import { checkCwd } from '../../core/cwd.mjs';
+import { KEY_SCHEMA } from '../../core/config.mjs';
 import { defineUnit } from '../../core/unit.mjs';
 import { makeCatalog } from '../../core/catalog.mjs';
 import { artifactMiss, extractImagePath, newestImage, unfinishedRun } from '../../core/artifact.mjs';
@@ -816,8 +817,8 @@ export default defineUnit({
   extraSchema: {
     testModel: { type: 'string', default: 'Gemini 4 Neon (High)' },
     testKeep: { type: 'boolean', default: false },
-    testRunTimeoutS: { type: 'posint', default: 300 },
-    testTimeoutS: { type: 'posint', default: 1500 },
+    testRunTimeoutS: { type: 'posint', max: KEY_SCHEMA.timeoutS.max, default: 300 },
+    testTimeoutS: { type: 'posint', max: KEY_SCHEMA.timeoutS.max, default: 1500 },
     testPrograms: { type: 'string', default: 'node,npm,npx,pnpm,yarn,python3' },
   },
   supportedModes: { 'read-only': true, 'workspace-write': true },

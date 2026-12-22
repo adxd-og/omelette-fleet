@@ -116,7 +116,7 @@ import { contractFor, unitInstructions } from './rules.mjs';
 import { stopSweeps } from './runs.mjs';
 import { killLiveGroups, removeWorkDirs, runProcess } from './spawn.mjs';
 import { createStatus, previewText } from './status.mjs';
-import { KEY_SCHEMA, unitConfig } from './config.mjs';
+import { KEY_SCHEMA, MAX_TIMER_MS, configRefusal, unitConfig } from './config.mjs';
 import { createResultStore, formatEntry, isValidResultId, renderResult } from './results.mjs';
 import { makeLog, makeOnceLog } from './log.mjs';
 import { VERSION, announceUpdate } from './update.mjs';
@@ -337,6 +337,7 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
     unit: unit.name, envMap: unit.envMap, builtin: unit.builtin, extraSchema: unit.extraSchema,
     supportedModes: unit.supportedModes, env,
   });
+  const warnConfig = (cfg) => { for (const w of cfg.warnings) warnOnce('config: ' + w); };
   /** One store per resolution: `results*` are ordinary config keys and reload like the rest. */
   const storeFor = (cfg) => createResultStore({
     home: cfg.home,
@@ -388,7 +389,9 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
   if (bootCfg.values.results) storeFor(bootCfg).prune();
 
   function spawnFor(cfg, { args, cwd, stdinText, extraEnv, hardKillMs, outputCap, killGroupOnExit, outFd, wrap }, signal) {
-    const timeoutMs = hardKillMs ?? cfg.values.timeoutS * 1000;
+    // Held to what a timer can hold: a timeout key is refused above it, and an
+    // adapter's own sum (gemini's grace on top of `timeoutS`) is not.
+    const timeoutMs = Math.min(hardKillMs ?? cfg.values.timeoutS * 1000, MAX_TIMER_MS);
     // Both bounds come from the unit's config unless this call knows better.
     // The config value is a validated posint; a call's is not, and `slice(-0)`
     // keeps the WHOLE string — an adapter passing 0 would silently UNCAP stdout.
@@ -429,7 +432,7 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
     if (tool.kind === 'catalog') return { text: unit.catalog.render() };
 
     const cfg = cfgFor();
-    for (const w of cfg.warnings) warnOnce('config: ' + w);
+    warnConfig(cfg);
 
     // A `local` tool is answered right here: no spawn, no status feed entry, no
     // spool. Like a catalog read it still answers while the unit is disabled —
@@ -456,6 +459,12 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
         return { text: `${unit.label} error: ${(e && e.message) || e}`, isError: true };
       }
     }
+
+    // A config that broke under a server which never read one: every value here is
+    // a default nobody chose, `enabled` and `results` included, so a call that
+    // would run the unit ends now — nothing is spawned, nothing is spooled. The two
+    // kinds above run nothing, and answer as they do while the unit is switched off.
+    if (cfg.refusal) return { text: `Error: ${cfg.refusal}`, isError: true };
 
     // model: an explicit arg is validated hard; a configured default that is
     // not in the catalog is ignored with a warning (vendor default applies).
@@ -699,14 +708,27 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
     } catch { /* fail-soft */ }
     try { status.dispose(); } catch { /* fail-soft */ }
   }
-  return { log, status, callTool, cfgFor, tools, bin, shutdown };
+  return { log, warnConfig, status, callTool, cfgFor, tools, bin, shutdown };
 }
 
-/** Start the unit as an MCP stdio server on this process. */
+/**
+ * Start the unit as an MCP stdio server on this process — or, on a config file
+ * that cannot be read, say why on stderr and end with exit code 1, before
+ * anything is written or served: the defaults would answer for a unit the file
+ * may have switched off. A file that breaks later leaves a running server on its
+ * last good parse (loadFleetConfig), and one that never had a parse refuses the
+ * calls that would run the unit until the file reads or is gone (callTool).
+ */
 export function startUnit(unit, opts = {}) {
+  const refusal = configRefusal(opts.env || process.env);
+  if (refusal) {
+    makeLog(unit.name)(refusal);
+    process.exitCode = 1;
+    return null;
+  }
   const rt = createUnitRuntime(unit, opts);
   const cfg = rt.cfgFor();
-  for (const w of cfg.warnings) rt.log('config: ' + w);
+  rt.warnConfig(cfg);
   // WHERE THIS SERVER STANDS decides how much contract it sends: Claude Code
   // starts an MCP server in the session's project directory, so a project
   // that carries the rendered rules file already has everything the full

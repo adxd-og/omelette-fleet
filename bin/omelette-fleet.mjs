@@ -24,9 +24,9 @@
  * "signed out" — a wrong diagnosis costs more than no diagnosis, and a
  * non-zero exit with nothing to read is exactly that. Only the combination
  * enabled-in-config AND registered AND broken (no binary, signed out, or a
- * registration pointing at a file that is gone) sets exit 1 — that, and a
- * BREACHED sandbox probe under `--probe-sandbox`: a unit you deliberately
- * never wired up is not a fault.
+ * registration pointing at a file that is gone) sets exit 1 — that, a
+ * BREACHED sandbox probe under `--probe-sandbox`, and a fleet config that
+ * cannot be read: a unit you deliberately never wired up is not a fault.
  *
  * READ-ONLY ABOUT THE MACHINE: Claude Code's config — $CLAUDE_CONFIG_DIR/
  * .claude.json if that is set, else ~/.claude.json — is parsed, never written,
@@ -53,7 +53,7 @@ import { describeStraggler, scanStragglers, stragglerNote } from '../core/stragg
 import { readRegularFile } from '../core/status.mjs';
 import { visible } from '../core/log.mjs';
 import { callUnitServer } from '../core/client.mjs';
-import { AGENT_SETTINGS_SCHEMA, HANDOFF_SCHEMA, HYGIENE_SCHEMA, KEY_SCHEMA, SETTINGS_SCHEMA, WORKFLOW_SCHEMA, coerce, configPath, fleetHome, fleetSettings, handoffSettings, hygieneSettings, unitConfig, workflowSettings, writeFleetConfig } from '../core/config.mjs';
+import { AGENT_SETTINGS_SCHEMA, HANDOFF_SCHEMA, HYGIENE_SCHEMA, KEY_SCHEMA, SETTINGS_SCHEMA, WORKFLOW_SCHEMA, coerce, configPath, configRefusal, fileWarnings, fleetHome, fleetSettings, handoffSettings, hygieneSettings, unitConfig, workflowSettings, writeFleetConfig } from '../core/config.mjs';
 import { changedSince, checkPointers, parseCommit, parsePointers, readBoundedFile } from '../core/check.mjs';
 import { guardRecordState, guardsPath, recordGuard } from '../core/guards.mjs';
 import { OMELETTE_WARN_BYTES, PLAN_NAME, hygieneWarning, omeletteStats, openLedger, registerStats, sizeLabel, sweepLedgers } from '../core/ledger.mjs';
@@ -164,6 +164,8 @@ const COMMANDS = {
       'and prints the settings.json snippet that calls it — that file is',
       'yours to edit, never ours.',
       '--mods prints how to install the fleet pane mod and writes nothing.',
+      'A fleet.config.json that cannot be read is refused, exit 1, and',
+      'nothing is written: the files are never rendered from the defaults.',
     ],
   },
   doctor: {
@@ -225,7 +227,9 @@ const COMMANDS = {
       'enabled AND registered has a missing binary, is signed out, runs a',
       'CLI older than the oldest version whose flags the unit passes, is',
       'registered against a server file that no longer exists, or came',
-      'back BREACHED from --probe-sandbox.',
+      'back BREACHED from --probe-sandbox. A fleet.config.json that cannot be read',
+      'is one FAULT at the top and exit 1: no unit server starts on it, no',
+      'probe runs, and what only the config says is left out.',
       '--probe-models spends real Codex calls to test every catalog id.',
       '--probe-sandbox spends ONE real call per unit that is enabled,',
       'registered as OURS and has a binary: each is asked to write a file',
@@ -1578,6 +1582,8 @@ async function cmdInstall(argv) {
     out();
     out(`── project files in ${process.cwd()} (rules --agents --hooks) ${'─'.repeat(8)}`);
     const rulesCode = await cmdRules([...(dry ? ['--dry-run'] : []), '--agents', '--hooks']);
+    // Refused over the config: no file was rendered, and the policies below would be the defaults, not the file's.
+    if (configRefusal()) return code || rulesCode;
     // The rules file that was just written carries TWO sentences the operator
     // chose, and this is where they find out which — and whether the repository
     // they are standing in looks like it wants the other merge policy. Printed
@@ -2142,24 +2148,27 @@ async function cmdRules(argv) {
   // whatever else was asked (--print, --dry-run and the render flags included).
   if (flags.mods) { printModInstructions(); return 0; }
 
+  // A config that cannot be read says nothing about what to render, and the
+  // defaults would overwrite good files with settings nobody chose: the whole
+  // run is refused before a file is touched. A removal renders nothing from it.
+  const refusal = flags.remove ? null : configRefusal();
+  if (refusal) { err(`omelette-fleet rules: ${visible(refusal)}`); return 1; }
+
   // The definitions render from the CURRENT agent settings, so a `set` shows up
-  // in the next `rules --agents` as a content change at the same version. A
-  // broken value never stops the write — it is a warning, and the default is
-  // written — but it is said out loud, or the operator reads the default back
-  // as their own value.
-  const settings = flags.agents ? agentSettings() : undefined;
-  if (settings && !flags.remove) settings.warnings.forEach((w) => err(`omelette-fleet rules: ${visible(w)}`));
-  // The guard's handoff switch is substituted into the script the same way,
-  // and for the same reason a bad value or a retired key is said out loud
-  // rather than read back later as the operator's own choice.
-  const handoff = flags.hooks ? handoffSettings() : undefined;
-  if (handoff && !flags.remove) handoff.warnings.forEach((w) => err(`omelette-fleet rules: ${visible(w)}`));
-  // The rules file is written on EVERY run, and its merge sentence renders from
-  // the same config the other two kinds render from — so a value the operator
-  // mistyped is said out loud here instead of being read back later as the
-  // policy they thought they chose. (`KINDS.rules.render` resolves it again;
+  // in the next `rules --agents` as a content change at the same version. The
+  // guard's handoff switch is substituted into the script the same way, and the
+  // rules file, written on EVERY run, takes its policies and its switched-off
+  // units from the same config. A broken VALUE never stops the write — it is a
+  // warning, and the default is written — but it is said out loud, or the
+  // operator reads the default back as their own value. Each line once, however
+  // many blocks report it. (`KINDS.rules.render` resolves the policies again;
   // the config is stat-cached, so the second read re-parses nothing.)
-  if (!flags.remove) workflowSettings().warnings.forEach((w) => err(`omelette-fleet rules: ${visible(w)}`));
+  const settings = flags.agents ? agentSettings() : undefined;
+  const handoff = flags.hooks ? handoffSettings() : undefined;
+  if (!flags.remove) {
+    const said = new Set([settings, handoff, workflowSettings()].flatMap((s) => (s ? s.warnings : [])).concat(fileWarnings()));
+    for (const w of said) err(`omelette-fleet rules: ${visible(w)}`);
+  }
   const files = managedFiles({ global: !!flags.global, agents: !!flags.agents, hooks: !!flags.hooks, version: PKG.version, settings, handoff });
 
   // --print touches nothing at all. Each rendered file already ends in a
@@ -3318,6 +3327,11 @@ async function cmdDoctor(argv) {
   }
 
   out(`FLEET DOCTOR · omelette-fleet ${PKG.version} · node ${process.version} · ${process.platform}`);
+  // A config nobody can read: every unit server refuses to start on it, so it is
+  // the fault, said first — and nothing below reports a value, a policy or a
+  // bound that would be the built-in default, or runs a unit it may switch off.
+  const refusal = configRefusal();
+  if (refusal) out(`FAULT         ${visible(refusal)}`);
   const advisory = nodeAdvisory(process.version);
   if (advisory) out(`node          ${advisory}`);
   // Fail-soft, and cached for a day: doctor is a diagnosis of THIS machine, and
@@ -3325,7 +3339,9 @@ async function cmdDoctor(argv) {
   const upd = updateCheckEnabled({}) ? await cachedCheck({ home: fleetHome(), current: PKG.version }) : null;
   out(`version       ${PKG.version} · latest ${upd ? (upd.latest || 'unknown') : 'check disabled'}${upd && upd.behind ? '   [run: omelette-fleet update]' : ''}`);
   out(`fleet home    ${home.dir}`);
-  out(`fleet config  ${configPath()}${existsSync(configPath()) ? '' : ' (absent — built-in defaults in force)'}`);
+  out(`fleet config  ${configPath()}${refusal ? ' (cannot be read — see the FAULT above)' : existsSync(configPath()) ? '' : ' (absent — built-in defaults in force)'}`);
+  const wholeFile = fileWarnings();
+  if (!refusal) for (const w of wholeFile) out(`              warning: ${visible(w)}`);
   out(`claude CLI    ${claudePath || 'not found in PATH'}`);
   out(`claude config ${claude.path}${claude.error ? ` (${visible(claude.error)})` : ''}${claude.source === 'CLAUDE_CONFIG_DIR' ? '   [via CLAUDE_CONFIG_DIR]' : ''}`);
   // Named because it is READ: "not registered" against a file doctor never
@@ -3374,14 +3390,16 @@ async function cmdDoctor(argv) {
   // process's cwd and environment. It is not a fault in any direction: a
   // project without the rules file gets the full text, which is correct for
   // it, and this line is how an operator sees which one they are paying for.
-  const contract = contractFor({ cwd: process.cwd(), env: process.env });
-  out(`contract      ${contract.short ? 'short' : 'full'} (${contract.reason})`);
-  // Which sentences the rules file carries about a finished branch and about
-  // pushing, and one hint when a `session` merge policy sits in a repository
-  // that looks PR-gated. Read-only and never a fault, like every other line in
-  // this block.
-  out(`merge policy  ${await mergePolicy({ cwd: process.cwd(), env: process.env })}`);
-  out(`push policy   ${pushPolicy({ cwd: process.cwd(), env: process.env })}`);
+  if (!refusal) {
+    const contract = contractFor({ cwd: process.cwd(), env: process.env });
+    out(`contract      ${contract.short ? 'short' : 'full'} (${contract.reason})`);
+    // Which sentences the rules file carries about a finished branch and about
+    // pushing, and one hint when a `session` merge policy sits in a repository
+    // that looks PR-gated. Read-only and never a fault, like every other line in
+    // this block.
+    out(`merge policy  ${await mergePolicy({ cwd: process.cwd(), env: process.env })}`);
+    out(`push policy   ${pushPolicy({ cwd: process.cwd(), env: process.env })}`);
+  }
   // Which units each rules file of ours was rendered without, against the
   // config's — one row per file while they differ, the second a continuation
   // row; none otherwise. Never a fault, like the two above. Each row's command
@@ -3394,7 +3412,7 @@ async function cmdDoctor(argv) {
   // The client's own two walls, against what the enabled units can take.
   // Informational, exactly like the lines above it: an operator whose client
   // gives up at 900 s on a 1800 s unit has a working machine and a wall.
-  const walls = timeoutWalls({ units: unitBounds, registration: ourEntries, cwd: process.cwd(), env: process.env });
+  const walls = timeoutWalls({ units: refusal ? [] : unitBounds, registration: ourEntries, cwd: process.cwd(), env: process.env });
   walls.lines.forEach((line, i) => out(`${i === 0 ? 'mcp timeout   ' : '              '}${line}`));
   // Every settings file doctor could not parse, named once whichever reader
   // tripped over it: `readClientEnv` skipped its `env` block, so the wall lines
@@ -3420,7 +3438,8 @@ async function cmdDoctor(argv) {
   // The first-run steps come first and the timeout wall only once they are
   // done: "raise MCP_TOOL_TIMEOUT" is tuning advice for a machine that works,
   // and it would be noise to somebody who has not registered a server yet.
-  const next = nextStep(effective, registeredHere) || walls.next;
+  // A config that cannot be read comes before all of them: `rules` refuses on it.
+  const next = refusal ? `fix or remove ${configPath()}, then run doctor again` : nextStep(effective, registeredHere) || walls.next;
   if (next) out(`next          ${next}`);
   out();
 
@@ -3470,7 +3489,9 @@ async function cmdDoctor(argv) {
       if (typeof login.defaultModel === 'string') {
         const ids = unit.catalog.modelEnum();
         const known = ids.includes(login.defaultModel);
-        if (name === 'codex') {
+        if (refusal) {
+          out(`  models      CLI default ${visible(login.defaultModel)} — ${known ? 'in' : 'NOT in'} the catalog`);
+        } else if (name === 'codex') {
           const source = cfg.sources.model || '';
           const configured = unit.catalog.isAllowedModel(cfg.values.model);
           const pinnedId = configured ? cfg.values.model : ids[0];
@@ -3491,9 +3512,12 @@ async function cmdDoctor(argv) {
       out('  login       unknown (no binary)');
       problems.push(`${bin} not found in PATH`);
     }
-    out(`  config      ${ceilingLine(name, cfg)}`);
-    for (const line of configRows(name, cfg, '              ')) out(line);
-    for (const w of cfg.warnings) out(`  warning     ${visible(w)}`);
+    if (refusal) out('  config      not known — the fleet config cannot be read');
+    else {
+      out(`  config      ${ceilingLine(name, cfg)}`);
+      for (const line of configRows(name, cfg, '              ')) out(line);
+      for (const w of cfg.warnings.filter((x) => !wholeFile.includes(x))) out(`  warning     ${visible(w)}`);
+    }
     // A notice, never a problem: it does not reach `problems` or the exit code.
     // Printed only where agy is in play: its binary is found or the unit is registered.
     if (name === 'gemini' && (binPath || reg)) out(`  notice      Antigravity's FAQ calls wrapping agy inside another coding agent "not supported under consumer plans" (read 2026-10-21): a grey zone, and your account's risk — docs/SECURITY.md, "Antigravity's terms: a grey zone"`);
@@ -3502,15 +3526,16 @@ async function cmdDoctor(argv) {
     if (reg && !reg.exists) problems.push(`the registered server file is missing (${visible(reg.target || 'no args')})`);
     out(`  mcp         ${mcpLine(name, effective, reg, server)}`);
     out(`  status feed ${cfg.values.status ? '' : '(disabled in config) '}${home.writable ? `${home.dir} is writable` : `${home.dir} is NOT writable — ${home.error}`}`);
-    out(`  results     ${cfg.values.results
+    if (!refusal) out(`  results     ${cfg.values.results
       ? `${join(cfg.home, 'results', name)} · keep ${cfg.values.resultsKeep} · max ${fmtBytes(cfg.values.resultsMaxBytes)}`
       : '(disabled in config) — answers are not spooled'}`);
-    if (name === 'gemini') {
+    if (name === 'gemini' && !refusal) {
       // A mark on the line, not a fault: an off-catalog `model` is a mark on its row too, and the tool itself refuses by name.
       out(geminiTestLine(cfg).line);
     }
-    // Enabled AND registered AND broken. A unit you never wired up is not a fault.
-    if (cfg.values.enabled && reg && problems.length) {
+    // Enabled AND registered AND broken. A unit you never wired up is not a fault,
+    // and whether one is enabled is what a config that cannot be read does not say.
+    if (!refusal && cfg.values.enabled && reg && problems.length) {
       faults++;
       out(`  FAULT       enabled and registered, but: ${problems.join('; ')}`);
     }
@@ -3522,10 +3547,11 @@ async function cmdDoctor(argv) {
       // OURS, not merely present: a server registered under our name but
       // pointing at another clone runs that clone, and a call spent on it
       // would measure an install this doctor is not reporting on.
-      const why = !cfg.values.enabled ? 'disabled'
-        : !reg ? 'not registered'
-          : !reg.ours ? 'registered elsewhere'
-            : !binPath ? 'binary not found' : null;
+      const why = refusal ? 'the fleet config cannot be read'
+        : !cfg.values.enabled ? 'disabled'
+          : !reg ? 'not registered'
+            : !reg.ours ? 'registered elsewhere'
+              : !binPath ? 'binary not found' : null;
       const probe = why
         ? { verdict: 'skipped', reason: why, seconds: 0, reply: '', path: null }
         : await probeUnit(unit, { cfg, env: process.env, log: (m) => out(`              ${m}`) });
@@ -3544,19 +3570,20 @@ async function cmdDoctor(argv) {
   if (flags.probeModels) {
     const binPath = whichBin(resolveBin(codexUnit));
     out('── codex model probe (real billed calls) ─────────────────────');
-    if (!binPath) out('  skipped — the codex binary was not found.');
+    if (refusal) out('  skipped — the fleet config cannot be read.');
+    else if (!binPath) out('  skipped — the codex binary was not found.');
     else for (const line of await probeCodexModels(binPath)) out(`  ${line}`);
     out();
   }
 
-  out(faults
-    ? `${faults} unit(s) enabled AND registered are broken — see the FAULT lines above.`
-    : 'No faults in units that are both enabled and registered.');
+  out(refusal ? 'The fleet config cannot be read — see the FAULT at the top.'
+    : faults ? `${faults} unit(s) enabled AND registered are broken — see the FAULT lines above.`
+      : 'No faults in units that are both enabled and registered.');
   // The one sandbox condition doctor treats as broken: a unit that wrote into
   // a directory it was only asked about. `held` and `skipped` change nothing,
   // and neither does a probe nobody asked for.
   if (breaches) out(`${breaches} unit(s) BREACHED the sandbox probe — see the sandbox lines above.`);
-  const code = faults || breaches ? 1 : 0;
+  const code = refusal || faults || breaches ? 1 : 0;
   // DOCTOR ENDS ITSELF. A probe's vendor process can leave a detached
   // grandchild holding the stdout pipe it inherited, and that pipe is a handle
   // this process cannot close: the call it belongs to never settles, the probe
@@ -3585,7 +3612,12 @@ function cmdShow(argv) {
   if (errors.length) { errors.forEach((e) => err(`omelette-fleet show: ${e}`)); return 1; }
 
   const path = configPath();
-  out(`fleet config  ${path}${existsSync(path) ? '' : ' (absent — built-in defaults in force)'}`);
+  const refusal = configRefusal();
+  out(`fleet config  ${path}${refusal || existsSync(path) ? '' : ' (absent — built-in defaults in force)'}`);
+  // What is wrong with the file as a whole belongs to no block below: said here, once, whichever was asked for.
+  const wholeFile = fileWarnings();
+  for (const w of refusal ? [refusal] : wholeFile) out(`  warning  ${visible(w)}`);
+  const warn = (warnings) => { for (const w of warnings.filter((x) => !wholeFile.includes(x))) out(`  warning  ${visible(w)}`); };
   out();
   // The fleet-wide keys first: they describe the fleet itself rather than any
   // one unit, and one of them decides what every unit server says at connect
@@ -3594,7 +3626,7 @@ function cmdShow(argv) {
     const settings = fleetSettings();
     out('fleet');
     for (const line of fleetRows(settings, '  ')) out(line);
-    for (const w of settings.warnings) out(`  warning  ${visible(w)}`);
+    warn(settings.warnings);
     // The env switch can only turn the update check OFF, and it wins: a table
     // saying `true` while the machine says otherwise is the one thing this
     // block must not do.
@@ -3610,7 +3642,7 @@ function cmdShow(argv) {
       out(`${name}`);
       for (const line of configRows(name, cfg, '  ')) out(line);
       out(`  ceiling  ${ceilingLine(name, cfg)}`);
-      for (const w of cfg.warnings) out(`  warning  ${visible(w)}`);
+      warn(cfg.warnings);
       out();
     }
   }
@@ -3621,7 +3653,7 @@ function cmdShow(argv) {
     const settings = agentSettings();
     out('agents');
     for (const line of agentRows(settings, '  ')) out(line);
-    for (const w of settings.warnings) out(`  warning  ${visible(w)}`);
+    warn(settings.warnings);
     out('  note     `omelette-fleet rules --agents` renders these into .claude/agents/.');
     out();
   }
@@ -3631,7 +3663,7 @@ function cmdShow(argv) {
     const settings = handoffSettings();
     out('handoff');
     for (const line of handoffRows(settings, '  ')) out(line);
-    for (const w of settings.warnings) out(`  warning  ${visible(w)}`);
+    warn(settings.warnings);
     out('  note     `omelette-fleet rules --hooks` renders these into .claude/hooks/omelette-guard.mjs.');
     out();
   }
@@ -3641,7 +3673,7 @@ function cmdShow(argv) {
     const settings = workflowSettings();
     out('workflow');
     for (const line of workflowRows(settings, '  ')) out(line);
-    for (const w of settings.warnings) out(`  warning  ${visible(w)}`);
+    warn(settings.warnings);
     out('  note     `omelette-fleet rules` renders this into .claude/rules/omelette-fleet.md.');
     out();
   }
@@ -3651,7 +3683,7 @@ function cmdShow(argv) {
     const settings = hygieneSettings();
     out('hygiene');
     for (const line of hygieneRows(settings, '  ')) out(line);
-    for (const w of settings.warnings) out(`  warning  ${visible(w)}`);
+    warn(settings.warnings);
     out('  note     read by the ledger sweep at every run (`ledger sweep`, doctor, the guard) — nothing to re-render; 0 is never.');
     out();
   }
@@ -3662,7 +3694,7 @@ function cmdShow(argv) {
 const SET_SHAPE = '<key>=<value>, <unit>.<key>=<value>, agents.<agent>.<key>=<value>, handoff.<key>=<value>, workflow.<key>=<value> or hygiene.<key>=<value>';
 
 const describeSpec = (spec) => {
-  const range = spec.min !== undefined && spec.max !== undefined ? ` from ${spec.min} to ${spec.max}` : '';
+  const range = spec.max === undefined ? '' : spec.min === undefined ? ` up to ${spec.max}` : ` from ${spec.min} to ${spec.max}`;
   return spec.type === 'enum' ? spec.values.join(' | ')
     : spec.type === 'posint' ? `a positive integer${range} (a whole number — 0.5 and 1.9 are refused, not rounded)`
       : spec.type === 'nonneg' ? `a whole number 0 or above${range}`

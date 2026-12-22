@@ -24,8 +24,12 @@
  *
  * READ PER CALL: the file is stat'ed on every resolution (parsed again only
  * when mtime changes), so a toggle takes effect on the next tool call without
- * restarting the session. A malformed file is a WARNING, never an exception:
- * the last good parse (or the built-in defaults) stays in force.
+ * restarting the session. A file that breaks under a RUNNING server is a
+ * WARNING, never an exception: the last good parse stays in force. With no good
+ * parse to keep — a server's start, a call that would run the unit, `rules`,
+ * `doctor` — a file that cannot be read is refused (configRefusal): nobody knows
+ * what it says, and the built-in defaults would switch a disabled unit back on.
+ * Only a path with nothing at it is an absent file, and runs on the defaults.
  *
  * THE CEILING — the one rule that keeps a config file from being a foot-gun:
  * the config can only NARROW what a unit may do. Any `mode` wider than
@@ -36,15 +40,19 @@
  * not implement a mode (supportedModes[mode] falsy) refuses it explicitly.
  * ORION_ALLOW_GEMINI_MUTATE=1 is honoured as a legacy alias for `gemini`.
  */
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { INVISIBLE_CHARS } from './log.mjs';
 import { readRegularFile } from './status.mjs';
+import { SERVER_UNITS } from './stragglers.mjs';
 
 export const CONFIG_VERSION = 1;
 export const CONFIG_FILE = 'fleet.config.json';
 export const MODES = ['read-only', 'workspace-write'];
+
+/** The longest delay a Node timer holds, in ms: past int32 it becomes 1 ms, and a hard kill fires at once. */
+export const MAX_TIMER_MS = 2147483647;
 
 /** Keys every unit understands. Adapters may extend with `extraSchema`. */
 export const KEY_SCHEMA = {
@@ -52,7 +60,7 @@ export const KEY_SCHEMA = {
   mode: { type: 'enum', values: MODES, default: 'read-only' },
   model: { type: 'string', default: '' },
   effort: { type: 'string', default: '' },
-  timeoutS: { type: 'posint', default: 300 },
+  timeoutS: { type: 'posint', max: Math.floor(MAX_TIMER_MS / 1000), default: 300 },
   maxTurns: { type: 'posint', default: 30 },
   // The tail cap core/spawn.mjs keeps on one run's stdout. A unit whose answer
   // shares that stream with everything else the CLI prints raises its own
@@ -158,19 +166,37 @@ export function hasFormatChar(value) {
   return INVISIBLE_CHARS.test(String(value));
 }
 
-let cache = { path: null, mtimeMs: -1, data: null, error: null };
+let cache = { path: null, mtimeMs: -1, data: null, error: null, broken: false };
 
-/** Read the fleet config (cached by mtime). Never throws. */
+/** Is nothing at `path` — no file, and no link either? Any other failure to look is not absence. */
+function isAbsent(path) {
+  try { lstatSync(path); return false; } catch (e) { return !!e && e.code === 'ENOENT'; }
+}
+
+/** Why the config at `path`, which is not absent, did not read: a dangling link says where it ends, the rest is `e`'s own message. */
+function readFailure(path, e) {
+  if (e && e.code === 'ENOENT') {
+    try {
+      const end = linkEnd(path);
+      if (end !== path) return `a symbolic link to ${end}, which does not exist`;
+    } catch { /* the link changed meanwhile */ }
+  }
+  return (e && e.message) || e;
+}
+
+/**
+ * Read the fleet config (cached by mtime). Never throws. `broken` is true when
+ * something is at the path and could not be read as a JSON object — a link that
+ * leads nowhere and a directory that cannot be entered included; a newer
+ * `version` is an `error` to report and not a broken file. A broken file is read
+ * again every time: what mends it (a chmod, a link's target) may leave the mtime.
+ */
 export function loadFleetConfig(env = process.env) {
   const path = configPath(env);
-  let st = null;
-  try { st = statSync(path); } catch { /* absent */ }
-  if (!st) {
-    cache = { path, mtimeMs: -1, data: null, error: null };
-    return { config: null, path, error: null };
-  }
-  if (cache.path === path && cache.mtimeMs === st.mtimeMs) return { config: cache.data, path, error: cache.error };
+  let mtimeMs = -1;
   try {
+    ({ mtimeMs } = statSync(path));
+    if (!cache.broken && cache.path === path && cache.mtimeMs === mtimeMs) return { config: cache.data, path, error: cache.error, broken: false };
     // Through one O_NONBLOCK fd that must fstat as a regular file (core/status.mjs):
     // a FIFO at the config's name, or a link to one, would otherwise hold the server's start.
     const text = readRegularFile(path, () => true, { follow: true }); // a symlinked config is the operator's choice (stow, chezmoi); a FIFO at its end is still refused
@@ -180,14 +206,33 @@ export function loadFleetConfig(env = process.env) {
     const error = typeof parsed.version === 'number' && parsed.version > CONFIG_VERSION
       ? `${path}: version ${parsed.version} is newer than this fleet understands (${CONFIG_VERSION}) — unknown keys will be ignored`
       : null;
-    cache = { path, mtimeMs: st.mtimeMs, data: parsed, error };
-    return { config: parsed, path, error };
+    cache = { path, mtimeMs, data: parsed, error, broken: false };
+    return { config: parsed, path, error, broken: false };
   } catch (e) {
-    const error = `${path}: ${(e && e.message) || e}`;
+    if (isAbsent(path)) {
+      cache = { path, mtimeMs: -1, data: null, error: null, broken: false };
+      return { config: null, path, error: null, broken: false };
+    }
+    const error = `${path}: ${readFailure(path, e)}`;
     // keep the last good parse of the SAME file; a different path starts clean
-    cache = { path, mtimeMs: st.mtimeMs, data: cache.path === path ? cache.data : null, error };
-    return { config: cache.data, path, error };
+    cache = { path, mtimeMs, data: cache.path === path ? cache.data : null, error, broken: true };
+    return { config: cache.data, path, error, broken: true };
   }
+}
+
+/** The refusal of one loadFleetConfig answer: null unless the file is broken and this process holds no good parse of it. */
+const refusalFor = ({ config, error, broken }) => (broken && !config
+  ? `fleet config: ${error} — no unit server will start and nothing is rendered until it is fixed, or removed to run on the built-in defaults`
+  : null);
+
+/**
+ * Why nothing may start or be rendered from the config file, as one sentence
+ * naming the file and the reason — or null when it reads, or is absent. Said in
+ * the same words by `rules`, `doctor` and `show`, by a unit server's start, and
+ * (as `unitConfig`'s `refusal`) by a running one's calls that would run the unit.
+ */
+export function configRefusal(env = process.env) {
+  return refusalFor(loadFleetConfig(env));
 }
 
 /**
@@ -449,6 +494,45 @@ export function hygieneSettings(env = process.env) {
   return { ...values, sources, warnings, configPath: path };
 }
 
+/** Every name the top level of the file may hold. */
+const TOP_LEVEL_KEYS = new Set(['version', ...Object.keys(SETTINGS_SCHEMA), 'agents', 'handoff', 'workflow', 'hygiene', 'defaults', 'units']);
+
+/**
+ * The mistakes no resolver meets by looking its own names up: a top-level key
+ * nothing reads, `defaults` or `units` of the wrong shape, a unit that does not
+ * exist, a unit's entry that is not an object. `unit` is the one being resolved,
+ * known whether or not the fleet ships it.
+ */
+function shapeWarnings(config, unit) {
+  if (!isObj(config)) return [];
+  const warnings = [];
+  for (const key of Object.keys(config)) {
+    if (!TOP_LEVEL_KEYS.has(key)) warnings.push(`fleet config: ${key} is not a known key — ignored`);
+  }
+  for (const block of ['defaults', 'units']) {
+    if (config[block] !== undefined && !isObj(config[block])) warnings.push(`fleet config: ${block} is not an object — ignored`);
+  }
+  for (const [name, entry] of Object.entries(isObj(config.units) ? config.units : {})) {
+    if (name !== unit && !SERVER_UNITS.includes(name)) warnings.push(`fleet config: units.${name} is not a known unit — ignored (known units: ${SERVER_UNITS.join(', ')})`);
+    else if (!isObj(entry)) warnings.push(`fleet config: units.${name} is not an object — ignored (a unit is switched off with { "enabled": false })`);
+  }
+  return warnings;
+}
+
+/**
+ * What is wrong with the file as a whole: the error of reading it, and those
+ * mistakes. Every resolver carries the first line in its `warnings` and
+ * `unitConfig` the rest, so a unit server logs them; a report that covers several
+ * blocks prints this list once and leaves its lines out of each block's own.
+ */
+export function fileWarnings(env = process.env) {
+  const { config, error } = loadFleetConfig(env);
+  return [...(error ? [`fleet config: ${error}`] : []), ...shapeWarnings(config)];
+}
+
+/** The upper bound a refused number is past, for its warning; '' when that is not why it was refused. */
+const pastMax = (spec, raw) => (spec.max !== undefined && Number(raw) > spec.max ? ` (the most it can be is ${spec.max})` : '');
+
 /** Units the machine environment allows past read-only. */
 export function allowWriteUnits(env = process.env) {
   const set = new Set(
@@ -490,15 +574,18 @@ export function effectiveMode({ unit, requested, supported, env = process.env })
  *          supportedModes?:object, env?:object}} o
  *   envMap: { key: 'ENV_NAME' } — the unit's legacy env overrides.
  *   builtin: the unit's own defaults for schema keys (override KEY_SCHEMA defaults).
- * @returns {{unit, values, sources, warnings, ceilingOpen, configPath, home}}
+ * @returns {{unit, values, sources, warnings, refusal, ceilingOpen, configPath, home}}
+ *   refusal: configRefusal's sentence when `values` are the defaults only because the file cannot be read, else null.
  */
 export function unitConfig({ unit, envMap = {}, builtin = {}, extraSchema = {}, supportedModes, env = process.env }) {
   const schema = { ...KEY_SCHEMA, ...extraSchema };
   const values = {};
   const sources = {};
   const warnings = [];
-  const { config, error, path } = loadFleetConfig(env);
+  const loaded = loadFleetConfig(env);
+  const { config, error, path } = loaded;
   if (error) warnings.push(`fleet config: ${error}`);
+  warnings.push(...shapeWarnings(config, unit));
 
   const fileDefaults = config && isObj(config.defaults) ? config.defaults : {};
   const fileUnit = config && isObj(config.units) && isObj(config.units[unit]) ? config.units[unit] : {};
@@ -520,13 +607,13 @@ export function unitConfig({ unit, envMap = {}, builtin = {}, extraSchema = {}, 
       if (obj[key] === undefined) continue;
       const c = coerce(spec, obj[key]);
       if (c.ok) { values[key] = c.value; sources[key] = layer; }
-      else warnings.push(`fleet config (${layer}): ${unit}.${key} = ${JSON.stringify(obj[key])} is invalid — ignored`);
+      else warnings.push(`fleet config (${layer}): ${unit}.${key} = ${JSON.stringify(obj[key])} is invalid — ignored${pastMax(spec, obj[key])}`);
     }
     const envName = envMap[key];
     if (envName && env[envName] !== undefined && String(env[envName]) !== '') {
       const c = coerce(spec, env[envName]);
       if (c.ok) { values[key] = c.value; sources[key] = `env:${envName}`; }
-      else warnings.push(`env ${envName} = ${JSON.stringify(env[envName])} is invalid — ignored`);
+      else warnings.push(`env ${envName} = ${JSON.stringify(env[envName])} is invalid — ignored${pastMax(spec, env[envName])}`);
     }
   }
 
@@ -543,6 +630,7 @@ export function unitConfig({ unit, envMap = {}, builtin = {}, extraSchema = {}, 
     values: { ...values, requestedMode: values.mode, mode: em.mode },
     sources,
     warnings,
+    refusal: refusalFor(loaded),
     ceilingOpen: em.ceilingOpen,
     configPath: path,
     home: fleetHome(env),
@@ -550,7 +638,24 @@ export function unitConfig({ unit, envMap = {}, builtin = {}, extraSchema = {}, 
 }
 
 /**
- * Atomic write of the whole config (0600). Returns the path.
+ * Where a write to `path` lands: `path` itself, or the file the symlink at that
+ * name ends at, whether or not it exists yet. A relative link counts from the
+ * real directory it lies in, as the OS reads it.
+ */
+function linkEnd(path) {
+  let at = path;
+  for (let hops = 0; hops < 40; hops++) {
+    let to;
+    try { to = readlinkSync(at); } catch { return at; } // not a link, or nothing there
+    at = isAbsolute(to) ? to : `${realpathSync(dirname(at))}/${to}`;
+  }
+  throw new Error(`cannot write ${path}: too many levels of symbolic links`);
+}
+
+/**
+ * Atomic write of the whole config (0600). Returns the path. A symlinked config
+ * is a dotfile manager's, read through on purpose (loadFleetConfig), so it is
+ * written through too: the file it ends at is replaced, and the link stays.
  *
  * The temporary name is predictable (one process, one pid), so it is created
  * with O_EXCL ('wx'), as bin/omelette-fleet.mjs's syncManagedFile creates its
@@ -561,7 +666,8 @@ export function unitConfig({ unit, envMap = {}, builtin = {}, extraSchema = {}, 
 export function writeFleetConfig(config, env = process.env) {
   const path = configPath(env);
   mkdirSync(fleetHome(env), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
+  const target = linkEnd(path);
+  const tmp = `${target}.${process.pid}.tmp`;
   let fd;
   try { fd = openSync(tmp, 'wx', 0o600); }
   catch (e) {
@@ -571,11 +677,11 @@ export function writeFleetConfig(config, env = process.env) {
   try {
     try { writeFileSync(fd, `${JSON.stringify({ version: CONFIG_VERSION, ...config }, null, 2)}\n`); }
     finally { closeSync(fd); }
-    renameSync(tmp, path);
+    renameSync(tmp, target);
   } catch (e) {
     try { unlinkSync(tmp); } catch { /* already gone */ }
     throw e;
   }
-  cache = { path: null, mtimeMs: -1, data: null, error: null };
+  cache = { path: null, mtimeMs: -1, data: null, error: null, broken: false };
   return path;
 }
