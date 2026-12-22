@@ -388,6 +388,9 @@ export const SIGN_IN_FAILED = 'failed — agy asked for a sign-in: under gemini_
 /** A string of the CLI's made one safe line of at most `n` characters. */
 const safeLine = (s, n) => [...safeOutput(String(s)).replace(/\s+/g, ' ').trim()].slice(0, n).join('');
 
+/** The last non-empty line of agy's stderr, normally the error itself, made safe and cut to 200 characters; '' when there is none. */
+const lastErrorLine = (stderr) => safeLine(cliSafe(stderr).trim().split('\n').pop(), 200);
+
 /** Up to five names from `denied_actions`: a string as it is, an object's `tool`, `name` or `action`, else its JSON; each one safe line of 80. */
 function deniedNames(list) {
   if (!Array.isArray(list)) return [];
@@ -406,7 +409,7 @@ export function isDone(text) {
 /**
  * One agy round read off its spawn result: `end`, the round line's word
  * (answered | answered DONE | no output [(denied: …)] | ended early
- * (status=<S>)[: <stderr's first line>] | hard-killed | quota exhausted |
+ * (status=<S>)[: <stderr's last line>] | hard-killed | quota exhausted |
  * failed — <why> | cancelled); `text`, Neon's message; `conversationId`, the
  * id to resume (null when absent or not of CONVERSATION_ID's shape); `denied`;
  * `usage`. A cancel first; then a failed sign-in, named whatever the envelope
@@ -430,8 +433,7 @@ export function readRound(res) {
     if (res.killed) return { ...none, end: 'hard-killed' };
     if (quota()) return { ...none, end: 'quota exhausted' };
     if (res.capped) return { ...none, end: CAPPED_FAILED };
-    const last = cliSafe(stderr).trim().split('\n').pop();
-    return { ...none, end: `failed — agy exited ${res.code}: ${safeLine(last, 200)}` };
+    return { ...none, end: `failed — agy exited ${res.code}: ${lastErrorLine(stderr)}` };
   }
   const id = typeof parsed.conversation_id === 'string' && CONVERSATION_ID.test(parsed.conversation_id) ? parsed.conversation_id : null;
   const got = { ...none, text: String(parsed.response ?? '').trim(), conversationId: id, denied: deniedNames(parsed.denied_actions) };
@@ -439,8 +441,8 @@ export function readRound(res) {
   if (!got.text && quota()) return { ...got, end: 'quota exhausted' };
   const status = typeof parsed.status === 'string' && parsed.status ? parsed.status : 'SUCCESS';
   if (status !== 'SUCCESS') {
-    const first = cliSafe(stderr).split('\n').map((l) => l.trim()).find(Boolean);
-    return { ...got, end: `ended early (status=${safeLine(status, 40).replace(/[()]/g, '')})${first ? `: ${safeLine(first, 200)}` : ''}` };
+    const why = lastErrorLine(stderr);
+    return { ...got, end: `ended early (status=${safeLine(status, 40).replace(/[()]/g, '')})${why ? `: ${why}` : ''}` };
   }
   if (!got.text) return { ...got, end: got.denied.length ? `no output (denied: ${got.denied.join(', ')})` : 'no output' };
   return { ...got, end: isDone(got.text) ? 'answered DONE' : 'answered' };

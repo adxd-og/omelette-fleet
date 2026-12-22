@@ -102,6 +102,20 @@ for (const [name, form] of Object.entries(FORMS)) {
   });
 }
 
+test('a print timeout with no envelope and agy\'s own message alone on stdout is a run with no answer, bought once', async () => {
+  const message = { stdout: STDERR, stderr: STDERR, code: 3 };
+  assert.throws(() => interpretAgy({ ...message, killed: false }, { timeoutS: 30 }), { message: NO_ANSWER });
+  const r = rig({ research: message });
+  const out = await r.research();
+  assert.deepEqual([out.isError, out.text], [true, `Gemini error: ${NO_ANSWER}`]);
+  assert.deepEqual(r.spawns(), ['research']);
+  // With the quota named on stderr, the quota is still the error.
+  assert.throws(() => interpretAgy({ ...message, stderr: `RESOURCE_EXHAUSTED\n${STDERR}`, killed: false }, { timeoutS: 30 }), { message: EXHAUSTED });
+  // What is too long to be a message is text the run was paid for.
+  const long = 'a finding '.repeat(300).trim();
+  assert.equal(interpretAgy({ ...message, stdout: long, killed: false }, { timeoutS: 30 }).text, `${long}\n\n${MARKER}`);
+});
+
 test('exit 3 is shared with the empty quota: the quota is the error where the run says quota, the timeout where it says only timeout', async () => {
   const QUOTA = 'Error: RESOURCE_EXHAUSTED: Individual quota reached.\n';
   for (const [name, run, error] of [

@@ -367,7 +367,9 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
   }
   // A short stdout with no envelope, from a run that exited non-zero, is agy's
   // error message. A capped one may be the end of an answer.
-  const quotaMessage = !!code && !parsed && !capped && Buffer.byteLength(out, 'utf8') <= ERROR_TEXT_MAX && saysExhausted(out);
+  const ownMessage = !!code && !parsed && !capped && Buffer.byteLength(out, 'utf8') <= ERROR_TEXT_MAX;
+  const quotaMessage = ownMessage && saysExhausted(out);
+  const noAnswer = !answer || quotaMessage || (timedOut && ownMessage);
   // Failed turn — now the exhaustion patterns disambiguate the CAUSE. With text
   // in hand the empty bucket is a line under it, above the markers every path
   // below adds; with none, or with the message alone, it is the error.
@@ -377,7 +379,7 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
     const exhausted = claude
       ? 'Claude quota exhausted — Antigravity\'s Claude bucket is empty (separate from Gemini\'s, and small); try after it resets.'
       : 'Gemini quota exhausted — the Antigravity bucket is empty; try after the window resets.';
-    if (!answer || fragmentOnly || quotaMessage) throw new Error(exhausted);
+    if (noAnswer || fragmentOnly) throw new Error(exhausted);
     result.text = `${answer}\n\n_(${exhausted})_`;
     result.exhausted = exhausted;
   }
@@ -402,7 +404,7 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
   // agy ended the run at its own bound: one cause, one marker — its status and its exit code only say it again.
   if (timedOut) {
     if (fragmentOnly) throw new Error(`agy reached its own print timeout of ${timeoutS}s and output exceeded the ${outputCap} char cap — raise gemini.timeoutS or gemini.outputCap in the fleet config`);
-    if (!answer) throw new Error(`agy run ended with no answer at its own print timeout of ${timeoutS}s (raise gemini.timeoutS in the fleet config)`);
+    if (noAnswer) throw new Error(`agy run ended with no answer at its own print timeout of ${timeoutS}s (raise gemini.timeoutS in the fleet config)`);
     return cap(withPartial(result, partialMark('gemini', 'deadline', { limit: timeoutS })));
   }
   if (fragmentOnly) {

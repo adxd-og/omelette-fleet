@@ -779,7 +779,7 @@ test('no conversation id, or one starting with "-", stops after round 1 saying s
 });
 
 test('a non-SUCCESS status with text ends the loop as ended early', STUB_ROW, async () => {
-  const w = toolWorld({ stub: scripted({ agy: [{ ...agyOk({ status: 'TIMEOUT', response: 'half a report' }), stderr: '\n  print timeout reached\nmore\n' }] }) });
+  const w = toolWorld({ stub: scripted({ agy: [{ ...agyOk({ status: 'TIMEOUT', response: 'half a report' }), stderr: '\nmore\n  print timeout reached\n\n' }] }) });
   const r = await w.call();
   assert.equal(w.spawns.filter(isAgy).length, 1);
   assert.match(roundLines(r.text)[0], /^round 1 · agy: ended early \(status=TIMEOUT\): print timeout reached \(\d+\.\d s\) · test command: exit 0/);

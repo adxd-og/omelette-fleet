@@ -1,7 +1,7 @@
 /**
  * omelette-fleet :: test/audit-2-e-end-word.test.mjs
- * 1.17.5: the end word of a gemini_test round whose agy printed no envelope
- * shows the error, which is the last line of agy's stderr.
+ * 1.17.5: the end word of a gemini_test round that failed, with an envelope or
+ * without one, shows the error, which is the last line of agy's stderr.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,4 +21,11 @@ test('a round with no envelope shows the last non-empty line of agy\'s stderr, m
     // Made safe before the cut, so no piece of a URL is left at it.
     [`loading\n${'z'.repeat(190)} https://example.test/${'a'.repeat(50)}\n`, `${'z'.repeat(190)} <url remo`],
   ]) assert.equal(shown(stderr), line(why));
+});
+
+test('a round whose envelope names a failed status shows the last non-empty line of agy\'s stderr too', () => {
+  const end = (stderr) => readRound({ stdout: JSON.stringify({ status: 'ERROR', response: 'half' }), stderr, code: 1, killed: false }).end;
+  assert.equal(end('I1222 starting\nError: model is not available\n\n  \n\u001b[0m\n'), 'ended early (status=ERROR): Error: model is not available');
+  assert.equal(end(`I1222 starting\n${'y'.repeat(300)}`), `ended early (status=ERROR): ${'y'.repeat(200)}`);
+  assert.equal(end(' \n\u001b[0m\n'), 'ended early (status=ERROR)');
 });

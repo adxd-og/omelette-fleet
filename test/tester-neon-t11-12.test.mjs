@@ -347,7 +347,7 @@ test('readRound: the quota is read only when no text came, a sign-in only from s
   assert.deepEqual([killed.end, killed.text], ['hard-killed', 'half']);
   assert.equal(read(env({ status: '' })).end, 'answered');
   assert.equal(read(env({ status: 'T(IM)EOUT', response: 'x' })).end, 'ended early (status=TIMEOUT)');
-  assert.equal(read(env({ status: 'TIMEOUT', response: 'x' }), `\n\n${'y'.repeat(300)}\nsecond`).end, `ended early (status=TIMEOUT): ${'y'.repeat(200)}`);
+  assert.equal(read(env({ status: 'TIMEOUT', response: 'x' }), `first\n${'y'.repeat(300)}\n\n`).end, `ended early (status=TIMEOUT): ${'y'.repeat(200)}`);
   assert.equal(readRound({ stdout: '[1]', stderr: 'boom', code: 2, killed: false }).end, 'failed \u{2014} agy exited 2: boom');
   // the conversation id: 200 characters at most, an alphanumeric first, a string
   const id = (v) => read(env({ conversation_id: v })).conversationId;
