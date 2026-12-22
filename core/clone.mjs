@@ -86,29 +86,40 @@ export const isolatedGitEnv = () => ({ ...gitBaseEnv(), GIT_CONFIG_NOSYSTEM: '1'
  */
 const NO_EXCLUDES_FILE = ['-c', 'core.excludesFile=/dev/null'];
 /**
- * Every git call of the unit's diff: no fsmonitor, no repository nested in the clone is ever entered, and no excludes
+ * Git's default attributes file is read the same way: `$XDG_CONFIG_HOME/git/attributes`, or `~/.config/git/attributes`.
+ * The operator's `*.log -diff` there hid a changed log as «Binary files differ», and his `*.txt text` put a change
+ * nobody made to a CRLF file into the diff (measured on git 2.38.1).
+ */
+const NO_ATTRIBUTES_FILE = ['-c', 'core.attributesFile=/dev/null'];
+/**
+ * Every git call of the unit's diff: no fsmonitor, no repository nested in the clone is ever entered, no excludes
  * file of the operator's decides what is untracked or ignored — the clone's own ignore files and the out-dir `.git`'s
- * `info/exclude` do.
+ * `info/exclude` do — and no attributes file of his how a file is compared or shown.
  */
 const DIFF_CONFIG = [
   '-c', 'core.fsmonitor=false', '-c', 'diff.ignoreSubmodules=all', '-c', 'submodule.recurse=false',
-  '-c', 'status.submoduleSummary=false', '-c', 'protocol.allow=never', ...NO_EXCLUDES_FILE,
+  '-c', 'status.submoduleSummary=false', '-c', 'protocol.allow=never', ...NO_EXCLUDES_FILE, ...NO_ATTRIBUTES_FILE,
 ];
 /** The env of every git call on the work tree and for the clone: isolated, and git-lfs smudges nothing. */
 export const cloneGitEnv = () => ({ ...isolatedGitEnv(), GIT_LFS_SKIP_SMUDGE: '1' });
 /**
- * Every git call on the work tree and for the clone: no hook, no fsmonitor, no
+ * Every git call on the work tree: no hook, no fsmonitor, no
  * LFS filter, and no automatic maintenance — since git 2.47 a commit starts a
  * detached `git maintenance run --auto` that goes on working in the clone's
  * `.git` after the command returned (measured on git 2.54.0, 2026-11-25): the
  * copy of that `.git` into the run's out dir met entries vanishing under it,
  * and no git process may be left in a clone the model is about to write.
  */
-export const CLONE_CONFIG = [
+const WORK_TREE_CONFIG = [
   '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
   '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.process=', '-c', 'filter.lfs.required=false',
   '-c', 'gc.auto=0', '-c', 'maintenance.auto=false',
 ];
+/**
+ * Every git call for the clone: WORK_TREE_CONFIG, and the operator's own attributes file unread. `uncommitted` runs
+ * without that last part: it answers for the operator's own tree, by his git's rules.
+ */
+export const CLONE_CONFIG = [...WORK_TREE_CONFIG, ...NO_ATTRIBUTES_FILE];
 /**
  * What `git clone` runs on its source side, the reviewed repository: git's own upload-pack, allowed no transport at
  * all, as NO_TRANSPORT (the clone's own git is allowed `file`, and would hand that on). Git hands
@@ -196,7 +207,7 @@ const COMPARED_BY = /^core\.(filemode|symlinks|ignorecase|precomposeunicode|trus
  */
 function uncommitted(top, scratch, env, left = { repos: NESTED_MAX }) {
   if (left.repos-- <= 0) throw new Error(`more than ${NESTED_MAX} repositories in the work tree, its own included`);
-  const own = [...CLONE_CONFIG, '-C', top];
+  const own = [...WORK_TREE_CONFIG, '-C', top];
   // One line each, in the order asked; a path with a line end in it makes more, and is refused with the rest.
   const at = git([...own, 'rev-parse', '--git-path', 'index', '--git-path', 'objects', '--git-path', 'info/exclude', '--show-object-format', 'HEAD'], { env }).split('\n');
   const [format, head] = at.slice(3);
@@ -216,7 +227,7 @@ function uncommitted(top, scratch, env, left = { repos: NESTED_MAX }) {
     writeFileSync(join(gitDir, 'config'), `[core]\n\trepositoryformatversion = ${format === 'sha1' ? '0' : `1\n[extensions]\n\tobjectformat = ${format}`}\n`);
     symlinkSync(exclude, join(gitDir, 'info', 'exclude'));
     // Its own walk of the work tree: an untracked cache the repository's index carries is not believed.
-    const base = ['--git-dir', gitDir, '--work-tree', top, '--no-optional-locks', '--literal-pathspecs', ...CLONE_CONFIG, ...compared, ...NO_EXCLUDES_FILE, '-c', 'core.untrackedCache=false'];
+    const base = ['--git-dir', gitDir, '--work-tree', top, '--no-optional-locks', '--literal-pathspecs', ...WORK_TREE_CONFIG, ...compared, ...NO_EXCLUDES_FILE, '-c', 'core.untrackedCache=false'];
     const opts = { cwd: top, env: { ...env, GIT_INDEX_FILE: index, GIT_OBJECT_DIRECTORY: objects } };
     if (git([...base, 'status', '--porcelain', '--ignore-submodules=dirty'], opts) !== '') return true;
     const gitlinks = git([...base, 'ls-files', '--stage', '-z'], opts).split('\0').filter((e) => e.startsWith('160000 ')).map((e) => e.slice(e.indexOf('\t') + 1));

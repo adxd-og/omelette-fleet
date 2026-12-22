@@ -297,6 +297,37 @@ function dirtyOf(src) {
   return { dirty: run.dirty, logs };
 }
 
+// Debt U2: git reads `$XDG_CONFIG_HOME/git/attributes` whatever GIT_CONFIG_GLOBAL says, as it does the excludes file.
+test("the operator's own attributes file shapes no diff: a file under its -diff shows its lines, one under its text no change nobody made", () => {
+  const xdg = join(BASE, 'xdg-attributes');
+  mkdirSync(join(xdg, 'git'), { recursive: true });
+  writeFileSync(join(xdg, 'git', 'attributes'), '*.log -diff\n*.txt text\n');
+  const src = committed({ 'a.log': 'one\n', 'crlf.txt': 'one\r\ntwo\r\n' });
+  withEnv({ XDG_CONFIG_HOME: xdg }, () => {
+    let staged;
+    const run = open(src, {
+      setup: ({ clone, env, config }) => {
+        const g = (...a) => execFileSync('git', [...config, '-C', clone, ...a], { env, stdio: 'pipe', timeout: 5_000 }).toString();
+        writeFileSync(join(clone, 'new.txt'), 'made\r\n');
+        g('add', 'new.txt');
+        staged = g('cat-file', '-p', ':new.txt');
+      },
+    });
+    assert.equal(staged, 'made\r\n', "setup's git reads it neither");
+    const o = { indexFile: join(run.runDir, 'out', 'diff.index') };
+    // Another mtime: git compares the content instead of trusting the index's stat data.
+    touch(run.clone, ['crlf.txt', 'new.txt']);
+    assert.equal(core.cloneDiff(run.clone, gitDirOf(run), o), '');
+    assert.deepEqual(core.changedPaths(run.clone, gitDirOf(run), o), []);
+    writeFileSync(join(run.clone, 'a.log'), 'two\n');
+    assert.match(core.cloneDiff(run.clone, gitDirOf(run), o), /^-one\n\+two$/m);
+    core.removeRun(run.runDir);
+    // The note about the operator's own tree goes by his git's rules, this file among them.
+    touch(src, ['crlf.txt']);
+    assert.equal(dirtyOf(src).dirty, true);
+  });
+});
+
 test('dirty names every kind of uncommitted work, and nothing a .gitignore or the repository\'s info/exclude covers', () => {
   const made = (change) => { const src = committed({ 'README.md': 'one\n', 'b.txt': 'b\n', '.gitignore': '*.tmp\n' }); change(src); return dirtyOf(src).dirty; };
   assert.equal(made(() => {}), false, 'clean');
