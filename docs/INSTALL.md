@@ -62,7 +62,7 @@ What `install` does:
 - It skips a unit whose vendor CLI is not on `PATH`, unless you pass `--force`.
 - It creates `~/.omelette/fleet.config.json` from `examples/fleet.config.json` if you have none. An existing file is never overwritten. What the example holds: [CONFIG, "Shape"](CONFIG.md#shape).
 - Without `claude` on `PATH`, it registers nothing. It still writes the fleet config and prints the exact `claude mcp add` commands to run later. For an entry with `env` or `timeout` it writes that copy, which stays, and prints `claude mcp add-json … "$(cat '<file>')"`.
-- `--dry-run` prints every command and every write, and runs nothing. It exits 1, with the reason, when the fleet config could not be created: a dangling fleet home, for one. Kept `env` values are masked as `…` and no copy is written.
+- `--dry-run` prints every command and every write, and runs nothing. It exits 1, with the reason, when the fleet config is broken: a dangling fleet home, for one. A directory you cannot write to is found by the real run only. Kept `env` values are masked as `…` and no copy is written.
 - An unreadable `.claude.json` stops the registrations: none is made and `install` exits 1, though it still does the fleet config (and the `--rules` files). Unreadable means a read error other than no-such-file, a dangling link, bytes that are not JSON, or a top level that is not an object; the message gives a position, never the file's bytes. Under `CLAUDE_CONFIG_DIR` with no `.claude.json` of its own, a broken `~/.claude.json` is not the registry and is ignored.
 
 Restart Claude Code afterwards. The tools then appear as `mcp__<prefix>-<unit>__<tool>`, for example `mcp__omelette-codex__codex_code_review`.
