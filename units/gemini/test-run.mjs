@@ -78,7 +78,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, chmodSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix } from 'node:path';
-import { CLONE_CONFIG, changedPaths, cloneDiff, cloneGitEnv, gitRun, ignoreRules, ignoredPast, prepareClone, removeRun, runsRootAt, untrackedPast, withoutGitVars } from '../../core/clone.mjs';
+import { CLONE_CONFIG, NO_TRANSPORT, changedPaths, cloneDiff, cloneGitEnv, gitBaseEnv, gitRun, ignoreRules, ignoredPast, prepareClone, removeRun, runsRootAt, untrackedPast } from '../../core/clone.mjs';
 import { INVISIBLE_CHARS } from '../../core/log.mjs';
 import { NODEUP_NONE, SANDBOX_EXEC, SHARED_DENIED, nodeEnv, nodeUp, readDenied, readEnv, regexLiteral, tempReadRoot } from '../../core/seatbelt.mjs';
 import { locateBin } from '../../core/unit.mjs';
@@ -275,11 +275,12 @@ export function testIgnored(run, { deadline } = {}) {
 const SCRIPT_MAX = 64 * 1024;
 
 /**
- * git with no system config but the operator's global one, so his `core.excludesFile` counts in «ignored»; like the
- * unit's other git (core/clone.mjs's withoutGitVars) it takes no GIT_* name of the server's environment and no billing
- * key. The rest of the server's environment reaches it.
+ * git with no system config but the operator's global one, so his `core.excludesFile` counts in «ignored»: HOME and
+ * XDG_CONFIG_HOME, where git finds that config, are on the allowlist. Like the unit's other git it starts from
+ * core/clone.mjs's gitBaseEnv: the allowlist with PATH's absolute entries, no GIT_* name of the server's environment
+ * and no billing key — and has no transport (NO_TRANSPORT).
  */
-const excludesEnv = () => ({ ...withoutGitVars(), GIT_CONFIG_NOSYSTEM: '1' });
+const excludesEnv = () => ({ ...gitBaseEnv(), GIT_CONFIG_NOSYSTEM: '1', ...NO_TRANSPORT });
 
 /** `p`'s lstat, or null when nothing stands there. */
 function lstatOrNull(p) {

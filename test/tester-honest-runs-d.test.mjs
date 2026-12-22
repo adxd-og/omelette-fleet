@@ -212,7 +212,7 @@ test('the review wrapper refuses a command with exit 126 and its own line only, 
 });
 
 // spec D's own claim: "MISTRAL_API_KEY then reaches no child of the unit" and "A failure would be: a key any child of the unit can still read".
-// core/clone.mjs's git calls (isolatedGitEnv) and units/mistral/repro.mjs's `find` (no env option) take process.env whole.
+// When it was written, core/clone.mjs's git calls (isolatedGitEnv) took process.env whole; since audit 3 they start from the allowlist.
 test('no git the repro call starts is handed MISTRAL_API_KEY', { skip: !DARWIN }, async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-mistral-hrd-git-')));
   const fakeBin = join(dir, 'bin');

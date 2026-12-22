@@ -22,6 +22,17 @@
  * otherwise run, unsandboxed, on the cloned repo's content. The clone holds LFS
  * pointers, not content.
  *
+ * THE REVIEWED REPOSITORY'S OWN CONFIG names programs too, and the unit's git
+ * runs outside every sandbox, so none of its calls may start one (audit 3,
+ * measured on git 2.38.1 and 2.54.0). The calls that read that config —
+ * `rev-parse`, `config --list`, `ls-files`, `check-ignore`, and upload-pack on
+ * the clone's source side — start none under CLONE_CONFIG, NO_TRANSPORT and
+ * UPLOAD_PACK. `git status` runs its filters and no longer reads it: the
+ * question it answers is put to a git dir of the unit's own (uncommitted, below).
+ *
+ * GIT'S ENVIRONMENT is the allowlist's (gitBaseEnv), not the server's: PATH
+ * with its absolute entries only, no `GIT_*` name, no billing key.
+ *
  * THE DIFF — taken outside the sandbox, against a copy of the clone's fresh
  * `.git` kept in the run's `out` dir, never against the clone's own `.git`: the
  * model can write that one, and a `core.fsmonitor` or filter planted in it
@@ -33,34 +44,55 @@
  * Zero deps.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, rmdirSync, unlinkSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { OWNER_FILE, OWNER_TEMP, writeOwner } from './runs.mjs';
-import { BILLING_ENV } from './spawn.mjs';
+import { buildChildEnv } from './spawn.mjs';
 
 const MB = 1024 * 1024;
 /** The most of the clone's diff an answer carries; the rest is the clone's, kept with the unit's keep key. */
 export const DIFF_CAP = MB;
 /**
- * The unit's own git reads no system or global config: only the repository's. It takes nothing of the server's
- * environment whose name starts with GIT_ — every one, not a list, so the next variable git learns goes too (1.14.7:
- * a GIT_CONFIG_COUNT pair defined a clean filter a foreign repository's .gitattributes named, and git ran it in the
- * diff, outside every sandbox — measured on git 2.38.1 and 2.54.0; GIT_DIR, GIT_INDEX_FILE or GIT_ATTRIBUTES_FILE would
- * point it elsewhere). And it is handed no billing key (core/spawn.mjs's BILLING_ENV): git is found on the server's
- * PATH, and no git child of a unit holds one.
+ * What every git of a unit starts from, built out of `env` (the server's): core/spawn.mjs's allowlist as buildChildEnv
+ * builds it for any child — the allowlisted names, the operator's OMELETTE_ENV_PASSTHROUGH, no billing key and no
+ * vendor credential — so nothing else of the server's environment reaches git or what git starts. PATH keeps its
+ * absolute entries only (none left: no PATH at all): `git` is looked up on it, the diff's git stands in the clone the
+ * model wrote and the other calls wherever the server stands, and a relative or empty entry is a search of that
+ * directory (audit 3: `node_modules/.bin/git` in the clone ran, outside the sandbox). And no name that starts with
+ * GIT_ — every one, not a list, so the next variable git learns goes too, a passthrough pattern or not (1.14.7: a
+ * GIT_CONFIG_COUNT pair defined a clean filter a foreign repository's .gitattributes named, and git ran it in the
+ * diff, outside every sandbox — measured on git 2.38.1 and 2.54.0; GIT_DIR, GIT_INDEX_FILE or GIT_ATTRIBUTES_FILE
+ * would point it elsewhere).
  */
-export const withoutGitVars = (env = process.env) => {
-  const out = {};
-  for (const [name, value] of Object.entries(env)) if (!name.startsWith('GIT_')) out[name] = value;
-  for (const name of BILLING_ENV) delete out[name];
+export const gitBaseEnv = (env = process.env) => {
+  const out = buildChildEnv({ env });
+  for (const name of Object.keys(out)) if (name.startsWith('GIT_')) delete out[name];
   return out;
 };
-export const isolatedGitEnv = () => ({ ...withoutGitVars(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' });
-/** Every git call of the unit's diff: no fsmonitor, and no repository nested in the clone is ever entered. */
+/**
+ * No transport for the unit's git: an empty GIT_ALLOW_PROTOCOL allows none and beats every `protocol.*` of a config.
+ * In a partial clone a call that only reads can miss an object, and git then fetches it from the promisor remote the
+ * reviewed repository names, starting its `uploadpack`: `check-ignore` did for a sparse checkout's `.gitignore`,
+ * `ls-files` for a tree of a sparse index (measured on git 2.38.1 and 2.54.0).
+ */
+export const NO_TRANSPORT = { GIT_ALLOW_PROTOCOL: '' };
+/** The unit's own git reads no system or global config, only the repository's, and has no transport. */
+export const isolatedGitEnv = () => ({ ...gitBaseEnv(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', ...NO_TRANSPORT });
+/**
+ * Git's default excludes file is read whatever GIT_CONFIG_GLOBAL says: `$XDG_CONFIG_HOME/git/ignore`, or
+ * `~/.config/git/ignore`. The operator's `*.log` there took a new `new.log` out of the diff (measured on git 2.38.1 and
+ * 2.54.0); naming the file is the one way to leave it unread.
+ */
+const NO_EXCLUDES_FILE = ['-c', 'core.excludesFile=/dev/null'];
+/**
+ * Every git call of the unit's diff: no fsmonitor, no repository nested in the clone is ever entered, and no excludes
+ * file of the operator's decides what is untracked or ignored — the clone's own ignore files and the out-dir `.git`'s
+ * `info/exclude` do.
+ */
 const DIFF_CONFIG = [
   '-c', 'core.fsmonitor=false', '-c', 'diff.ignoreSubmodules=all', '-c', 'submodule.recurse=false',
-  '-c', 'status.submoduleSummary=false', '-c', 'protocol.allow=never',
+  '-c', 'status.submoduleSummary=false', '-c', 'protocol.allow=never', ...NO_EXCLUDES_FILE,
 ];
 /** The env of every git call on the work tree and for the clone: isolated, and git-lfs smudges nothing. */
 export const cloneGitEnv = () => ({ ...isolatedGitEnv(), GIT_LFS_SKIP_SMUDGE: '1' });
@@ -77,14 +109,26 @@ export const CLONE_CONFIG = [
   '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.process=', '-c', 'filter.lfs.required=false',
   '-c', 'gc.auto=0', '-c', 'maintenance.auto=false',
 ];
+/**
+ * What `git clone` runs on its source side, the reviewed repository: git's own upload-pack, allowed no transport at
+ * all, as NO_TRANSPORT (the clone's own git is allowed `file`, and would hand that on). Git hands
+ * this string to `/bin/sh` with the quoted path after it, as it does its default. Why: when the reviewed repository
+ * is a partial clone missing an object of its HEAD, upload-pack fetches it from the promisor remote that repository's
+ * config names — and on git 2.38.1 that ran the remote's `uploadpack`, an `ext::` URL and `core.sshCommand`, each a
+ * program of the repository's choosing (measured; no `-c` of the unit's reaches that side, and git 2.38.1 does not
+ * know GIT_NO_LAZY_FETCH). Git 2.54.0's upload-pack refuses the fetch itself. Such a clone fails either way: the
+ * object is not there.
+ */
+const UPLOAD_PACK = 'GIT_ALLOW_PROTOCOL= git-upload-pack';
 
 /**
  * One git command, no shell: `{ text, truncated }`. With `cap`, stdout is read
  * up to the cap plus a margin and cut at the last line end within the cap —
  * `truncated` then — never an error. Otherwise a non-zero exit throws, naming
- * the command and git's last words.
+ * the command and git's last words. Without `env` it runs under isolatedGitEnv,
+ * never under the server's environment.
  */
-export function gitRun(args, { timeout = 60_000, cwd, env, input, cap = 0 } = {}) {
+export function gitRun(args, { timeout = 60_000, cwd, env = isolatedGitEnv(), input, cap = 0 } = {}) {
   const r = spawnSync('git', args, { cwd, env, input, timeout, maxBuffer: cap ? cap + 64 * 1024 : 64 * MB });
   const overflow = cap > 0 && !!r.error && r.error.code === 'ENOBUFS';
   if (!overflow && (r.error || r.status !== 0)) {
@@ -120,6 +164,68 @@ function inNestedRepo(clone, path) {
   return false;
 }
 
+/** The most repositories one `uncommitted` reads: the work tree's own, and those nested in it as gitlinks at any depth. */
+const NESTED_MAX = 64;
+/**
+ * The repository's own settings that decide how git compares a work tree with its index. None names a program, and
+ * each value is carried only as letters and digits: the one part of a reviewed repository's config `uncommitted` keeps.
+ * Without `sparsecheckout` a changed file that lies outside a sparse checkout stays skipped and reads as clean.
+ */
+const COMPARED_BY = /^core\.(filemode|symlinks|ignorecase|precomposeunicode|trustctime|checkstat|autocrlf|eol|sparsecheckout)$/;
+
+/**
+ * Whether the work tree at `top` (its top) holds anything its HEAD does not: what `git status --porcelain` would
+ * list, asked without that repository's config. A status in the repository itself runs the clean or process filter
+ * its `.git/config` defines — also one reached through `include.path`, `includeIf` or `config.worktree`, named by
+ * `.gitattributes` or `.git/info/attributes` — on every tracked file whose stat data went stale, and starts a status
+ * inside every repository nested as a gitlink, under that one's config: programs of the repository's choosing,
+ * outside every sandbox (measured on git 2.38.1 and 2.54.0).
+ *
+ * So the status runs on a git dir of the unit's own, made under `scratch` and removed again: its HEAD is the
+ * repository's commit, its config says the object format and nothing else, and it is handed the repository's index
+ * (GIT_INDEX_FILE, never written: --no-optional-locks) and objects (GIT_OBJECT_DIRECTORY). No filter, hook or
+ * promisor remote is defined there, so `.gitattributes` names drivers that do not exist. The repository's
+ * `info/exclude` still counts (linked into the git dir); the operator's own excludes file does not (NO_EXCLUDES_FILE).
+ * A gitlink is compared by its HEAD, in process (`--ignore-submodules=dirty`: git starts no child), and each one that
+ * is checked out is then read the same way, NESTED_MAX repositories at most.
+ *
+ * It errs towards «uncommitted»: a file under a filter the repository's config defines, or under an attribute of its
+ * `info/attributes`, can read as changed once its stat data is stale, a moved gitlink counts whatever `.gitmodules` says,
+ * and whatever git cannot answer throws — the caller takes a throw as uncommitted.
+ * @returns {boolean}
+ */
+function uncommitted(top, scratch, env, left = { repos: NESTED_MAX }) {
+  if (left.repos-- <= 0) throw new Error(`more than ${NESTED_MAX} repositories in the work tree, its own included`);
+  const own = [...CLONE_CONFIG, '-C', top];
+  // One line each, in the order asked; a path with a line end in it makes more, and is refused with the rest.
+  const at = git([...own, 'rev-parse', '--git-path', 'index', '--git-path', 'objects', '--git-path', 'info/exclude', '--show-object-format', 'HEAD'], { env }).split('\n');
+  const [format, head] = at.slice(3);
+  if (at.length !== 6 || !/^sha(1|256)$/.test(format) || !/^[0-9a-f]{40,64}$/.test(head)) {
+    throw new Error('git rev-parse did not name the index, the objects, the excludes, the object format and HEAD');
+  }
+  const [index, objects, exclude] = at.slice(0, 3).map((p) => resolve(top, p));
+  const compared = git([...own, 'config', '--list', '-z'], { env }).split('\0').flatMap((pair) => {
+    const cut = pair.indexOf('\n');
+    const [name, value] = cut < 0 ? [pair, 'true'] : [pair.slice(0, cut), pair.slice(cut + 1)];
+    return COMPARED_BY.test(name) && /^[A-Za-z0-9]+$/.test(value) ? ['-c', `${name}=${value}`] : [];
+  });
+  const gitDir = mkdtempSync(join(scratch, 'state-'));
+  try {
+    for (const d of ['refs', 'objects', 'info']) mkdirSync(join(gitDir, d));
+    writeFileSync(join(gitDir, 'HEAD'), `${head}\n`);
+    writeFileSync(join(gitDir, 'config'), `[core]\n\trepositoryformatversion = ${format === 'sha1' ? '0' : `1\n[extensions]\n\tobjectformat = ${format}`}\n`);
+    symlinkSync(exclude, join(gitDir, 'info', 'exclude'));
+    // Its own walk of the work tree: an untracked cache the repository's index carries is not believed.
+    const base = ['--git-dir', gitDir, '--work-tree', top, '--no-optional-locks', '--literal-pathspecs', ...CLONE_CONFIG, ...compared, ...NO_EXCLUDES_FILE, '-c', 'core.untrackedCache=false'];
+    const opts = { cwd: top, env: { ...env, GIT_INDEX_FILE: index, GIT_OBJECT_DIRECTORY: objects } };
+    if (git([...base, 'status', '--porcelain', '--ignore-submodules=dirty'], opts) !== '') return true;
+    const gitlinks = git([...base, 'ls-files', '--stage', '-z'], opts).split('\0').filter((e) => e.startsWith('160000 ')).map((e) => e.slice(e.indexOf('\t') + 1));
+    return gitlinks.some((p) => holdsGit(top, p) && uncommitted(join(top, p), scratch, env, left));
+  } finally {
+    rmSync(gitDir, { recursive: true, force: true });
+  }
+}
+
 /** A path on one line: JSON-quoted when it holds a control character (a newline would forge a diff line). */
 export const oneLine = (p) => (/[\u0000-\u001f\u007f]/.test(p) ? JSON.stringify(p) : p);
 
@@ -150,7 +256,9 @@ export function runsRootAt(name, unit) {
  * `<runDir>/<dir>`, 0700, made before the clone; `out` is made and keyed
  * whether or not `dirs` names it — the `.git` copy the diff is taken against
  * goes there), the clone's short `head`, `dirty` — the work tree had
- * uncommitted changes — `ids`, the lstat `{ dev, ino }` of the clone and of
+ * uncommitted changes, or git could not say (uncommitted: it errs towards
+ * true, and a state it cannot read is one `log` line) — `ids`, the lstat
+ * `{ dev, ino }` of the clone and of
  * every dir but `out` (assertRun), and `top`, the work tree's top. Each entry
  * of `dirs` is a plain name (`[a-z][a-z0-9-]*`) and no key of the result, or
  * prepareClone throws before anything else. The clone keeps no remote and no
@@ -193,8 +301,6 @@ export function prepareClone({ cwd, log = () => {}, unit, tool, root, drop = [],
     throw new Error(`${unit}: ${cwd} is not a git work tree (git rev-parse --is-inside-work-tree: ${inside}) — ${tool} clones its HEAD, so it needs one`);
   }
   const top = git([...CLONE_CONFIG, '-C', cwd, 'rev-parse', '--show-toplevel'], { env }).trim();
-  // --no-optional-locks: a plain status refreshes the work tree's index and rewrites it; the unit never writes into a project.
-  const dirty = git(['--no-optional-locks', ...CLONE_CONFIG, '-C', cwd, 'status', '--porcelain'], { env }).trim() !== '';
   // `root` as a function is called only now: a refused cwd has made nothing, and its refusal comes before the runs root's own.
   const runDir = realpathSync(mkdtempSync(join(typeof root === 'function' ? root() : root, 'run-')));
   try {
@@ -203,9 +309,14 @@ export function prepareClone({ cwd, log = () => {}, unit, tool, root, drop = [],
     const clone = join(runDir, 'clone');
     const made = Object.fromEntries(runDirs.map((d) => [d, join(runDir, d)]));
     for (const p of Object.values(made)) mkdirSync(p, { mode: 0o700 });
+    // Asked before the clone is taken, in OUT, where its scratch git dir is gone again before any command runs.
+    let dirty = true;
+    try { dirty = uncommitted(top, made.out, env); } catch (e) {
+      log(`${tool} could not read the state of the work tree ${top} — taken as uncommitted changes: ${(e && e.message) || e}`);
+    }
     // git URL-decodes a file:// URL: a literal % in the path is sent as %25.
-    git([...CLONE_CONFIG, 'clone', '--no-hardlinks', '--depth', '1', '--quiet', `file://${top.replace(/%/g, '%25')}`, clone], { env, timeout: 300_000 });
-    // No remote and no reflog: either would name the work tree to a command in the clone.
+    git([...CLONE_CONFIG, 'clone', '--no-hardlinks', '--depth', '1', '--quiet', '--upload-pack', UPLOAD_PACK, `file://${top.replace(/%/g, '%25')}`, clone], { env: { ...env, GIT_ALLOW_PROTOCOL: 'file' }, timeout: 300_000 });
+    // No remote and no reflog: either would name the work tree to a command in the clone — and the remote's section goes with it, UPLOAD_PACK included.
     git([...CLONE_CONFIG, '-C', clone, 'remote', 'remove', 'origin'], { env });
     rmSync(join(clone, '.git', 'logs'), { recursive: true, force: true });
     for (const p of drop) rmSync(join(clone, p), { recursive: true, force: true });

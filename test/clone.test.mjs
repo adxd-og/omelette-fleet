@@ -246,8 +246,9 @@ test('prepareClone names the calling tool in its refusal and its log line and re
   assert.equal(core.removeRun(run.runDir), true);
 });
 
-// orphans F: the unit's git takes nothing GIT_* from the server's environment — every name, not a list.
-test("isolatedGitEnv drops every GIT_* name of the server's environment and the billing keys, and sets its two; cloneGitEnv adds the LFS one", () => {
+// orphans F: the unit's git takes nothing GIT_* from the server's environment — every name, not a list. Audit 3, task H:
+// and nothing outside the allowlist (OMELETTE_SERVER_ONLY reached git until then).
+test("isolatedGitEnv drops every GIT_* name of the server's environment, the billing keys and what the allowlist does not name, and sets its three; cloneGitEnv adds the LFS one", () => {
   const vars = {
     GIT_DIR: '/elsewhere/.git', GIT_INDEX_FILE: '/elsewhere/index', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'filter.x.clean',
     GIT_CONFIG_VALUE_0: 'touch /elsewhere/x', GIT_CONFIG_PARAMETERS: "'core.pager'='x'", GIT_ATTRIBUTES_FILE: '/elsewhere/attributes',
@@ -263,12 +264,13 @@ test("isolatedGitEnv drops every GIT_* name of the server's environment and the 
   } finally {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
-  assert.deepEqual(Object.keys(env).filter((k) => k.startsWith('GIT_')).sort(), ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM']);
+  assert.deepEqual(Object.keys(env).filter((k) => k.startsWith('GIT_')).sort(), ['GIT_ALLOW_PROTOCOL', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM']);
+  assert.equal(env.GIT_ALLOW_PROTOCOL, '', 'no transport');
   assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
   assert.equal(env.GIT_CONFIG_GLOBAL, '/dev/null');
   assert.equal('MISTRAL_API_KEY' in env, false);
-  assert.equal(env.OMELETTE_SERVER_ONLY, 'kept');
-  assert.deepEqual(Object.keys(clone).filter((k) => k.startsWith('GIT_')).sort(), ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_LFS_SKIP_SMUDGE']);
+  assert.equal('OMELETTE_SERVER_ONLY' in env, false);
+  assert.deepEqual(Object.keys(clone).filter((k) => k.startsWith('GIT_')).sort(), ['GIT_ALLOW_PROTOCOL', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_LFS_SKIP_SMUDGE']);
 });
 
 // orphans F, measured on git 2.38.1 and 2.54.0: a clean filter defined through GIT_CONFIG_COUNT for a repository whose

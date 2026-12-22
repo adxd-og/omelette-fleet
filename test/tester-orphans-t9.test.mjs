@@ -26,13 +26,16 @@ function withEnv(vars, fn) {
   }
 }
 
-test('withoutGitVars strips by the GIT_ prefix alone — an unknown name goes, GIT, git_x and GITHUB_TOKEN stay — and takes every billing name', () => {
+// Audit 3, task H: the base is the allowlist now (gitBaseEnv, once withoutGitVars), so GIT, git_x, XGIT_DIR and GITHUB_TOKEN
+// go as every name off the allowlist does; the GIT_ prefix still takes a name an OMELETTE_ENV_PASSTHROUGH pattern admits.
+test('gitBaseEnv keeps the allowlist and strips by the GIT_ prefix — a name a passthrough pattern admits goes, GIT and git_x named there stay — and takes every billing name', () => {
   const billing = Object.fromEntries(BILLING_ENV.map((k) => [k, 'secret']));
   const env = {
     ...billing, GIT_FUTURE_KNOB_9: '1', GIT_: 'bare', GIT: 'no', git_x: 'lower', GITHUB_TOKEN: 'tok', XGIT_DIR: 'x', PATH: '/usr/bin', LANG: 'C',
+    OMELETTE_ENV_PASSTHROUGH: 'GIT_*,GIT,git_x,OPENAI_API_KEY,MISTRAL_API_KEY',
   };
-  const out = core.withoutGitVars(env);
-  assert.deepEqual(Object.keys(out).sort(), ['GIT', 'GITHUB_TOKEN', 'LANG', 'PATH', 'XGIT_DIR', 'git_x']);
+  const out = core.gitBaseEnv(env);
+  assert.deepEqual(Object.keys(out).sort(), ['GIT', 'LANG', 'PATH', 'git_x']);
   assert.deepEqual(env.GIT_FUTURE_KNOB_9, '1', 'the input is not changed');
 });
 
