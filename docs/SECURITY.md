@@ -192,7 +192,7 @@ It runs in three places:
 - **`doctor`**, for the `version … · latest …` header line. An unreachable GitHub is never one of doctor's findings.
 - **`omelette-fleet update`**, which asks fresh rather than reusing the cache — it is the one moment the answer has to be current.
 
-The first two share a 24-hour cache (`<home>/update-check.json`), so a busy day of tool calls is still at most one request. Switch it off entirely with `OMELETTE_UPDATE_CHECK=0` in the MCP server's env block, or `"updateCheck": false` in the fleet config; the env switch is the one a project cannot reach.
+The first two share a 24-hour cache (`<home>/update-check.json`), so a busy day of tool calls is still at most one request; a request that failed is not repeated for an hour. Switch it off entirely with `OMELETTE_UPDATE_CHECK=0` in the MCP server's env block, or `"updateCheck": false` in the fleet config; the env switch is the one a project cannot reach.
 
 `omelette-fleet update` also touches the network through `git`, and only in ways that cannot cost you work: it refuses to run at all when `git status --porcelain` is non-empty (it lists the dirty paths instead), it only ever fast-forwards (`git pull --ff-only`), and a diverged branch fails with the reconciliation command rather than a merge. `--check` stops after `git fetch`, which writes refs and no working-tree file. MCP registrations are never rewritten — they hold absolute paths a pull does not move.
 

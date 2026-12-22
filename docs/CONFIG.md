@@ -703,7 +703,7 @@ The answer is cached in `<home>/update-check.json`, written atomically with mode
 }
 ```
 
-`checkedAt` is a millisecond timestamp; the entry is reused for **24 hours** and then refreshed on the next check. A cache stamped in the future — a clock that moved — counts as stale rather than eternal, an unreadable or malformed file simply counts as no cache, and a failed request leaves the previous cache in place (a rate limit at 09:00 must not cost the answer that was already good at 08:00). Delete the file to force a fresh check.
+`checkedAt` is a millisecond timestamp; the entry is reused for **24 hours** and then refreshed on the next check. A cache stamped in the future — a clock that moved — counts as stale rather than eternal, an unreadable or malformed file simply counts as no cache, and a failed request keeps the previous answer, which is what is reported meanwhile (a rate limit at 09:00 must not cost the answer that was already good at 08:00). The failure is written beside it as `failedAt`, and no second request is sent for **one hour**. `omelette-fleet update` asks every time, whatever the file holds. Delete the file to force a fresh check.
 
 Precedence is deliberately asymmetric. The environment variable is the hard switch, set on the machine outside every project, and it can only *disable*; the config key is the soft one. So `"updateCheck": false` in the file turns the check off everywhere, and `OMELETTE_UPDATE_CHECK=0` turns it off even where the file says `true` — but `OMELETTE_UPDATE_CHECK=1` does not turn a disabled config back on.
 

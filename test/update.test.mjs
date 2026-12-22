@@ -252,3 +252,52 @@ test('a release tag with anything after the version is unusable', async () => {
   const r = await checkLatest({ current: '0.1.0', fetchImpl: fakeFetch({ tag_name: 'v1.4.1-rc.1' }) });
   assert.equal(r.latest, '1.4.1-rc.1');
 });
+
+// ── a failed check, 2026-12-23 ───────────────────────────────────────────────
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+/** A fetch that always fails, and counts. */
+const downFetch = () => { const f = async () => { f.calls += 1; throw new Error('offline'); }; f.calls = 0; return f; };
+
+test('cachedCheck: a failed check is remembered for an hour, and the last good answer stands meanwhile, on the failing call too', async () => {
+  const dir = home();
+  writeFileSync(cacheFile(dir), JSON.stringify({ checkedAt: 0, latest: '5.0.0', url: 'https://example.test/keep' }));
+  const down = downFetch();
+  const ask = (now, fetchImpl = down) => cachedCheck({ home: dir, current: '0.1.0', fetchImpl, now });
+  for (const now of [2 * DAY, 2 * DAY + 1, 2 * DAY + HOUR - 1]) {
+    const r = await ask(now);
+    assert.deepEqual([r.latest, r.behind, r.url], ['5.0.0', true, 'https://example.test/keep'], String(now));
+    assert.ok(r.error, 'the answer says it is not a fresh one');
+  }
+  assert.equal(down.calls, 1);
+  await ask(2 * DAY + HOUR);
+  assert.equal(down.calls, 2, 'the hour is over');
+  const up = fakeFetch();
+  assert.equal((await ask(2 * DAY + 2 * HOUR, up)).latest, '9.9.9');
+  assert.deepEqual(JSON.parse(readFileSync(cacheFile(dir), 'utf8')), { checkedAt: 2 * DAY + 2 * HOUR, latest: '9.9.9', url: 'https://example.test/rel' }, 'a good answer clears the failure');
+});
+
+test('cachedCheck: with no good answer yet a failure is remembered as unknown; ttl 0 asks every time and shows its own failure; a failure from the future is not one', async () => {
+  const dir = home();
+  const down = downFetch();
+  const ask = (o) => cachedCheck({ home: dir, current: '0.1.0', fetchImpl: down, ...o });
+  for (const now of [DAY, DAY + 1]) {
+    const r = await ask({ now });
+    assert.deepEqual([r.latest, r.behind], [null, false]);
+    assert.ok(r.error);
+  }
+  assert.equal(down.calls, 1);
+  for (const now of [DAY + 2, DAY + 3]) assert.equal((await ask({ now, ttlMs: 0 })).error, 'offline');
+  assert.equal(down.calls, 3);
+  await ask({ now: DAY - HOUR });
+  assert.equal(down.calls, 4, 'the clock moved back');
+});
+
+test('cachedCheck: a failure does not replace the answer another process wrote while it waited', async () => {
+  const dir = home();
+  const good = JSON.stringify({ checkedAt: DAY, latest: '5.0.0', url: 'https://example.test/other' });
+  const r = await cachedCheck({ home: dir, current: '0.1.0', now: DAY, fetchImpl: async () => { writeFileSync(cacheFile(dir), good); throw new Error('offline'); } });
+  assert.equal(r.latest, '5.0.0');
+  assert.equal(readFileSync(cacheFile(dir), 'utf8'), good);
+});

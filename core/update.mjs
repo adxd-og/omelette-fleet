@@ -12,8 +12,9 @@
  *   - NEVER BLOCKS. The startup hook (`announceUpdate`) is fire-and-forget: the
  *     MCP server is already serving before the request is even sent, and a
  *     2.5s AbortController deadline caps the whole exchange.
- *   - NEVER SPENDS THE NETWORK TWICE A DAY. `<home>/update-check.json` holds
- *     the last answer for 24h; a fresh cache means no request at all.
+ *   - ONE ANSWER A DAY. `<home>/update-check.json` holds the last answer for
+ *     24h; a fresh cache means no request at all. A check that failed is
+ *     remembered there too, and not repeated for an hour.
  *   - OPT-OUT IS ABSOLUTE. OMELETTE_UPDATE_CHECK=0 (or false/off/no) wins over
  *     the config file, so an offline or air-gapped machine can silence it from
  *     the MCP server's own env block — the one place a project cannot reach.
@@ -38,6 +39,8 @@ export const RELEASES_PAGE = 'https://github.com/adxd-og/omelette-fleet/releases
 export const CHECK_FILE = 'update-check.json';
 export const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_TIMEOUT_MS = 2500;
+/** How long a failed check is not repeated. */
+const FAILURE_TTL_MS = 60 * 60 * 1000;
 
 /**
  * What a `latest` must look like to be believed — from GitHub or from the
@@ -172,6 +175,9 @@ export async function checkLatest({
  * Read through one O_NOFOLLOW | O_NONBLOCK fd that must fstat as a regular file
  * (core/status.mjs `readRegularFile`): a link to a FIFO at the cache's name
  * would otherwise block the read inside server start, and no catch interrupts that.
+ * @returns {{checkedAt:number|null, latest:string|null, url:string, failedAt:number|null}|null}
+ *   checkedAt: when the last answer came; null when the file holds none, only
+ *   failedAt, when the last check failed. Null: no cache.
  */
 function readCache(file) {
   try {
@@ -181,10 +187,11 @@ function readCache(file) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const checkedAt = Number(raw.checkedAt);
     const latest = typeof raw.latest === 'string' ? raw.latest.trim() : '';
-    if (!Number.isFinite(checkedAt) || !latest) return null;
+    const failedAt = Number.isFinite(raw.failedAt) ? raw.failedAt : null;
+    if (!Number.isFinite(checkedAt) || !latest) return failedAt === null ? null : { checkedAt: null, latest: null, url: RELEASES_PAGE, failedAt };
     // A fresh cache whose `latest` is not a version stays a cache — no request
     // until it expires — but its answer is unknown, never the string.
-    return { checkedAt, latest: VERSION_RE.test(latest) ? latest : null, url: typeof raw.url === 'string' && raw.url ? raw.url : RELEASES_PAGE };
+    return { checkedAt, latest: VERSION_RE.test(latest) ? latest : null, url: typeof raw.url === 'string' && raw.url ? raw.url : RELEASES_PAGE, failedAt };
   } catch {
     return null; // absent, unreadable or garbage — all mean "no cache"
   }
@@ -219,8 +226,11 @@ function writeCache(file, data) {
 
 /**
  * The check every caller should use. NEVER THROWS and never fetches more often
- * than the TTL. A failed fetch leaves the previous cache file alone — a rate
- * limit at 09:00 must not cost the answer that was already good at 08:00.
+ * than the TTL, or within an hour of a fetch that failed. A failed fetch keeps
+ * the previous answer and returns it, with `error` beside it — a rate limit at
+ * 09:00 must not cost the answer that was already good at 08:00. `ttlMs` 0 asks
+ * every time and wants the live answer: its failure is `latest: null`, and
+ * leaves the file alone.
  *
  * @param {{home?:string, current:string, ttlMs?:number, fetchImpl?:Function,
  *          now?:(()=>number)|number, timeoutMs?:number, userAgent?:string}} o
@@ -239,18 +249,32 @@ export async function cachedCheck({
 
     const cached = readCache(file);
     // A cache stamped in the future (a clock that moved) is stale, not eternal.
-    const age = cached ? stamp - cached.checkedAt : Infinity;
-    if (cached && ttl > 0 && age >= 0 && age < ttl) {
-      return {
-        current,
-        latest: cached.latest,
-        behind: cached.latest ? compareSemver(current, cached.latest) < 0 : false,
-        url: cached.url,
-        cached: true,
-      };
+    const within = (since, ms) => since !== null && stamp >= since && stamp - since < ms;
+    const answer = (held) => ({
+      current,
+      latest: held.latest,
+      behind: held.latest ? compareSemver(current, held.latest) < 0 : false,
+      url: held.url,
+      cached: true,
+    });
+    if (cached && within(cached.checkedAt, ttl)) return answer(cached);
+    if (cached && ttl > 0 && within(cached.failedAt, FAILURE_TTL_MS)) {
+      return { ...answer(cached), error: 'the last update check failed less than an hour ago' };
     }
 
-    const fresh = await checkLatest({ current, fetchImpl, timeoutMs, userAgent });
+    let fresh;
+    try {
+      fresh = await checkLatest({ current, fetchImpl, timeoutMs, userAgent });
+    } catch (e) {
+      if (!(ttl > 0)) throw e;
+      // Read again: another server may have got its answer while this one waited.
+      const held = readCache(file);
+      if (held && within(held.checkedAt, ttl)) return answer(held);
+      const good = held && held.latest ? { checkedAt: held.checkedAt, latest: held.latest, url: held.url } : {};
+      writeCache(file, { ...good, failedAt: stamp });
+      if (!held || !held.latest) throw e;
+      return { ...answer(held), error: (e && e.message) || String(e) };
+    }
     writeCache(file, { checkedAt: stamp, latest: fresh.latest, url: fresh.url });
     return { ...fresh, cached: false };
   } catch (e) {
