@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import fs, { constants, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -11,7 +12,7 @@ import {
   MERGE_SENTENCES, RULES_FILE_NAME, RULES_MARKER, RULES_TEMPLATE_PATH, SETTINGS_FILES, SHORT_CONTRACT, SKILL_FILES, SKILL_MARKER,
   SKILL_TEMPLATE_DIR,
   agentSettings, agentsTarget, contractFor, hookSettingsSnippet, hooksTarget, parseAgentMarker, parseHookHandoff, parseHookMarker, parseRulesMarker, parseSkillMarker,
-  renderAgentFile, renderHookFile, renderRulesFile, renderSkillFile, rulesTarget, settingsTarget, settingsTargets,
+  readRulesFile, renderAgentFile, renderHookFile, renderRulesFile, renderSkillFile, rulesTarget, settingsTarget, settingsTargets,
   skillsTarget, unitInstructions,
 } from '../core/rules.mjs';
 import { AGENT_SETTINGS_SCHEMA, coerce } from '../core/config.mjs';
@@ -115,6 +116,25 @@ test('contractFor: `contract` overrides the lookup in both directions, from the 
   assert.equal(contractFor({ ...bare, mode: 'auto' }).reason, `no rules file in ${bare.cwd}`);
   assert.equal(contractFor({ ...bare, mode: 'loud' }).reason, `no rules file in ${bare.cwd}`);
   assert.equal(contractFor({ ...bare, mode: null }).reason, `no rules file in ${bare.cwd}`);
+});
+
+test('readRulesFile: a symlink swapped in after the lstat is refused by the open', { skip: !constants.O_NOFOLLOW && 'no O_NOFOLLOW here' }, () => {
+  const o = nowhere();
+  const target = join(o.cwd, 'target.md');
+  writeFileSync(target, renderRulesFile('1.2.3'));
+  const link = join(o.cwd, 'link.md');
+  symlinkSync(target, link);
+  // The race itself: the lstat still sees the regular file the path was.
+  const real = fs.lstatSync;
+  fs.lstatSync = fs.statSync;
+  syncBuiltinESMExports();
+  try {
+    assert.notEqual(readRulesFile(target), null, 'a regular file is read');
+    assert.equal(readRulesFile(link), null);
+  } finally {
+    fs.lstatSync = real;
+    syncBuiltinESMExports();
+  }
 });
 
 test('the short contract is ONE line naming the rules file, and the unit keeps its own line either way', () => {

@@ -129,8 +129,9 @@ export const SHORT_CONTRACT =
  */
 const CONTRACT_READ_BYTES = 8192;
 
-/** O_NONBLOCK where the platform defines it, 0 where it does not. */
+/** O_NONBLOCK and O_NOFOLLOW where the platform defines them, 0 where it does not. */
 const NONBLOCK = constants.O_NONBLOCK || 0;
+const NOFOLLOW = constants.O_NOFOLLOW || 0;
 
 /**
  * ONE BOUNDED READ FOR EVERY READER OF A RULES FILE — the marker test below,
@@ -144,9 +145,8 @@ const NONBLOCK = constants.O_NONBLOCK || 0;
  * never answers `initialize` at all — as would a `doctor` that read the same
  * path with readFileSync. lstat first, so a symlink at that path is seen as a
  * symlink (a link to a FIFO is exactly the case a plain stat would miss),
- * O_NONBLOCK on the open against the race between the two syscalls, and fstat
- * on the descriptor actually opened — the same three steps the guard's own
- * bounded reader takes, for the same reason.
+ * O_NONBLOCK and O_NOFOLLOW on the open against a FIFO or a link swapped in
+ * between the two syscalls, and fstat on the descriptor actually opened.
  *
  * @param {string} path
  * @param {number} maxBytes how much of it the caller can use — the marker is
@@ -159,7 +159,7 @@ export function readRulesFile(path, maxBytes = CONTRACT_READ_BYTES) {
   let fd = null;
   try {
     if (!lstatSync(path).isFile()) return null;
-    fd = openSync(path, constants.O_RDONLY | NONBLOCK);
+    fd = openSync(path, constants.O_RDONLY | NONBLOCK | NOFOLLOW);
     const st = fstatSync(fd);
     if (!st.isFile()) return null;
     const length = Math.max(0, Math.min(maxBytes, st.size));
