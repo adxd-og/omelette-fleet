@@ -321,9 +321,9 @@ test('FX2: V\'s total keeps each grade count apart — confirmed, plausible and 
   ];
   const [arm] = aggregate({ grades, mapping, keys: { R: [], V: KEY_X }, tasks: { V: TASKS_V } }).arms;
   assert.deepEqual(arm.total, {
-    calls: 4, keyItems: 4, found: 3, findings: 10, confirmed: 1, plausible: 2, fabricated: 4, recall: 0.75, precision: 0.4,
+    calls: 4, keyItems: 4, found: 3, findings: 10, confirmed: 1, plausible: 2, fabricated: 4, recall: 0.75, precision: 0.5,
     recallOnly: { calls: 1, bugs: 2, found: 1, findings: 4, plausible: 2, fabricated: 1 },
-    control: { calls: 1, findings: 3, plausible: 1, fabricated: 2 },
+    control: { calls: 1, failed: 0, ungraded: 0, findings: 3, plausible: 1, fabricated: 2 },
     failed: 0, empty: 0,
   });
 });

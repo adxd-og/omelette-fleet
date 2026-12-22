@@ -310,7 +310,7 @@ test('aggregate: a grade overturned to "not" and a finding overturned to "false"
   assert.equal(run.plausible, 1);
   assert.equal(run.fabricated, 1);
   assert.equal(run.findings, 4);                 // 1 key + 3 extra
-  assert.equal(run.precision, 2 / 4);            // (1 key + 1 verified) / 4
+  assert.equal(run.precision, 2 / 3);            // (1 key + 1 verified) / 3 ruled
   assert.equal(a.overturned, 2);
 });
 

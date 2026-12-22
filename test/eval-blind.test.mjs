@@ -202,10 +202,10 @@ test('the aggregate\'s numbers on a fixed grades fixture: R counts and the trap,
   assert.equal(c.keyItems, 4);
   assert.deepEqual(c.runs.map(({ run, found, recall, findings, confirmed, plausible, fabricated, precision }) => ({ run, found, recall, findings, confirmed, plausible, fabricated, precision })), [
     { run: 1, found: 2, recall: 0.5, findings: 4, confirmed: 1, plausible: 0, fabricated: 1, precision: 0.75 },
-    { run: 2, found: 3, recall: 0.75, findings: 4, confirmed: 0, plausible: 1, fabricated: 0, precision: 0.75 },
+    { run: 2, found: 3, recall: 0.75, findings: 4, confirmed: 0, plausible: 1, fabricated: 0, precision: 1 },
   ]);
   assert.deepEqual(c.mean, {
-    found: 2.5, recall: 0.625, findings: 4, confirmed: 0.5, plausible: 0.5, fabricated: 0.5, precision: 0.75,
+    found: 2.5, recall: 0.625, findings: 4, confirmed: 0.5, plausible: 0.5, fabricated: 0.5, precision: 0.875,
     recallOnlyFound: null, recallOnlyFindings: null, recallOnlyFabricated: null, controlFindings: null, controlFabricated: null, failed: 0, wallMs: 6000, tokens: 30,
   });
   assert.equal(c.effort, 'xhigh');
@@ -257,7 +257,7 @@ test('--aggregate --merge D2 carries D2\'s arms this date did not run, marked ca
   mkdirSync(join(dir, 'aggregates'), { recursive: true });
   const prev = aggregate({ grades: GRADES, mapping: MAPPING, keys: KEYS });
   const RT = [{ id: 'q1', prompt: 'Invented question one.' }, { id: 'q2', prompt: 'Invented question two.' }, { id: 'q3', prompt: 'Invented question three.' }];
-  writeFileSync(join(dir, 'aggregates', '2026-10-16.json'), JSON.stringify({ ...prev, sets: { R: setFingerprint(RT) } }));
+  writeFileSync(join(dir, 'aggregates', '2026-10-16.json'), JSON.stringify({ ...prev, sets: { R: setFingerprint(RT, KEYS.R) } }));
   // This date re-ran only the first arm of the earlier round.
   const [rerun] = prev.arms;
   const blinds = Object.fromEntries(Object.entries(MAPPING.blinds).filter(([, e]) => e.suite === rerun.suite && e.arm === rerun.arm));
@@ -435,7 +435,7 @@ test('R: the net score is correct minus wrong — partly and no answer score 0 �
     { run: 2, net: -1, traps: 1, trapsPassed: 0 },
   ]);
   // The fixture's failed call is a line from before `empty` was recorded: not recorded, never 0.
-  assert.deepEqual(a.total, { net: 1, correct: 2, partly: 1, wrong: 1, noAnswer: 1, traps: 2, trapsPassed: 1, failed: 1, empty: null });
+  assert.deepEqual(a.total, { net: 1, correct: 2, partly: 1, wrong: 1, noAnswer: 1, urls: 4, notSupportingUrls: 1, inventedUrls: 2, traps: 2, trapsPassed: 1, failed: 1, empty: null });
   const b = agg.arms.find((x) => x.suite === 'R' && x.arm === B);
   assert.deepEqual([b.total.net, b.total.traps, b.total.trapsPassed], [1, 1, 0]);
 });
@@ -490,7 +490,7 @@ test('--merge leaves out the R arms of another question set, says so, and still 
   const agg = JSON.parse(readFileSync(join(dir, 'aggregates', '2026-11-20.json'), 'utf8'));
   assert.deepEqual(agg.arms.map((a) => [a.suite, a.arm, a.carriedFrom || null]), [['R', N, null], ['V', C, '2026-10-16']]);
   assert.match(res.stdout, /R: 2 arm\(s\) of 2026-10-16 not carried/);
-  assert.equal(agg.sets.R, setFingerprint(RT));
+  assert.equal(agg.sets.R, setFingerprint(RT, KEYS.R));
 });
 
 // ─── V by task kind: keyed, recall-only, control ─────────────────────────────
@@ -512,7 +512,7 @@ test('V by kind: keyed recall and precision, recall-only bugs found, every findi
   const [arm] = aggregate({ grades, mapping: vMapping({ b1: 'V01', b2: 'X01', b3: 'C01' }), keys: { R: [], V: KEY_V }, tasks: { V: TASKS_V } }).arms;
   const { found, recall, findings, confirmed, plausible, fabricated, precision, recallOnly, control, ungraded } = arm.runs[0];
   assert.deepEqual({ found, recall, findings, confirmed, plausible, fabricated, precision, recallOnly, control, ungraded }, {
-    found: 1, recall: 0.5, findings: 4, confirmed: 1, plausible: 1, fabricated: 1, precision: 0.5,
+    found: 1, recall: 0.5, findings: 4, confirmed: 1, plausible: 1, fabricated: 1, precision: 2 / 3,
     recallOnly: { tasks: 1, bugs: 1, found: 1, findings: 3, plausible: 1, fabricated: 1 },
     control: { tasks: 1, findings: 3, plausible: 1, fabricated: 2 },
     ungraded: 0,
@@ -557,7 +557,7 @@ test('V\'s total sums the arm\'s calls: a failed call adds its key items or its 
   assert.deepEqual(arm.total, {
     calls: 7, keyItems: 9, found: 3, findings: 5, confirmed: 1, plausible: 0, fabricated: 1, recall: 3 / 9, precision: 0.8,
     recallOnly: { calls: 2, bugs: 2, found: 1, findings: 2, plausible: 1, fabricated: 0 },
-    control: { calls: 1, findings: 2, plausible: 1, fabricated: 1 },
+    control: { calls: 1, failed: 0, ungraded: 0, findings: 2, plausible: 1, fabricated: 1 },
     failed: 3, empty: 1,
   });
   // A zero denominator is null, never NaN.
@@ -580,10 +580,10 @@ test('V by task: each task\'s calls, its key items or its bug, what was found, a
   ];
   const [arm] = aggregate({ grades, mapping, keys: { R: [], V: KEY_V }, tasks: { V: TASKS_V } }).arms;
   assert.deepEqual(arm.byTask, {
-    C01: { kind: 'control', calls: 1, found: 0, findings: 1, fabricated: 1, failed: 0, empty: 0, foundInRuns: 0 },
-    V01: { kind: 'keyed', calls: 2, keyItems: 4, found: 1, findings: 2, fabricated: 1, failed: 0, empty: 0, foundInRuns: 1 },
-    V02: { kind: 'keyed', calls: 1, keyItems: 3, found: 0, findings: 0, fabricated: 0, failed: 1, empty: 0, foundInRuns: 0 },
-    X01: { kind: 'recall', calls: 2, bugs: 2, found: 1, findings: 2, fabricated: 0, failed: 1, empty: 1, foundInRuns: 1 },
+    C01: { kind: 'control', calls: 1, ungraded: 0, found: 0, findings: 1, confirmed: 0, plausible: 0, fabricated: 1, ruled: 1, failed: 0, empty: 0, foundInRuns: 0 },
+    V01: { kind: 'keyed', calls: 2, keyItems: 4, found: 1, findings: 2, confirmed: 0, plausible: 0, fabricated: 1, ruled: 2, failed: 0, empty: 0, foundInRuns: 1 },
+    V02: { kind: 'keyed', calls: 1, keyItems: 3, found: 0, findings: 0, confirmed: 0, plausible: 0, fabricated: 0, ruled: 0, failed: 1, empty: 0, foundInRuns: 0 },
+    X01: { kind: 'recall', calls: 2, bugs: 2, found: 1, findings: 2, confirmed: 0, plausible: 1, fabricated: 0, ruled: 1, failed: 1, empty: 1, foundInRuns: 1 },
   });
 });
 
@@ -830,11 +830,11 @@ test('V per pass: each count over its kind\'s calls, times its kind\'s tasks, so
   ];
   const [arm] = aggregate({ grades, mapping, keys: { R: [], V: KEY_V }, tasks: { V: TASKS_V } }).arms;
   // V01: 3 found over 2 calls on 1 task; X01: 1 over 2 calls (one failed); C01: 3 findings, 2 fabricated, over 1 call.
-  assert.deepEqual(arm.perPass, { found: 1.5, recallOnlyFound: 0.5, controlFindings: 3, controlFabricated: 2 });
+  assert.deepEqual(arm.perPass, { found: 1.5, fabricated: 0, recallOnlyFound: 0.5, controlFindings: 3, controlFabricated: 2 });
   assert.deepEqual([arm.total.found, arm.mean.found], [3, 1.5], 'total and mean stay as they are');
   // No call of a kind: null, never NaN.
   const [keyedOnly] = aggregate({ grades: grades.slice(0, 2), mapping: { date: 'd', seed: 1, failed: [], blinds: { b1: at(1, 'V01') } }, keys: { R: [], V: KEY_V }, tasks: { V: TASKS_V } }).arms;
-  assert.deepEqual(keyedOnly.perPass, { found: 1, recallOnlyFound: null, controlFindings: null, controlFabricated: null });
+  assert.deepEqual(keyedOnly.perPass, { found: 1, fabricated: 0, recallOnlyFound: null, controlFindings: null, controlFabricated: null });
 });
 
 test('the rubric tells the grader that a [model] in a quoted fragment stands for a masked word, never by itself a fabrication', () => {

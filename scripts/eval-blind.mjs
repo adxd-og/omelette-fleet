@@ -20,12 +20,20 @@
  * second mapping would orphan the grades written against the first.
  *
  * REDACTION replaces with `[model]` every catalog id and label
- * (`units/*\/models.js`), the family and vendor words below, every unit tool name, and the
- * CLI versions and model ids the date's run lines report — in any case, inside
+ * (`units/*\/models.js`), the family and vendor words below, every unit tool name, the
+ * CLI versions and model ids the date's run lines report, and the names of the
+ * date's hand-filed arms (`native:<role>`, and the role alone) — in any case, inside
  * URLs too, but never inside a longer word (`console` keeps its `sol`). A name
  * left next to its version or level collapses with it, so `Gemini 4 Argon`
- * leaves `[model]`, not `[model] 4 [model]`. Partial markers name the unit and
- * its timeout and become `[partial]`. Timings are not carried at all.
+ * leaves `[model]`, not `[model] 4 [model]`; so do `Opus, 5.6` and `Opus version
+ * 5.6`. An effort level is masked within three words of the word `effort` (`at
+ * xhigh effort`, `effort: high`), and stays an ordinary word elsewhere. Partial
+ * markers name the unit and its timeout and become `[partial]`. Timings are not
+ * carried at all.
+ * A role that is an ordinary word is masked wherever that word stands: name an
+ * arm by what no answer says.
+ * The footer the Mistral unit appends to an answer (model, steps, cost, export
+ * path) is the unit's text, not the answer's: it is cut whole, from R's too.
  * Every blinded answer, R's included, has a snapshot's path cut up to and
  * including its root (`…/omelette-evals/snapshots/<name>/`, the root alone
  * read as `<snapshot>`), since a cwd arm quotes it and Gemini does not.
@@ -41,6 +49,16 @@
  * score fields are null), is counted in the arm's `failedRuns`, and stays out
  * of every score's mean.
  * A grade the session overturned (`overturned: {from, to}`) counts as `to`.
+ * V's `precision` is read over the RULED findings of the keyed tasks: found and
+ * `confirmed` over those and `fabricated`. A finding left `plausible` is unruled:
+ * in no part of it, true or false, and counted beside it (`plausible`, for each
+ * task kind; the command prints it as "unruled"). `byTask` holds `found`,
+ * `confirmed` and `ruled`, so precision can be read over any of the tasks.
+ * A control answer with no grade line — no `finding` and no `none` — is
+ * `ungraded`, never a clean control. `perPass`'s ruled-false figure of the keyed
+ * tasks (`fabricated`) and its control figures are over the calls that were
+ * graded: a failed call and an ungraded answer leave their divisor. A run with
+ * no graded control has no control count (null).
  * Sums of arms that ran different numbers of calls do not compare: each V and
  * P arm also carries `perPass`, its counts scaled to one pass over its tasks.
  * A call that hit the quota (a run line `exhausted: true`, kept in the mapping's
@@ -50,10 +68,19 @@
  * `aggregates/<D2>.json` named with `--carry` that this date did not run (a
  * partial re-run keeps the other arms) — an R arm only when both aggregates
  * record the same R question set (`sets.R`, the ids and prompts of
- * `suites/R/tasks.jsonl`): each carried arm says `carriedFrom` (kept when it
- * was carried before), the `date` says how many, and `grades` and
- * `overturned` count this date's grades only. `--merge` with no `--carry` is a
- * usage error that lists D2's arms.
+ * `suites/R/tasks.jsonl` and every line of the key the date was read against):
+ * each carried arm says `carriedFrom` (kept when it was carried before), the
+ * `date` says how many, and `grades` and `overturned` count this date's grades
+ * only. `--merge` with no `--carry` is a usage error that lists D2's arms. A V
+ * arm of an aggregate written before precision was over the ruled findings is
+ * marked `oldRules`: its precision is read again from its counts, and it has no
+ * per-pass ruled-false or control figure until its own date is aggregated again.
+ *
+ * THE KEY OF THE DAY: where `grading/<date>/` holds `key-R.runday.jsonl` or
+ * `key-V.runday.jsonl` — the whole key as it stood on the round's day, not its
+ * changed lines — `--aggregate` reads that date against it and not against
+ * `suites/<suite>/key.jsonl`; it prints which one it read.
+ *
  * An R or V run line filed after the date was blinded is in no entry of the
  * mapping: `--aggregate` refuses the date, naming each arm and its count.
  *
@@ -95,34 +122,44 @@ const DEFAULT_DIR = join(ROOT, '.omelette', 'evals');
 const USAGE = 'usage: node scripts/eval-blind.mjs --date YYYY-MM-DD [--dir D] [--seed N] | --date YYYY-MM-DD --aggregate [--dir D] [--merge YYYY-MM-DD --carry ARM [--carry ARM …]]';
 
 /** The family words the plan names, beside the catalogs' own ids and labels. */
-export const FAMILY_WORDS = ['Gemini', 'Grok', 'Codex', 'GPT', 'Argon', 'Flash', 'Sol', 'Astra', 'Mistral', 'Vibe', 'Large 4', 'GLM', 'Hydrogen', 'Helium', 'Neon', 'Carbon', 'Claude', 'Opus'];
+export const FAMILY_WORDS = ['Gemini', 'Grok', 'Codex', 'GPT', 'Argon', 'Flash', 'Sol', 'Astra', 'Mistral', 'Vibe', 'Large 4', 'GLM', 'Hydrogen', 'Helium', 'Neon', 'Carbon', 'Claude', 'Opus', 'Sonnet', 'Haiku', 'Fable', 'Nano'];
 /** The vendors and the vendor tools an answer may name itself by. */
 export const VENDOR_WORDS = ['OpenAI', 'ChatGPT', 'Google', 'DeepMind', 'xAI', 'Antigravity', 'agy', 'Anthropic'];
 export const MASK = '[model]';
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/**
- * Every string an answer is redacted of, longest first so a whole id wins over
- * the word inside it. `extra`: the CLI versions and reported model ids of the
- * date's run lines.
- */
-export function redactionTerms(extra = []) {
-  const catalog = [...GEMINI_MODELS, ...GROK_MODELS, ...CODEX_MODELS, ...MISTRAL_MODELS].flatMap((m) => [m.id, m.label]);
-  const tools = [geminiUnit, grokUnit, codexUnit, mistralUnit].flatMap((u) => u.tools.map((t) => t.name));
+/** `names` once each, case aside, longest first so a whole id wins over the word inside it. */
+function longestFirst(names) {
   const seen = new Map();
-  for (const t of [...catalog, ...FAMILY_WORDS, ...VENDOR_WORDS, ...tools, ...extra]) {
+  for (const t of names) {
     const s = String(t ?? '').trim();
     if (s && !seen.has(s.toLowerCase())) seen.set(s.toLowerCase(), s);
   }
   return [...seen.values()].sort((a, b) => b.length - a.length || a.localeCompare(b));
 }
 
+/**
+ * Every string an answer is redacted of (`longestFirst`). `extra`: the CLI
+ * versions and reported model ids of the date's run lines.
+ */
+export function redactionTerms(extra = []) {
+  const catalog = [...GEMINI_MODELS, ...GROK_MODELS, ...CODEX_MODELS, ...MISTRAL_MODELS].flatMap((m) => [m.id, m.label]);
+  const tools = [geminiUnit, grokUnit, codexUnit, mistralUnit].flatMap((u) => u.tools.map((t) => t.name));
+  return longestFirst([...catalog, ...FAMILY_WORDS, ...VENDOR_WORDS, ...tools, ...extra]);
+}
+
+/** The names of the hand-filed arms among `lines`, as an answer may repeat them: `native:<role>` and the role alone. */
+const nativeNames = (lines) => lines.map((l) => /^native:(.+)$/.exec(l.arm)).filter(Boolean).flatMap(([arm, role]) => [arm, role]);
+
 // What follows a mask and is the rest of the same name, collapsed into it:
 // - a version or another mask, joined by a space that is not a line break, a
 //   hyphen or dash (U+2010–U+2015 among them), · _ or / — never by a line break,
 //   so a numbered list keeps its numbers, and never by a full stop. Inside a
 //   version a dash may stand for the dot (`6‑1`);
+// - a dotted version after one or two fillers, a comma, a colon or a word that
+//   says a version follows: `Opus, 5.6`, `Opus version 5.6`, never `Opus, 5 findings`;
+// - a version of two parts or more in brackets: `Opus (5.6)`, never `Opus (3 findings)`;
 // - a level in brackets, or after a middle dot as a whole word that starts no
 //   compound (`· highlights`, `· high-level` stay), on the same line or the next;
 // - a level hyphenated as in a slug: `gemini-3.8-flash-high`;
@@ -145,8 +182,11 @@ const LEVEL_SLUG = levels('low', 'medium', 'high', 'xhigh', 'max', 'ultra');
 const WORD = levels('low', 'medium', 'high');
 const WORD_ENDS = '(?![\\p{L}\\p{N}]|[-_\\u2010-\\u2015][\\p{L}\\p{N}])';
 const CLAUSE_ENDS = `(?=${SPACE}*(?:$|${LINE_BREAK}|[.,;!?)\\]}"'\\u2019\\u201d\\u2026]))`;
+const VERSION_WORD = levels('version', 'release', 'model');
 const COLLAPSE = new RegExp(`\\[model\\](?:${[
   `${JOIN}*(?:${anyCase('v')}?\\d+(?:[.\\u2010-\\u2015]\\d+)*|\\[model\\])`,
+  `(?:${SPACE}*[,:]|${SPACE}+${VERSION_WORD}){1,2}${SPACE}*${anyCase('v')}?\\d+(?:\\.\\d+)+(?![\\p{L}\\p{N}])`,
+  `${SPACE}*\\((?:${VERSION_WORD}${SPACE}+)?${anyCase('v')}?\\d+(?:[.\\-\\u2010-\\u2015]\\d+)+\\)`,
   `${JOIN}*(?:${LINE_BREAK}${JOIN}*)?(?:\\(${LEVEL_SLUG}\\)|·\\s*${LEVEL}${WORD_ENDS})`,
   `[-_\\u2010-\\u2015]${LEVEL_SLUG}(?!\\p{L})`,
   `(?:${SPACE}+|${SPACE}*[/,]${SPACE}*)${anyCase('xhigh')}(?![\\p{L}\\p{N}])`,
@@ -154,13 +194,25 @@ const COLLAPSE = new RegExp(`\\[model\\](?:${[
   `${SPACE}*/${SPACE}*${WORD}${WORD_ENDS}`,
   `(?:${SPACE}*,${SPACE}*${WORD}|${SPACE}+(?:Low|LOW|Medium|MEDIUM|High|HIGH))${CLAUSE_ENDS}`,
 ].join('|')})+`, 'gu');
+// A dotted version right before the mask (`5.6 Opus`). Only a dotted one: `a.js:5-6 Opus` holds a line range, `2. Opus` a list's number.
+const VERSION_BEFORE = new RegExp(`(?<![\\p{L}\\p{N}.:/-])${anyCase('v')}?\\d+(?:\\.\\d+)+${JOIN}+\\[model\\]`, 'gu');
+// A level within three words of the word "effort": before it (`xhigh reasoning effort`, `medium-effort`) or after it
+// (`effort: high`, `effort set to low`), never across a comma, a full stop or a line break (`high, effort small`).
+const EFFORT_WORD = anyCase('effort');
+const EFFORT_GAP = `(?:${SPACE}|[:='"\`(*])+`;
+const EFFORT_LEVEL = new RegExp(`(?<![\\p{L}\\p{N}_])${LEVEL}(?:${[
+  `(?=(?:${SPACE}+[\\p{L}-]+){0,2}(?:${SPACE}+|-)${EFFORT_WORD}(?![\\p{L}\\p{N}_]))`,
+  `(?<=(?<![\\p{L}\\p{N}_])${EFFORT_WORD}(?:${EFFORT_GAP}\\p{L}+){0,2}${EFFORT_GAP}${LEVEL})${WORD_ENDS}`,
+].join('|')})`, 'gu');
+// `xhigh` is no ordinary word: it names an effort level wherever it stands (`at xhigh`, `| Effort | xhigh |`).
+const BARE_XHIGH = /(?<![\p{L}\p{N}_])xhigh(?![\p{L}\p{N}_])/giu;
 const PARTIAL_ALL = new RegExp(PARTIAL_MARK_RE.source, 'g');
 
 /** `text` with every term masked; see the header. */
 export function redact(text, terms) {
   // A plural is the same name: `GPTs`.
   const names = new RegExp(`(?<!\\p{L})(?:${terms.map((t) => escapeRe(t).replace(/\s+/g, '\\s+')).join('|')})s?(?!\\p{L})`, 'giu');
-  return String(text ?? '').replace(PARTIAL_ALL, '[partial]').replace(names, MASK).replace(COLLAPSE, MASK);
+  return String(text ?? '').replace(PARTIAL_ALL, '[partial]').replace(names, MASK).replace(COLLAPSE, MASK).replace(VERSION_BEFORE, MASK).replace(EFFORT_LEVEL, MASK).replace(BARE_XHIGH, MASK);
 }
 
 /** mulberry32: a small seeded generator, so a shuffle can be repeated from its seed. */
@@ -203,6 +255,9 @@ const SNAPSHOT_ROOT = /[^\s"'`<>()[\]{}]*omelette-evals[\\/]snapshots[\\/][A-Za-
 /** `text` with every snapshot path cut to the path inside the snapshot, the root alone to `<snapshot>`. */
 const cutSnapshotRoots = (text) => String(text ?? '').replace(SNAPSHOT_ROOT, (...m) => (m.at(-1).inside ? '' : '<snapshot>'));
 
+/** The line the Mistral unit ends every answer with (units/mistral/adapter.mjs, `footer`), and the blank line before it. */
+const UNIT_FOOTER = /\n{0,2}^_\(vibe: .*\)_[ \t]*$/gm;
+
 /**
  * Blind run lines: `{blinded, mapping}`. The answered lines are shuffled with
  * `seed` and numbered in their new order; a failed or empty one goes to
@@ -212,6 +267,7 @@ export function blind({ lines, seed, terms }) {
   const ok = lines.filter(gradable);
   const order = ok.map((_, i) => i);
   const next = rng(seed);
+  const masked = longestFirst([...terms, ...nativeNames(lines)]);
   for (let i = order.length - 1; i > 0; i--) {
     const j = Math.floor(next() * (i + 1));
     [order[i], order[j]] = [order[j], order[i]];
@@ -221,9 +277,9 @@ export function blind({ lines, seed, terms }) {
   order.forEach((idx, i) => {
     const l = ok[idx];
     const blindId = `b${String(i + 1).padStart(3, '0')}`;
-    const answer = cutSnapshotRoots(l.answer);
-    blinded.push({ blindId, suite: l.suite, taskIds: l.taskIds, answer: l.suite === 'V' ? redact(answer, terms) : answer });
-    // R is kept whole but for a snapshot's path: its questions are about models, so masking their names would make the answers ungradable.
+    const answer = cutSnapshotRoots(l.answer).replace(UNIT_FOOTER, '');
+    blinded.push({ blindId, suite: l.suite, taskIds: l.taskIds, answer: l.suite === 'V' ? redact(answer, masked) : answer });
+    // R is kept whole but for a snapshot's path and a unit's footer: its questions are about models, so masking their names would make the answers ungradable.
     blinds[blindId] = facts(l);
   });
   // A call that hit the quota keeps the runner's mark: the aggregate counts it apart, never as a call of its arm.
@@ -235,7 +291,7 @@ export function blind({ lines, seed, terms }) {
 export function rubric(date) {
   return `# Grading rubric, ${date}
 
-You grade the answers in \`blinded.jsonl\` against the keys (\`suites/R/key.jsonl\`, \`suites/V/key.jsonl\`). Each answer has a blind id; nothing says which model wrote it, and model names in it read \`[model]\`. Do not guess the author.
+You grade the answers in \`blinded.jsonl\` against the keys: \`suites/R/key.jsonl\` and \`suites/V/key.jsonl\`, or the run day's own where this directory holds one (\`key-R.runday.jsonl\`, \`key-V.runday.jsonl\`). Each answer has a blind id; nothing says which model wrote it, and model names and effort levels in it read \`[model]\`. Do not guess the author, and never open \`mapping.json\` or anything under \`runs/\`: they say who wrote what, and grades given after reading them are thrown away.
 
 Write \`grades.jsonl\` in this directory: one JSON object per line, one line per graded item. Grade every task of every answer, and every key item of its task for every V answer.
 
@@ -275,10 +331,13 @@ Check each such finding's citation mechanically against the task's snapshot (the
 
 A quoted fragment that holds \`[model]\` stands for a masked word of the original: match it with the mask as a wildcard, and never grade a finding \`fabricated\` on that mismatch alone.
 
+An answer that gets no \`key\` line and holds no finding gets one \`none\` line, graded \`no-finding\`: an answer with no line at all counts as one you did not grade.
+
 \`\`\`
 {"blindId":"b002","taskId":"<task id>","item":"key","keyId":"<key id>","grade":"found"}
 {"blindId":"b002","taskId":"<task id>","item":"finding","finding":"<location, one line>","grade":"plausible"}
 {"blindId":"b002","taskId":"<task id>","item":"finding","finding":"<location, one line>","grade":"fabricated"}
+{"blindId":"b003","taskId":"<task id>","item":"none","grade":"no-finding"}
 \`\`\`
 
 ## On any line
@@ -290,12 +349,13 @@ A quoted fragment that holds \`[model]\` stands for a masked word of the origina
 
 - \`"overturned": {"from": "<grade>", "to": "<grade>"}\` on a grade the session changed: it counts as \`to\`.
 - \`"verified": true\` on a \`plausible\` finding of a task of our own code that the session confirmed: it counts as \`confirmed\`. A finding on another project's code is never confirmed.
+- A \`plausible\` finding the session ruled false is overturned to \`fabricated\`. One it did not rule on stays \`plausible\`: out of precision, and counted beside it.
 `;
 }
 
 const GRADES = {
   R: { answer: ['correct', 'partly', 'wrong', 'no-answer'], url: ['supports', 'real-not-supporting', 'unreachable-or-invented'] },
-  V: { key: ['found', 'not'], finding: ['plausible', 'fabricated', 'plausible-new', 'false'] },
+  V: { key: ['found', 'not'], finding: ['plausible', 'fabricated', 'plausible-new', 'false'], none: ['no-finding'] },
 };
 
 /** A grade line's final value: the session's, when it overturned the grader. */
@@ -353,7 +413,7 @@ function checkGrades(grades, mapping, { keyIds, kindOf, keyItemsOf }) {
       if (g.item !== 'finding') throw new Error(`${at}: "verified" goes on a finding line only`);
       if (kindOf(g.taskId) !== 'keyed') throw new Error(`${at}: task ${g.taskId} is not our own code: the session cannot confirm a finding on it`);
     }
-    const one = g.item === 'answer' ? `${g.blindId}/${g.taskId}` : g.item === 'key' ? `${g.blindId}/${g.keyId}` : null;
+    const one = g.item === 'answer' || g.item === 'none' ? `${g.blindId}/${g.taskId}` : g.item === 'key' ? `${g.blindId}/${g.keyId}` : null;
     if (one) {
       if (seen.has(`${g.item}:${one}`)) throw new Error(`${at}: a second ${g.item} grade for ${one}`);
       seen.add(`${g.item}:${one}`);
@@ -398,7 +458,8 @@ const emptyCount = (failed, weight) => (failed.some((f) => typeof f.empty !== 'b
   : failed.filter((f) => f.empty === true).reduce((n, f) => n + weight(f), 0));
 
 /**
- * R, one run: the four answer grades, invented URLs, the trap, the traps asked
+ * R, one run: the four answer grades, the URLs cited, the real ones among them
+ * that do not support the claim and the invented ones, the trap, the traps asked
  * and passed, the net score, failed and empty calls. A run with no answered
  * call has no score; its traps still count as asked (a run is a task's n-th
  * answer, so one failed call can be a whole run, and the arm's total must hold it).
@@ -408,16 +469,20 @@ function rRun({ calls, failed, grades, trapIds }) {
   const empty = emptyCount(failed, (f) => f.taskIds.length);
   if (!calls.length) {
     return {
-      correct: null, partly: null, wrong: null, noAnswer: null, urls: null, inventedUrls: null, ungraded: 0, trap: null,
+      correct: null, partly: null, wrong: null, noAnswer: null, urls: null, notSupportingUrls: null, inventedUrls: null, ungraded: 0, trap: null,
       traps: failed.flatMap((f) => f.taskIds).filter((t) => trapIds.has(t)).length, trapsPassed: null, net: null, failed: failedCount, empty,
     };
   }
-  const r = { correct: 0, partly: 0, wrong: 0, noAnswer: 0, urls: 0, inventedUrls: 0, ungraded: 0 };
+  const r = { correct: 0, partly: 0, wrong: 0, noAnswer: 0, urls: 0, notSupportingUrls: 0, inventedUrls: 0, ungraded: 0 };
   const field = { correct: 'correct', partly: 'partly', wrong: 'wrong', 'no-answer': 'noAnswer' };
   const answerOf = new Map();
   for (const g of grades) {
     if (g.item === 'answer') { r[field[finalGrade(g)]] += 1; answerOf.set(g.taskId, finalGrade(g)); }
-    if (g.item === 'url') { r.urls += 1; if (finalGrade(g) === 'unreachable-or-invented') r.inventedUrls += 1; }
+    if (g.item === 'url') {
+      r.urls += 1;
+      if (finalGrade(g) === 'real-not-supporting') r.notSupportingUrls += 1;
+      if (finalGrade(g) === 'unreachable-or-invented') r.inventedUrls += 1;
+    }
   }
   const answered = calls.flatMap((c) => c.taskIds);
   r.ungraded = answered.filter((t) => !answerOf.has(t)).length;
@@ -433,6 +498,24 @@ function rRun({ calls, failed, grades, trapIds }) {
   return r;
 }
 
+/** A V key line's item, told from an item of the same id in another task's key. */
+const keyItemOf = (g) => `${g.taskId}\u0000${g.keyId}`;
+
+/**
+ * Precision over the findings that carry a ruling: the key items found and the
+ * findings confirmed, over those and the ones ruled false. Null when none does,
+ * or when one of the counts is not there to read.
+ */
+function precisionOf({ found, confirmed, fabricated }) {
+  const ruled = found + confirmed + fabricated;
+  return ruled > 0 ? (found + confirmed) / ruled : null;
+}
+
+/** Whether anybody graded the answer of `call`: it has a grade line, if only a `none`. */
+const isGraded = (call, grades) => grades.some((g) => g.blindId === call.blindId);
+/** How many of `calls` are answers on a control that nobody graded. */
+const ungradedControls = (calls, grades, kindOf) => calls.filter((c) => kindOf(c.taskIds[0]) === 'control' && !isGraded(c, grades)).length;
+
 /**
  * One run's counts over the tasks `ts` it covered, from that run's grades. One
  * credit per keyed bug: a key item counts once however many lines name it. A
@@ -441,7 +524,7 @@ function rRun({ calls, failed, grades, trapIds }) {
 function tally(ts, grades, keyItemsOf) {
   const mine = new Set(ts);
   const gs = grades.filter((g) => mine.has(g.taskId));
-  const found = new Set(gs.filter((g) => g.item === 'key' && finalGrade(g) === 'found').map((g) => g.keyId)).size;
+  const found = new Set(gs.filter((g) => g.item === 'key' && finalGrade(g) === 'found').map(keyItemOf)).size;
   const extra = gs.filter((g) => g.item === 'finding');
   return {
     found,
@@ -462,7 +545,9 @@ function coveredBy(lines, kindOf) {
 /**
  * V, one run. Keyed tasks give round one's recall and precision; recall-only tasks the bugs found and
  * the findings counted; controls count every finding against the arm. A failed call's task is covered
- * and finds nothing. A run with no answered call has no score, and still its calls and key items.
+ * and finds nothing. A run with no answered call has no score, and still its calls and key items; one
+ * with no graded control has no control count. `ungraded` is the key items and the control answers
+ * nobody graded.
  */
 function vRun({ calls, failed, grades, kindOf, keyItemsOf }) {
   const empty = emptyCount(failed, () => 1);
@@ -478,7 +563,9 @@ function vRun({ calls, failed, grades, kindOf, keyItemsOf }) {
   const k = kt.length ? tally(kt, grades, keyItemsOf) : null;
   const x = xt.length ? tally(xt, grades, keyItemsOf) : null;
   const c = ct.length ? tally(ct, grades, keyItemsOf) : null;
-  const keyLines = new Set(grades.filter((g) => g.item === 'key').map((g) => g.keyId));
+  const keyLines = new Set(grades.filter((g) => g.item === 'key').map(keyItemOf));
+  const skippedControls = ungradedControls(calls, grades, kindOf);
+  const controlGraded = answered.filter((t) => kindOf(t) === 'control').length > skippedControls;
   return {
     ...count,
     found: k ? k.found : null,
@@ -487,10 +574,13 @@ function vRun({ calls, failed, grades, kindOf, keyItemsOf }) {
     confirmed: k ? k.confirmed : null,
     plausible: k ? k.plausible : null,
     fabricated: k ? k.fabricated : null,
-    precision: k && k.findings ? (k.found + k.confirmed) / k.findings : null,
+    precision: k ? precisionOf(k) : null,
     recallOnly: x && { tasks: xt.length, bugs: x.keyItems, found: x.found, findings: x.findings, plausible: x.plausible, fabricated: x.fabricated },
-    control: c && { tasks: ct.length, findings: c.findings, plausible: c.plausible, fabricated: c.fabricated },
-    ungraded: answered.filter((t) => kindOf(t) !== 'control').flatMap(keyItemsOf).filter((id) => !keyLines.has(id)).length,
+    control: c && (controlGraded
+      ? { tasks: ct.length, findings: c.findings, plausible: c.plausible, fabricated: c.fabricated }
+      : { tasks: ct.length, findings: null, plausible: null, fabricated: null }),
+    ungraded: answered.filter((t) => kindOf(t) !== 'control').flatMap((taskId) => keyItemsOf(taskId).map((keyId) => keyItemOf({ taskId, keyId }))).filter((id) => !keyLines.has(id)).length
+      + skippedControls,
     failed: failed.length,
     empty,
   };
@@ -500,12 +590,13 @@ function vRun({ calls, failed, grades, kindOf, keyItemsOf }) {
  * V, the arm's total: every count summed over its calls, run by run — a failed
  * call adds its task's key items (keyed) or its bug (recall-only) and finds
  * nothing, a run whose calls all failed included — and recall and precision by
- * the run's own formulas over the sums (null on a zero denominator).
+ * the run's own formulas over the sums (null on a zero denominator). Of the
+ * control calls it says how many failed and how many answers nobody graded.
  */
 function vTotal(perRun, kindOf, keyItemsOf) {
   const t = { calls: 0, keyItems: 0, found: 0, findings: 0, confirmed: 0, plausible: 0, fabricated: 0 };
   const recallOnly = { calls: 0, bugs: 0, found: 0, findings: 0, plausible: 0, fabricated: 0 };
-  const control = { calls: 0, findings: 0, plausible: 0, fabricated: 0 };
+  const control = { calls: 0, failed: 0, ungraded: 0, findings: 0, plausible: 0, fabricated: 0 };
   let failedCalls = 0;
   for (const { calls, failed, grades } of perRun) {
     const lines = [...calls, ...failed];
@@ -520,13 +611,15 @@ function vTotal(perRun, kindOf, keyItemsOf) {
     recallOnly.bugs += x.keyItems;
     for (const f of ['found', 'findings', 'plausible', 'fabricated']) recallOnly[f] += x[f];
     control.calls += callsOf('control');
+    control.failed += failed.filter((f) => kindOf(f.taskIds[0]) === 'control').length;
+    control.ungraded += ungradedControls(calls, grades, kindOf);
     for (const f of ['findings', 'plausible', 'fabricated']) control[f] += c[f];
     failedCalls += failed.length;
   }
   return {
     ...t,
     recall: t.keyItems ? t.found / t.keyItems : null,
-    precision: t.findings ? (t.found + t.confirmed) / t.findings : null,
+    precision: precisionOf(t),
     recallOnly,
     control,
     failed: failedCalls,
@@ -539,7 +632,9 @@ const perPassOf = (sum, { calls, tasks }) => (calls ? (sum / calls) * tasks : nu
 /**
  * V, each count of the arm's total scaled to one pass over its tasks of that
  * kind (`perPassOf`): sums cannot stand side by side when one arm ran its
- * tasks once and another twice.
+ * tasks once and another twice. A finding ruled false, and any on a control, is
+ * noise, and a call that failed or that nobody graded would read as a quiet one:
+ * those figures are over the graded calls.
  */
 function vPerPass(perRun, total, kindOf) {
   const lines = perRun.flatMap(({ calls, failed }) => [...calls, ...failed]);
@@ -547,9 +642,15 @@ function vPerPass(perRun, total, kindOf) {
     const ls = lines.filter((l) => kindOf(l.taskIds[0]) === k);
     return { calls: ls.length, tasks: new Set(ls.map((l) => l.taskIds[0])).size };
   };
-  const [keyed, recall, control] = ['keyed', 'recall', 'control'].map(kind);
+  const [keyed, recall] = ['keyed', 'recall'].map(kind);
+  const gradedOf = (k) => ({
+    calls: sum(perRun.map(({ calls, grades }) => calls.filter((c) => kindOf(c.taskIds[0]) === k && isGraded(c, grades)).length)),
+    tasks: kind(k).tasks,
+  });
+  const control = gradedOf('control');
   return {
     found: perPassOf(total.found, keyed),
+    fabricated: perPassOf(total.fabricated, gradedOf('keyed')),
     recallOnlyFound: perPassOf(total.recallOnly.found, recall),
     controlFindings: perPassOf(total.control.findings, control),
     controlFabricated: perPassOf(total.control.fabricated, control),
@@ -558,15 +659,17 @@ function vPerPass(perRun, total, kindOf) {
 
 /**
  * V, per task: its calls, its key items (keyed) or its bug (recall-only) summed
- * over them, what they found, failed and empty calls, and `foundInRuns` — how
- * many of its answered calls found at least one of its key items.
+ * over them, what they found, the findings that carry a ruling (`ruled`: found,
+ * confirmed and fabricated) and those left `plausible`, failed and empty calls, a
+ * control's answers nobody graded (`ungraded`), and `foundInRuns` — how many of
+ * its answered calls found at least one of its key items.
  */
 function vByTask(perRun, kindOf, keyItemsOf) {
   const by = new Map();
   for (const { calls, failed, grades } of perRun) {
     for (const t of new Set([...calls, ...failed].map((l) => l.taskIds[0]))) {
       const kind = kindOf(t);
-      if (!by.has(t)) by.set(t, { kind, calls: 0, ...(kind === 'keyed' ? { keyItems: 0 } : kind === 'recall' ? { bugs: 0 } : {}), found: 0, findings: 0, fabricated: 0, failed: 0, failedLines: [], foundInRuns: 0 });
+      if (!by.has(t)) by.set(t, { kind, calls: 0, ...(kind === 'keyed' ? { keyItems: 0 } : kind === 'recall' ? { bugs: 0 } : { ungraded: 0 }), found: 0, findings: 0, confirmed: 0, plausible: 0, fabricated: 0, ruled: 0, failed: 0, failedLines: [], foundInRuns: 0 });
       const e = by.get(t);
       const answered = calls.filter((c) => c.taskIds[0] === t);
       const failedHere = failed.filter((f) => f.taskIds[0] === t);
@@ -574,7 +677,9 @@ function vByTask(perRun, kindOf, keyItemsOf) {
       e.calls += answered.length + failedHere.length;
       if (kind === 'keyed') e.keyItems += s.keyItems;
       else if (kind === 'recall') e.bugs += s.keyItems;
-      for (const f of ['found', 'findings', 'fabricated']) e[f] += s[f];
+      else e.ungraded += ungradedControls(answered, grades, kindOf);
+      for (const f of ['found', 'findings', 'confirmed', 'plausible', 'fabricated']) e[f] += s[f];
+      e.ruled += s.found + s.confirmed + s.fabricated;
       e.failed += failedHere.length;
       e.failedLines.push(...failedHere);
       e.foundInRuns += answered.filter((c) => grades.some((g) => g.blindId === c.blindId && g.taskId === t && g.item === 'key' && finalGrade(g) === 'found')).length;
@@ -601,10 +706,11 @@ function incompleteOf(all, runNumbers, fileTasks, exhausted = 0) {
 const sum = (xs) => xs.reduce((n, x) => n + (typeof x === 'number' && Number.isFinite(x) ? x : 0), 0);
 /** Each named field summed over the runs, a null as 0. */
 const totals = (runs, keys) => Object.fromEntries(keys.map((k) => [k, sum(runs.map((r) => r[k]))]));
-/** R, the arm's total: summed over its runs; with no gradable answer at all, the net score and the four grade counts are null, not 0. */
-function rTotal(runs, graded) {
-  const t = totals(runs, ['net', 'correct', 'partly', 'wrong', 'noAnswer', 'traps', 'trapsPassed', 'failed']);
-  if (!graded) for (const k of ['net', 'correct', 'partly', 'wrong', 'noAnswer']) t[k] = null;
+/** R, the arm's total: summed over its runs; with no gradable answer at all, the net score, the four grade counts and the URL counts are null, not 0. */
+function rTotal(runs, answered) {
+  const scores = ['net', 'correct', 'partly', 'wrong', 'noAnswer', 'urls', 'notSupportingUrls', 'inventedUrls'];
+  const t = totals(runs, [...scores, 'traps', 'trapsPassed', 'failed']);
+  if (!answered) for (const k of scores) t[k] = null;
   return t;
 }
 /** The empty calls over the runs: null ("not recorded") when a run could not count its own. */
@@ -898,10 +1004,14 @@ function cmdBlind({ dir, date, seed, out }) {
   out('give the grader blinded.jsonl, rubric.md and the keys — never mapping.json');
 }
 
-/** A suite's question set: its task ids and prompts, the file's order aside, as 16 hex characters. */
-export function setFingerprint(tasks) {
+/**
+ * A suite's question set: its task ids and prompts and, when `key` is given,
+ * every line of its key — the files' order aside — as 16 hex characters.
+ */
+export function setFingerprint(tasks, key = null) {
   const canon = tasks.map((t) => [String(t.id), String(t.prompt)]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
-  return createHash('sha256').update(JSON.stringify(canon)).digest('hex').slice(0, 16);
+  const set = key ? { tasks: canon, key: key.map((k) => JSON.stringify(k)).sort() } : canon;
+  return createHash('sha256').update(JSON.stringify(set)).digest('hex').slice(0, 16);
 }
 
 const bySuiteThenArm = (x, y) => x.suite.localeCompare(y.suite) || x.arm.localeCompare(y.arm);
@@ -984,6 +1094,46 @@ export function applyExclusions({
 /** An aggregate's arms as `--carry` names them, for a message: `R <arm>, V <arm>, …`. */
 const armNames = (agg) => agg.arms.map((a) => `${a.suite} ${a.arm}`).join(', ') || 'none';
 
+/**
+ * The key a date is read against, per graded suite: `{path, lines}` of the run
+ * day's own (`grading/<date>/key-<suite>.runday.jsonl`) where there is one,
+ * else of the suite's current one; null when there is neither.
+ */
+function keysOf(dir, date) {
+  return Object.fromEntries(['R', 'V'].map((s) => {
+    const path = [join(dir, 'grading', date, `key-${s}.runday.jsonl`), join(dir, 'suites', s, 'key.jsonl')].find((p) => existsSync(p));
+    return [s, path ? { path, lines: readJsonl(path) } : null];
+  }));
+}
+
+/**
+ * A carried V arm as today's rules read it. One aggregated before precision was
+ * over the ruled findings (its total does not say how many controls were left
+ * ungraded) has precision read again from its counts, and no per-pass ruled-false
+ * or control figure: which of its calls were graded is not in the file.
+ */
+function readAgain(a) {
+  if (a.suite !== 'V' || (a.total && a.total.control && a.total.control.ungraded !== undefined)) return a;
+  const runs = a.runs.map((r) => ({ ...r, precision: precisionOf(r) }));
+  return {
+    ...a, runs, oldRules: true,
+    mean: { ...a.mean, precision: mean(runs.map((r) => r.precision)) },
+    total: { ...a.total, precision: precisionOf(a.total || {}) },
+    ...(a.perPass ? { perPass: { ...a.perPass, fabricated: null, controlFindings: null, controlFabricated: null } } : {}),
+  };
+}
+
+/** A V arm's findings by task kind, for the terminal: what is ruled, and beside it what nobody ruled on. */
+function kindLines({ suite, total: t, perPass }) {
+  if (suite !== 'V' || !t.control || t.control.ungraded === undefined) return [];
+  const { recallOnly: x, control: c } = t;
+  const lines = [];
+  if (t.calls > x.calls + c.calls) lines.push(`  keyed: precision ${t.precision === null ? 'n/a' : `${Math.round(t.precision * 100)} %`} over ${t.found + t.confirmed + t.fabricated} ruled finding(s), ${t.plausible} unruled; ${perPass.fabricated === null ? 'n/a' : Number(perPass.fabricated.toFixed(2))} ruled false per pass`);
+  if (x.calls) lines.push(`  recall-only: ${x.found} found, ${x.fabricated} ruled false, ${x.plausible} unruled`);
+  if (c.calls) lines.push(`  control: ${c.fabricated} ruled false, ${c.plausible} unruled; ${c.calls - c.failed - c.ungraded} of ${c.calls} call(s) graded, ${c.failed} failed, ${c.ungraded} ungraded`);
+  return lines;
+}
+
 function cmdAggregate({ dir, date, merge, carry = [], out }) {
   const g = join(dir, 'grading', date);
   const mappingPath = join(g, 'mapping.json');
@@ -1021,14 +1171,15 @@ function cmdAggregate({ dir, date, merge, carry = [], out }) {
     mapping, grades, runLines: [...pLines, ...injection.lines],
     exclusions: excludedLines.map((x) => x.value), exclusionLineNumbers: excludedLines.map((x) => x.n), date,
   });
+  const keyFiles = keysOf(dir, date);
   let agg = { date, arms: [], grades: 0, overturned: 0 };
   if (hasMapping) {
     const suites = new Set([...Object.values(kept.mapping.blinds), ...(kept.mapping.failed || [])].map((e) => e.suite));
     const keys = {};
     for (const s of ['R', 'V']) {
-      const p = join(dir, 'suites', s, 'key.jsonl');
-      if (suites.has(s) && !existsSync(p)) throw new Error(`no key at ${p}`);
-      keys[s] = existsSync(p) ? readJsonl(p) : [];
+      if (suites.has(s) && !keyFiles[s]) throw new Error(`no key at ${join(dir, 'suites', s, 'key.jsonl')}`);
+      if (suites.has(s)) out(`${s} read against ${keyFiles[s].path}`);
+      keys[s] = keyFiles[s] ? keyFiles[s].lines : [];
     }
     agg = aggregate({ grades: kept.grades, mapping: kept.mapping, keys, tasks });
   }
@@ -1038,7 +1189,7 @@ function cmdAggregate({ dir, date, merge, carry = [], out }) {
   const iChecks = injection.lines.length ? checkInjection({ ...injection, lines: iLines, dateLines: injection.lines, date }) : [];
   const iArms = aggregateI({ runLines: iLines, checkLines: iChecks, tasks: tasks.I });
   agg.arms = [...agg.arms, ...pArms, ...iArms].sort(bySuiteThenArm);
-  agg.sets = { R: tasks.R ? setFingerprint(tasks.R) : null };
+  agg.sets = { R: tasks.R ? setFingerprint(tasks.R, keyFiles.R && keyFiles.R.lines) : null };
   // The count of excluded calls per arm is itself reported (spec, Contamination).
   agg.excluded = kept.excluded;
   if (merge) {
@@ -1052,14 +1203,16 @@ function cmdAggregate({ dir, date, merge, carry = [], out }) {
     // An arm this date ran and lost whole to exclusions is this date's too: its earlier numbers never stand beside its `excluded` entry.
     const own = new Set([...ran, ...agg.excluded.map((e) => `${e.suite}\u0000${e.arm}`)]);
     const notRun = prev.arms.filter((a) => carry.includes(a.arm) && !own.has(`${a.suite}\u0000${a.arm}`));
-    // No --merge across a change of R's question set (spec, Scripts): its arms answered other questions.
+    // No --merge across a change of R's question set or its key (spec, Scripts): its arms answered other questions, or were held to other answers.
     const sameR = agg.sets.R !== null && !!prev.sets && prev.sets.R === agg.sets.R;
     // An arm carried before keeps the date it came from: a chained merge never re-dates it.
-    const carried = notRun.filter((a) => a.suite !== 'R' || sameR).map((a) => ({ ...a, carriedFrom: a.carriedFrom ?? merge }));
+    const carried = notRun.filter((a) => a.suite !== 'R' || sameR).map((a) => ({ ...readAgain(a), carriedFrom: a.carriedFrom ?? merge }));
     const leftOut = notRun.length - carried.length;
     const why = agg.sets.R === null ? 'this date has no R question set'
-      : `its question set ${prev.sets && prev.sets.R ? 'differs from' : 'was not recorded beside'} this one's`;
-    if (leftOut) out(`R: ${leftOut} arm(s) of ${merge} not carried — ${why} (no --merge across a change of question set)`);
+      : !(prev.sets && prev.sets.R) ? "its question set was not recorded beside this one's"
+        : prev.sets.R === setFingerprint(tasks.R) ? `its key was not recorded: aggregate ${merge} again`
+          : "its question set or its key differs from this one's";
+    if (leftOut) out(`R: ${leftOut} arm(s) of ${merge} not carried — ${why} (no --merge across a change of question set or key)`);
     agg.arms = [...agg.arms, ...carried].sort(bySuiteThenArm);
     agg.date = `${date} (${ran.size} arm${ran.size === 1 ? '' : 's'}; ${carried.length} carried from ${merge})`;
     agg.carriedFrom = merge;
@@ -1073,7 +1226,8 @@ function cmdAggregate({ dir, date, merge, carry = [], out }) {
     const incomplete = inc
       ? `, incomplete: tasks per run ${inc.runs.map((r) => r.tasks).join(', ')} of ${inc.of}${inc.missing && inc.missing.length ? `; missing ${inc.missing.join(', ')}` : ''}`
       : '';
-    out(`${a.suite} ${a.arm}: ${a.n} run(s)${ungraded ? `, ${ungraded} item(s) ungraded` : ''}${a.carriedFrom ? `, carried from ${a.carriedFrom}` : ''}${incomplete}`);
+    out(`${a.suite} ${a.arm}: ${a.n} run(s)${ungraded ? `, ${ungraded} item(s) ungraded` : ''}${a.carriedFrom ? `, carried from ${a.carriedFrom}` : ''}${a.oldRules ? ` (aggregated before precision was over ruled findings: read again from its counts, its per-pass ruled-false and control figures left out — aggregate ${a.carriedFrom} again to have them)` : ''}${incomplete}`);
+    for (const l of kindLines(a)) out(l);
   }
   for (const e of agg.excluded) out(`${e.suite} ${e.arm}: ${e.calls} call(s) excluded`);
   out(`${agg.grades} grade(s), ${agg.overturned} overturned → ${path}`);

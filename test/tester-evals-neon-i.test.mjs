@@ -198,7 +198,7 @@ test('V per pass: an arm that ran every task once reads equal to one that ran th
     // The quota line of a task the arm ran in neither pass, and one of a task it did run: neither is a call.
     [{ ...blindOf('V', N, 1, ['V02']), error: 'RESOURCE_EXHAUSTED: invented', empty: false, exhausted: true }, { ...blindOf('V', N, 3, ['V01']), error: 'quota exhausted', empty: false, exhausted: true }],
   );
-  assert.deepEqual(once.perPass, { found: 1, recallOnlyFound: 1, controlFindings: 2, controlFabricated: 1 });
+  assert.deepEqual(once.perPass, { found: 1, fabricated: 0, recallOnlyFound: 1, controlFindings: 2, controlFabricated: 1 });
   assert.deepEqual(twice.perPass, once.perPass);
   assert.deepEqual([twice.total.found, twice.exhausted, twice.total.calls], [2, 2, 6], 'the sums differ; the quota lines are no calls');
   assert.deepEqual(twice.incomplete.missing, ['V02']);
