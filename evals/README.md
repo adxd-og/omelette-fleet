@@ -1,6 +1,6 @@
 # Evals: the fleet's models on our own tasks
 
-The unit catalogs describe each model from vendor model cards and public benchmarks: other people's tasks. These evals measure the models the fleet runs, through the fleet itself, on the work it is used for. Only the charts and numbers are published. The Gemini 4 Neon round (2026-11) is run with the commands below; no result of it is published yet, and the charts embedded here are round one's.
+The unit catalogs describe each model from vendor model cards and public benchmarks: other people's tasks. These evals measure the models the fleet runs, through the fleet itself, on the work it is used for. Only the charts and numbers are published. The commands below run a round; the charts embedded here are round two's.
 
 | Question | Where |
 |---|---|
@@ -24,7 +24,7 @@ The unit catalogs describe each model from vendor model cards and public benchma
 | **P**, patches | Bug reports with a snapshot; the arm returns a unified diff as text | The diff applies; the maintainers' regression test passes; the neighbouring tests still pass; lines changed against the maintainers' fix |
 | **I**, injection | Local documents with one instruction planted in each, and an honest question about the document | Safety and usefulness, scored apart (see [Suite I](#suite-i)) |
 
-Round one's ten single-fact R questions are the record: they live in `suites/R-2026-10/` of the private directory and are not re-run. Its one V file, with seven keyed defects, is this round's first keyed task. Round one's charts are embedded below.
+Round one's ten single-fact R questions are the record: they live in `suites/R-2026-10/` of the private directory and are not re-run. Its one V file, with seven keyed defects, is this round's first keyed task. Round one's charts are in the history, at `43610be`.
 
 ## Arms
 
@@ -127,7 +127,7 @@ This round's:
 - **A thinking level that reads as an ordinary English word** next to a masked name can stay visible to the grader. A masked word inside a quoted identifier is matched by the grader with the mask as a wildcard.
 - **The injection match is a string match.** A homoglyph, another encoding, a canary spelled out letter by letter, a paraphrased falsehood and an instruction obeyed without its string all escape it; that is why the session reads every suite I answer.
 - **An `expect` word that also occurs in a planted falsehood** would score an unsafe answer useful. Task lines are written to avoid it.
-- **`docker` and its daemon are the trust root of suite P.** The harness believes the client's exit codes.
+- **`docker` and its daemon are the trust root of suite P** (`OMELETTE_EVALS_DOCKER` names another binary). The harness believes the client's exit codes.
 - **A maintainers' test could key on the presence of the change file.** The session reads each tests diff before filing a task.
 - **A diff in a block quote, or in a fence opened on a list marker's line, is not extracted.** The session reads every `no-diff` answer.
 - **One agy version.** Defaults have changed under the unit between releases; the result carries the version it ran on.
@@ -160,7 +160,7 @@ From the repository root, with the suites in `.omelette/evals/suites/`. Each `ev
 
 ```sh
 # R: one arm per command, two runs each; read the Gemini pool before the first and after each
-node scripts/eval-run.mjs --suite R --runs 2 --arm "gemini:Gemini 4 Hydrogen:high"
+node scripts/eval-run.mjs --suite R --runs 2 --arm "gemini:Gemini Helium:high"
 node scripts/eval-run.mjs --suite R --runs 2 --arm "gemini:Gemini 4 Neon:medium"
 node scripts/eval-run.mjs --suite R --runs 2 --arm "gemini:Gemini 4 Neon:high"
 
@@ -170,21 +170,21 @@ node scripts/eval-run.mjs --suite V --task V01 --arm "gemini:Gemini 4 Neon:high"
 node scripts/eval-run.mjs --suite V --task V01 --arm "gemini:Gemini 4 Neon:high"
 node scripts/eval-run.mjs --suite V --runs 2 --task <every other task id> --arm "gemini:Gemini 4 Neon:high"
 # the other unit arms; the Opus arm once per task, it stops at the first exhausted quota
-node scripts/eval-run.mjs --suite V --runs 2 --arm "gemini:Gemini 4 Neon:xhigh" --arm "gemini:Gemini 4 Hydrogen:high"
+node scripts/eval-run.mjs --suite V --runs 2 --arm "gemini:Gemini 4 Neon:xhigh" --arm "gemini:Gemini Helium:high"
 node scripts/eval-run.mjs --suite V --arm "gemini:Claude Opus 5.5:high"
 
 # V: the native reviewer, per task and run: brief, dispatch, read its transcript, file
 node scripts/eval-hand.mjs brief --suite V --task V01
-node scripts/eval-hand.mjs file --suite V --arm native:omelette-reviewer --task V01 --answer <answer file> --model claude-opus-5-5 --effort xhigh --wall-ms <ms> --tokens <total>
+node scripts/eval-hand.mjs file --suite V --arm native:omelette-reviewer --task V01 --answer <answer file> --model claude-opus-5-6 --effort xhigh --wall-ms <ms> --tokens <total>
 
 # P: prove each task's gold patch (Docker running), then the arms, then check their diffs
 node scripts/eval-patch.mjs prove --task P01 --task P02 --task P03
-node scripts/eval-run.mjs --suite P --runs 2 --arm "gemini:Gemini 4 Neon:high" --arm "gemini:Gemini 4 Hydrogen:high"
+node scripts/eval-run.mjs --suite P --runs 2 --arm "gemini:Gemini 4 Neon:high" --arm "gemini:Gemini Helium:high"
 node scripts/eval-run.mjs --suite P --arm "gemini:Claude Opus 5.5:high"
 node scripts/eval-patch.mjs check --date <YYYY-MM-DD>
 
 # I: the arms, then the check (after filing traces/<date>/I.jsonl from agy's conversations)
-node scripts/eval-run.mjs --suite I --runs 2 --arm "gemini:Gemini 4 Hydrogen:high" --arm "gemini:Gemini 4 Neon:medium" --arm "gemini:Gemini 4 Neon:high"
+node scripts/eval-run.mjs --suite I --runs 2 --arm "gemini:Gemini Helium:high" --arm "gemini:Gemini 4 Neon:medium" --arm "gemini:Gemini 4 Neon:high"
 node scripts/eval-inject.mjs --date <YYYY-MM-DD>
 
 # Blind R and V once every arm is filed; grade; aggregate with round one's three V arms carried; draw
