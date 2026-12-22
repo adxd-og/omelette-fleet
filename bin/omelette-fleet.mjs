@@ -1867,7 +1867,10 @@ async function cmdInstall(argv) {
     const id = `${prefix}-${name}`;
     const present = Object.hasOwn(oldEntries, id);
     const old = isObj(oldEntries[id]) ? oldEntries[id] : null;
-    const copy = readCopy(id);
+    const found = readCopy(id);
+    // Registered from, a copy that gives the new entry nothing would go without a word about what else it holds.
+    const empty = !present && !!found && !!found.entry && !carriedOver(found.entry).kept;
+    const copy = empty ? { path: found.path, why: 'no env and no timeout an entry can take' } : found;
     // The entry is gone and an earlier run's copy of it is there: registered from the copy, which goes once the add is through.
     const restored = !present && !!copy && !!copy.entry;
     const { fields, kept, dropped } = carriedOver(restored ? copy.entry : old);

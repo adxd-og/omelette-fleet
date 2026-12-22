@@ -442,6 +442,8 @@ test('a copy that cannot be used is named with the reason, never followed, waite
     ['a FIFO', atCopy((s, at) => { const r = spawnSync('/usr/bin/mkfifo', [at], { timeout: 5000 }); assert.equal(r.status, 0, String(r.stderr)); }), () => 'not a regular file'],
     ['cut JSON', (s) => plantCopy(s, 'codex', '{"env":{"TOKEN": s3cret'), () => 'not valid JSON'],
     ['an array', (s) => plantCopy(s, 'codex', [LEFT]), () => 'not a JSON object'],
+    ['values no entry takes', (s) => plantCopy(s, 'codex', { ...LEFT, env: { TOKEN: { a: 's3cret' } }, timeout: 500 }), () => 'no env and no timeout an entry can take'],
+    ['an entry with neither', (s) => plantCopy(s, 'codex', { command: 'node', env: {}, headers: { Authorization: 's3cret' } }), () => 'no env and no timeout an entry can take'],
     ...(bitsBind ? [['a file nobody may read', (s) => { plantCopy(s, 'codex', LEFT); chmodSync(copyOf(s, 'codex'), 0); }, () => 'EACCES']] : []),
     ['a link at the directory', (s) => { mkdirSync(join(s.dir, 'fleet')); mkdirSync(join(s.dir, 'other')); writeFileSync(join(s.dir, 'other', 'omelette-codex.json'), JSON.stringify(LEFT)); symlinkSync(join(s.dir, 'other'), join(s.dir, 'fleet', 'install-restore')); }, (s) => `${join(s.dir, 'fleet', 'install-restore')} is not a directory`],
   ]) {
