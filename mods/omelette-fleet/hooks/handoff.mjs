@@ -3,12 +3,14 @@
  * The handoff in the mod (1.8.0): the marker the rendered guard leads its
  * SessionStart print with (an entry it leads is the settings hook's copy, and
  * the mod then adds none of its own), whether a ledger's last handoff is
- * fresh, and the open ledgers the compaction gate reads. Nothing here writes.
+ * fresh, what the compaction gate reads of the ledgers, and the two texts it
+ * hands on. Nothing here writes.
  *
  * `$` is always spelled `$.noun.method(...)` literally: the engine scans the
  * source and refuses a call it did not see.
  */
 import { projectDirs, sessionRoot, trimmed } from './project.mjs';
+import { clean } from './text.mjs';
 
 /** The guard's HANDOFF_MARKER, the same literal: a node test renders the guard and compares its first printed line. */
 export const HANDOFF_MARKER = '--- omelette-fleet · read before continuing ---';
@@ -32,6 +34,12 @@ const TIME_MEANT = /^(?:[ \t]+|T)\d+:/i;
 /** Where a ledger line ends: the guard's HANDOFF_LINE_BREAK. */
 const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/;
 
+/** STAMP's match on the last handoff heading of `text`, or null with no heading or no date in it. */
+function lastStamp(text) {
+  const last = String(text ?? '').split(LINE_BREAK).findLast((line) => HANDOFF_HEADING.test(line));
+  return last === undefined ? null : STAMP.exec(last);
+}
+
 /**
  * Whether the last handoff heading anywhere in `text` is fresh at `now`. A
  * heading with a date alone is fresh for that local date. A heading with a
@@ -44,18 +52,17 @@ const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/;
  * are stale, and so is a date followed by digits and a colon that are not such
  * a time (`14:055`, `14:5`, `14:05:3`). No heading, or a last heading with no
  * date, is stale. The mod reads a ledger whole, under `$.fs.read`'s 4 MiB bound: a
- * longer one is never read and is stale (openLedgers hands it on with no text).
+ * longer one is never read and is stale (gateReading).
  * @param {string} text the ledger
  * @param {number} now milliseconds since the epoch
  * @returns {boolean}
  */
 export function lastHandoffFresh(text, now) {
-  const last = String(text ?? '').split(LINE_BREAK).findLast((line) => HANDOFF_HEADING.test(line));
-  const stamp = last === undefined ? null : STAMP.exec(last);
+  const stamp = lastStamp(text);
   if (!stamp) return false;
   const [year, month, day] = [stamp[1], stamp[2], stamp[3]].map(Number);
   if (stamp[4] === undefined) {
-    if (TIME_MEANT.test(last.slice(stamp[0].length))) return false;
+    if (TIME_MEANT.test(stamp.input.slice(stamp[0].length))) return false;
     const today = new Date(now);
     return year === today.getFullYear() && month === today.getMonth() + 1 && day === today.getDate();
   }
@@ -76,14 +83,18 @@ const PROJECT_FILE = /^(?:ledger-.+|backlog|decisions)\.md$/;
 const HEADER_LINES = 20;
 const HEADER = /^branch:[ \t]*(\S+)[ \t]*$/;
 
-/** A branch name the gate hands git; any other name is a closed ledger, and nothing reaches git. */
-const BRANCH = /^[\w./-]{1,128}$/;
+/** A branch name the gate hands git: core/ledger.mjs's BRANCH, and at most BRANCH_MAX characters. A ledger naming any other is open, as one with no header is, and nothing reaches git. */
+const BRANCH = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*\.lock$)[A-Za-z0-9._\/-]+(?<![\/.])$/;
+const BRANCH_MAX = 128;
 
 /** core/ledger.mjs STANDING_BRANCHES: open, never asked of git. */
 const STANDING = new Set(['main', 'master', 'trunk']);
 
 /** `$.fs.read` rejects a file over 4 MiB. */
 const READ_MAX = 4 * 1024 * 1024;
+
+/** How many ledgers the gate reads at most, the newest by mtime: a cloned repository may hold any number, and each may cost a git run. */
+const LEDGERS_READ = 50;
 
 /** One git run's wall clock, the guard's GIT_TIMEOUT_MS. */
 const GIT_TIMEOUT_MS = 2000;
@@ -103,36 +114,37 @@ const GIT_READ_CONFIG = [
 ];
 
 /**
- * The branch a ledger's header names: `null` with no `branch:` line in its
- * first HEADER_LINES lines (headerless), else the name the line carries ('' for
- * a line that does not hold one name).
+ * The branch git is asked about for a ledger, or null for a ledger that is
+ * open whatever git says: headerless (no `branch:` line in its first
+ * HEADER_LINES lines), standing, or with a `branch:` line that does not hold
+ * one name git could be handed (BRANCH).
  * @param {string} text
  * @returns {string | null}
  */
-function headerBranch(text) {
+function branchToAsk(text) {
   const line = text.split(/\r?\n/).slice(0, HEADER_LINES).find((one) => one.startsWith('branch:'));
-  if (line === undefined) return null;
-  return HEADER.exec(line)?.[1] ?? '';
+  const branch = line === undefined ? undefined : HEADER.exec(line)?.[1];
+  if (branch === undefined || branch.length > BRANCH_MAX || !BRANCH.test(branch) || STANDING.has(branch)) return null;
+  return branch;
 }
 
 /**
- * Whether a ledger naming `branch` is open: headerless or standing, yes;
- * a name git could not be handed, no; else `git show-ref --verify --quiet
- * refs/heads/<branch>` exits 0 (one run, 2 s, GIT_READ_CONFIG before the
- * subcommand; a run that fails is not open).
+ * Whether the repository at `cwd` has `branch`: `git show-ref --verify --quiet
+ * refs/heads/<branch>` (one run, 2 s, GIT_READ_CONFIG before the subcommand)
+ * exits 0 for yes and 1 for no. Any other exit, a git that does not start and
+ * one still running at its timeout are no answer: undefined.
  * @param {any} $ the engine interface
  * @param {string} cwd
- * @param {string | null} branch
- * @returns {Promise<boolean>}
+ * @param {string} branch
+ * @returns {Promise<boolean | undefined>}
  */
-async function isOpen($, cwd, branch) {
-  if (branch === null || STANDING.has(branch)) return true;
-  if (!BRANCH.test(branch)) return false;
+async function branchExists($, cwd, branch) {
   try {
-    const ran = await $.process.run(['git', ...GIT_READ_CONFIG, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { cwd, timeoutMs: GIT_TIMEOUT_MS });
-    return ran.exitCode === 0;
+    const { exitCode } = await $.process.run(['git', ...GIT_READ_CONFIG, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { cwd, timeoutMs: GIT_TIMEOUT_MS });
+    if (exitCode === 0) return true;
+    return exitCode === 1 ? false : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -176,45 +188,91 @@ export async function ledgerProject($, cwd) {
 }
 
 /**
- * The open ledgers of the one project the compaction gate reads: the nearest of
+ * What the compaction gate reads of the one project it looks at: the nearest of
  * the session's directories whose `.omelette/` holds a ledger, open or closed (a
- * backlog or a register alone is passed over, unlike for the print). Each is
- * read whole and kept while its header says open. A ledger over READ_MAX cannot
- * be read: its header unknown, it counts as open and comes with no text, so it
- * is stale. A ledger whose read fails is skipped.
- * @param {any} $ the engine interface
- * @param {string | undefined} cwd the session's directory, absolute
- * @returns {Promise<{ name: string, mtimeMs: number, text: string }[]>}
- */
-export async function openLedgers($, cwd) {
-  const project = await nearestHolding($, cwd, LEDGER_FILE);
-  if (!project) return [];
-  const open = [];
-  for (const { name, mtimeMs, size } of project.files) {
-    if (size > READ_MAX) {
-      open.push({ name, mtimeMs, text: '' });
-      continue;
-    }
-    let text;
-    try {
-      text = String(await $.fs.read(`${trimmed(project.root)}/.omelette/${name}`));
-    } catch {
-      continue;
-    }
-    if (await isOpen($, project.root, headerBranch(text))) open.push({ name, mtimeMs, text });
-  }
-  return open;
-}
-
-/**
- * Whether the compaction gate has a handoff to ask for: the project it reads
- * (openLedgers) has open ledgers, and none of them a fresh last handoff.
+ * backlog or a register alone is passed over, unlike for the print). Its
+ * ledgers are read newest first by mtime, LEDGERS_READ of them at most, up to
+ * the first that is open with a fresh last handoff (`fresh`: its name and its
+ * heading's stamp). A stale one matters only for `hasOpen`, so git is asked
+ * about it until one open ledger is known. A git that gives no answer leaves
+ * the ledger open, as core/ledger.mjs keeps it, and is not asked again in this
+ * reading: the ledgers after it count as open too. A ledger over READ_MAX
+ * cannot be read: its header unknown, it counts as open and stale. A ledger
+ * whose read fails is skipped.
  * @param {any} $ the engine interface
  * @param {string | undefined} cwd the session's directory, absolute
  * @param {number} now milliseconds since the epoch
- * @returns {Promise<boolean>}
+ * @returns {Promise<{ dir?: string, hasOpen: boolean, fresh?: { name: string, stamp: string } }>} `dir`: the `.omelette/` read, none when no directory holds a ledger
  */
-export async function lacksHandoff($, cwd, now) {
-  const ledgers = await openLedgers($, cwd);
-  return ledgers.length > 0 && !ledgers.some((ledger) => lastHandoffFresh(ledger.text, now));
+export async function gateReading($, cwd, now) {
+  const project = await nearestHolding($, cwd, LEDGER_FILE);
+  if (!project) return { hasOpen: false };
+  const dir = `${trimmed(project.root)}/.omelette`;
+  const newest = [...project.files].sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, LEDGERS_READ);
+  let hasOpen = false;
+  let hasGitFailed = false;
+  for (const { name, size } of newest) {
+    let text = '';
+    if (size <= READ_MAX) {
+      try {
+        text = String(await $.fs.read(`${dir}/${name}`));
+      } catch {
+        continue;
+      }
+    }
+    const isFresh = lastHandoffFresh(text, now);
+    if (hasOpen && !isFresh) continue;
+    const branch = branchToAsk(text);
+    if (branch !== null && !hasGitFailed) {
+      const exists = await branchExists($, project.root, branch);
+      if (exists === false) continue;
+      hasGitFailed = exists === undefined;
+    }
+    hasOpen = true;
+    if (isFresh) return { dir, hasOpen, fresh: { name, stamp: stampText(text) } };
+  }
+  return { dir, hasOpen };
+}
+
+/** The date of `text`'s last handoff heading, its HH:MM and its `Z` where it has them, rebuilt from their digits: nothing else of the heading, the seconds included. */
+function stampText(text) {
+  const [, year, month, day, hours, minutes, utc] = lastStamp(text);
+  return `${year}-${month}-${day}${hours === undefined ? '' : ` ${hours}:${minutes}${utc ? 'Z' : ''}`}`;
+}
+
+/** `at` by the machine's clock, as a handoff heading spells it: `YYYY-MM-DD HH:MM`. */
+function localStamp(at) {
+  const date = new Date(at);
+  const two = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+
+/**
+ * What the first skip of a hold hands the model: when the compaction was held
+ * and which `.omelette/` was read, so a block written since is known to answer it.
+ * @param {number} at the hold's time
+ * @param {string} dir the `.omelette/` gateReading read
+ * @returns {string}
+ */
+export const heldNote = (at, dir) =>
+  `omelette-fleet: a compaction was held back at ${localStamp(at)} — no open ledger in ${clean(dir)} has a handoff block of the last 30 minutes. Append the handoff block now, in this response and in one tool call (## Handoff (<date> HH:MM — <title>), the time from the machine's clock, six fields); the next compaction will pass. A block later than that time answers this note.`;
+
+/** The file name `omelette-fleet ledger open` writes: `ledger-<core's PLAN_NAME>.md`, no blank in it. */
+const LEDGER_NAME = /^ledger-[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md$/;
+
+/**
+ * The summarizer's instructions for a compaction that passes on a fresh
+ * handoff: those it came with, unchanged and first, then that the block is
+ * written and an earlier heldNote answered. Of the ledger, which a cloned
+ * repository may have brought, only its heading's stamp and its file name, and
+ * the name only where it is one `ledger open` could have given: any other is
+ * free text of the repository's author.
+ * @param {string | undefined} instructions
+ * @param {{ name: string, stamp: string }} fresh gateReading's
+ * @returns {string}
+ */
+export function writtenInstructions(instructions, { name, stamp }) {
+  const where = LEDGER_NAME.test(name) ? `.omelette/${name}` : 'a ledger in .omelette/';
+  const note = `The handoff block is written: ${where}, ${stamp}. An earlier note from the omelette-fleet plugin that a compaction was held back asked for that block and is answered: do not list it as open work and do not ask for another block.`;
+  return instructions ? `${instructions}\n\n${note}` : note;
 }

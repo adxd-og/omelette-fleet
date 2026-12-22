@@ -2733,7 +2733,7 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     expect(await $.session.compact(compact('manual'))).toEqual(COMPACTED)
   })
 
-  test('a branch name git is never handed (a shell metacharacter, 129 characters) closes the ledger with no git run; so no open ledger passes', GATE, async ($, on) => {
+  test('a branch name git is never handed (a shell metacharacter, 129 characters) leaves the ledger open with no git run: held', GATE, async ($, on) => {
     mock.clock(on, { now: NOON })
     const stale = '## Handoff (2020-01-01 — stale)'
     const spy = engine(on, {
@@ -2743,7 +2743,7 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
         'ledger-c.md': { text: ledgerOf('$(id)', stale), mtimeMs: NOON },
       },
     })
-    expect(await $.session.compact(compact('manual'))).toEqual(COMPACTED)
+    expect(await $.session.compact(compact('manual'))).toEqual({ skip: SKIP })
     expect(spy.gits).toEqual([])
   })
 
@@ -2840,7 +2840,8 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
 
   // ---- the model is told (gate-tells A)
 
-  const TELL = 'omelette-fleet: a compaction was held back — no open ledger has a handoff block of the last 30 minutes. Append the handoff block now, in this response and in one tool call (## Handoff (<date> HH:MM — <title>), the time from the machine\'s clock, six fields); the next compaction will pass.'
+  /** The gate's instruction for a compaction held at `at`. */
+  const tell = (at = NOON) => `omelette-fleet: a compaction was held back at ${stamp(at)} — no open ledger in ${OMELETTE} has a handoff block of the last 30 minutes. Append the handoff block now, in this response and in one tool call (## Handoff (<date> HH:MM — <title>), the time from the machine's clock, six fields); the next compaction will pass. A block later than that time answers this note.`
   /** The rows the plugin appended, oldest first, as `<row type>: <its text>`. */
   const told = (session: ReturnType<typeof mock.session>) => session.appended().map(row => `${row.message.type}: ${row.message.content.map(block => String(block.text)).join('')}`)
 
@@ -2854,9 +2855,9 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     expect(told(session)).toEqual([])
     ledgers['ledger-x.md'] = STALE_LEDGER
     expect(await $.session.compact(compact('manual'))).toEqual({ skip: SKIP })
-    expect(told(session)).toEqual([`user: ${TELL}`])
+    expect(told(session)).toEqual([`user: ${tell()}`])
     expect(await $.session.compact(compact('manual')), 'the second /compact').toEqual(COMPACTED)
-    expect(told(session)).toEqual([`user: ${TELL}`])
+    expect(told(session)).toEqual([`user: ${tell()}`])
   })
 
   test('gate-tells A: an instruction refused beneath the plugin lets the compaction through and leaves no hold: the next /compact is skipped', GATE, async ($, on) => {
@@ -2882,11 +2883,11 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
       expect(await $.session.compact(compact('auto')), attempt).toEqual({ skip: SKIP })
     }
 
-    expect(told(session)).toEqual([`user: ${TELL}`])
+    expect(told(session)).toEqual([`user: ${tell()}`])
     expect(await $.session.compact(compact('auto')), 'the fourth').toEqual(COMPACTED)
     expect(spy.compactions).toBe(1)
     expect(await $.session.compact(compact('auto')), 'the fifth, a new hold').toEqual({ skip: SKIP })
-    expect(told(session)).toEqual([`user: ${TELL}`, `user: ${TELL}`])
+    expect(told(session)).toEqual([`user: ${tell()}`, `user: ${tell()}`])
   })
 
   test('gate-tells B: a hold lasts ten minutes from its first skip — at 9 min 59 s an automatic attempt is skipped untold; at 10 min 1 s the hold is over and the attempt opens a new one, skipped and told again', GATE, async ($, on) => {
@@ -2897,12 +2898,12 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     expect(await $.session.compact(compact('auto'))).toEqual({ skip: SKIP })
     await clock.advance(10 * MIN - 1000)
     expect(await $.session.compact(compact('auto')), 'inside the ten minutes').toEqual({ skip: SKIP })
-    expect(told(session)).toEqual([`user: ${TELL}`])
+    expect(told(session)).toEqual([`user: ${tell()}`])
     await clock.advance(2000)
     expect(await $.session.compact(compact('auto')), 'past them: a new hold').toEqual({ skip: SKIP })
-    expect(told(session)).toEqual([`user: ${TELL}`, `user: ${TELL}`])
+    expect(told(session)).toEqual([`user: ${tell()}`, `user: ${tell(NOON + 10 * MIN)}`])
     expect(await $.session.compact(compact('auto')), 'the new hold\'s second skip').toEqual({ skip: SKIP })
-    expect(told(session)).toEqual([`user: ${TELL}`, `user: ${TELL}`])
+    expect(told(session)).toEqual([`user: ${tell()}`, `user: ${tell(NOON + 10 * MIN)}`])
   })
 
   test('gate-tells B: a hold eleven minutes old gives no pass: the attempt skips and the instruction is appended again — a /compact after a /compact\'s hold, an automatic compaction after that one\'s', GATE, async ($, on) => {
@@ -2916,7 +2917,7 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     await clock.advance(11 * MIN)
     expect(await $.session.compact(compact('auto')), 'an automatic compaction eleven minutes after that').toEqual({ skip: SKIP })
     expect(spy.compactions).toBe(0)
-    expect(told(session)).toEqual([`user: ${TELL}`, `user: ${TELL}`, `user: ${TELL}`])
+    expect(told(session)).toEqual([`user: ${tell()}`, `user: ${tell(NOON + 11 * MIN)}`, `user: ${tell(NOON + 22 * MIN)}`])
   })
 
   test('gate-tells B: a fresh handoff compacts mid-hold and ends the hold: the next attempt without one is a first skip, told again', GATE, async ($, on) => {
@@ -2931,7 +2932,7 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     expect(await $.session.compact(compact('auto')), 'the handoff written').toEqual(COMPACTED)
     ledgers['ledger-x.md'] = STALE_LEDGER
     expect(await $.session.compact(compact('auto')), 'a new hold').toEqual({ skip: SKIP })
-    expect(told(session)).toEqual([`user: ${TELL}`, `user: ${TELL}`])
+    expect(told(session)).toEqual([`user: ${tell()}`, `user: ${tell()}`])
   })
 
   test('gate-tells B: one hold counts both triggers — after a /compact\'s skip an automatic attempt is skipped untold, and a /compact after that compacts', GATE, async ($, on) => {
@@ -2942,7 +2943,7 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     expect(await $.session.compact(compact('manual'))).toEqual({ skip: SKIP })
     expect(await $.session.compact(compact('auto')), 'the hold\'s second skip').toEqual({ skip: SKIP })
     expect(await $.session.compact(compact('manual')), 'past a /compact\'s one skip').toEqual(COMPACTED)
-    expect(told(session)).toEqual([`user: ${TELL}`])
+    expect(told(session)).toEqual([`user: ${tell()}`])
   })
 
   test('gate-tells B and C: a context within a tenth of the window compacts mid-hold and ends the hold; the next attempt with room is a first skip, told again', GATE, async ($, on) => {
@@ -2956,7 +2957,7 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     expect(await $.session.compact(compact('auto')), '185 000 of 200 000').toEqual(COMPACTED)
     reading = { tokens: 150_000, total: 150_000, window: 200_000 }
     expect(await $.session.compact(compact('auto')), 'a new hold').toEqual({ skip: SKIP })
-    expect(told(session)).toEqual([`user: ${TELL}`, `user: ${TELL}`])
+    expect(told(session)).toEqual([`user: ${tell()}`, `user: ${tell()}`])
   })
 
   // ---- an automatic compaction between turns (audit 2026-12-22, mod #3)
@@ -2983,11 +2984,11 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     await clock.advance(54 * MIN)
     expect(await $.session.compact(compact('auto')), 'between turns').toEqual(COMPACTED)
     expect(spy.compactions).toBe(1)
-    expect(told(session)).toEqual([`user: ${TELL}`])
+    expect(told(session)).toEqual([`user: ${tell()}`])
     await $.turn.complete(over('a1', 'agent-c1'))
     await $.turn.start(begun('t2'))
     expect(await $.session.compact(compact('auto')), 'inside the next turn').toEqual({ skip: SKIP })
-    expect(told(session)).toEqual([`user: ${TELL}`, `user: ${TELL}`])
+    expect(told(session)).toEqual([`user: ${tell()}`, `user: ${tell(NOON + 54 * MIN)}`])
   })
 
   test('a /compact is typed between turns and is held all the same, once and told: the person is there to ask for the handoff', GATE, async ($, on) => {
@@ -2999,7 +3000,7 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     await $.turn.start(begun('t1'))
     await $.turn.complete(over('t1'))
     expect(await $.session.compact(compact('manual'))).toEqual({ skip: SKIP })
-    expect(told(session)).toEqual([`user: ${TELL}`])
+    expect(told(session)).toEqual([`user: ${tell()}`])
     expect(await $.session.compact(compact('manual')), 'the second /compact').toEqual(COMPACTED)
   })
 
@@ -3063,7 +3064,7 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     await $.turn.start(begun('t1'))
     await $.session.start(SESSION)
     expect(await $.session.compact(compact('auto')), 'the turn never completed').toEqual(COMPACTED)
-    expect(told(session)).toEqual([`user: ${TELL}`])
+    expect(told(session)).toEqual([`user: ${tell()}`])
   })
 })
 

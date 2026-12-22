@@ -421,7 +421,7 @@ test('the git the guard runs in a project runs no program its config names: core
 });
 
 test('the git the mod runs in a project carries the same options before its subcommand', async () => {
-  const { openLedgers } = await import('../mods/omelette-fleet/hooks/handoff.mjs');
+  const { gateReading } = await import('../mods/omelette-fleet/hooks/handoff.mjs');
   const runs = [];
   const $ = {
     fs: {
@@ -430,7 +430,7 @@ test('the git the mod runs in a project carries the same options before its subc
     },
     process: { run: async (argv) => { runs.push(argv); return { exitCode: 0, stdout: '', stderr: '' }; } },
   };
-  assert.equal((await openLedgers($, '/proj')).length, 1);
+  assert.equal((await gateReading($, '/proj', 0)).hasOpen, true);
   assert.deepEqual(runs, [[
     'git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
     '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.process=', '-c', 'filter.lfs.required=false',

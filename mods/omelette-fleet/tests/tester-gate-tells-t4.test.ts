@@ -11,7 +11,7 @@ describe('tester gate-tells Task 4: the instruction at the engine edge', () => {
   const CWD = '/home/op/work'
   const OMELETTE = `${CWD}/.omelette`
   const SKIP = 'no handoff in the last 30 minutes: write one, then compact again'
-  const TELL = 'omelette-fleet: a compaction was held back — no open ledger has a handoff block of the last 30 minutes. Append the handoff block now, in this response and in one tool call (## Handoff (<date> HH:MM — <title>), the time from the machine\'s clock, six fields); the next compaction will pass.'
+  const TELL = `omelette-fleet: a compaction was held back at 2026-10-08 12:00 — no open ledger in ${OMELETTE} has a handoff block of the last 30 minutes. Append the handoff block now, in this response and in one tool call (## Handoff (<date> HH:MM — <title>), the time from the machine's clock, six fields); the next compaction will pass. A block later than that time answers this note.`
   const COMPACTED = { messages: [{ role: 'user' as const, text: 'the summary', toolUses: [] }] }
   const MESSAGES = [{ role: 'user' as const, text: 'Implement Task 4', toolUses: [] }]
   const compact = (trigger: string, more: Record<string, unknown> = {}) => ({ trigger, messages: MESSAGES, ...more }) as never

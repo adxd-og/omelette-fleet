@@ -16,7 +16,8 @@
  * compaction is held while the nearest project of the session's that holds a ledger has open ledgers and no
  * fresh handoff in any of them, three requests at most in a hold of ten
  * minutes, the model told once per hold by a row of the conversation; an
- * automatic one between turns is not.
+ * automatic one between turns is not. One that passes on a fresh handoff tells
+ * the summarizer that the block is written.
  *
  * `$` is always spelled `$.noun.method(...)` literally: the engine scans this
  * source and refuses a call it did not see.
@@ -27,7 +28,7 @@ import type { AgentInfo, EngineInterface, Frozen, FsEntry, PluginOptions, Regist
 import type { FleetState, GateHold } from '../types'
 import { parseSnapshot, snapshotNames } from './feed.mjs'
 import { askGuard, findGuardScript, printHandoff, toPreToolUse, touchedLine, touchedPath } from './guard.mjs'
-import { HANDOFF_MARKER, lacksHandoff, ledgerProject } from './handoff.mjs'
+import { gateReading, HANDOFF_MARKER, heldNote, ledgerProject, writtenInstructions } from './handoff.mjs'
 import { headerRow, historyRows, layout, statusLine } from './layout.mjs'
 import { initialState, MAIN, reduce, roleOf } from './model.mjs'
 import { projectDirs, sessionRoot } from './project.mjs'
@@ -49,9 +50,6 @@ const handoffHold = { plugin: 'omelette-fleet', key: 'handoffHold' } as const
 const GATE_SKIP = 'no handoff in the last 30 minutes: write one, then compact again'
 const GATE_PASS_MS = 10 * 60 * 1000
 const GATE_AUTO_SKIPS = 3
-
-/** What the first skip of a hold hands the model, as a `user` row of the conversation (gate-tells A): never the system prompt. */
-const GATE_TELL = 'omelette-fleet: a compaction was held back — no open ledger has a handoff block of the last 30 minutes. Append the handoff block now, in this response and in one tool call (## Handoff (<date> HH:MM — <title>), the time from the machine\'s clock, six fields); the next compaction will pass.'
 
 /**
  * The pane's tick while it is open: every 250 ms while an agent or a unit runs
@@ -645,16 +643,17 @@ const hasRoom = async ($: EngineInterface): Promise<boolean> => {
 }
 
 /**
- * Hands the model the gate's instruction (GATE_TELL) as a `user` row of the
- * main conversation. Under the automatic trigger it rides the request the skip
- * lets through (gate-tells, probe 2); after a skipped `/compact` it waits for
- * the person's next prompt. An automatic compaction between turns has no
- * request to ride: gateSkip lets it pass and nothing is told. Whether the row
- * was taken: a refusal or a failure is not, and the gate then does not skip.
+ * Hands the model the gate's instruction (handoff.mjs, heldNote) as a `user`
+ * row of the main conversation, never the system prompt (gate-tells A). Under
+ * the automatic trigger it rides the request the skip lets through (gate-tells,
+ * probe 2); after a skipped `/compact` it waits for the person's next prompt.
+ * An automatic compaction between turns has no request to ride: gateAnswer lets
+ * it pass and nothing is told. Whether the row was taken: a refusal or a
+ * failure is not, and the gate then does not skip.
  */
-const tellModel = async ($: EngineInterface): Promise<boolean> => {
+const tellModel = async ($: EngineInterface, text: string): Promise<boolean> => {
   try {
-    const appended = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: GATE_TELL }] } })
+    const appended = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
 
     return appended.deny === undefined
   } catch {
@@ -684,40 +683,67 @@ const isBetweenTurns = async ($: EngineInterface): Promise<boolean> =>
       )
     : mainTurn === null
 
+/** The hold `stored` keeps while it is open: GATE_PASS_MS from its first skip, unless a pass ended it. */
+const openHold = (stored: GateHold | undefined, now: number): GateHold | undefined =>
+  stored !== undefined && now - stored.at <= GATE_PASS_MS ? stored : undefined
+
+/** What the gate answers: `skip` holds the compaction; `fresh` is the handoff one that passes stands on; neither, it passes as it came. */
+type GateAnswer = { readonly skip?: string; readonly fresh?: { readonly name: string; readonly stamp: string } }
+
 /**
- * The handoff gate's skip for a compaction it covers, or none (the compaction
- * goes on). A hold lasts GATE_PASS_MS from its first skip; an older one is
- * over and counts for nothing, so the next attempt opens a new hold. Inside a
- * hold an automatic compaction is skipped until the hold has made
- * GATE_AUTO_SKIPS skips, and a `/compact` is not skipped again. Whatever the
- * hold, an attempt passes when it is automatic and between turns (nobody is
- * there to write a handoff; whoever types a `/compact` is), when the context
- * leaves no room (hasRoom) or when the gate has no handoff to ask for
- * (handoff.mjs, lacksHandoff). A pass ends the hold. The first skip of a hold
- * tells the model (tellModel) before the hold is written: a model not told is
- * not held.
+ * The handoff gate's answer to a manual or automatic compaction of the main
+ * conversation. One with a fresh handoff in an open ledger passes on it
+ * (handoff.mjs, gateReading). A hold lasts GATE_PASS_MS from its first skip; an
+ * older one is over and counts for nothing, so the next attempt opens a new
+ * hold. Inside a hold an automatic compaction is skipped until the hold has
+ * made GATE_AUTO_SKIPS skips, and a `/compact` is not skipped again. Whatever
+ * the hold, an attempt passes when no ledger is open, when it is automatic and
+ * between turns (nobody is there to write a handoff; whoever types a `/compact`
+ * is) or when the context leaves no room (hasRoom). A pass ends the hold. The
+ * first skip of a hold tells the model (tellModel) before the hold is written:
+ * a model not told is not held.
  */
-const gateSkip = async ($: EngineInterface, isAuto: boolean): Promise<string | undefined> => {
+const gateAnswer = async ($: EngineInterface, isAuto: boolean): Promise<GateAnswer> => {
   const now = await $.clock.now()
+  const { dir, hasOpen, fresh } = await gateReading($, await $.session.cwd().catch(() => undefined), now)
   const stored = holdOf((await $.state.get(handoffHold)).value)
-  const hold = stored !== undefined && now - stored.at <= GATE_PASS_MS ? stored : undefined
+  const hold = openHold(stored, now)
   const isSpent = hold !== undefined && hold.skips >= (isAuto ? GATE_AUTO_SKIPS : 1)
 
-  if (isSpent || (isAuto && (await isBetweenTurns($))) || !(await hasRoom($)) || !(await lacksHandoff($, await $.session.cwd().catch(() => undefined), now))) {
+  if (fresh !== undefined || dir === undefined || !hasOpen || isSpent || (isAuto && (await isBetweenTurns($))) || !(await hasRoom($))) {
     if (stored !== undefined) {
       await $.state.set(handoffHold, { at: now, skips: 0 })
     }
 
-    return undefined
+    return { fresh }
   }
 
-  if (hold === undefined && !(await tellModel($))) {
-    return undefined
+  if (hold === undefined && !(await tellModel($, heldNote(now, dir)))) {
+    return {}
   }
 
   await $.state.set(handoffHold, { at: hold?.at ?? now, skips: (hold?.skips ?? 0) + 1 })
 
-  return GATE_SKIP
+  return { skip: GATE_SKIP }
+}
+
+/**
+ * The handoff gate's answer to a precompute pass of the main conversation,
+ * whose summary is kept for the next compaction: held while a hold is open and
+ * no handoff is fresh, since a summary made before the block is written would
+ * list it as owed. It tells nobody and leaves the hold as it is.
+ */
+const precomputeAnswer = async ($: EngineInterface): Promise<GateAnswer> => {
+  const now = await $.clock.now()
+
+  if (openHold(holdOf((await $.state.get(handoffHold)).value), now) === undefined) {
+    return {}
+  }
+
+  const { fresh } = await gateReading($, await $.session.cwd().catch(() => undefined), now)
+
+  // Its summary is kept for the next compaction, so it too is told that the block is written.
+  return fresh === undefined ? { skip: GATE_SKIP } : { fresh }
 }
 
 /** The text style of a tone; none in the ASCII form, where liveness is the ▶ alone. */
@@ -912,17 +938,26 @@ export const register: Register = (on, options) => {
     return text ? { ...result, additionalContext: [...(result.additionalContext ?? []), text] } : result
   }).catch(($, e, next) => next(e))
 
-  // The handoff gate, off by default: a manual or automatic compaction of the main conversation is held while the nearest project
-  // of the session's that holds a ledger has open ledgers and no handoff of the last 30 minutes in any of them (gateSkip). An automatic
-  // one between turns, a sub-agent's own, a plugin's and a precompute pass.
+  // The handoff gate, off by default. A manual or automatic compaction of the main conversation is held while the nearest
+  // project of the session's that holds a ledger has an open one and no open one has a handoff of the last 30 minutes. It
+  // passes once the hold is spent, when the context has no room left and, an automatic one, between turns (gateAnswer). One
+  // that passes on a fresh handoff tells the summarizer that the block is written; any other keeps its own instructions. A
+  // precompute pass is held only inside an open hold (precomputeAnswer). A sub-agent's own compaction and a plugin's always
+  // pass, and so does everything when the gate fails or is off.
   on('session.compact', async ($, e, next) => {
-    if (options.handoffGate !== true || (e.trigger !== 'manual' && e.trigger !== 'auto') || e.agentId !== undefined) {
+    const isGated = e.trigger === 'manual' || e.trigger === 'auto' || e.trigger === 'precompute'
+
+    if (options.handoffGate !== true || !isGated || e.agentId !== undefined) {
       return next(e)
     }
 
-    const skip = await gateSkip($, e.trigger === 'auto').catch(() => undefined)
+    const answer = await (e.trigger === 'precompute' ? precomputeAnswer($) : gateAnswer($, e.trigger === 'auto')).catch((): GateAnswer => ({}))
 
-    return skip === undefined ? next(e) : { skip }
+    if (answer.skip !== undefined) {
+      return { skip: answer.skip }
+    }
+
+    return next(answer.fresh === undefined ? e : { ...e, instructions: writtenInstructions(e.instructions, answer.fresh) })
   }).catch(($, e, next) => next(e))
 
   on('session.measure', async ($, e, next) => {
