@@ -11,7 +11,7 @@
  * (id, progress token, abort signal, notify) and drops the response of a
  * request the client cancelled. `serve` drains that table before it exits
  * when stdin closes or stdout fails (the client stopped reading); on SIGTERM,
- * SIGHUP or SIGINT it exits at once.
+ * SIGHUP or SIGINT it reads no further frame and exits at once.
  */
 import { stderrClosed, stderrWritable } from './log.mjs';
 /**
@@ -322,11 +322,14 @@ export function serve({ serverInfo, tools, callTool, instructions, log = () => {
   // server `call` started is in it, a vendor CLI (a group of its own) is not.
   // Without a handler the default action kills this process alone and
   // leaves every vendor process group it started running with no bound.
+  // Nothing more is read: a call accepted now would start a vendor process
+  // that no shutdown is left to kill.
   // The shutdown runs at once; the exit waits for what stdout already holds
   // (an answer written after stdin closed), 1 s at most.
   for (const sig of ['SIGTERM', 'SIGHUP', 'SIGINT']) {
     process.on(sig, () => {
       log(`${sig}: shutting down`);
+      stopReading();
       runShutdown();
       flushAndExit(1000);
     });

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHandler, createLineSplitter, DEBUG_META_VAR, DEFAULT_PROTOCOL, MAX_FRAME_BYTES, serve } from '../core/jsonrpc.mjs';
@@ -283,4 +283,46 @@ test('serve: stdin end waits for a call in flight, answers it, and only then exi
   const msg = JSON.parse(frames[0]);
   assert.equal(msg.id, 1);
   assert.equal(msg.result.content[0].text.length, 'late answer '.length + 1024 * 1024);
+});
+
+test('serve: a tools/call that arrives after SIGTERM, while an answer nobody reads is being flushed, starts nothing', { timeout: 20_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'omelette-serve-term-'));
+  const script = join(dir, 'server.mjs');
+  const calls = join(dir, 'calls');
+  const sent = join(dir, 'second-sent');
+  writeFileSync(calls, '');
+  writeFileSync(script, [
+    "import { appendFileSync, existsSync } from 'node:fs';",
+    `import { serve } from ${JSON.stringify(new URL('../core/jsonrpc.mjs', import.meta.url).href)};`,
+    'serve({',
+    '  serverInfo: { name: "s", version: "0" }, tools: [],',
+    '  log: (m) => process.stderr.write(m + "\\n"),',
+    // A megabyte that the test never reads: the flush lasts its whole second.
+    `  callTool: async (name) => { appendFileSync(${JSON.stringify(calls)}, name + "\\n"); process.stderr.write("called " + name + "\\n"); return { text: "x".repeat(1024 * 1024) }; },`,
+    // Holds the shutdown until the second frame is in the pipe, so the flush always finds it there.
+    `  onShutdown: () => { const end = Date.now() + 5000; while (!existsSync(${JSON.stringify(sent)}) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10); },`,
+    '});',
+  ].join('\n'));
+  const child = spawn(process.execPath, [script], { stdio: ['pipe', 'pipe', 'pipe'] });
+  try {
+    child.stdin.on('error', () => {});
+    child.stderr.setEncoding('utf8');
+    let err = '';
+    const said = (text) => new Promise((resolve) => {
+      const look = () => { if (err.includes(text)) { child.stderr.removeListener('data', look); resolve(); } };
+      child.stderr.on('data', look);
+      look();
+    });
+    child.stderr.on('data', (c) => { err += c; });
+    const exited = new Promise((resolve) => child.on('exit', (code, signal) => resolve({ code, signal })));
+    const call = (id, name) => `${JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name } })}\n`;
+    child.stdin.write(call(1, 'first'));
+    await said('called first');
+    child.kill('SIGTERM');
+    await said('SIGTERM: shutting down');
+    await new Promise((resolve) => child.stdin.write(call(2, 'second'), resolve));
+    writeFileSync(sent, '');
+    assert.deepEqual(await exited, { code: 0, signal: null });
+    assert.equal(readFileSync(calls, 'utf8'), 'first\n');
+  } finally { child.kill('SIGKILL'); }
 });
