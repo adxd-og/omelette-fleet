@@ -467,15 +467,16 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
     if (cfg.refusal) return { text: `Error: ${cfg.refusal}`, isError: true };
 
     // model: an explicit arg is validated hard; a configured default that is
-    // not in the catalog is ignored with a warning (vendor default applies).
+    // not in the catalog is ignored, with a warning below that names what runs.
     // A tool's `modelKey` names the config key its default comes from.
     let model = typeof args.model === 'string' ? args.model.trim() : '';
     let modelFrom = model ? 'call' : '';
     const key = tool.modelKey || 'model';
     const configuredModel = cfg.values[key];
+    let offCatalog = false;
     if (!model && configuredModel) {
       if (unit.catalog.isAllowedModel(configuredModel)) { model = configuredModel; modelFrom = 'config'; }
-      else warnOnce(`config: default ${key} "${configuredModel}" is not in the catalog — using the vendor default`);
+      else offCatalog = true;
     }
     // The model the run is pinned to. A paired unit's adapter pins the catalog
     // head when nothing names a model (codex: `--ignore-user-config` leaves no
@@ -515,6 +516,13 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
     const runs = unit.runsAs && !modelRefused && !effortRefused
       ? unit.runsAs({ model, modelFrom, effort, effortFrom })
       : { model: pinnedModel, effort };
+    if (offCatalog) {
+      // What runs instead: a paired unit and one with `runsAs` pin the catalog
+      // head themselves, which an effort may move within its family.
+      const head = unit.pairedEffort || unit.runsAs ? unit.catalog.ids[0] : '';
+      const moved = head && runs.model && runs.model !== head ? `, moved by the effort to "${runs.model}"` : '';
+      warnOnce(`config: default ${key} "${configuredModel}" is not in the catalog — using ${head ? `the catalog head "${head}"${moved}` : 'the vendor default'}`);
+    }
 
     // What the adapter actually asked the vendor for, when the runtime named
     // nothing. Declared here so `finish()` below closes over it.

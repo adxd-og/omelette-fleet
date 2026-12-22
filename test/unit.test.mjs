@@ -954,3 +954,31 @@ test('a tool\'s modelKey must name a config key of the unit', () => {
   assert.doesNotThrow(() => withKey('model'));
   assert.doesNotThrow(() => withKey('testModel'));
 });
+
+/* ── Debt C5 ─────────────────────────────────────────────────────────────── */
+
+/** Everything written to stderr while `fn` runs, as one string. */
+async function stderrOf(fn) {
+  const write = process.stderr.write;
+  let out = '';
+  process.stderr.write = (chunk) => { out += chunk; return true; };
+  try { await fn(); } finally { process.stderr.write = write; }
+  return out;
+}
+
+const oneTool = (run, overrides = {}) => fakeUnit({
+  tools: [{ name: 'fake_one', kind: 'research', description: 'd', inputSchema: { type: 'object', properties: {} }, run }], ...overrides,
+});
+
+test('the warning for a configured model outside the catalog names what runs instead', async () => {
+  const run = (_a, ctx) => `model=${ctx.model}`;
+  const config = { units: { fake: { model: 'm-gone' } } };
+  const warned = async (overrides, cfg = config) => (await stderrOf(() => createUnitRuntime(oneTool(run, overrides), env(cfg)).callTool('fake_one', {})))
+    .split('\n').find((l) => l.includes('"m-gone" is not in the catalog')) || '';
+  assert.match(await warned({}), /using the vendor default$/);
+  assert.match(await warned({ pairedEffort: true }), /using the catalog head "m-fast"$/);
+  // A unit whose ids carry their level (mistral) pins the head itself, and an effort may move it.
+  const runsAs = ({ model, effort }) => ({ model: effort === 'low' ? 'm-deep' : model || 'm-fast', effort });
+  assert.match(await warned({ runsAs }), /using the catalog head "m-fast"$/);
+  assert.match(await warned({ runsAs }, { units: { fake: { model: 'm-gone', effort: 'low' } } }), /"m-deep"/);
+});
