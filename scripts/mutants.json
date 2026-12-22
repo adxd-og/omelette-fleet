@@ -317,8 +317,8 @@
   {
     "id": "unit-unknown-model-allowed",
     "file": "core/unit.mjs",
-    "find": "if (model && !unit.catalog.isAllowedModel(model)) {",
-    "replace": "if (false) {",
+    "find": "const modelRefused = !!model && !unit.catalog.isAllowedModel(model);",
+    "replace": "const modelRefused = false;",
     "breaks": "a model id outside the catalog reaches the vendor CLI"
   },
   {

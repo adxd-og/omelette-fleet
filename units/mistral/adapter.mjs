@@ -25,6 +25,9 @@
  * under `<OS temp>/omelette-mistral-repro/`, Vibe given bash only there, every
  * bash command run by the repro home's wrapper under Seatbelt (repro.sb), the
  * clone's diff appended by the adapter under its own heading, nothing applied.
+ * A run that changed the clone and ended with no final text, or on a backend
+ * failure, returns that diff as a partial answer whose first line says how the
+ * run ended; with the clone unchanged it is the error it would be for review.
  * No read_file or grep: they run in Vibe's own process, outside the kernel, and
  * read_file follows a symlink out of the workdir despite `outside_workdir =
  * "deny"` (probe 2026-11-06) — one a bash command may plant in the clone.
@@ -382,7 +385,11 @@ function unknownWarning(warnings, homes) {
  * unit's home, the directory of `wrapper`: a setting the unit passed may have
  * been ignored), a backend failure
  * (`outcome: infrastructure_failure` or `error.code: backend_error`, the one
- * refusal review retries), then an empty answer. Denied tool calls and
+ * refusal review retries), then an empty answer. Those last two passed every
+ * check, so their error carries `unfinished`: the same result for what the run
+ * did leave (its text, if any, the footer, at least one marker) and `ended`,
+ * the line saying how it ended — reproOnce returns it when the clone changed.
+ * Denied tool calls and
  * warnings about files outside the home are counted into the footer
  * (`denied=<n>`, `file-warnings=<n>`). `text` is
  * the answer, the footer after a blank line, then any marker
@@ -454,21 +461,14 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
   const warnings = Array.isArray(exp.warnings) ? exp.warnings : [];
   const denied = warnings.filter(isDeniedCall).length;
   const fileWarnings = warnings.filter((w) => isFileWarning(w, homes)).length;
-  // Vibe's backend, not the run, failed: review runs it once more (isDeterministic knows it by BACKEND_FAILED, before
-  // its list); repro never does.
-  if (exp.outcome === 'infrastructure_failure' || error.code === 'backend_error') {
-    const why = vibeText(error.message || exp.outcome);
-    throw new Error(`${BACKEND_FAILED} (${why}) — ${profile === 'repro' ? 'not retried: a repro run is never re-run' : 'retried'}`);
-  }
-  const answer = String(res.stdout || '').trim();
-  if (!answer) throw new Error(`mistral: produced no answer (outcome=${vibeText(exp.outcome)}, exit=${res.code})`);
 
+  const answer = String(res.stdout || '').trim();
   const cost = exp.cost_usd; // Number(null) is 0: a missing estimate must not print as $0.00
-  // The unit id that ran, after an effort's move: the spool record keeps the configured model.
+  // The unit id that ran, after an effort's move.
   const footer = `_(vibe: model=${requested} · outcome=${vibeText(exp.outcome)} · steps=${vibeCount(exp.steps)} · est. $${Number.isFinite(cost) ? cost.toFixed(2) : '?'}${denied ? ` · denied=${denied}` : ''}${fileWarnings ? ` · file-warnings=${fileWarnings}` : ''} · export=${exportPath || '(not kept)'})_`;
   const u = exp.usage && typeof exp.usage === 'object' ? exp.usage : null;
   const usage = u ? { input: u.input_tokens ?? null, output: u.output_tokens ?? null, cachedInput: u.cached_input_tokens ?? null, reasoning: null } : null;
-  let r = { text: `${answer}\n\n${footer}`, usage, footer };
+  let r = { text: answer ? `${answer}\n\n${footer}` : footer, usage, footer };
   // Repro's limits come from reproTimeoutS: its markers say which key to raise.
   const key = profile === 'repro' ? { key: 'reproTimeoutS' } : {};
   if (res.cancelled) r = withPartial(r, partialMark('mistral', 'cancelled'));
@@ -477,6 +477,19 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
     r = withPartial(r, partialMark('mistral', 'deadline', { limit: timeoutS - 15, ...key }));
   } else if (res.code !== 0) r = withPartial(r, partialMark('mistral', 'exited', { code: res.code }));
   if (res.capped) r = withPartial(r, partialMark('mistral', 'capped', { outputCap }));
+
+  const refusal = (message, how, status) => {
+    const kept = r.partial ? r : withPartial(r, partialMark('mistral', 'status', { status }));
+    const ended = `_(vibe: the run ended ${how} — outcome=${vibeText(exp.outcome)}, exit=${res.code}; what it changed in the clone is below)_`;
+    return Object.assign(new Error(message), { unfinished: { ...kept, ended } });
+  };
+  // Vibe's backend, not the run, failed: review runs it once more (isDeterministic knows it by BACKEND_FAILED, before
+  // its list); repro never does.
+  if (exp.outcome === 'infrastructure_failure' || error.code === 'backend_error') {
+    const why = vibeText(error.message || exp.outcome);
+    throw refusal(`${BACKEND_FAILED} (${why}) — ${profile === 'repro' ? 'not retried: a repro run is never re-run' : 'retried'}`, `on a backend failure (${why})`, 'backend failure');
+  }
+  if (!answer) throw refusal(`mistral: produced no answer (outcome=${vibeText(exp.outcome)}, exit=${res.code})`, 'with no final text', 'no final text');
   return r;
 }
 
@@ -523,20 +536,34 @@ const isDeterministic = (e) => {
   return !message.startsWith(BACKEND_FAILED) && NEVER_RERUN.test(message);
 };
 
+/** The id's own name states its level (`glm-5-3-low`, `mistral-medium-3.5-off`); a family's plain id (`glm-5-3`) does not. */
+const statesLevel = (id) => id.endsWith(`-${catalog.find(id).effort}`);
+
 /**
- * The alias the run asks for: the named (or configured) model, moved within its
- * family to an effort the call or the operator asked for (`effortFrom` 'call' |
- * 'config'); the built-in effort never moves a named alias. A level the family
- * lacks keeps the model, logged. Reported through `usedModel`.
+ * The effort that may move the model within its family: the call's, or the
+ * operator's (file or env) unless the call named an id that states its level —
+ * the caller chose that one; a plain id names a family. The built-in effort
+ * moves nothing.
+ */
+const movingEffort = ({ model, modelFrom, effort, effortFrom }) => (
+  effortFrom === 'call' || (effortFrom === 'config' && !(modelFrom === 'call' && statesLevel(model))) ? effort : '');
+
+/** The id the run asks for and the level that id carries: what the feed and the record name (core/unit.mjs, `runsAs`). */
+function runsAs(o) {
+  const model = resolveAlias(o.model || catalog.ids[0], movingEffort(o));
+  return { model, effort: catalog.find(model).effort };
+}
+
+/**
+ * The id the run asks for (runsAs), reported through `usedModel`. A level the
+ * family lacks keeps the model, logged.
  */
 function pickAlias(ctx) {
-  const model = ctx.model || catalog.ids[0];
-  const asked = ctx.effortFrom === 'call' || ctx.effortFrom === 'config' ? ctx.effort : '';
-  const alias = asked ? resolveAlias(model, asked) : model;
-  const own = (catalog.find(model) || {}).effort;
-  if (asked && alias === model && own !== asked) ctx.log(`effort ${asked} is not offered by ${model}'s family — running ${model}`);
-  ctx.usedModel(alias);
-  return alias;
+  const { model, effort } = runsAs(ctx);
+  const asked = movingEffort(ctx);
+  if (asked && effort !== asked) ctx.log(`effort ${asked} is not offered by ${model}'s family — running ${model}`);
+  ctx.usedModel(model);
+  return model;
 }
 
 /**
@@ -637,7 +664,7 @@ async function reviewOnce(ctx, { prompt, workdir, requested }) {
     });
     return answerFrom(ctx, res, { outDir, requested, profile: 'review', timeoutS: ctx.cfg.timeoutS, wrapper: join(vibeHome, 'shell.sh') });
   } finally {
-    releaseWorkDir(outDir);
+    releaseWorkDir(outDir, { log: ctx.log });
   }
 }
 
@@ -653,7 +680,9 @@ async function reviewOnce(ctx, { prompt, workdir, requested }) {
  * model's text unable to pass for the adapter's lines (neutraliseModelText) —
  * then the clone's diff under the adapter's own heading, taken once the clone
  * is made the adapter's own again (fixModes); a diff that fails is one line,
- * never the answer's loss. The run's directory goes afterwards unless
+ * never the answer's loss. A run that ended without an answer (extractResult's
+ * `unfinished`) is answered by its diff, or by its own error when the clone is
+ * unchanged. The run's directory goes afterwards unless
  * `reproKeep`, and then the answer's last line names the clone; a removal that
  * fails is a log line.
  */
@@ -721,15 +750,28 @@ async function reproOnce(ctx, { prompt, cwd, requested }) {
     // A command that swapped the clone or tmp for a link would point the adapter's chmod and git at the operator's files.
     assertRun(run);
     // Before answerFrom: the real footer and markers come after the model's text, which can pass for none of them.
-    const r = answerFrom(ctx, { ...res, stdout: neutraliseModelText(res.stdout) }, { outDir: run.out, requested, profile: 'repro', timeoutS: ctx.cfg.reproTimeoutS, wrapper: join(vibeHome, 'shell.sh') });
-    fix();
-    let text;
+    let r;
+    let unanswered = null;
     try {
-      text = appendPatch(dirtyLine + r.text, cloneDiff(run.clone));
+      r = answerFrom(ctx, { ...res, stdout: neutraliseModelText(res.stdout) }, { outDir: run.out, requested, profile: 'repro', timeoutS: ctx.cfg.reproTimeoutS, wrapper: join(vibeHome, 'shell.sh') });
+    } catch (e) {
+      if (!e.unfinished) throw e;
+      unanswered = e;
+      r = e.unfinished;
+    }
+    fix();
+    let diff = '';
+    let lost = '';
+    try {
+      diff = cloneDiff(run.clone);
     } catch (e) {
       const why = String((e && e.message) || e).trim().split(/\r\n|\r|\n/).pop().slice(-200);
-      text = `${dirtyLine}${r.text}\n\n_(diff unavailable: ${why}; set mistral.reproKeep=true to inspect the clone)_`;
+      lost = `diff unavailable: ${why}; set mistral.reproKeep=true to inspect the clone`;
     }
+    if (unanswered && lost) throw new Error(`${unanswered.message}; ${lost}`);
+    if (unanswered && !diff) throw unanswered;
+    const answer = `${unanswered ? `${r.ended}\n\n` : ''}${dirtyLine}${r.text}`;
+    const text = lost ? `${answer}\n\n_(${lost})_` : appendPatch(answer, diff);
     return { ...r, text: text + kept };
   } catch (e) {
     if (keep) throw new Error(`${(e && e.message) || e}${kept}`);
@@ -808,6 +850,7 @@ export default defineUnit({
   supportedModes: { 'read-only': true, 'workspace-write': null },
   auth: { detect: (stderr) => AUTH_RE.test(stderr), help: AUTH_HELP },
   catalog,
+  runsAs,
   tools: [
     {
       name: 'mistral_security_review',

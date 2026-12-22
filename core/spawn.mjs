@@ -71,6 +71,7 @@
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmdirSync, rmSync } from 'node:fs';
 import { delimiter, isAbsolute } from 'node:path';
+import { makeLog } from './log.mjs';
 
 export const OUTPUT_CAP = 400000;
 export const STDERR_CAP = 8192;
@@ -153,15 +154,18 @@ export function takeWorkDir(prefix) {
  * The call is done with `dir`: no longer listed, and removed (recursive, force) — or, with `keep`, left to the caller.
  * With `ifEmpty`, one rmdir: a directory holding anything (an image run's artifact) is left to the caller, never thrown
  * over. Only a directory takeWorkDir listed is removed: one it never listed (a caller's `cwd` passed by mistake) and a
- * second release of the same one are left alone. A recursive removal that throws throws, as the bare rmSync did.
+ * second release of the same one are left alone. Never throws: every caller releases in a `finally`, where a throw
+ * would replace the run's answer or its own error. A recursive removal that fails is one `log` line, the path and the
+ * error's code, and what still stands is left there.
  */
-export function releaseWorkDir(dir, { keep = false, ifEmpty = false } = {}) {
+export function releaseWorkDir(dir, { keep = false, ifEmpty = false, log = makeLog('omelette-fleet') } = {}) {
   if (!WORK_DIRS.delete(dir)) return;
   if (ifEmpty) {
     try { rmdirSync(dir); } catch { /* holds something, or cannot be removed: left to the caller */ }
     return;
   }
-  if (!keep) rmSync(dir, { recursive: true, force: true });
+  if (keep) return;
+  try { rmSync(dir, { recursive: true, force: true }); } catch (e) { log(`work dir not removed: ${dir} — ${(e && e.code) || e}`); }
 }
 
 /**

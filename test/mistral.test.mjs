@@ -283,7 +283,7 @@ test('effort low on the head resolves to mistral-large-4-0-3-low: omelette-mistr
   const { argv } = w.spawns()[0];
   assert.equal(argv[argv.indexOf('--model') + 1], 'omelette-mistral-large-4-0-3-low');
   assert.deepEqual(w.used, ['mistral-large-4-0-3-low']);
-  assert.match(r.text, /_\(vibe: model=mistral-large-4-0-3-low · /, 'the footer names the alias that ran; the spool record keeps the configured model');
+  assert.match(r.text, /_\(vibe: model=mistral-large-4-0-3-low · /, 'the footer names the alias that ran');
 });
 
 // Coordinator's fix 1: only an effort the call or the operator asked for moves an alias.

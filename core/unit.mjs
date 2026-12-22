@@ -24,6 +24,7 @@
  *   supportedModes: { 'read-only': true, 'workspace-write': true|null },   // null = refuse that level
  *   auth: { detect: (stderr) => bool, help: 'run `codex login`' },         // checked on empty-stdout runs only
  *   pairedEffort: true,                  // optional boolean, default false: see EFFORT below
+ *   runsAs: ({ model, modelFrom, effort, effortFrom }) => ({ model, effort }), // optional: see EFFORT below
  *   measured: '0.166.0',                 // the vendor CLI version this release was live-gated on (docs/MEASUREMENTS.md)
  *   floor: { version, need },            // optional: the oldest CLI whose flags the unit passes, and what it needs it for
  *   catalog: makeCatalog({...}),
@@ -45,7 +46,7 @@
  * of its own to every unit — `<unit>_result`, which hands back an answer the
  * client dropped — unless the adapter already declares that name.
  * Every other kind gets `run(args, ctx)` with ctx = { cfg, mode, model, effort,
- * effortFrom, spawn, retry, log, catalog, home, signal, usedModel }
+ * effortFrom, modelFrom, spawn, retry, log, catalog, home, signal, usedModel }
  * and returns a string or { text, usage?, isError?, partial? }.
  * EFFORT: `ctx.effort` is the call's `effort`, else the configured one (the
  * built-in included) when the catalog lists it, else ''. A unit that declares
@@ -64,6 +65,13 @@
  * what its adapter pins — while `ctx.model` stays the explicit or configured
  * one ('' when nothing named a model). Any other unit's unnamed model stays
  * `null` in the feed: the vendor's own default.
+ * A unit whose ids carry their level (mistral) may run another id, at another
+ * level, than the two the runtime resolved. It declares `runsAs`, a pure
+ * function of them and of where each came from (`modelFrom` is 'call' |
+ * 'config', the built-in included, | ''), which answers the pair the run will
+ * have: the feed and the record carry that pair, `ctx` still the resolved one.
+ * It is not asked about a model or an effort the catalog refuses: that call
+ * runs nothing and is filed under what it asked.
  * `ctx.spawn({ args, cwd?, stdinText?, extraEnv?, hardKillMs?, outputCap?, killGroupOnExit?, outFd?, wrap? })`
  * resolves to core/spawn.mjs's result — `{ stdout, stderr, code, signal,
  * killed, capped }`. Both bounds come from the unit's config (`timeoutS`,
@@ -453,10 +461,11 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
     // not in the catalog is ignored with a warning (vendor default applies).
     // A tool's `modelKey` names the config key its default comes from.
     let model = typeof args.model === 'string' ? args.model.trim() : '';
+    let modelFrom = model ? 'call' : '';
     const key = tool.modelKey || 'model';
     const configuredModel = cfg.values[key];
     if (!model && configuredModel) {
-      if (unit.catalog.isAllowedModel(configuredModel)) model = configuredModel;
+      if (unit.catalog.isAllowedModel(configuredModel)) { model = configuredModel; modelFrom = 'config'; }
       else warnOnce(`config: default ${key} "${configuredModel}" is not in the catalog — using the vendor default`);
     }
     // The model the run is pinned to. A paired unit's adapter pins the catalog
@@ -491,6 +500,13 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
       }
     }
 
+    const modelRefused = !!model && !unit.catalog.isAllowedModel(model);
+    const effortRefused = !!effort && unit.catalog.efforts.length > 0 && !unit.catalog.isAllowedEffort(effort);
+    // What the feed and the record name: the pair the run will have (runsAs, EFFORT in the header).
+    const runs = unit.runsAs && !modelRefused && !effortRefused
+      ? unit.runsAs({ model, modelFrom, effort, effortFrom })
+      : { model: pinnedModel, effort };
+
     // What the adapter actually asked the vendor for, when the runtime named
     // nothing. Declared here so `finish()` below closes over it.
     let reportedModel = '';
@@ -504,7 +520,7 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
     const resultId = makeResultId(++resultSeq);
     const startedAt = new Date().toISOString();
     const t0 = Date.now();
-    const token = status.start(name, promptText, pinnedModel, effort, resultId);
+    const token = status.start(name, promptText, runs.model, runs.effort, resultId);
     if (token) openTokens.add(token);
     // Progress exists for one reason: a stdio tool call that sends neither a
     // response nor a `notifications/progress` for 30 minutes is aborted for
@@ -581,8 +597,8 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
           tool: name,
           // Never empty: what the caller or the config asked for, else what
           // the adapter says it pinned, else the vendor's own choice, named.
-          model: pinnedModel || reportedModel || VENDOR_DEFAULT_MODEL,
-          effort,
+          model: runs.model || reportedModel || VENDOR_DEFAULT_MODEL,
+          effort: runs.effort,
           // The tokens the adapter reported — the SAME object the status feed's
           // `end` event carries — or null when the vendor said nothing about
           // them (every image run, a stream that carried no counts). The header
@@ -610,10 +626,10 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
       return finish(`Error: unit "${unit.name}" is disabled in the fleet config (${cfg.configPath}).`, true);
     }
 
-    if (model && !unit.catalog.isAllowedModel(model)) {
+    if (modelRefused) {
       return finish(`Error: unknown model "${model}". Allowed: ${unit.catalog.modelEnum().join(', ')}. Call ${unit.name}_models for guidance.`, true);
     }
-    if (effort && unit.catalog.efforts.length && !unit.catalog.isAllowedEffort(effort)) {
+    if (effortRefused) {
       return finish(`Error: unknown effort "${effort}". Allowed: ${unit.catalog.effortEnum().join(', ')}.`, true);
     }
     if (tool.mutateGate) {
@@ -627,6 +643,7 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
       model,
       effort,
       effortFrom,
+      modelFrom,
       log,
       usedModel,
       catalog: unit.catalog,
