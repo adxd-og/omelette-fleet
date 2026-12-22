@@ -2,8 +2,8 @@
  * omelette-fleet :: test/gemini-allow-read.test.mjs
  * `gemini.allowRead`: the CLI knows the key from the unit's extraSchema, and a
  * run agy ended on a refused tool call says which list refused it. agy's own
- * advice there names the operator's settings.json, whose allow list a research
- * run no longer uses (what the argv carries: test/gemini-mode-pin.test.mjs).
+ * advice there names the operator's settings.json, whose allow list no run of
+ * the unit uses (what the argv carries: test/gemini-mode-pin.test.mjs).
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -86,11 +86,13 @@ test('a stderr that names no refused call is passed on as it is', async () => {
   assert.equal(await ended({ stderr: 'boom' }), 'Gemini error: agy produced no output: boom');
 });
 
-test('an accept-edits run is under the operator\'s own rules, so agy\'s advice stands alone', async () => {
+test('an accept-edits run is under the unit\'s own list too, and gemini.allowRead, which it does not take, is not advised', async () => {
   const stderr = refusal('read_file');
-  const plain = `Gemini error: agy produced no output: ${stderr}`;
-  assert.equal(await ended({ stderr }, { tool: 'gemini_image', args: { prompt: 'a cat' } }), plain);
-  assert.equal(await ended({ stderr }, { config: { mode: 'workspace-write' }, env: { OMELETTE_ALLOW_WRITE: 'gemini' } }), plain);
+  const said = `Gemini error: agy produced no output: ${stderr}${OWN_LIST}`;
+  assert.equal(await ended({ stderr }, { tool: 'gemini_image', args: { prompt: 'a cat' } }), said);
+  for (const allowRead of [false, true]) {
+    assert.equal(await ended({ stderr }, { config: { mode: 'workspace-write', allowRead }, env: { OMELETTE_ALLOW_WRITE: 'gemini' } }), said);
+  }
 });
 
 test('a refused file read whose first sentence fell off the stderr tail still names gemini.allowRead', async () => {

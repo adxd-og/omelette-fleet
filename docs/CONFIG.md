@@ -493,7 +493,7 @@ Booleans accept JSON booleans and the strings `1/true/on/yes` and `0/false/off/n
 | `webSearch` | — | research: `web_search,web_fetch`, or refused when `false`; review: never web | research: the CLI's own web mode, or `-c web_search="disabled"` when `false`; review: always `"disabled"` | — (no web tool is ever given) |
 | `cancel` | yes — the runtime honours it for every unit | yes | yes | yes |
 | `imageMaxTurns` | — | image runs only | — | — |
-| `allowRead` | research and deep research: `read_file(*)` in the unit's own agy allow list; not read by a `gemini_research` run in `workspace-write` with a `cwd`, which is under your own agy settings | — | — | — |
+| `allowRead` | research and deep research: `read_file(*)` in the unit's own agy allow list; not read by a `gemini_research` run in `workspace-write` with a `cwd`, whose list is always empty | — | — | — |
 
 Keys that a unit ignores are still valid config — they are simply never read. An unknown key *name* warns and is ignored, in `defaults` as well as in `units.<unit>`; so do, once each, an unknown unit under `units`, a unit entry that is not an object (`units.<name>: false`) and an unknown top-level block. One consequence of `defaults` being checked per unit: a key that is valid for one unit only (`imageMaxTurns`) warns for the units that do not know it, so put unit-specific extras under `units.<unit>`.
 

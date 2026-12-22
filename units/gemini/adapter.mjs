@@ -34,8 +34,8 @@
  * "raise gemini.timeoutS" would send the operator after a limit that held.
  *
  * READ-ONLY POSTURE — the unit runs agy with no kernel sandbox; its `--mode`
- * is a permission policy. Every spawn that is not accept-edits passes ONE
- * session settings object (sessionSettings): `--settings
+ * is a permission policy. Every spawn passes ONE session settings object; one
+ * that is not accept-edits (sessionSettings): `--settings
  * {"agentMode":"","toolPermission":"request-review",
  * "allowNonWorkspaceAccess":false,"permissions":{"allow":[]}}`. It pins every
  * setting of the operator's that was found to widen a run.
@@ -63,15 +63,18 @@
  * is auto-denied headless (and the reason lands on stderr — surfaced here as a
  * loud error, see the "produced no output" branch; agy's advice there names
  * the operator's settings.json, and ownListNote says what holds instead).
- * Git/deploy intent is rejected before spawn (mutateGate) and every prompt
- * carries NO_GIT_PREFIX.
+ * Git/deploy intent is rejected before spawn (mutateGate, gemini_research
+ * alone) and every read-only research prompt opens with NO_GIT_PREFIX; an
+ * accept-edits research run has EDIT_PREFIX, the image run IMAGE_PREFIX.
+ *   AN ACCEPT-EDITS SPAWN (gemini_image, workspace-write research) passes
+ * `--mode accept-edits` and the same settings less `agentMode`, the allow list
+ * always empty (EDIT_SETTINGS). agy approves the edits inside the cwd by
+ * itself. Why the pins (measured 2026-12-22, agy 1.6.2, with no settings
+ * passed): a saved `always-proceed` ran a command, a saved
+ * `allowNonWorkspaceAccess` wrote outside the cwd; with neither, both were
+ * refused.
  *   DOCUMENTED LIMITATION: this posture is agy's PERMISSION POLICY, not a
- *   kernel, and an ACCEPT-EDITS spawn (gemini_image, workspace-write research)
- *   is outside the pin: it runs under the operator's own settings, the two
- *   switches included (measured 2026-12-22, agy 1.6.2: under accept-edits a
- *   saved `always-proceed` ran a command, a saved `allowNonWorkspaceAccess`
- *   wrote outside the cwd; with neither, both were refused). The
- *   permission-shaped flags agy accepts are `--mode accept-edits|plan`,
+ *   kernel. The permission-shaped flags agy accepts are `--mode accept-edits|plan`,
  *   `--dangerously-skip-permissions` (never passed) and
  *   `--disable-slash-commands` (checked against agy 1.1.25's own --help,
  *   2026-09-03), and, read off agy 1.5.8's --help on 2026-11-13, `--mode
@@ -91,9 +94,8 @@
  *   workspace-write (fleet ceiling open + mode set) maps to `--mode
  *   accept-edits` for research given a `cwd` (without one the run stays
  *   read-only): file edits are auto-approved by agy's OWN
- *   permission layer, and one outside that cwd is refused unless the operator
- *   saved allowNonWorkspaceAccess (above). That is WEAKER than Codex's
- *   kernel sandbox and is documented as such. agy's `skip` / `sandbox` modes
+ *   permission layer, and one outside that cwd is refused at the pinned
+ *   defaults (above). That is WEAKER than Codex's kernel sandbox and is documented as such. agy's `skip` / `sandbox` modes
  *   are never used by this unit.
  *   gemini_image always runs with `--mode accept-edits` regardless of mode —
  *   the image tool must save its artifact — and it runs in a TEMP CWD so even
@@ -250,12 +252,19 @@ const RISK_ENV = [
 ];
 
 // "no terminal commands" is not decoration: headless agy auto-denies the shell
-// `command` tool, and a model that reaches for curl instead of read_url ends
-// the run with no output (seen live 2026-09-03 on a web-research prompt).
+// `command` tool, and a model that reaches for curl to open a page ends the
+// run with no output (seen live 2026-09-03 on a web-research prompt).
 const NO_GIT_PREFIX =
-  'You are a read-only research assistant. Use ONLY web search and page reading ' +
-  '(read_url) — do NOT run terminal commands, they are unavailable. Do NOT run ' +
-  'git, deploy, publish, or modify project files. Answer in plain text.\n\n';
+  'You are a read-only research assistant. Work from what this prompt gives you ' +
+  'and the files it names; use web search when the question needs it — no tool ' +
+  'here opens one exact page. Do NOT run terminal commands, they are unavailable. ' +
+  'Do NOT run git, deploy, publish, or modify project files. Answer in plain text.\n\n';
+
+/** The preamble of an accept-edits research run, which may do what NO_GIT_PREFIX forbids: edit files. */
+const EDIT_PREFIX =
+  'You may edit files inside your working directory and nowhere else. Do NOT run ' +
+  'terminal commands, they are unavailable. Do NOT run git, deploy or publish. ' +
+  'Say which files you changed. Answer in plain text.\n\n';
 
 // Same lesson as NO_GIT_PREFIX, learned on the image path (live, 2026-09-03):
 // the first gemini_image call died with `a tool required the "command"
@@ -272,7 +281,7 @@ const IMAGE_PREFIX =
 /** The one allow rule a research run can be given: agy reads any file its user can. `gemini.allowRead` adds it. */
 const READ_ANY_FILE = 'read_file(*)';
 
-/** The allow list of a research run, whole: the unit's own, never a rule of the operator's. */
+/** The allow list of a read-only research run, whole: the unit's own, never a rule of the operator's. */
 const pinnedAllow = (cfg) => (cfg.allowRead === true ? [READ_ANY_FILE] : []);
 
 /**
@@ -282,6 +291,12 @@ const pinnedAllow = (cfg) => (cfg.allowRead === true ? [READ_ANY_FILE] : []);
  * session with no saved mode, `-p` included).
  */
 const sessionSettings = (allow) => JSON.stringify({ agentMode: '', toolPermission: 'request-review', allowNonWorkspaceAccess: false, permissions: { allow } });
+
+/**
+ * The `--settings` of an accept-edits spawn: the same pins with no allow rule at all, `gemini.allowRead` or not, and no
+ * `agentMode` — `--mode` names the mode, and which of the two wins in agy is not measured.
+ */
+const EDIT_SETTINGS = JSON.stringify({ toolPermission: 'request-review', allowNonWorkspaceAccess: false, permissions: { allow: [] } });
 
 // parseAgyResult, EXHAUSTED_PATTERNS and HARD_KILL_GRACE_MS live in agy.mjs, shared with gemini_test (test.mjs).
 export { parseAgyResult };
@@ -354,13 +369,13 @@ const withDenied = (r) => (r.denied.length ? `${r.text || EMPTY_RESPONSE}\n\n${d
 /**
  * What follows a piece of agy's stderr in an error when it says a tool call was refused, or advises an allow-rule in
  * settings.json: a run under the unit's own list (`allow`) does not use the operator's. '' for any other stderr, and
- * for an accept-edits run (no `allow`), where that advice is right.
+ * when the caller names no list. An accept-edits run is not told of `gemini.allowRead`: it does not take that rule.
  */
-function ownListNote(stderr, allow) {
+function ownListNote(stderr, allow, acceptEdits) {
   if (!allow || !/required the "[^"\n]+" permission|allow-rule under permissions\.allow/.test(stderr)) return '';
   const own = ' — the unit runs agy under its own allow list: an allow-rule in settings.json changes nothing here';
   // The refused tool, not a word of its argument: `command(cat read_file.txt)` is no file read.
-  if (!/"read_file" permission|\(e\.g\. read_file\(/.test(stderr)) return own;
+  if (acceptEdits || !/"read_file" permission|\(e\.g\. read_file\(/.test(stderr)) return own;
   return allow.includes(READ_ANY_FILE)
     ? `${own}; gemini.allowRead is on already, and a deny rule in settings.json still holds`
     : `${own}; set gemini.allowRead=true in the fleet config to let it read local files`;
@@ -369,16 +384,16 @@ function ownListNote(stderr, allow) {
 /**
  * Interpret one finished agy run. Exported for tests.
  * @param {{stdout:string, stderr:string, code:number|null, killed:boolean, capped?:boolean, cancelled?:boolean}} res
- * @param {{timeoutS:number, capped?:boolean, outputCap?:number, claude?:boolean, allow?:string[]}} o
+ * @param {{timeoutS:number, capped?:boolean, outputCap?:number, claude?:boolean, allow?:string[], acceptEdits?:boolean}} o
  *   claude marks a run on a Claude id, so an empty bucket is named as Claude's.
- *   allow is the allow list the run was pinned to; absent on an accept-edits run, which is pinned to none (ownListNote).
+ *   allow is the allow list the run was pinned to, acceptEdits whether it was an accept-edits run (ownListNote).
  *   capped defaults to the run's own flag; outputCap is the tail cap the run was
  *   spawned under and is quoted in the messages, because raising it is the fix.
  * @returns {{text:string, structured:*, usage:*, status:string, denied:string[], partial?:boolean, exhausted?:string}}
  *   denied: the kinds of the tool calls agy refused (deniedKinds); the text does not mention them.
  *   exhausted: the quota error a run with no text throws, on a run that kept its text (always partial); absent on every other.
  */
-export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = OUTPUT_CAP, claude = false, allow }) {
+export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = OUTPUT_CAP, claude = false, allow, acceptEdits = false }) {
   const { stdout: out, stderr: errBuf, code, killed } = res;
   const errTail = errBuf.trim().slice(-500);
   const parsed = parseAgyResult(out);
@@ -455,7 +470,7 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
   if (fragmentOnly) {
     throw new Error(`agy output exceeded the ${outputCap} char cap and the answer envelope was lost — raise gemini.outputCap or narrow the task`);
   }
-  if (code !== 0 && !answer) throw new Error(`agy exited ${code}: ${errTail || '(no stderr)'}${ownListNote(errTail, allow)}`);
+  if (code !== 0 && !answer) throw new Error(`agy exited ${code}: ${errTail || '(no stderr)'}${ownListNote(errTail, allow, acceptEdits)}`);
   // agy says the run did not finish cleanly (status) and/or the CLI exited
   // non-zero with text. Partial text is often the useful part, so keep it —
   // but never let the caller read it as a whole answer. Both are markers with
@@ -476,7 +491,7 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
   // auto-deny: 'a tool required the "read_url" permission...') is sitting on
   // stderr. Surface it — a blank that reads as a model shrug cost a real
   // debugging session (2026-08-02).
-  if (!answer && errTail) throw new Error(`agy produced no output: ${errTail}${ownListNote(errTail, allow)}`);
+  if (!answer && errTail) throw new Error(`agy produced no output: ${errTail}${ownListNote(errTail, allow, acceptEdits)}`);
   // Pre-existing tolerance kept: non-zero exit with SOME output resolves the
   // partial answer; exit 0 with silent empty output resolves '' (retry handles
   // it) — there is no text for a marker to attach to on that last path.
@@ -510,11 +525,11 @@ async function runAgyRaw(ctx, { prompt, model, acceptEdits = false, schema, cwd 
   ];
   // agy receives the entry's slug, never the fleet's id (models.js, header): the log below keeps the id.
   if (typeof model === 'string' && model.trim()) args.push('--model', slugOf(model.trim()));
-  // THE PIN: every spawn that is not accept-edits carries agy's Default mode, its default permissions and the unit's own
+  // THE PIN: every spawn carries its mode (agy's Default, or accept-edits), agy's default permissions and the unit's own
   // allow list for this session, so neither agy's default (Auto since 1.5.7) nor the operator's settings decide what
   // runs; see header.
-  const allow = acceptEdits ? undefined : pinnedAllow(ctx.cfg);
-  if (acceptEdits) args.push('--mode', 'accept-edits');
+  const allow = acceptEdits ? [] : pinnedAllow(ctx.cfg);
+  if (acceptEdits) args.push('--mode', 'accept-edits', '--settings', EDIT_SETTINGS);
   else args.push('--settings', sessionSettings(allow));
   if (schema) args.push('--json-schema', JSON.stringify(schema));
   ctx.log(`agy spawn · model=${model || '(agy default)'} · acceptEdits=${acceptEdits} · schema=${schema ? 'yes' : 'no'} · cwd=${cwd || '(process cwd)'}`);
@@ -528,7 +543,7 @@ async function runAgyRaw(ctx, { prompt, model, acceptEdits = false, schema, cwd 
   const entry = typeof model === 'string' && model.trim() ? ctx.catalog.find(model.trim()) : null;
   let r;
   try {
-    r = interpretAgy(res, { timeoutS, outputCap: ctx.cfg.outputCap, claude: !!entry && entry.family === 'claude', allow });
+    r = interpretAgy(res, { timeoutS, outputCap: ctx.cfg.outputCap, claude: !!entry && entry.family === 'claude', allow, acceptEdits });
   } catch (e) {
     const parsed = parseAgyResult(res.stdout);
     e.denied = deniedKinds(parsed && parsed.denied_actions);
@@ -885,8 +900,7 @@ export default defineUnit({
         'READ-ONLY: Gemini must not edit files, run git, or mutate the repo. Returns ' +
         "Gemini's plain-text answer. Use for web-style research, fact synthesis, " +
         'reading & summarizing, or a second-opinion analysis — NOT for code changes. ' +
-        'Web access is search-grounded: on agy 1.5.8 the Gemini models run had no URL-reading tool (measured ' +
-        '2026-11-13) — do not rely on it to fetch one exact page. ' +
+        'Web access is search-grounded: no tool that opens one exact page (agy 1.6.2, 2026-12-22). ' +
         'The run happens where `cwd` points when you give one, else in a fresh ' +
         'empty directory. ' +
         'MULTIMODAL: Gemini can read local files INCLUDING IMAGES and PDFs — give the ' +
@@ -923,7 +937,7 @@ export default defineUnit({
         // No `cwd`: a fresh empty directory for this call, never the MCP
         // server's own cwd (the operator's project) — see the header.
         const cwd = c.cwd || takeWorkDir(join(tmpdir(), 'omelette-gemini-research-'));
-        const a = { prompt: NO_GIT_PREFIX + prompt, model: ctx.model, acceptEdits, cwd };
+        const a = { prompt: (acceptEdits ? EDIT_PREFIX : NO_GIT_PREFIX) + prompt, model: ctx.model, acceptEdits, cwd };
         try {
           // Never re-issue a run that may have written something: an accept-edits
           // run that came back empty may still have made its edits. Codex's

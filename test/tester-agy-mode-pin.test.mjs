@@ -40,10 +40,10 @@ function assertAcceptEdits(argv) {
   const at = argv.indexOf('--mode');
   assert.ok(at >= 0, `no --mode in ${JSON.stringify(argv)}`);
   assert.equal(argv[at + 1], 'accept-edits');
-  assert.ok(!argv.includes('--settings'), `--settings in ${JSON.stringify(argv)}`);
+  assert.deepEqual(JSON.parse(argv[argv.indexOf('--settings') + 1]), { toolPermission: 'request-review', allowNonWorkspaceAccess: false, permissions: { allow: [] } });
 }
 
-test('research under an open ceiling with a cwd: accept-edits and no --settings', async () => {
+test('research under an open ceiling with a cwd: accept-edits under the unit\'s own settings, no agent mode in them', async () => {
   const { runtime, spawns, dir } = rt({ config: { mode: 'workspace-write' }, env: { OMELETTE_ALLOW_WRITE: 'gemini' } });
   await runtime.callTool('gemini_research', { prompt: 'q', cwd: dir });
   assert.equal(spawns.length, 1);

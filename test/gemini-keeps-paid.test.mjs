@@ -275,7 +275,7 @@ test('a spawn the operating system refuses with E2BIG names the prompt\'s size, 
   const r = rig((o, realSpawn) => realSpawn(o));
   const out = await r.call('gemini_research', { prompt: 'q'.repeat(3 * 1024 * 1024) });
   assert.equal(out.isError, true);
-  assert.match(out.text, /^Gemini error: the prompt is too long: 3145\d{3} bytes .*the operating system refused the argument list \(E2BIG\)/);
+  assert.match(out.text, /^Gemini error: the prompt is too long: 314\d{4} bytes .*the operating system refused the argument list \(E2BIG\)/);
   assert.deepEqual([r.spawns.length, r.attempts], [1, 1]);
   // Any other spawn failure keeps its own words, and its retry.
   const other = rig(() => { throw new Error('agy spawn failed: spawn EPERM'); });
