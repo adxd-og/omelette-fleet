@@ -279,7 +279,7 @@ function vRecallPrecision(agg) {
   return barChart({
     id: 'v-recall-precision',
     title: 'V: review against a known-defect key',
-    subtitle: `Recall (key defects found, of ${keyItems}) and precision (real findings over all findings) on the keyed tasks: the bar is over every keyed review the arm made, a dot a run that reviewed every task; the recall-only and control tasks are tables, not charts`,
+    subtitle: `Recall (key defects found, of ${keyItems}) and precision (real findings over the ruled ones) on the keyed tasks: the bar is over every keyed review the arm made, a dot a run that reviewed every task; the recall-only and control tasks are tables, not charts`,
     date: agg.date,
     arms,
     series: [
