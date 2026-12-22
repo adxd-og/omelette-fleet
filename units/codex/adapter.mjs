@@ -29,7 +29,7 @@
  * event plus exit 1 (verified: an unknown model gives HTTP 400 in
  * `turn.failed`, exit 1). No stopReason guessing. `turn.completed` carries
  * real token usage (input / cached / output / reasoning); Gemini reports
- * input/output too, Grok reports none. It is surfaced in the status feed.
+ * input/output too, Grok reports input and output tokens. It is surfaced in the status feed.
  * A NON-ZERO exit that still produced an answer keeps the answer under a
  * visible `[codex: CLI exited N — treat the answer as partial]` marker:
  * dropping it wastes the run, returning it clean would be a lie.
@@ -223,8 +223,8 @@ const AUTH_HELP =
   '(ChatGPT account), then retry this call.';
 
 /**
- * Build the `codex exec` argv. Exported for tests. `excludeTmp` (image runs
- * only) takes /tmp and $TMPDIR out of workspace-write's writable roots, which
+ * Build the `codex exec` argv. Exported for tests. `excludeTmp` (image
+ * and write-mode review runs) takes /tmp and $TMPDIR out of workspace-write's writable roots, which
  * include both by default: the run's own `-C` directory — the workspace root,
  * writable though it sits under $TMPDIR — is then the one place it may write.
  */
@@ -428,7 +428,7 @@ const PASSTHROUGH = ['CODEX_HOME', 'CODEX_ACCESS_TOKEN', 'RUST_LOG', 'CODEX_EXEC
 export default defineUnit({
   name: 'codex',
   label: 'Codex',
-  instructions: 'This unit: Codex via the codex CLI, inside a kernel-enforced read-only sandbox. The fleet\'s strongest code review and agentic terminal analysis (codex_code_review needs an absolute cwd), research that depends on running things (codex_research), image generation (codex_image). Reports real token usage per call. Default gpt-6.1-sol at xhigh; route the final pre-release security audit and the heaviest reviews here on gpt-6-astra.',
+  instructions: 'This unit: Codex via the codex CLI, inside a kernel-enforced read-only sandbox. The fleet\'s strongest code review and agentic terminal analysis (codex_code_review takes an absolute cwd; without one it reviews the server\'s own directory), research that depends on running things (codex_research), image generation (codex_image). Reports real token usage per call. Default gpt-6.1-sol at xhigh; route the final pre-release security audit and the heaviest reviews here on gpt-6-astra.',
   bin: { env: 'CODEX_BIN', default: 'codex' },
   // The codex-cli version this release's live gate ran on (docs/MEASUREMENTS.md; a test compares): doctor notes a newer one.
   measured: '0.166.0',
@@ -529,7 +529,7 @@ export default defineUnit({
         const prefix = mode === 'workspace-write' ? WORKSPACE_WRITE_PREFIX : REVIEW_PREFIX;
         // No web whatever `webSearch` says: a review reads the tree, and a run
         // that also held web_search could send what it read out in a query.
-        const run = () => runOnce(ctx, { prompt: prefix + prompt, cwd: c.cwd, mode, webSearch: false });
+        const run = () => runOnce(ctx, { prompt: prefix + prompt, cwd: c.cwd, mode, webSearch: false, excludeTmp: mode === 'workspace-write' });
         // Never re-issue a run that may have written something.
         return mode === 'workspace-write' ? run() : ctx.retry(run, { skipIf: isDeterministic });
       },

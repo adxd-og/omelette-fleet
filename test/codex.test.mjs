@@ -650,7 +650,7 @@ test('codex_image: its sandbox is the run\'s own directory — /tmp and $TMPDIR 
   // The -C directory stays the workspace root: the one place the run may write.
   assert.equal(argv[argv.indexOf('-s') + 1], 'workspace-write');
   assert.match(argv[argv.indexOf('-C') + 1], /omelette-codex-image-/);
-  // …and nothing else changes: research and review argv carry no such override.
+  // …and buildArgs adds them only when it is asked to.
   assert.ok(!buildArgs({ mode: 'workspace-write', cwd: '/x', webSearch: false }).some((x) => /sandbox_workspace_write/.test(x)));
   assert.ok(!buildArgs({ mode: 'read-only', webSearch: true }).some((x) => /sandbox_workspace_write/.test(x)));
 });

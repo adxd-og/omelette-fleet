@@ -103,7 +103,7 @@ test('codex_research: the captured argv carries neither override (ceiling closed
   assert.ok(!argv.some((x) => /sandbox_workspace_write/.test(x)), argv.join(' '));
 });
 
-test('codex_code_review: the captured argv carries neither override — ceiling closed (read-only) and open with an explicit cwd (workspace-write)', async () => {
+test('codex_code_review: a read-only review carries neither override, a write-mode one (ceiling open, explicit cwd) both', async () => {
   // Ceiling closed: read-only regardless of requested mode.
   const dirClosed = mkdtempSync(join(tmpdir(), 'omelette-fix7-review-closed-'));
   const argvLogClosed = join(dirClosed, 'argv.json');
@@ -117,7 +117,7 @@ test('codex_code_review: the captured argv carries neither override — ceiling 
   assert.ok(!argvClosed.some((x) => /sandbox_workspace_write/.test(x)), argvClosed.join(' '));
 
   // Ceiling open, mode workspace-write, explicit cwd: the review tool's own
-  // wider mode, still with neither override.
+  // wider mode, scoped to `cwd` alone — /tmp and $TMPDIR are out (U7).
   const dirOpen = mkdtempSync(join(tmpdir(), 'omelette-fix7-review-open-'));
   const argvLogOpen = join(dirOpen, 'argv.json');
   const fakeOpen = makeArgvFake(dirOpen, 'fake-review-open.mjs', argvLogOpen);
@@ -127,5 +127,6 @@ test('codex_code_review: the captured argv carries neither override — ceiling 
   assert.ok(!rOpen.isError, rOpen.text);
   const argvOpen = JSON.parse(readFileSync(argvLogOpen, 'utf8'));
   assert.equal(argvOpen[argvOpen.indexOf('-s') + 1], 'workspace-write');
-  assert.ok(!argvOpen.some((x) => /sandbox_workspace_write/.test(x)), argvOpen.join(' '));
+  assert.deepEqual(argvOpen.filter((x, i) => argvOpen[i - 1] === '-c' && /sandbox_workspace_write/.test(x)),
+    ['sandbox_workspace_write.exclude_slash_tmp=true', 'sandbox_workspace_write.exclude_tmpdir_env_var=true']);
 });
