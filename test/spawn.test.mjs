@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { runProcess, buildChildEnv, ALLOWED_ENV } from '../core/spawn.mjs';
@@ -212,6 +212,17 @@ test('a missing binary rejects with the actionable help text', async () => {
     runProcess({ bin: 'omelette-definitely-missing-bin', args: [], notFoundHelp: 'install the thing' }),
     /install the thing/,
   );
+});
+
+test('a run whose directory was removed names the directory, not a missing CLI', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'omelette-gone-'));
+  rmSync(cwd, { recursive: true });
+  await assert.rejects(runProcess({ bin: node, args: ['-e', ''], cwd, notFoundHelp: 'install the thing' }), (e) => {
+    assert.ok(e.message.includes(cwd), e.message);
+    assert.match(e.message, /is gone/);
+    assert.doesNotMatch(e.message, /install the thing|not found in PATH/);
+    return true;
+  });
 });
 
 // --- cancellation: the abort path is the hard-kill path ----------------------

@@ -14,7 +14,8 @@
  *   - the child env built from an ALLOWLIST, not inherited (see below);
  *   - billing-risk env vars deleted from the child env (see units/*: an API
  *     key reaching a CLI silently switches it from subscription to metered API);
- *   - ENOENT surfaced as an actionable "install X" message, never a stack;
+ *   - ENOENT surfaced as an actionable "install X" message, never a stack — or,
+ *     when it is the run's directory that is missing, as that directory's name;
  *   - every live group listed in this process, so a server that is told to
  *     stop (SIGTERM/SIGHUP/SIGINT, see core/jsonrpc.mjs `serve`) can kill them all
  *     with `killLiveGroups()` instead of leaving them to run unbounded — and
@@ -69,7 +70,7 @@
  * one in `codex exec`.
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute } from 'node:path';
 import { makeLog } from './log.mjs';
 
@@ -287,6 +288,11 @@ export function buildChildEnv({ env = process.env, allow = ALLOWED_ENV, passthro
   return extra ? { ...out, ...extra } : out;
 }
 
+/** Nothing stands at `dir`. A directory this process may not look at is not gone. */
+const isGone = (dir) => {
+  try { statSync(dir); return false; } catch (e) { return !!e && e.code === 'ENOENT'; }
+};
+
 /**
  * @param {{bin:string, args:string[], cwd?:string, env?:object, envPassthrough?:string[],
  *          extraEnv?:object, scrubEnv?:string[], inheritEnv?:boolean, hardKillMs?:number,
@@ -330,9 +336,11 @@ export function runProcess({
       : buildChildEnv({ env, passthrough: envPassthrough, scrub: scrubEnv, extra: extraEnv });
 
     let child;
+    let runDir;
     try {
+      runDir = cwd || process.cwd();
       child = spawn(bin, args, {
-        cwd: cwd || process.cwd(),
+        cwd: runDir,
         env: childEnv,
         detached: true,
         stdio: [stdinText != null ? 'pipe' : 'ignore', outFd ?? 'pipe', outFd ?? 'pipe'],
@@ -465,6 +473,11 @@ export function runProcess({
       if (settled) return;
       settled = true;
       if (e && e.code === 'ENOENT') {
+        // The OS answers ENOENT for a missing cwd as for a missing binary. `cwdGone`: no retry finds it (boundedRetry).
+        if (isGone(runDir)) {
+          reject(Object.assign(new Error(`the directory this run starts in is gone: ${runDir}`), { cwdGone: true }));
+          return;
+        }
         reject(new Error(notFoundHelp || `${bin} not found in PATH`));
         return;
       }
