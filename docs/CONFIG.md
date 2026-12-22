@@ -107,7 +107,7 @@ The full map of the top-level blocks and the common unit keys (each unit's extra
   "contract": "auto",
   "defaults": { "status": true },
   "agents": {
-    "coder":  { "model": "claude-opus-5-6", "effort": "xhigh" },
+    "coder":  { "model": "claude-opus-5-6", "effort": "high" },
     "coderMedium": { "model": "claude-opus-5-6", "effort": "medium" },
     "coderHard": { "model": "claude-fable-5-2", "effort": "high" },
     "tester": { "model": "claude-sonnet-5-6", "effort": "high", "maxTurns": 80 },
@@ -164,7 +164,7 @@ The `agents` block is the other top-level one, and it configures something diffe
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `agents.coder.model` | one printable line | `"claude-opus-5-6"` | The `model:` line of `omelette-coder.md` |
-| `agents.coder.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"xhigh"` | Its `effort:` line — the only place a sub-agent's effort can be set |
+| `agents.coder.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"high"` | Its `effort:` line — the only place a sub-agent's effort can be set |
 | `agents.coderMedium.model` | one printable line | `"claude-opus-5-6"` | The `model:` line of `omelette-coder-medium.md` — the coder's own template, rendered under a second name |
 | `agents.coderMedium.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"medium"` | Its `effort:` line; why medium: [ORCHESTRATION, Effort by role and model](ORCHESTRATION.md#effort-by-role-and-model) |
 | `agents.coderHard.model` | one printable line | `"claude-fable-5-2"` | The `model:` line of `omelette-coder-hard.md` — the coder's own template under a third name |

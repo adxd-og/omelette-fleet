@@ -200,7 +200,7 @@ const COMMANDS = {
       "the skill's own directory once its SKILL.md is gone and it is empty —",
       'a skill IS a directory, and an empty one still reads as installed.',
       '--agents also writes five sub-agent definitions (omelette-coder:',
-      'Opus xhigh; omelette-coder-medium: Opus medium; omelette-coder-hard:',
+      'Opus high; omelette-coder-medium: Opus medium; omelette-coder-hard:',
       'Fable high; omelette-tester:',
       'Sonnet high; omelette-reviewer: Opus xhigh; all five disallow',
       'Agent, the reviewer also Edit and NotebookEdit) into .claude/agents,',

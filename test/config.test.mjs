@@ -76,7 +76,7 @@ test('AGENT_SETTINGS_SCHEMA: the shipped roles, their keys and the defaults the 
   assert.deepEqual(Object.keys(AGENT_SETTINGS_SCHEMA.coder), ['model', 'effort']);
   assert.deepEqual(Object.keys(AGENT_SETTINGS_SCHEMA.tester), ['model', 'effort', 'maxTurns']);
   assert.equal(AGENT_SETTINGS_SCHEMA.coder.model.default, 'claude-opus-5-6');
-  assert.equal(AGENT_SETTINGS_SCHEMA.coder.effort.default, 'xhigh');
+  assert.equal(AGENT_SETTINGS_SCHEMA.coder.effort.default, 'high');
   assert.equal(AGENT_SETTINGS_SCHEMA.tester.model.default, 'claude-sonnet-5-6');
   assert.equal(AGENT_SETTINGS_SCHEMA.tester.effort.default, 'high');
   assert.equal(AGENT_SETTINGS_SCHEMA.tester.maxTurns.default, 80);

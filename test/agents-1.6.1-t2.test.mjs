@@ -58,7 +58,7 @@ test('the agent defaults: exact model ids for every role, the tester at high wit
   assert.equal(d('tester', 'model'), SONNET);
   assert.equal(d('tester', 'effort'), 'high');
   assert.equal(d('tester', 'maxTurns'), 80, 'a two-pass high run took 42 turns: the limit stays');
-  assert.equal(d('coder', 'effort'), 'xhigh');
+  assert.equal(d('coder', 'effort'), 'high');
   assert.equal(d('coderMedium', 'effort'), 'medium');
   assert.equal(d('reviewer', 'effort'), 'xhigh');
 });
@@ -99,7 +99,7 @@ test('the rendered tester carries the stop paragraph, and the second pass is the
 });
 
 test('both coders carry the stop paragraph and claude-opus-5-6; the reviewer claude-opus-5-6 at xhigh', () => {
-  for (const [file, effort] of [['omelette-coder.md', 'xhigh'], ['omelette-coder-medium.md', 'medium']]) {
+  for (const [file, effort] of [['omelette-coder.md', 'high'], ['omelette-coder-medium.md', 'medium']]) {
     const text = rendered(file);
     assert.match(text, /^model: claude-opus-5-6$/m, file);
     assert.match(text, new RegExp(`^effort: ${effort}$`, 'm'), file);
@@ -239,7 +239,7 @@ test('install from the shipped example in a throwaway home: the tester and codex
   const s = agentSettings({ OMELETTE_HOME: dir });
   assert.deepEqual(s.tester, { model: SONNET, effort: 'high', maxTurns: 80 });
   assert.deepEqual(s.sources.tester, { model: 'default', effort: 'default', maxTurns: 'default' });
-  assert.deepEqual(s.coder, { model: OPUS, effort: 'xhigh' });
+  assert.deepEqual(s.coder, { model: OPUS, effort: 'high' });
   assert.deepEqual(await codexCall(dir), ['gpt-6.1-sol', 'model_reasoning_effort="xhigh"']);
 });
 

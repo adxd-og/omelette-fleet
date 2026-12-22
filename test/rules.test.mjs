@@ -234,7 +234,7 @@ test('agent templates render with a YAML-comment marker on line 2 and valid fron
     assert.equal(parseAgentMarker(text), '1.2.3');
     assert.match(text, new RegExp(`^name: ${name.replace(/\.md$/, '')}$`, 'm'), 'the name is the file name');
     // 1.6.1 Task 2: the tester runs at high, and every role pins an exact model id; 1.10.0: the hard coders on claude-fable-5-2.
-    assert.match(text, { 'omelette-coder-medium.md': /^effort: medium$/m, 'omelette-coder-hard.md': /^effort: high$/m, 'omelette-tester.md': /^effort: high$/m }[name] ?? /^effort: xhigh$/m);
+    assert.match(text, { 'omelette-coder.md': /^effort: high$/m, 'omelette-coder-medium.md': /^effort: medium$/m, 'omelette-coder-hard.md': /^effort: high$/m, 'omelette-tester.md': /^effort: high$/m }[name] ?? /^effort: xhigh$/m);
     assert.match(text, /^model: claude-(opus-5-6|sonnet-5-6|fable-5-2)$/m);
     // Enforced by the harness, not by prose: no shipped role may spawn.
     assert.match(text, /^disallowedTools: Agent(, \w+)*$/m);
@@ -273,7 +273,7 @@ test('agentsTarget mirrors rulesTarget', () => {
 test('agentSettings: no file at all is the built-in defaults, sourced "default", with no warnings', () => {
   const s = agentSettings({ OMELETTE_HOME: home() });
   // 1.6.1 Task 2: exact model ids, the tester at high.
-  assert.deepEqual(s.coder, { model: 'claude-opus-5-6', effort: 'xhigh' });
+  assert.deepEqual(s.coder, { model: 'claude-opus-5-6', effort: 'high' });
   assert.deepEqual(s.tester, { model: 'claude-sonnet-5-6', effort: 'high', maxTurns: 80 });
   assert.deepEqual(s.warnings, []);
   assert.equal(s.sources.tester.maxTurns, 'default');
@@ -288,13 +288,13 @@ test('agentSettings: the file wins key by key, and the source says so', () => {
   assert.equal(s.tester.model, 'haiku');
   assert.equal(s.tester.effort, 'high'); // the default since 1.6.1 Task 2
   assert.equal(s.sources.tester.effort, 'default', 'a key the file does not set stays the default');
-  assert.deepEqual(s.coder, { model: 'claude-opus-5-6', effort: 'xhigh' });
+  assert.deepEqual(s.coder, { model: 'claude-opus-5-6', effort: 'high' });
   assert.deepEqual(s.warnings, []);
 });
 
 test('agentSettings: an invalid value is a warning and the default stays in force — never a throw', () => {
   const s = agentSettings({ OMELETTE_HOME: home({ agents: { coder: { effort: 'turbo', model: '' }, tester: { maxTurns: 0, nope: 1 } } }) });
-  assert.equal(s.coder.effort, 'xhigh');
+  assert.equal(s.coder.effort, 'high');
   assert.equal(s.coder.model, 'claude-opus-5-6'); // the default, an exact id since 1.6.1 Task 2
   assert.equal(s.tester.maxTurns, 80);
   assert.ok(s.warnings.some((w) => /agents\.coder\.effort = "turbo" is invalid/.test(w)));

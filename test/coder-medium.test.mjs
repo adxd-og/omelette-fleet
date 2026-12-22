@@ -3,7 +3,7 @@
 // git show 376fc0a:docs/superpowers/plans/2026-09-24-1.3.0-P2-coder-medium.md): the fourth
 // shipped definition, `omelette-coder-medium`, is the coder's own template
 // rendered under a second name from its own `agents.coderMedium` block, and
-// `omelette-coder` keeps `effort: xhigh`. Nothing here compares the tree with
+// `omelette-coder` keeps its own (`high` since 2026-12-23). Nothing here compares the tree with
 // `git show HEAD:…` or pins a rendered size.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -64,7 +64,7 @@ test('rules --agents ships five definitions, the medium coder right after the co
   }
 });
 
-test('omelette-coder-medium is the coder text with its own name and effort: medium — and omelette-coder stays at xhigh', () => {
+test('omelette-coder-medium is the coder text with its own name and effort: medium — and omelette-coder stays at its own', () => {
   const coder = renderAgentFile('omelette-coder.md', '1.3.0');
   const medium = renderAgentFile('omelette-coder-medium.md', '1.3.0');
   assert.match(medium, /^name: omelette-coder-medium$/m);
@@ -72,7 +72,7 @@ test('omelette-coder-medium is the coder text with its own name and effort: medi
   assert.match(medium, /^model: claude-opus-5-6$/m); // the exact id since 1.6.1 Task 2
   assert.match(medium, /^disallowedTools: Agent$/m, 'it may not spawn, exactly as the coder may not');
   assert.match(coder, /^name: omelette-coder$/m);
-  assert.match(coder, /^effort: xhigh$/m);
+  assert.match(coder, /^effort: high$/m);
   assert.equal(medium.split('\n').length, coder.split('\n').length, 'no line added or dropped');
   assert.equal(body(medium), body(coder), 'one body: the coder\'s word for word');
 });
@@ -83,32 +83,32 @@ test('the medium coder has no template of its own: it renders from agents/omelet
   assert.ok(readFileSync(join(ROOT, 'agents', 'omelette-coder.md'), 'utf8').includes('\nname: {{name}}\n'), 'the coder template takes its name from the file it renders');
 });
 
-test('agents.coderMedium: opus at medium by default, on the same effort ladder, and the deep coder keeps xhigh', () => {
+test('agents.coderMedium: opus at medium by default, on the same effort ladder, and the deep coder at high', () => {
   assert.deepEqual(Object.keys(AGENT_SETTINGS_SCHEMA.coderMedium), ['model', 'effort']);
   assert.equal(AGENT_SETTINGS_SCHEMA.coderMedium.model.default, 'claude-opus-5-6'); // exact id since 1.6.1 Task 2
   assert.equal(AGENT_SETTINGS_SCHEMA.coderMedium.effort.default, 'medium');
   assert.deepEqual(AGENT_SETTINGS_SCHEMA.coderMedium.effort.values, ['low', 'medium', 'high', 'xhigh', 'max']);
-  assert.equal(AGENT_SETTINGS_SCHEMA.coder.effort.default, 'xhigh', 'the default does not move in this release');
+  assert.equal(AGENT_SETTINGS_SCHEMA.coder.effort.default, 'high');
   const s = agentSettings({ OMELETTE_HOME: home() });
   assert.deepEqual(s.coderMedium, { model: 'claude-opus-5-6', effort: 'medium' });
-  assert.deepEqual(s.coder, { model: 'claude-opus-5-6', effort: 'xhigh' });
+  assert.deepEqual(s.coder, { model: 'claude-opus-5-6', effort: 'high' });
   assert.equal(s.sources.coderMedium.effort, 'default');
   assert.deepEqual(s.warnings, []);
 });
 
 test('agents.coderMedium in the config file reaches the medium definition only, with its source', () => {
-  const s = agentSettings({ OMELETTE_HOME: home({ version: 1, agents: { coderMedium: { model: 'sonnet', effort: 'high' } } }) });
-  assert.deepEqual(s.coderMedium, { model: 'sonnet', effort: 'high' });
+  const s = agentSettings({ OMELETTE_HOME: home({ version: 1, agents: { coderMedium: { model: 'sonnet', effort: 'max' } } }) });
+  assert.deepEqual(s.coderMedium, { model: 'sonnet', effort: 'max' });
   assert.equal(s.sources.coderMedium.model, 'file');
   assert.equal(s.sources.coderMedium.effort, 'file');
-  assert.deepEqual(s.coder, { model: 'claude-opus-5-6', effort: 'xhigh' }, 'the deep coder is a block of its own');
+  assert.deepEqual(s.coder, { model: 'claude-opus-5-6', effort: 'high' }, 'the deep coder is a block of its own');
   assert.deepEqual(s.warnings, []);
   const medium = renderAgentFile('omelette-coder-medium.md', '1.3.0', s);
   assert.match(medium, /^model: sonnet$/m);
-  assert.match(medium, /^effort: high$/m);
+  assert.match(medium, /^effort: max$/m);
   const coder = renderAgentFile('omelette-coder.md', '1.3.0', s);
   assert.match(coder, /^model: claude-opus-5-6$/m);
-  assert.match(coder, /^effort: xhigh$/m);
+  assert.match(coder, /^effort: high$/m);
 });
 
 test('an invalid agents.coderMedium value is a warning and the medium default stays in force — never a throw', () => {
@@ -129,7 +129,7 @@ test('rules --agents writes omelette-coder-medium.md beside the coder, rendered 
   const medium = readFileSync(join(proj, '.claude', 'agents', 'omelette-coder-medium.md'), 'utf8');
   assert.match(medium, /^name: omelette-coder-medium$/m);
   assert.match(medium, /^effort: low$/m);
-  assert.match(readFileSync(join(proj, '.claude', 'agents', 'omelette-coder.md'), 'utf8'), /^effort: xhigh$/m, 'a medium setting never reaches the deep coder');
+  assert.match(readFileSync(join(proj, '.claude', 'agents', 'omelette-coder.md'), 'utf8'), /^effort: high$/m, 'a medium setting never reaches the deep coder');
 });
 
 test('rules --agents warns about an invalid agents.coderMedium value on stderr and writes the medium default', () => {
@@ -147,7 +147,7 @@ test('show agents lists coderMedium.model and coderMedium.effort, each with its 
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /^\s+coderMedium\.model\s+claude-opus-5-6\s+default$/m);
   assert.match(r.out, /^\s+coderMedium\.effort\s+high\s+file$/m);
-  assert.match(r.out, /^\s+coder\.effort\s+xhigh\s+default$/m);
+  assert.match(r.out, /^\s+coder\.effort\s+high\s+default$/m);
 });
 
 test('every definition rules --agents ships is a role the guard refuses by name', () => {
@@ -196,7 +196,7 @@ test('set agents.coderMedium.<key> round-trips: written under the schema\'s spel
   const medium = readFileSync(join(proj, '.claude', 'agents', 'omelette-coder-medium.md'), 'utf8');
   assert.match(medium, /^model: sonnet$/m);
   assert.match(medium, /^effort: high$/m);
-  assert.match(readFileSync(join(proj, '.claude', 'agents', 'omelette-coder.md'), 'utf8'), /^effort: xhigh$/m, 'the deep coder is untouched');
+  assert.match(readFileSync(join(proj, '.claude', 'agents', 'omelette-coder.md'), 'utf8'), /^model: claude-opus-5-6\neffort: high$/m, 'the deep coder is untouched');
 });
 
 test('set refuses an invalid agents.coderMedium value and a key the role does not have — exit 1, nothing written', () => {

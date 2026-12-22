@@ -107,7 +107,7 @@ test('agents.coderHard: claude-fable-5-2 at high by default, model and effort on
   assert.deepEqual(s.coderHard, { model: FABLE, effort: 'high' });
   assert.equal(s.coderXhard, undefined);
   assert.equal(s.sources.coderXhard, undefined);
-  assert.deepEqual(s.coder, { model: 'claude-opus-5-6', effort: 'xhigh' }, 'the coder does not move');
+  assert.deepEqual(s.coder, { model: 'claude-opus-5-6', effort: 'high' });
   assert.deepEqual(s.warnings, []);
 });
 
@@ -120,7 +120,7 @@ test('agents.coderHard in the config file reaches the hard coder only; an agents
   assert.equal(xhard.length, 1, s.warnings.join('\n'));
   assert.match(xhard[0], /^fleet config: agents\.coderXhard is ignored — its definition was removed in 1\.15\.0/);
   assert.match(renderAgentFile('omelette-coder-hard.md', '1.10.0', s), /^effort: max$/m);
-  assert.match(renderAgentFile('omelette-coder.md', '1.10.0', s), /^effort: xhigh$/m, 'the coder is a block of its own');
+  assert.match(renderAgentFile('omelette-coder.md', '1.10.0', s), /^effort: high$/m, 'the coder is a block of its own');
 });
 
 test('set agents.coderHard.effort reaches the hard coder\'s file on the next rules --agents, and no extra-hard one is shown or written', () => {
@@ -139,7 +139,7 @@ test('set agents.coderHard.effort reaches the hard coder\'s file on the next rul
   assert.match(agent('omelette-coder-hard.md'), /^effort: medium$/m);
   assert.match(agent('omelette-coder-hard.md'), /^model: claude-fable-5-2$/m);
   assert.equal(existsSync(join(proj, '.claude', 'agents', 'omelette-coder-xhard.md')), false, 'no extra-hard coder is written');
-  assert.match(agent('omelette-coder.md'), /^effort: xhigh$/m, 'and the coder its own');
+  assert.match(agent('omelette-coder.md'), /^effort: high$/m, 'and the coder its own');
 });
 
 test('set refuses an invalid level for the hard coder, and the file name as a key — exit 1, nothing written', () => {

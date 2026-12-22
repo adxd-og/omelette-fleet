@@ -303,13 +303,14 @@ const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const AGENT_SETTINGS_SCHEMA = {
   coder: {
     model: { type: 'line', default: 'claude-opus-5-6' },
-    effort: { type: 'enum', values: EFFORT_LEVELS, default: 'xhigh' },
+    effort: { type: 'enum', values: EFFORT_LEVELS, default: 'high' },
   },
   // The coder's own template under a second name (1.3.0): same instructions,
   // its own effort. Medium because on a plan-driven task it built what xhigh
   // built for far less reading (docs/MEASUREMENTS.md, "Coder effort: medium,
-  // high, xhigh on one task"); `coder` keeps xhigh until a judgement-heavy
-  // repeat says otherwise.
+  // high, xhigh on one task"). The coder itself runs at high since the ladder of
+  // 2026-12-22: six tasks, no more failures than xhigh at 70 % of its cost, and
+  // medium first did not pay.
   coderMedium: {
     model: { type: 'line', default: 'claude-opus-5-6' },
     effort: { type: 'enum', values: EFFORT_LEVELS, default: 'medium' },

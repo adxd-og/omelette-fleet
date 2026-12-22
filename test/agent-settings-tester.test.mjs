@@ -70,7 +70,7 @@ test('agentSettings: coder.effort "ultra" (an unlisted level) is invalid — def
   const dir = home();
   writeFileSync(join(dir, 'fleet.config.json'), JSON.stringify({ version: 1, agents: { coder: { effort: 'ultra' } } }));
   const s = agentSettings({ OMELETTE_HOME: dir });
-  assert.equal(s.coder.effort, 'xhigh');
+  assert.equal(s.coder.effort, 'high');
   assert.ok(s.warnings.some((w) => /agents\.coder\.effort = "ultra" is invalid/.test(w)));
 });
 

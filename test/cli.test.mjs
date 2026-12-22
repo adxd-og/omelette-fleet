@@ -1374,7 +1374,7 @@ test('set writes the agents block, show reads it back with sources, and the note
   assert.match(shown.out, /^agents$/m);
   assert.match(shown.out, /^\s+tester\.maxTurns\s+120\s+file$/m);
   assert.match(shown.out, /^\s+coder\.model\s+claude-opus-5-6\s+default$/m); // exact ids since 1.6.1 Task 2
-  assert.match(shown.out, /^\s+coder\.effort\s+xhigh\s+default$/m);
+  assert.match(shown.out, /^\s+coder\.effort\s+high\s+default$/m);
   assert.match(shown.out, /^\s+tester\.model\s+claude-sonnet-5-6\s+default$/m);
   assert.doesNotMatch(shown.out, /^codex$/m, 'show agents shows the block and nothing else');
   // a bare `show` lists it after the units, and a unit selection never does
