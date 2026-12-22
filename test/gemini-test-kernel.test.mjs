@@ -932,6 +932,9 @@ test('profile A denies the per-user temp parent for a macOS-shaped temp root and
     const lines = at(tmproot);
     assert.ok(lines.includes(`(deny file-read* (subpath "${tmproot}") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/Volumes") (subpath "/Users/Shared"))`), tmproot);
     assert.ok(lines.includes(`(allow file-read-metadata (literal "${tmproot}") (literal "/r") (literal "/r/run-1"))`), tmproot);
+    // A temp root deeper in an area than its T: the way down to it, stat-able again right after the area's deny.
+    const down = '(allow file-read-metadata (literal "/private/var/folders/ab/cd0") (literal "/private/var/folders/ab/cd0/T"))';
+    assert.equal(lines[lines.indexOf('(deny file-read* (regex #"^/private/var/folders/[^/]+/[^/]+(/|$)"))') + 1] === down, tmproot === '/private/var/folders/ab/cd0/T/x', tmproot);
   }
 });
 
@@ -942,6 +945,22 @@ test('/private/var/tmp is unreadable under profile A', { ...KROW, skip: !KERNEL 
   writeFileSync(join(vtmp, 'f'), 'not agy\'s\n');
   try {
     assert.deepEqual(await probeA(w, [['read', join(vtmp, 'f')], ['list', vtmp]]), ['EPERM', 'EPERM']);
+  } finally { w.done(); }
+});
+
+// Debt U1: this file's TMPDIR is BASE, deep in the user's own temp area, so the temp root's own deny does not cover the area.
+test('the per-user temp area is unreadable under profile A whatever the server\'s TMPDIR; the directories down to the run stay stat-able, none listable', { ...KROW, skip: !KERNEL || !/^\/private\/var\/folders\//.test(BASE) }, async () => {
+  const w = probeWorld();
+  const temp = dirname(BASE);
+  const cache = realpathSync(mkdtempSync(join(dirname(temp), 'C', 'neon-test-')));
+  const beside = realpathSync(mkdtempSync(join(temp, 'neon-test-beside-')));
+  made.push(cache, beside);
+  for (const d of [cache, beside]) writeFileSync(join(d, 'f'), 'not agy\'s\n');
+  try {
+    assert.deepEqual(await probeA(w, [
+      ['read', join(cache, 'f')], ['read', join(beside, 'f')], ['list', dirname(temp)], ['list', temp], ['stat', beside],
+      ['stat', dirname(temp)], ['stat', temp], ['stat', BASE], ['list', w.run.clone],
+    ]), ['EPERM', 'EPERM', 'EPERM', 'EPERM', 'EPERM', 'ok', 'ok', 'ok', 'ok']);
   } finally { w.done(); }
 });
 

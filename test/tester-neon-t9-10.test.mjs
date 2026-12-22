@@ -159,6 +159,7 @@ test('renderProfileA prints, line by line and in this order, the plan\'s profile
     '(deny file-read* (regex #"^/dev/ttys"))',
     '(deny file-write* (regex #"^/dev/ttys"))',
     `(deny file-read* ${subs('/t', '/private/tmp', '/private/var/tmp', '/Volumes', '/Users/Shared')})`,
+    '(deny file-read* (regex #"^/private/var/folders/[^/]+/[^/]+(/|$)"))',
     `(deny file-read* ${subs('/h')})`,
     '(allow file-read* (literal "/h/.local/bin/agy"))',
     `(allow file-read* ${subs('/h/Library/Keychains')})`,
