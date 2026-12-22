@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.17.5 — 2026-12-22
+
+The second wave of the 2026-12-22 audit: defects in the config, the CLI, and the Grok, Gemini and Mistral units, each reproduced by a failing test first.
+
+- **Changed: a broken fleet config stops the fleet instead of running on defaults.** With an unparsable `fleet.config.json` — a byte-order mark and an empty file count — `rules` and `install --rules` write nothing and exit non-zero, a unit server refuses to start, and a running server with no earlier good parse refuses the tools that run its vendor CLI (`<unit>_models` and `<unit>_result` still answer). `doctor` shows one fault, exits non-zero and probes nothing. A config path that exists but cannot be resolved (a dangling link, a link loop) is a broken config, not an absent one. A missing file still means the built-in defaults.
+- **Config values are checked.** `units.<name>: false`, an unknown unit and an unknown top-level block each warn once. `timeoutS`, `mistral.reproTimeoutS`, `gemini.testTimeoutS` and `gemini.testRunTimeoutS` are refused above 2147483. `set` writes through a symlink and leaves the link a link.
+- **Grok keeps what a cut run produced.** A run the unit killed, or that died by itself, returns every finished turn and the open turn’s text, marked partial, instead of the opening narration. An error names the exit code and stderr’s last line. **Changed: exit 0 with no output is an error**, where it was an empty answer. A prompt too long for the spawn is refused as Gemini’s is.
+- **`install` keeps a registration’s `env` and `timeout`** on a re-run and says what it kept; a failed `add` after a `remove` says the old entry is gone and prints the command that restores it.
+- **Changed: an unreadable `.claude.json` is an error** — exit 1 in `install` and `uninstall`, a fault in `doctor` — never «not registered».
+- **Changed: `call` with no `--timeout` waits for the tool’s own bound plus 60 s**, where it waited 900 s; the timeout error names the flag. A command whose reader has gone stops after the step in flight.
+- **Mistral:** a run whose work directory cannot be removed keeps its answer; a repro run that changed the clone and ended without a final text returns the diff as a partial answer; an exact id that carries its own level runs as named; the record and the status feed carry the model and effort that ran.
+- **Mistral under Vibe’s OIDC sign-in.** The unit removes `auth_mechanism.json` from its own Vibe home before each run: a copy saying `api_key` outlived a move to OIDC sign-in and every call failed with «Missing MISTRAL_API_KEY».
+- **Gemini:** a run that ended on agy’s own print timeout is not run a second time, and says the timeout; `gemini_test` shows the last line of agy’s error, not the first.
+- **The mod:** with the compaction gate on, a compaction attempted while no request is running is let through; an agent that vanished leaves the pane.
+- **To upgrade:** reinstall the mod, and restart the sessions whose unit servers are running. Check that `omelette-fleet doctor` shows no config fault first: a config that only warned before now stops the servers.
+
 ## 1.17.4 — 2026-12-22
 
 Four defects from the whole-project audit of 2026-12-22, each reproduced by a failing test first.
