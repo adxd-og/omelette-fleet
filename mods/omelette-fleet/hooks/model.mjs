@@ -20,20 +20,21 @@
  *   openCalls?: { callId: string, callerId: string, tool: string, since: number }[],
  *   loopCalls?: { callId: string, subject: string, since: number }[],
  *   refusedAt?: number, touched?: string, pinned?: { from: string, to: string },
- *   effortFlag?: { effort: string, expected: string } }} FleetNode
+ *   effortFlag?: { effort: string, expected: string }, unlistedSeenAt?: number }} FleetNode
  *   `openCalls`: a unit's calls of this session still out; the unit shows the newest.
  *   `loopCalls`: a loop's own calls still out (the main loop's or an agent's); the loop shows the newest.
  *   `refusedAt`: when the guard refused the loop's call, while its row shows `refused` (until a tick has drawn it).
  *   `touched`: a stopped agent's touched record, `touched: <path> — <n> files` (guard v2).
  *   `pinned`: the model the spawn asked for and the definition's it was pinned to (1.8.0).
  *   `effortFlag`: the first effort a step reported that is not the definition's, and the definition's (1.8.0).
+ *   `unlistedSeenAt`: on a workflow's agent alone, which the engine's list never names: its last sign of life, any event of its own.
  */
 /** @typedef {{ at: number, from: string, to: string, label: string, fromRole?: string, toRole?: string }} FleetLink  node ids, or a SendMessage's raw target; a forgotten agent's end keeps its role */
 /** @typedef {{ contextPercent?: number, fiveHour?: number, sevenDay?: number }} FleetUsage */
 /** @typedef {{ day: string, refusals: { mod?: number, hook?: number }, pins?: number }} FleetCounts  the day's counts (UTC `YYYY-MM-DD`), started again on a new day; refusals by delivery, spawns pinned */
 /** @typedef {{ nodes: FleetNode[], history: FleetLink[], usage: FleetUsage, now: number, isOpen: boolean, forgotten?: ({ id: string, role: string } | string)[], counts?: FleetCounts }} FleetState  `forgotten`: the agents dropped after their report, newest last (a bare id from an older build) */
 /**
- * @typedef {{ type: 'spawn', at: number, agentId: string, role: string, parentId?: string, model?: string }
+ * @typedef {{ type: 'spawn', at: number, agentId: string, role: string, parentId?: string, model?: string, workflow?: boolean }
  *   | { type: 'step', at: number, agentId: string, model?: string, effort?: string }
  *   | { type: 'call', at: number, agentId: string, callId: string, tool: string, subject?: string, target?: string }
  *   | { type: 'return', at: number, agentId: string, callId: string }
@@ -42,10 +43,12 @@
  *   | { type: 'effort-flag', at: number, agentId: string, effort: string, expected: string }
  *   | { type: 'settle', at: number, agentId: string }
  *   | { type: 'stop', at: number, agentId: string, touched?: string }
- *   | { type: 'agents', at: number, list: { id: string, type: string, status: string, parentId?: string }[] }
+ *   | { type: 'turn-end', at: number, agentId: string }
+ *   | { type: 'agents', at: number, askedAt?: number, list: { id: string, type: string, status: string, parentId?: string }[] }
  *   | { type: 'feed', at: number, snapshots: FleetSnapshot[] }
  *   | { type: 'usage', at: number, usage: FleetUsage }
  *   | { type: 'tick' | 'open' | 'close', at: number }} FleetEvent
+ *   `askedAt`: when the engine was asked for the list; without it nobody is taken for gone.
  */
 
 export const UNITS = Object.freeze(['gemini', 'grok', 'codex', 'mistral']);
@@ -62,6 +65,12 @@ const HISTORY_CAP = 200;
 export const STALE_MS = 2 * 60 * 60 * 1000;
 /** A reported agent is dropped this long after its report (operator, 2026-10-12: a workflow left 171 boxes). */
 export const FORGET_MS = 10 * 60 * 1000;
+/**
+ * A workflow's agent with no call open and no sign of life for longer than this
+ * is gone: between two calls it is inside one model response, and half an hour
+ * is taken to be longer than any.
+ */
+export const SILENT_MS = 30 * 60 * 1000;
 /** The forgotten ids kept, so the engine's list of ended agents does not bring them back. */
 const FORGOTTEN_CAP = 500;
 /** The open calls a unit or a loop keeps, the oldest dropped past it. */
@@ -213,6 +222,20 @@ function withLoopCalls(state, loop, keep) {
   return left.length === open.length ? state : withNode(state, loop.id, loopHolding(left));
 }
 
+/**
+ * Whether `agent`, which the engine's list asked for at `askedAt` does not
+ * name, ended without a stop. The list holds every agent but a workflow's from
+ * its start until the engine drops it, so one that started before the list was
+ * asked for is over; a workflow's is over once it is silent (SILENT_MS), a call
+ * of its own that may still return being no silence.
+ */
+function isGone(agent, askedAt) {
+  if (agent.status === 'reported') return false;
+  if (agent.unlistedSeenAt === undefined) return agent.since < askedAt;
+  const isCalling = (agent.loopCalls ?? []).some((c) => askedAt - c.since <= STALE_MS);
+  return !isCalling && askedAt - agent.unlistedSeenAt > SILENT_MS;
+}
+
 /** @type {Record<string, (state: FleetState, e: any) => FleetState>} */
 const ON = {
   spawn(state, e) {
@@ -220,7 +243,7 @@ const ON = {
     const parentId = e.parentId || MAIN;
     const known = findAgent(state, e.agentId);
     if (!known && find(state, e.agentId)) return state;
-    const fields = { role: e.role || known?.role || 'agent', parentId, model: e.model ?? known?.model, status: 'running', since: e.at };
+    const fields = { role: e.role || known?.role || 'agent', parentId, model: e.model ?? known?.model, status: 'running', since: e.at, unlistedSeenAt: e.workflow ? e.at : undefined };
     const next = known
       ? withNode(state, e.agentId, fields)
       : { ...state, nodes: [...state.nodes, patched({ id: e.agentId, kind: 'agent', ...fields, order: nextOrder(state) }, {})] };
@@ -313,9 +336,16 @@ const ON = {
     return withLink(next, { at: e.at, from: agent.id, to: agent.parentId || MAIN, label: 'report' });
   },
 
+  // The end of an agent's turn: a workflow's agent has no other end to see; any other's is its SubagentStop.
+  'turn-end'(state, e) {
+    const agent = findAgent(state, e.agentId);
+    return agent?.unlistedSeenAt === undefined || agent.status === 'reported' ? state : ON.stop(state, e);
+  },
+
   agents(state, e) {
+    if (!Array.isArray(e.list)) return state;
     let next = state;
-    for (const listed of Array.isArray(e.list) ? e.list : []) {
+    for (const listed of e.list) {
       if (!listed || typeof listed.id !== 'string' || !listed.id) continue;
       const status = AGENT_STATUS[listed.status];
       const known = find(next, listed.id);
@@ -331,7 +361,11 @@ const ON = {
       if (known.status === 'reported' && listed.status === 'idle') continue;
       next = withNode(next, known.id, { ...(status === 'reported' ? NO_ACTIVITY : {}), status, since: e.at });
     }
-    return next;
+    if (!Number.isFinite(e.askedAt)) return next;
+    const named = new Set(e.list.map((listed) => listed?.id));
+    const gone = next.nodes.filter((n) => n.kind === 'agent' && !named.has(n.id) && isGone(n, e.askedAt));
+    // A unit call of an agent that is gone is over with it.
+    return withUnitCalls(without(next, gone), (c) => !gone.some((n) => n.id === c.callerId));
   },
 
   feed(state, e) {
@@ -393,10 +427,15 @@ const ON = {
   close: (state) => ({ ...state, isOpen: false }),
 };
 
-/** `state` without the agents reported more than FORGET_MS before `at`; the history keeps their roles. */
+/** `state` without the agents reported more than FORGET_MS before `at`. */
 function forget(state, at) {
-  const gone = new Map(state.nodes.filter((n) => n.kind === 'agent' && n.status === 'reported' && at - n.since > FORGET_MS).map((n) => [n.id, n.role]));
-  if (gone.size === 0) return state;
+  return without(state, state.nodes.filter((n) => n.kind === 'agent' && n.status === 'reported' && at - n.since > FORGET_MS));
+}
+
+/** `state` without `agents`; the history keeps their roles. */
+function without(state, agents) {
+  if (agents.length === 0) return state;
+  const gone = new Map(agents.map((n) => [n.id, n.role]));
   const history = state.history.map((l) => (gone.has(l.from) || gone.has(l.to) ? patched(l, { fromRole: l.fromRole ?? gone.get(l.from), toRole: l.toRole ?? gone.get(l.to) }) : l));
   return { ...state, history, nodes: state.nodes.filter((n) => !gone.has(n.id)), forgotten: [...(state.forgotten ?? []).filter((f) => !gone.has(typeof f === 'string' ? f : f?.id)), ...[...gone].map(([id, role]) => ({ id, role }))].slice(-FORGOTTEN_CAP) };
 }
@@ -431,5 +470,6 @@ function nearest(calls, at) {
 export function reduce(state, event) {
   const type = event?.type;
   if (typeof type !== 'string' || !Object.hasOwn(ON, type)) return state;
-  return ON[type](state, event);
+  const next = ON[type](state, event);
+  return find(next, event.agentId)?.unlistedSeenAt === undefined ? next : withNode(next, event.agentId, { unlistedSeenAt: event.at });
 }

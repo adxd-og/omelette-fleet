@@ -41,8 +41,10 @@ type World = {
   hold: Promise<void> | undefined
   /** The next ask for the panes, held until the test lets it go, answered with what the test gives. */
   heldAsk: Promise<{ id: string; isPlaced: boolean }[]> | undefined
-  /** What `$.agent.list()` answers. */
-  agents: AgentInfo[]
+  /** What `$.agent.list()` answers, as of the call; a list `'refused'` is one the engine does not give. */
+  agents: AgentInfo[] | 'refused'
+  /** An agent list held open until the test lets it go. */
+  heldList: Promise<void> | undefined
 }
 
 type Engine = {
@@ -60,7 +62,7 @@ type Engine = {
 
 /** The engine beneath the plugin, in memory: what it registers, opens and shows, and the fleet home's files. */
 function worldOf(on: On, { files = {}, placed = true, denyClose = false, keepOnClose = false, panes = [] }: Engine = {}): World {
-  const world: World = { fleet: undefined, writes: 0, commands: [], opened: [], closed: [], statuses: [], panes: [...panes], lists: 0, hold: undefined, asks: 0, heldAsk: undefined, agents: [] }
+  const world: World = { fleet: undefined, writes: 0, commands: [], opened: [], closed: [], statuses: [], panes: [...panes], lists: 0, hold: undefined, asks: 0, heldAsk: undefined, agents: [], heldList: undefined }
 
   on('state.set', ($, e, next) => {
     if (e.plugin === PLUGIN && e.key === 'fleet') {
@@ -76,7 +78,13 @@ function worldOf(on: On, { files = {}, placed = true, denyClose = false, keepOnC
 
     return { value: { command: e.name } }
   })
-  on('agent.list', () => ({ value: world.agents }))
+  on('agent.list', async () => {
+    const agents = world.agents
+
+    await world.heldList
+
+    return agents === 'refused' ? ({ deny: 'no session is bound' } as never) : { value: agents }
+  })
   on('session.usage', () => ({
     value: { startedAt: NOW, context: { window: 1_000_000, percent: 31 }, rateLimits: [{ kind: 'five_hour', percentUsed: 11 }, { kind: 'seven_day', percentUsed: 71 }], cost: { usd: 646.7 } },
   }))
@@ -156,6 +164,8 @@ const SPAWN = {
 }
 
 const SPAWNED = { model: 'claude-opus-5-5', agentId: 'agent-c1' }
+/** That agent in `$.agent.list()` while it runs. */
+const LISTED = { id: SPAWNED.agentId, type: 'omelette-coder-medium', status: 'running', description: 'Run the suite' } as AgentInfo
 const BASH_RESULT = { result: { stdout: 'ok', stderr: '', interrupted: false }, text: 'ok' }
 const UNIT_RESULT = { result: { content: [{ type: 'text', text: 'two findings' }] }, text: 'two findings' }
 
@@ -733,6 +743,161 @@ describe('the tick', () => {
   })
 })
 
+// audit 2026-12-22, mod #5
+describe('an agent that ends without a SubagentStop', () => {
+  const MIN = 60_000
+  const CLOSED = { options: { autoOpen: false } }
+  const RUN = { ...SPAWN, subagentType: 'Explore', workflow: { runId: 'wf_1', agentIndex: 1 } } as never
+
+  /** A session with one agent spawned as `spawn` says, the engine listing `listed`; a tool call answers `tool.answer`. */
+  async function spawned($: Parameters<Parameters<typeof test>[1]>[0], on: On, spawn: unknown, listed: AgentInfo[]) {
+    const world = worldOf(on)
+    const clock = mock.clock(on, { now: NOW })
+    const tool: { answer: unknown } = { answer: BASH_RESULT }
+
+    mock.env(on, { HOME })
+    on('agent.spawn', () => SPAWNED)
+    on('turn.step', async function* () {
+      return STEPPED
+    })
+    on('turn.complete', ($, e) => ({ text: e.answer }))
+    on('classic.SubagentStop', () => ({}))
+    on('tool.call', () => tool.answer as never)
+    world.agents = listed
+    await $.session.start(SESSION)
+    await $.agent.spawn(spawn as never)
+
+    return { world, clock, tool }
+  }
+
+  for (const status of ['running', 'waiting'] as const) {
+    test(`${status}, then gone from the engine's list: it leaves the drawn pane, its role kept in the history, and the tick is a second again`, CLOSED, async ($, on) => {
+      const { world, clock } = await spawned($, on, SPAWN, [{ ...LISTED, status }])
+
+      await $.command.run(command())
+
+      const pane = await $.ui.mount({ ...PANE, plugin: PLUGIN })
+
+      await clock.advance(3_000)
+      expect(nodeOf(world, SPAWNED.agentId)?.status, 'listed').toBe(status)
+      world.agents = []
+      await clock.advance(3_000)
+      expect(nodeOf(world, SPAWNED.agentId), 'no longer listed').toBeUndefined()
+      expect(world.fleet?.history.at(-1)).toMatchObject({ to: SPAWNED.agentId, toRole: 'omelette-coder-medium' })
+      expect(await asksIn(clock, world, 3_000), 'one tick a second').toBe(3)
+      await pane.unmount()
+    })
+  }
+
+  test('with the pane closed, gone from the engine\'s list: the orchestrator\'s next model request takes it off the status line, and the unit call it left open', CLOSED, async ($, on) => {
+    const { world, clock, tool } = await spawned($, on, SPAWN, [LISTED])
+
+    tool.answer = new Promise(() => undefined)
+    void $.tool.call({ tool: 'mcp__orion-grok__grok_code_review', prompt: 'review', cwd: '/home/op/work', agentId: SPAWNED.agentId } as never)
+    await clock.settle()
+    expect(world.statuses.at(-1)).toBe('fleet: coder-medium, grok 0:00')
+    world.agents = []
+    await clock.advance(5_000)
+    await step($ as never, undefined, 'high')
+    expect(world.statuses.at(-1)).toBeUndefined()
+    expect(nodeOf(world, 'unit:grok')?.status).toBe('idle')
+  })
+
+  test('an agent that reported and is then dropped from the engine\'s list keeps its row: it leaves ten minutes after its report, as any other', CLOSED, async ($, on) => {
+    const { world, clock } = await spawned($, on, SPAWN, [LISTED])
+
+    await $.command.run(command())
+    await $.classic.SubagentStop(STOP as never)
+    world.agents = []
+    await clock.advance(5_000)
+    expect(nodeOf(world, SPAWNED.agentId)?.status).toBe('reported')
+  })
+
+  test('an agent spawned while the list was being read is not in it and stays', CLOSED, async ($, on) => {
+    const world = worldOf(on)
+    const clock = mock.clock(on, { now: NOW })
+    let release: () => void = () => undefined
+
+    mock.env(on, { HOME })
+    on('agent.spawn', () => SPAWNED)
+    await $.session.start(SESSION)
+    await $.command.run(command())
+    world.heldList = new Promise(resolve => (release = resolve))
+    await clock.advance(2_500)
+    await $.agent.spawn(SPAWN as never)
+    await clock.advance(500)
+    release()
+    await clock.settle()
+    expect(nodeOf(world, SPAWNED.agentId)?.status).toBe('running')
+  })
+
+  test('a list the engine refuses at a reload says nothing of who ended: the agent stays', CLOSED, async ($, on) => {
+    const { world, clock } = await spawned($, on, SPAWN, [LISTED])
+
+    await clock.advance(1_000)
+    world.agents = 'refused'
+    await $.session.start(SESSION)
+    expect(nodeOf(world, SPAWNED.agentId)?.status).toBe('running')
+  })
+
+  test('a workflow\'s agent, which the list never names, stays while it runs and reads as reported at its own turn\'s end', CLOSED, async ($, on) => {
+    const { world, clock } = await spawned($, on, RUN, [])
+
+    await $.command.run(command())
+    await clock.advance(5_000)
+    expect(nodeOf(world, SPAWNED.agentId)?.status, 'never listed, still running').toBe('running')
+    await $.turn.complete({ turnId: 'a1', agentId: SPAWNED.agentId, answer: 'found it', durationMs: 5_000, isAborted: false, reason: 'answer' } as never)
+    expect(nodeOf(world, SPAWNED.agentId)?.status).toBe('reported')
+    expect(linksOf(world).at(-1)).toBe(`${SPAWNED.agentId} > main · report`)
+  })
+
+  test('the turn\'s end of an agent the list names is not its report: that is its SubagentStop', CLOSED, async ($, on) => {
+    const { world } = await spawned($, on, SPAWN, [LISTED])
+
+    await $.turn.complete({ turnId: 'a1', agentId: SPAWNED.agentId, answer: 'found it', durationMs: 5_000, isAborted: false, reason: 'answer' } as never)
+    expect(nodeOf(world, SPAWNED.agentId)?.status).toBe('running')
+  })
+
+  test('a workflow\'s agent whose end is never seen leaves once it gave no sign of life for more than half an hour, a call\'s return being one', CLOSED, async ($, on) => {
+    const { world, clock } = await spawned($, on, RUN, [])
+
+    await clock.advance(20 * MIN)
+    await $.tool.call({ tool: 'Bash', command: 'npm test', agentId: SPAWNED.agentId } as never)
+    await clock.advance(30 * MIN)
+    await step($ as never, undefined, 'high')
+    expect(world.statuses.at(-1), 'half an hour after the call').toBe('fleet: Explore')
+    await clock.advance(5_000)
+    await step($ as never, undefined, 'high')
+    expect(world.statuses.at(-1)).toBeUndefined()
+    expect(nodeOf(world, SPAWNED.agentId)).toBeUndefined()
+  })
+
+  test('a workflow\'s agent inside a call of its own is not silent, and its silence counts from the return; a call open for more than two hours is one that never returns', CLOSED, async ($, on) => {
+    const { world, clock, tool } = await spawned($, on, RUN, [])
+    let release: (value: unknown) => void = () => undefined
+    const call = () => $.tool.call({ tool: 'Bash', command: 'npm test', agentId: SPAWNED.agentId } as never)
+
+    tool.answer = new Promise(resolve => (release = resolve))
+
+    const first = call()
+
+    await clock.advance(50 * MIN)
+    await step($ as never, undefined, 'high')
+    expect(nodeOf(world, SPAWNED.agentId)?.status, 'fifty minutes into the call').toBe('running')
+    release(BASH_RESULT)
+    await first
+    await clock.advance(5_000)
+    await step($ as never, undefined, 'xhigh')
+    expect(nodeOf(world, SPAWNED.agentId)?.status, 'just back from it').toBe('running')
+    tool.answer = new Promise(() => undefined)
+    void call()
+    await clock.settle()
+    await clock.advance(120 * MIN + 1)
+    await step($ as never, undefined, 'high')
+    expect(nodeOf(world, SPAWNED.agentId), 'its second call never returned').toBeUndefined()
+  })
+})
+
 describe('the tick rates', () => {
   test('a unit that runs moves the tick like an agent does: 250 ms, and a second once its call returns', { options: { autoOpen: false } }, async ($, on) => {
     const world = worldOf(on)
@@ -766,6 +931,7 @@ describe('the tick rates', () => {
     on('agent.spawn', () => SPAWNED)
     await $.session.start(SESSION)
     await $.agent.spawn(SPAWN as never)
+    world.agents = [LISTED]
     await $.command.run(command())
 
     const pane = await $.ui.mount({ ...PANE, plugin: PLUGIN })
@@ -789,6 +955,7 @@ describe('the tick rates', () => {
     on('agent.spawn', () => SPAWNED)
     await $.session.start(SESSION)
     await $.agent.spawn(SPAWN as never)
+    world.agents = [LISTED]
     await $.command.run(command())
     await clock.advance(1_000)
     expect(await asksIn(clock, world, 1_000)).toBe(1)
@@ -802,6 +969,7 @@ describe('the tick rates', () => {
     on('agent.spawn', () => SPAWNED)
     await $.session.start(SESSION)
     await $.agent.spawn(SPAWN as never)
+    world.agents = [LISTED]
     await $.command.run(command())
 
     const terminal = await $.ui.mount({ ...PANE, plugin: PLUGIN })
@@ -831,6 +999,7 @@ describe('the tick rates', () => {
     on('agent.spawn', () => SPAWNED)
     await $.session.start(SESSION)
     await $.agent.spawn(SPAWN as never)
+    world.agents = [LISTED]
     await $.command.run(command())
 
     const pane = await $.ui.mount({ ...PANE, plugin: PLUGIN })
@@ -853,6 +1022,7 @@ describe('the tick rates', () => {
     on('agent.spawn', () => SPAWNED)
     await $.session.start(SESSION)
     await $.agent.spawn(SPAWN as never)
+    world.agents = [LISTED]
     await $.command.run(command())
 
     const pane = await $.ui.mount({ ...PANE, plugin: PLUGIN })
@@ -890,6 +1060,7 @@ describe('the tick when the pane is not drawn', () => {
     on('agent.spawn', () => SPAWNED)
     await $.session.start(SESSION)
     await $.agent.spawn(SPAWN as never)
+    world.agents = [LISTED]
     await $.command.run(command())
 
     const pane = await $.ui.mount({ ...PANE, plugin: PLUGIN })
@@ -913,6 +1084,7 @@ describe('the tick when the pane is not drawn', () => {
     on('agent.spawn', () => SPAWNED)
     await $.session.start(SESSION)
     await $.agent.spawn(SPAWN as never)
+    world.agents = [LISTED]
     await $.command.run(command())
 
     const pane = await $.ui.mount({ ...PANE, plugin: PLUGIN })
@@ -969,6 +1141,7 @@ describe('motion', () => {
     on('classic.SubagentStop', () => ({}))
     await $.session.start(SESSION)
     await $.agent.spawn(SPAWN as never)
+    world.agents = [LISTED]
     await $.command.run(command())
 
     const pane = await $.ui.mount({ ...PANE, plugin: PLUGIN })
@@ -980,6 +1153,7 @@ describe('motion', () => {
     await clock.advance(1_000)
     expect(world.asks - before, 'an agent runs').toBe(4)
 
+    world.agents = [{ ...LISTED, status: 'completed' }]
     await $.classic.SubagentStop({ agent_id: 'agent-c1', agent_type: 'omelette-coder-medium', agent_transcript_path: '', stop_hook_active: false } as never)
     await clock.advance(1_000)
     before = world.asks
@@ -996,6 +1170,7 @@ describe('motion', () => {
     on('agent.spawn', () => SPAWNED)
     await $.session.start(SESSION)
     await $.agent.spawn(SPAWN as never)
+    world.agents = [LISTED]
     await $.command.run(command())
 
     const pane = await $.ui.mount({ ...PANE, plugin: PLUGIN })
@@ -1023,6 +1198,7 @@ describe('motion', () => {
     on('agent.spawn', () => SPAWNED)
     await $.session.start(SESSION)
     await $.agent.spawn(SPAWN as never)
+    world.agents = [LISTED]
     await $.command.run(command())
 
     const pane = await $.ui.mount({ ...PANE, plugin: PLUGIN, surface: 'desktop' })
@@ -1044,6 +1220,7 @@ describe('motion', () => {
     on('agent.spawn', () => SPAWNED)
     await $.session.start(SESSION)
     await $.agent.spawn(SPAWN as never)
+    world.agents = [LISTED]
     await $.command.run(command())
 
     const pane = await $.ui.mount({ ...PANE, plugin: PLUGIN })
@@ -2758,6 +2935,71 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     reading = { tokens: 150_000, total: 150_000, window: 200_000 }
     expect(await $.session.compact(compact('auto')), 'a new hold').toEqual({ skip: SKIP })
     expect(told(session)).toEqual([`user: ${TELL}`, `user: ${TELL}`])
+  })
+
+  // ---- an automatic compaction between turns (audit 2026-12-22, mod #3)
+
+  /** The turns' events beneath the plugin, and what `$.session.info()` says the session is doing. */
+  const turnsOf = (on: On, status = 'busy') => {
+    on('turn.start', ($, e) => ({ turnId: e.turnId }))
+    on('turn.complete', ($, e) => ({ text: e.answer }))
+    on('session.info', () => ({ value: { state: { status } } }) as never)
+  }
+  const begun = (turnId: string, agentId?: string) => ({ turnId, text: 'go on', ...(agentId && { agentId }) }) as never
+  const over = (turnId: string, agentId?: string) => ({ turnId, answer: 'done', durationMs: 1, isAborted: false, reason: 'answer', ...(agentId && { agentId }) }) as never
+
+  test('an automatic compaction between the main conversation\'s turns compacts and queues no instruction, a background agent still running; inside the next turn one is held and told', GATE, async ($, on) => {
+    const clock = mock.clock(on, { now: NOON })
+    const session = mock.session(on)
+    const spy = engine(on, { ledgers: { 'ledger-x.md': STALE_LEDGER } })
+    turnsOf(on)
+
+    await $.turn.start(begun('t1'))
+    expect(await $.session.compact(compact('auto')), 'inside the turn').toEqual({ skip: SKIP })
+    await $.turn.start(begun('a1', 'agent-c1'))
+    await $.turn.complete(over('t1'))
+    await clock.advance(54 * MIN)
+    expect(await $.session.compact(compact('auto')), 'between turns').toEqual(COMPACTED)
+    expect(spy.compactions).toBe(1)
+    expect(told(session)).toEqual([`user: ${TELL}`])
+    await $.turn.complete(over('a1', 'agent-c1'))
+    await $.turn.start(begun('t2'))
+    expect(await $.session.compact(compact('auto')), 'inside the next turn').toEqual({ skip: SKIP })
+    expect(told(session)).toEqual([`user: ${TELL}`, `user: ${TELL}`])
+  })
+
+  test('a /compact is typed between turns and is held all the same, once and told: the person is there to ask for the handoff', GATE, async ($, on) => {
+    mock.clock(on, { now: NOON })
+    const session = mock.session(on)
+    engine(on, { ledgers: { 'ledger-x.md': STALE_LEDGER } })
+    turnsOf(on, 'idle')
+
+    await $.turn.start(begun('t1'))
+    await $.turn.complete(over('t1'))
+    expect(await $.session.compact(compact('manual'))).toEqual({ skip: SKIP })
+    expect(told(session)).toEqual([`user: ${TELL}`])
+    expect(await $.session.compact(compact('manual')), 'the second /compact').toEqual(COMPACTED)
+  })
+
+  for (const [status, answer] of [['idle', COMPACTED], ['busy', { skip: SKIP }]] as const) {
+    test(`no turn heard since the module loaded (a reload), the engine says ${status}: an automatic compaction is ${status === 'idle' ? 'let through' : 'held'}`, GATE, async ($, on) => {
+      mock.clock(on, { now: NOON })
+      engine(on, { ledgers: { 'ledger-x.md': STALE_LEDGER } })
+      turnsOf(on, status)
+
+      expect(await $.session.compact(compact('auto'))).toEqual(answer)
+    })
+  }
+
+  test('the end of an interrupted turn that arrives after the next one began does not end that one: the compaction is held', GATE, async ($, on) => {
+    mock.clock(on, { now: NOON })
+    engine(on, { ledgers: { 'ledger-x.md': STALE_LEDGER } })
+    turnsOf(on)
+
+    await $.turn.start(begun('t1'))
+    await $.turn.start(begun('t2'))
+    await $.turn.complete(over('t1'))
+    expect(await $.session.compact(compact('auto'))).toEqual({ skip: SKIP })
   })
 })
 

@@ -32,6 +32,8 @@ export type FleetNode = {
   pinned?: { from: string; to: string }
   /** The first effort a step reported that is not the definition's, and the definition's (1.8.0). */
   effortFlag?: { effort: string; expected: string }
+  /** On a workflow's agent alone, which the engine's list never names: its last sign of life. */
+  unlistedSeenAt?: number
 }
 
 /** Node ids, or a SendMessage's raw target; a forgotten agent's end keeps its role. */
@@ -42,7 +44,7 @@ export type FleetUsage = { contextPercent?: number; fiveHour?: number; sevenDay?
 /** The day's counts (UTC `YYYY-MM-DD`), started again on a new day: the guard's refusals by delivery, the spawns pinned. */
 export type FleetCounts = { day: string; refusals: { mod?: number; hook?: number }; pins?: number }
 
-/** `forgotten`: the agents dropped after their report, newest last (a bare id from an older build). */
+/** `forgotten`: the agents dropped after their report or once the engine's list stopped naming them, newest last (a bare id from an older build). */
 export type FleetState = { nodes: FleetNode[]; history: FleetLink[]; usage: FleetUsage; now: number; isOpen: boolean; forgotten?: ({ id: string; role: string } | string)[]; counts?: FleetCounts }
 
 /** The compaction gate's hold: its first skip's time and its skips so far; `skips: 0` is no hold. */

@@ -15,7 +15,8 @@
  * settings hook's own is not there already; and, with `handoffGate` on, a
  * compaction is held while the nearest project of the session's that holds a ledger has open ledgers and no
  * fresh handoff in any of them, three requests at most in a hold of ten
- * minutes, the model told once per hold by a row of the conversation.
+ * minutes, the model told once per hold by a row of the conversation; an
+ * automatic one between turns is not.
  *
  * `$` is always spelled `$.noun.method(...)` literally: the engine scans this
  * source and refuses a call it did not see.
@@ -105,6 +106,12 @@ let lastReadUnder: string | undefined
 const unreadSaid = new Set<string>()
 /** What the definition of each agent spawned since this module loaded said at its spawn: a re-render after it changes nothing for that agent. */
 const spawnedFrom = new Map<string, RoleDefinition>()
+/**
+ * The main conversation's turn, by its `turn.start` and `turn.complete`: the
+ * id of the one that runs, `null` between turns, undefined while this module
+ * has heard neither (a reload drops it).
+ */
+let mainTurn: string | null | undefined
 /** The runs on another model than the definition's said since this module loaded, a role and a model each. */
 const otherModelSaid = new Set<string>()
 /** The agents whose effort was flagged since this module loaded; the row's flag in the state keeps it once across a reload. */
@@ -157,9 +164,10 @@ const usageOf = (usage: Frozen<Pick<SessionUsage, 'context' | 'rateLimits'>>): R
   return Object.fromEntries(Object.entries(figures).filter(([, value]) => typeof value === 'number')) as Record<string, number>
 }
 
-/** The engine's agent list as the model's `agents` event. */
-const agentsEvent = (agents: readonly AgentInfo[]): ModelEvent => ({
+/** The engine's agent list, asked for at `askedAt` or just after, as the model's `agents` event. */
+const agentsEvent = (agents: readonly AgentInfo[], askedAt: number): ModelEvent => ({
   type: 'agents',
+  askedAt,
   list: agents.map(agent => ({ id: agent.id, type: agent.type, status: agent.status, parentId: agent.parentId })),
 })
 
@@ -212,8 +220,9 @@ const readFeed = async ($: EngineInterface): Promise<unknown[]> => {
 
 /**
  * What the pane reads beside the events, now, for the chain of `gen`: the
- * status feed, and the agent list (an idle teammate or a held background
- * agent raises no SubagentStop, so only the list says it stopped running).
+ * status feed, and the agent list (an idle teammate, a held background agent
+ * or one the engine dropped raises no SubagentStop, so only the list says it
+ * stopped running).
  * The time of the read is kept for the next one's due time, by the running
  * chain only. A source that cannot be read is left out.
  */
@@ -227,7 +236,7 @@ const sourcesNow = async ($: EngineInterface, gen: number): Promise<ModelEvent[]
   const snapshots = await readFeed($).catch(() => undefined)
   const agents = await $.agent.list().catch(() => undefined)
 
-  return [...(agents ? [agentsEvent(agents)] : []), ...(snapshots ? [{ type: 'feed', snapshots }] : [])]
+  return [...(agents ? [agentsEvent(agents, at)] : []), ...(snapshots ? [{ type: 'feed', snapshots }] : [])]
 }
 
 /** Whether the pane's spinner moves now: it is drawn, last on the terminal, motion is on, and an agent or a unit runs. */
@@ -354,10 +363,11 @@ const start = async ($: EngineInterface, options: PluginOptions): Promise<void> 
       value => value === undefined,
       () => false,
     )
-    const agents = await $.agent.list().catch(() => [])
+    const askedAt = await $.clock.now()
+    const agents = await $.agent.list().catch(() => undefined)
     const usage = await $.session.usage().catch(() => undefined)
 
-    await apply($, [agentsEvent(agents), ...(usage ? [{ type: 'usage', usage: usageOf(usage) }] : [])])
+    await apply($, [...(agents ? [agentsEvent(agents, askedAt)] : []), ...(usage ? [{ type: 'usage', usage: usageOf(usage) }] : [])])
 
     const panes = await $.ui.panes().catch(() => [])
 
@@ -411,7 +421,7 @@ const noteStep = async ($: EngineInterface, agentId: string, model: string, effo
         const agents = await $.agent.list().catch(() => undefined)
 
         if (agents) {
-          events.push(agentsEvent(agents))
+          events.push(agentsEvent(agents, at))
         }
       }
     }
@@ -637,8 +647,9 @@ const hasRoom = async ($: EngineInterface): Promise<boolean> => {
  * Hands the model the gate's instruction (GATE_TELL) as a `user` row of the
  * main conversation. Under the automatic trigger it rides the request the skip
  * lets through (gate-tells, probe 2); after a skipped `/compact` it waits for
- * the person's next prompt. Whether the row was taken: a refusal or a failure
- * is not, and the gate then does not skip.
+ * the person's next prompt. An automatic compaction between turns has no
+ * request to ride: gateSkip lets it pass and nothing is told. Whether the row
+ * was taken: a refusal or a failure is not, and the gate then does not skip.
  */
 const tellModel = async ($: EngineInterface): Promise<boolean> => {
   try {
@@ -658,15 +669,32 @@ const holdOf = (value: unknown): GateHold | undefined => {
 }
 
 /**
+ * Whether no turn of the main conversation runs. `turn.start` comes before an
+ * attempt at the turn's own start (gate-tells, probe 1), so an attempt inside
+ * a turn is always after it. With neither event heard, the engine's `idle`
+ * says it (its `busy` may be a background agent's, so it is not asked
+ * otherwise); an engine that does not say leaves a turn assumed.
+ */
+const isBetweenTurns = async ($: EngineInterface): Promise<boolean> =>
+  mainTurn === undefined
+    ? $.session.info().then(
+        info => info.state?.status === 'idle',
+        () => false,
+      )
+    : mainTurn === null
+
+/**
  * The handoff gate's skip for a compaction it covers, or none (the compaction
  * goes on). A hold lasts GATE_PASS_MS from its first skip; an older one is
  * over and counts for nothing, so the next attempt opens a new hold. Inside a
  * hold an automatic compaction is skipped until the hold has made
  * GATE_AUTO_SKIPS skips, and a `/compact` is not skipped again. Whatever the
- * hold, an attempt passes when the context leaves no room (hasRoom) or the
- * gate has no handoff to ask for (handoff.mjs, lacksHandoff). A pass ends the
- * hold. The first skip of a hold tells the model (tellModel) before the hold is
- * written: a model not told is not held.
+ * hold, an attempt passes when it is automatic and between turns (nobody is
+ * there to write a handoff; whoever types a `/compact` is), when the context
+ * leaves no room (hasRoom) or when the gate has no handoff to ask for
+ * (handoff.mjs, lacksHandoff). A pass ends the hold. The first skip of a hold
+ * tells the model (tellModel) before the hold is written: a model not told is
+ * not held.
  */
 const gateSkip = async ($: EngineInterface, isAuto: boolean): Promise<string | undefined> => {
   const now = await $.clock.now()
@@ -674,7 +702,7 @@ const gateSkip = async ($: EngineInterface, isAuto: boolean): Promise<string | u
   const hold = stored !== undefined && now - stored.at <= GATE_PASS_MS ? stored : undefined
   const isSpent = hold !== undefined && hold.skips >= (isAuto ? GATE_AUTO_SKIPS : 1)
 
-  if (isSpent || !(await hasRoom($)) || !(await lacksHandoff($, await $.session.cwd().catch(() => undefined), now))) {
+  if (isSpent || (isAuto && (await isBetweenTurns($))) || !(await hasRoom($)) || !(await lacksHandoff($, await $.session.cwd().catch(() => undefined), now))) {
     if (stored !== undefined) {
       await $.state.set(handoffHold, { at: now, skips: 0 })
     }
@@ -764,7 +792,7 @@ export const register: Register = (on, options) => {
         spawnedFrom.set(result.agentId, definition)
       }
 
-      const spawned: ModelEvent[] = result.agentId === undefined ? [] : [{ type: 'spawn', agentId: result.agentId, role: e.subagentType, parentId: e.parentAgentId, model: result.model }]
+      const spawned: ModelEvent[] = result.agentId === undefined ? [] : [{ type: 'spawn', agentId: result.agentId, role: e.subagentType, parentId: e.parentAgentId, model: result.model, workflow: e.workflow !== undefined }]
       const pinned: ModelEvent[] = took ? [{ type: 'pinned', agentId: result.agentId, from: pin.from, to: pin.to }] : []
 
       if (spawned.length + pinned.length > 0) {
@@ -773,6 +801,25 @@ export const register: Register = (on, options) => {
     }
 
     return result
+  }).catch(($, e, next) => next(e))
+
+  on('turn.start', ($, e, next) => {
+    if (e.agentId === undefined) {
+      mainTurn = e.turnId
+    }
+
+    return next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId !== undefined) {
+      await apply($, [{ type: 'turn-end', agentId: e.agentId }])
+    } else if (mainTurn === undefined || mainTurn === e.turnId) {
+      // An interrupted turn's end may come after the next one's start: that one still runs.
+      mainTurn = null
+    }
+
+    return next(e)
   }).catch(($, e, next) => next(e))
 
   on('turn.step', async function* ($, e, next) {
@@ -848,8 +895,8 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   // The handoff gate, off by default: a manual or automatic compaction of the main conversation is held while the nearest project
-  // of the session's that holds a ledger has open ledgers and no handoff of the last 30 minutes in any of them (gateSkip). A sub-agent's
-  // own, a plugin's and a precompute pass.
+  // of the session's that holds a ledger has open ledgers and no handoff of the last 30 minutes in any of them (gateSkip). An automatic
+  // one between turns, a sub-agent's own, a plugin's and a precompute pass.
   on('session.compact', async ($, e, next) => {
     if (options.handoffGate !== true || (e.trigger !== 'manual' && e.trigger !== 'auto') || e.agentId !== undefined) {
       return next(e)
