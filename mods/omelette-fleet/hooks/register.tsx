@@ -895,11 +895,12 @@ export const register: Register = (on, options) => {
 
   // The handoff's one copy, on every source: the settings hook beneath prints on compact and clear (its entry is the one
   // its marker leads); where it did not (startup, resume, or no hook wired), the rendered guard's print is added as a
-  // SessionStart context entry, which no sub-agent inherits. Nothing printed, the answer beneath as it came.
+  // SessionStart context entry, which no sub-agent inherits. A sub-agent's own SessionStart (after its compaction) gets
+  // none: the handoff is the main conversation's. Nothing printed, the answer beneath as it came.
   on('classic.SessionStart', async ($, e, next) => {
     const result = await next(e)
 
-    if (result.additionalContext?.some(entry => entry.startsWith(HANDOFF_MARKER))) {
+    if (e.agent_id !== undefined || result.additionalContext?.some(entry => entry.startsWith(HANDOFF_MARKER))) {
       return result
     }
 
