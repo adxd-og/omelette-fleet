@@ -1,8 +1,10 @@
 # omelette-fleet CI — the whole promise of this package is "zero runtime
 # dependencies, no build step", so the job is literally checkout + node + test:
 # no `npm install` (there is nothing to install), no cache, no secrets. The
-# matrix is the support floor (Node 20) and the current line (Node 22) on the
-# two supported platforms. Native Windows is not supported (WSL is); a Windows
+# matrix is the support floor (Node 20), Node 22 and the LTS (Node 26) on
+# Ubuntu, and Node 22 and 26 on macOS: macOS with Node 20 is the maintainer's
+# own machine. The two macOS jobs ask for two images, so one image without a
+# free runner does not stop both. Native Windows is not supported (WSL is); a Windows
 # harness is planned after 1.0, and until then no Windows job runs here. Every
 # test must pass without any vendor CLI and without `claude` — the suite fakes
 # those. The one exception is the job `kit`: the mod's own rows run inside
@@ -13,23 +15,32 @@ name: test
 
 on:
   push:
+    branches: ['**'] # a tag names a commit its branch has already run
   pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   test:
     runs-on: ${{ matrix.os }}
-    # A job takes 5 to 9 minutes; one whose test left a process behind once sat
-    # out GitHub's six-hour limit.
-    timeout-minutes: 20
+    # Ubuntu takes 8 to 10 minutes, macOS about 15; a job whose test left a
+    # process behind once sat out GitHub's six-hour limit.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        node: [20, 22]
+        include:
+          - { os: ubuntu-latest, node: 20 }
+          - { os: ubuntu-latest, node: 22 }
+          - { os: ubuntu-latest, node: 26 }
+          - { os: macos-15, node: 22 }
+          - { os: macos-latest, node: 26 }
     name: node ${{ matrix.node }} · ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
       - run: npm test
@@ -41,10 +52,10 @@ jobs:
       contents: read
     name: mod kit · claude plugin test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: npm install --global @anthropic-ai/claude-code@2.1.356
