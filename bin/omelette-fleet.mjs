@@ -2574,6 +2574,46 @@ function modInstall({ home = homedir(), env = process.env, cwd = process.cwd() }
   return { enabled: enabled === true, installed: entry ? entry.version : null };
 }
 
+/**
+ * The project directories the mod looks for its rendered guard in, nearest
+ * first: the sync twin, for one start, of projectDirs in the mod
+ * (mods/omelette-fleet/hooks/project.mjs, which reads the disk through the
+ * engine and cannot be called here). From `cwd` upward to the nearest directory
+ * that holds a `.git`, that one included; `cwd` alone when none does below
+ * `home`; none when `cwd` is `home`, which is never a project. `home` counts
+ * under its real path too: that is what a process reads as its cwd.
+ */
+function guardDirs(cwd, home) {
+  const stops = new Set([resolvePath(home)]);
+  try { stops.add(realpathSync(home)); } catch { /* no such HOME: the path as it is spelled */ }
+  if (stops.has(cwd)) return [];
+  const dirs = [];
+  for (let dir = cwd; !stops.has(dir) && dir !== dirname(dir); dir = dirname(dir)) {
+    dirs.push(dir);
+    if (existsSync(join(dir, '.git'))) return dirs;
+  }
+  return [cwd];
+}
+
+/**
+ * The guard copies the mod would run from `cwd`, as guardRecordState answers
+ * for them: `project` is 'recorded' when any directory of guardDirs holds a
+ * recorded copy — the mod passes over the others on its way to it — and
+ * 'unrecorded' when only unrecorded ones are there; `home` is the copy in
+ * `$HOME/.claude/hooks/` (the mod reads HOME, never CLAUDE_CONFIG_DIR). `root`,
+ * the last of those directories, is set when it is not `cwd` itself.
+ */
+function guardCopies({ cwd, home }) {
+  const stateIn = (dir) => guardRecordState(join(dir, '.claude', 'hooks', HOOK_FILES[0]));
+  const dirs = guardDirs(cwd, home);
+  const states = dirs.map(stateIn);
+  return {
+    project: ['recorded', 'unrecorded'].find((state) => states.includes(state)) || 'absent',
+    home: stateIn(home),
+    root: dirs.length > 1 ? dirs[dirs.length - 1] : undefined,
+  };
+}
+
 /** The guard line's note on a project guard the mod will not run (spec T7). */
 const PROJECT_GUARD_UNRECORDED = 'project guard not recorded by this install — the mod will not run it: run omelette-fleet rules --hooks';
 /** …and on the home guard (`$HOME/.claude/hooks/`, where the mod looks for it), 1.16.0. */
@@ -2596,7 +2636,8 @@ const HOME_GUARD_UNRECORDED = 'home guard not recorded by this install — the m
  * "answers first" only when a copy it runs is there and recorded; with none, it
  * runs no guard (the mod's NO_SCRIPT), and the line says so (1.16.0: after an
  * upgrade the home copy rendered before guards.json existed is unrecorded).
- * `copies`: `{ project, home }`, each guardRecordState's answer.
+ * `copies`: guardCopies' answer. `rules --hooks` renders into the directory it
+ * is run in, so from a subdirectory the advice names the project's root.
  */
 function guardLine(wiring, mod, version, copies = { project: 'absent', home: 'absent' }) {
   const entries = new Map();
@@ -2621,7 +2662,8 @@ function guardLine(wiring, mod, version, copies = { project: 'absent', home: 'ab
   }
   if (halves.length && copies.project === 'unrecorded') halves.push(PROJECT_GUARD_UNRECORDED);
   if (halves.length && copies.home === 'unrecorded') halves.push(HOME_GUARD_UNRECORDED);
-  return halves.join(' · ');
+  const line = halves.join(' · ');
+  return copies.root ? line.replaceAll('run omelette-fleet rules --hooks', (advice) => `${advice} in ${visible(copies.root)}`) : line;
 }
 
 /**
@@ -2986,10 +3028,13 @@ function settleWithin(p, ms) {
  * A run that produced no answer at all. The runtime never hands back a blank
  * string — an adapter that returns nothing is reported as its own placeholder
  * (core/unit.mjs) — so BOTH forms are the same event here: nothing was said.
+ * Gemini's placeholder may carry the line that counts the tool calls the run
+ * was refused (withDenied in its adapter): still nothing said.
  */
+const REFUSED_CALLS_LINE = /\n\n_\(\d+ tool calls? (?:was|were) refused in this run: [^\n]*\)_$/;
 const emptyReply = (unit, text) => {
   const t = String(text || '').trim();
-  return !t || t === `(empty response from ${unit.label})`;
+  return !t || t.replace(REFUSED_CALLS_LINE, '') === `(empty response from ${unit.label})`;
 };
 
 /**
@@ -3309,11 +3354,7 @@ async function cmdDoctor(argv) {
     if (missing.length) out(`              ${scope} SessionStart misses ${missing.join(', ')} — replace the SessionStart group with the snippet from ${refreshCommand('hooks', scope)}`);
   }
   // Both deliveries of the guard's answer: the settings hook and the mod.
-  // The two copies the mod looks for, in its order: `<cwd>/.claude/hooks/` and `$HOME/.claude/hooks/` (the mod's
-  // findGuardScript reads HOME, never CLAUDE_CONFIG_DIR), one copy when they are one path.
-  const projectCopy = join(KINDS.hooks.dir({}).dir, HOOK_FILES[0]);
-  const homeCopy = join(homedir(), '.claude', 'hooks', HOOK_FILES[0]);
-  const copies = { project: guardRecordState(projectCopy), home: homeCopy === projectCopy ? 'absent' : guardRecordState(homeCopy) };
+  const copies = guardCopies({ cwd: process.cwd(), home: homedir() });
   const guard = guardLine(wiring, modInstall({ home: homedir(), env: process.env, cwd: process.cwd() }), PKG.version, copies);
   if (guard) out(`guard         ${guard}`);
   for (const line of hookImportLines()) out(line);

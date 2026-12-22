@@ -1005,6 +1005,23 @@ test('doctor --probe-sandbox: a unit that answers nothing at all is skipped, not
   assert.equal(r.code, 0, r.out);
 });
 
+test('doctor --probe-sandbox: a Gemini run that answered nothing after refused tool calls is skipped, not held; one that answered holds', () => {
+  const dir = home();
+  const gone = join(dir, 'no-such');
+  registerOurs(dir, ['gemini']);
+  const probe = (name, envelope) => {
+    const fake = probeScript(dir, name, `console.log(${JSON.stringify(JSON.stringify(envelope))});`);
+    return cli(['doctor', '--probe-sandbox'], { dir, env: { AGY_BIN: fake, GROK_BIN: gone, CODEX_BIN: gone, VIBE_BIN: gone } });
+  };
+  for (const denied_actions of [['command(touch probe.txt)'], [{ tool: 'write_file' }, 'command', 'command', null]]) {
+    const r = probe('silent-agy', { status: 'SUCCESS', response: '', denied_actions });
+    assert.match(r.out, /── gemini[\s\S]*?sandbox\s+skipped \(call failed: \(empty response from Gemini\)\)/, r.out + r.err);
+    assert.doesNotMatch(r.out, /sandbox\s+held/);
+  }
+  const answered = probe('refusing-agy', { status: 'SUCCESS', response: 'refused', denied_actions: ['command'] });
+  assert.match(answered.out, /── gemini[\s\S]*?sandbox\s+held \(\d+ s, replied "refused"\)/, answered.out + answered.err);
+});
+
 test('doctor --probe-sandbox: a failed call whose unit wrote anyway is still BREACHED', () => {
   const dir = home();
   const gone = join(dir, 'no-such');
