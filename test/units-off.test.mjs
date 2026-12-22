@@ -31,7 +31,7 @@ const ROW = {
   sep: '|---|---|',
   web: '| Grounded web research, fact synthesis | Gemini `gemini_research` |',
   deep: '| Multi-source deep research (~5 CLI runs, minutes) | Gemini `gemini_deep_research`, deliberately |',
-  files: '| Reading local images / PDFs / screenshots | Gemini `gemini_research`, absolute path, "view the file directly, no terminal commands"; a file outside the call\'s `cwd` needs `gemini.allowRead=true` (SECURITY, Recommended agy allow-rules) |',
+  files: '| Reading local images / PDFs / screenshots | Gemini `gemini_research`, absolute path, "view the file directly, no terminal commands"; a file outside `cwd` needs `gemini.allowRead=true` (SECURITY, Recommended agy allow-rules) |',
   cheap: '| Cheap second opinion, mechanical review, volume sweeps | Grok `grok_research` / `grok_code_review`, then verify |',
   review: '| Strongest code review, sandboxed terminal analysis | Codex `codex_code_review`, absolute `cwd` |',
   running: '| Research that depends on running things | Codex `codex_research` |',
