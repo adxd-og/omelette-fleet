@@ -97,3 +97,10 @@ test('a review whose sandbox grok could not apply is an error that says so, not 
   assert.ok(r.text.includes(refusal), r.text);
   assert.equal(grok.runs(), 1);
 });
+
+test('a review that failed for another reason is still run a second time', async () => {
+  const grok = fakeGrok({ stderr: 'Error: timed out reading sandbox.toml\n', refuses: true });
+  const r = await grok.call('grok_code_review');
+  assert.equal(r.isError, true, r.text);
+  assert.equal(grok.runs(), 2);
+});

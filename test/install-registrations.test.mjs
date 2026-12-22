@@ -681,3 +681,30 @@ test('a closed stdout lets the call in flight finish: the answer is spooled and 
     assert.match(readFileSync(join(spool, readdirSync(spool)[0]), 'utf8'), /status: ok[^]*the late answer/);
   }
 });
+
+// ─── a copy with nothing, or with one thing, to take ─────────────────────────
+
+test('a copy whose only field to take is a timeout is registered from and removed', () => {
+  const s = sandbox({ mcpServers: {} });
+  plantCopy(s, 'codex', { command: '/elsewhere/node', timeout: 5000 });
+  const r = cli(s, ['install', '--units', 'codex']);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual(serversOf(s), { 'omelette-codex': entry('codex', { timeout: 5000 }) });
+  assert.deepEqual(copiesIn(s), []);
+});
+
+test('a copy with neither an env value nor a timeout is named and left on a skipped unit, with no claude on PATH, and when the add fails', () => {
+  for (const [what, env, code] of [
+    ['a unit that is skipped', { CODEX_BIN: '/nothing/here' }, 0],
+    ['no claude', { PATH: 'nothing-here' }, 0],
+    ['an add that fails', { CLAUDE_FAILS: 'add' }, 1],
+  ]) {
+    const s = sandbox({ mcpServers: {} });
+    plantCopy(s, 'codex', { command: 'node', env: {} });
+    const before = readFileSync(copyOf(s, 'codex'), 'utf8');
+    const r = cli(s, ['install', '--units', 'codex'], env);
+    assert.equal(r.code, code, `${what}: ${r.out}${r.err}`);
+    assert.equal(lineCount(r.out, `NOT used, left as it is: the copy ${copyOf(s, 'codex')} (no env and no timeout an entry can take)`), 1, `${what}: ${r.out}`);
+    assert.equal(readFileSync(copyOf(s, 'codex'), 'utf8'), before, what);
+  }
+});

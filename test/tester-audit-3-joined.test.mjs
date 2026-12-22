@@ -58,6 +58,12 @@ test('a claude that fails on stdout alone, past the output cap, does not print t
   assert.equal(out.includes(TOKEN.slice(-32)), false, out.split('\n').find((l) => l.includes('FAILED'))?.slice(0, 300));
 });
 
+test('with no env value to hide, a claude message past either cap is shown as before', { skip: !posix && 'a shebang' }, () => {
+  // An empty value is nothing to hide. Past the stderr cap, then past the output cap on stdout alone.
+  assert.match(failedAdd('', `() => 'E'.repeat(9000) + ' the end'`), /FAILED \(exit 1\): E+ the end$/m);
+  assert.match(failedAdd('', `() => { process.stdout.write('z\\n'.repeat(210000)); return ''; }`), /FAILED \(exit 1\): z$/m);
+});
+
 // ─── what `claude` says, masked ──────────────────────────────────────────────
 
 test('values with regex characters, one inside another, and non-ASCII with quotes are all masked in a re-serialised echo', { skip: !posix && 'a shebang' }, () => {

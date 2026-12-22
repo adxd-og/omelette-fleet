@@ -92,3 +92,11 @@ test('an accept-edits run is under the operator\'s own rules, so agy\'s advice s
   assert.equal(await ended({ stderr }, { tool: 'gemini_image', args: { prompt: 'a cat' } }), plain);
   assert.equal(await ended({ stderr }, { config: { mode: 'workspace-write' }, env: { OMELETTE_ALLOW_WRITE: 'gemini' } }), plain);
 });
+
+test('a refused file read whose first sentence fell off the stderr tail still names gemini.allowRead', async () => {
+  const stderr = refusal('read_file').replace('(<target>)', `(/${'a'.repeat(380)})`);
+  // The error carries the last 500 characters: the advice is in them, the refusal's own sentence is not.
+  assert.doesNotMatch(stderr.slice(-500), /"read_file" permission/);
+  assert.match(stderr.slice(-500), /allow-rule under permissions\.allow/);
+  assert.match(await ended({ stderr }), /changes nothing here; set gemini\.allowRead=true in the fleet config to let it read local files$/);
+});
