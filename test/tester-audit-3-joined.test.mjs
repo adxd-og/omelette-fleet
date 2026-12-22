@@ -51,6 +51,13 @@ test('a value longer than the stderr tail, repeated by claude, is not printed in
   assert.equal(out.includes(TOKEN), false, out.split('\n').find((l) => l.includes('FAILED'))?.slice(0, 300));
 });
 
+test('a claude that fails on stdout alone, past the output cap, does not print the rest of a value the cut went through', { skip: !posix && 'a shebang' }, () => {
+  // Of stdout the CLI keeps the last 400000 characters: twenty of the value's fall off the front.
+  const out = failedAdd(TOKEN, `() => { process.stdout.write(${JSON.stringify(TOKEN)}.padEnd(400020, '.')); return ''; }`);
+  assert.match(out, /FAILED/);
+  assert.equal(out.includes(TOKEN.slice(-32)), false, out.split('\n').find((l) => l.includes('FAILED'))?.slice(0, 300));
+});
+
 // ─── what `claude` says, masked ──────────────────────────────────────────────
 
 test('values with regex characters, one inside another, and non-ASCII with quotes are all masked in a re-serialised echo', { skip: !posix && 'a shebang' }, () => {
