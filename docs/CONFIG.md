@@ -136,7 +136,7 @@ Some keys describe the fleet rather than any one unit, so they sit at the top le
 | `updateCheck` | boolean | `true` | Whether a unit server may check for a newer release at startup, and whether `doctor` / `update` report the latest version. See [Update check](#update-check) |
 | `contract` | `auto` \| `full` \| `short` | `"auto"` | How much of the fleet contract a unit server returns from `initialize`. `auto` sends one line where the rendered rules file is already installed, and the full contract where it is not; `full` and `short` decide it outright |
 
-An invalid value is a warning and the built-in default stays in force, exactly as for a unit's keys. Both keys are edited with a bare assignment — `omelette-fleet set contract=short` — and read back with `omelette-fleet show fleet`.
+An invalid value is a warning and the built-in default stays in force, exactly as for a unit's keys; a unit server logs the one about `contract` when it starts. Both keys are edited with a bare assignment — `omelette-fleet set contract=short` — and read back with `omelette-fleet show fleet`.
 
 ### The contract, and why auto is the default
 

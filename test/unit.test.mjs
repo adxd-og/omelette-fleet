@@ -1,13 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { closeSync, existsSync, mkdtempSync, openSync, readdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineUnit, createUnitRuntime, boundedRetry, makeResultId, MUTATE_RE, PROGRESS_EVERY_MS, TOOL_KINDS } from '../core/unit.mjs';
 import { makeCatalog } from '../core/catalog.mjs';
 import { createHandler } from '../core/jsonrpc.mjs';
 import { createResultStore, parseResult } from '../core/results.mjs';
 
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const node = process.execPath;
 const catalog = makeCatalog({
   models: [{ id: 'm-fast', useFor: 'speed', avoid: 'depth' }, { id: 'm-deep' }],
@@ -665,6 +668,14 @@ test('<unit>_result: no id gives the newest answer plus the last ten; an id give
   assert.doesNotMatch(one.text, /Recent results:/);
   // A blank id means "the newest", not "a broken id".
   assert.equal((await rt.callTool('fake_result', { id: '   ' })).isError, undefined);
+});
+
+test('a server logs an invalid `contract` once at start, beside the contract it falls back to', () => {
+  const { env: e } = env({ version: 1, contract: 'shrot' }, { OMELETTE_UPDATE_CHECK: '0' });
+  const r = spawnSync(node, [join(ROOT, 'servers', 'codex.mjs')], { cwd: e.OMELETTE_HOME, env: e, input: '', encoding: 'utf8', timeout: 5000 });
+  assert.equal(r.signal, null, r.stderr);
+  assert.equal(r.stderr.split('fleet config: contract = "shrot" is invalid — ignored').length - 1, 1, r.stderr);
+  assert.match(r.stderr, / · contract=(?:short|full) \((?!contract=)/);
 });
 
 test('<unit>_result refuses a bad id before it builds a path, in one line', async () => {

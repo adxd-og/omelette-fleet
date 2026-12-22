@@ -765,6 +765,7 @@ export function startUnit(unit, opts = {}) {
   // that appears or vanishes between them cannot make the two disagree.
   const where = { cwd: process.cwd(), env: opts.env || process.env };
   const contract = contractFor(where);
+  if (contract.warning) rt.log(`config: ${contract.warning}`);
   rt.log(
     `up · bin=${rt.bin} · mode=${cfg.values.mode}` +
     `${cfg.values.requestedMode !== cfg.values.mode ? ` (requested ${cfg.values.requestedMode}, ceiling closed)` : ''}` +

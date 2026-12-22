@@ -118,6 +118,16 @@ test('contractFor: `contract` overrides the lookup in both directions, from the 
   assert.equal(contractFor({ ...bare, mode: null }).reason, `no rules file in ${bare.cwd}`);
 });
 
+test('contractFor: an invalid `contract` in the config comes back as its warning, and no other setting does', () => {
+  const bad = nowhere();
+  writeFileSync(join(bad.env.OMELETTE_HOME, 'fleet.config.json'), JSON.stringify({ version: 1, contract: 'shrot', updateCheck: 'maybe' }));
+  assert.deepEqual(contractFor(bad), {
+    text: FLEET_CONTRACT, short: false, reason: `no rules file in ${bad.cwd}`,
+    warning: 'fleet config: contract = "shrot" is invalid — ignored',
+  });
+  assert.equal(contractFor({ ...bad, mode: 'short' }).warning, undefined, 'a caller that names the mode reads no config');
+});
+
 test('readRulesFile: a symlink swapped in after the lstat is refused by the open', { skip: !constants.O_NOFOLLOW && 'no O_NOFOLLOW here' }, () => {
   const o = nowhere();
   const target = join(o.cwd, 'target.md');

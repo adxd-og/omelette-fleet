@@ -205,13 +205,21 @@ function marked(path) {
  * undefined, a typo — means "look", which is also what an invalid config
  * value already resolves to.
  *
+ * An invalid config value is said, not only survived: `warning` is the
+ * settings' own sentence about `contract`, there only when there is one — for
+ * the server's log and for whoever prints the contract line.
+ *
  * @param {{cwd?:string, env?:object, mode?:string}} o
- * @returns {{text:string, short:boolean, reason:string}}
+ * @returns {{text:string, short:boolean, reason:string, warning?:string}}
  */
 export function contractFor({ cwd = process.cwd(), env = process.env, mode } = {}) {
-  const asked = mode === undefined || mode === null ? fleetSettings(env).contract : mode;
-  if (asked === 'full') return { text: FLEET_CONTRACT, short: false, reason: 'contract=full' };
-  if (asked === 'short') return { text: SHORT_CONTRACT, short: true, reason: 'contract=short' };
+  if (mode === undefined || mode === null) {
+    const settings = fleetSettings(env);
+    const warning = settings.warnings.find((w) => w.startsWith('fleet config: contract '));
+    return { ...contractFor({ cwd, env, mode: settings.contract }), ...(warning ? { warning } : {}) };
+  }
+  if (mode === 'full') return { text: FLEET_CONTRACT, short: false, reason: 'contract=full' };
+  if (mode === 'short') return { text: SHORT_CONTRACT, short: true, reason: 'contract=short' };
   if (marked(rulesTarget({ cwd, env }).path)) return { text: SHORT_CONTRACT, short: true, reason: 'rules installed here' };
   if (marked(rulesTarget({ global: true, cwd, env }).path)) return { text: SHORT_CONTRACT, short: true, reason: 'rules installed globally' };
   return { text: FLEET_CONTRACT, short: false, reason: `no rules file in ${cwd}` };
