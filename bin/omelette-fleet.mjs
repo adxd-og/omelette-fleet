@@ -1848,8 +1848,13 @@ async function cmdInstall(argv) {
     // they are standing in looks like it wants the other merge policy. Printed
     // under --dry-run too: it describes config, not a write.
     out();
-    out(`merge policy: ${await mergePolicy()}`);
+    // A dry run starts no child: with no PATH there is no `gh` to ask about the branch.
+    out(`merge policy: ${await mergePolicy(dry ? { env: { ...process.env, PATH: '' } } : {})}`);
     out(`push policy: ${pushPolicy()}`);
+    // The rules send a session to every unit the config leaves on, registered or not.
+    for (const p of plans) {
+      if (p.skip && cfgFor(p.name).values.enabled) out(`${p.name} was skipped: \`omelette-fleet set ${p.name}.enabled=false\`, then \`omelette-fleet rules\`, drops it from the rules file`);
+    }
     return code || rulesCode;
   };
   const claudePath = whichBin('claude');

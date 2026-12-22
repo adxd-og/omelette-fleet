@@ -3428,6 +3428,36 @@ test('install --rules prints the merge policy after the project files, hint and 
   assert.match(cli(['install', '--help'], { dir }).out, /merge policy/);
 });
 
+test('install --rules --dry-run starts no child: `gh` is not asked, where the real run asks it', () => {
+  const dir = home();
+  const proj = join(dir, 'proj'); mkdirSync(proj);
+  const env = { PATH: `${fakeGh(dir)}:${fakeClaude(dir)}`, CODEX_BIN: fakeBin(dir) };
+  const dry = cliIn(proj, dir, ['install', '--rules', '--dry-run', '--units', 'codex'], env);
+  assert.equal(dry.code, 0, dry.err);
+  assert.match(dry.out, /^merge policy: session \(config; no rules file\)$/m);
+  for (const log of ['gh.log', 'claude.log']) assert.equal(existsSync(join(dir, log)), false, log);
+  const real = cliIn(proj, dir, ['install', '--rules', '--units', 'codex'], env);
+  assert.equal(real.code, 0, real.err);
+  for (const log of ['gh.log', 'claude.log']) assert.equal(existsSync(join(dir, log)), true, log);
+});
+
+test('install --rules says of each unit it skipped how to drop it from the rules file, unless it is switched off already', () => {
+  const dir = home();
+  const proj = join(dir, 'proj'); mkdirSync(proj);
+  const env = { PATH: join(dir, 'empty'), CODEX_BIN: fakeBin(dir), GROK_BIN: join(dir, 'no-grok'), AGY_BIN: join(dir, 'no-agy') };
+  const hint = (unit) => `\`omelette-fleet set ${unit}.enabled=false\`, then \`omelette-fleet rules\`, drops it from the rules file`;
+  const lines = (args) => cliIn(proj, dir, ['install', '--units', 'codex,grok,gemini', ...args], env).out.split('\n').filter((l) => l.includes('.enabled=false'));
+  for (const args of [['--rules', '--dry-run'], ['--rules']]) {
+    const said = lines(args);
+    assert.equal(said.length, 2, said.join('\n'));
+    assert.ok(said[0].includes(hint('grok')) || said[1].includes(hint('grok')), said.join('\n'));
+    assert.ok(said[0].includes(hint('gemini')) || said[1].includes(hint('gemini')), said.join('\n'));
+  }
+  assert.deepEqual(lines(['--dry-run']), [], 'a plain install writes no rules file');
+  assert.equal(cli(['set', 'grok.enabled=false'], { dir }).code, 0);
+  assert.equal(lines(['--rules', '--dry-run']).length, 1);
+});
+
 // harness T3 (spec 2026-12-10, C1): `workflow.push` gets the merge line's shape and source wording.
 test('doctor prints the push policy right after the merge policy — rendered, stale and absent, never a hint', () => {
   const dir = home();
