@@ -224,7 +224,7 @@ What the sandbox probe does step by step, every verdict it can print, and what i
 What a call can write decides whether approving it by hand buys you anything:
 
 - **Research and review** get no edit tool while `OMELETTE_ALLOW_WRITE` is closed, the default ([SECURITY, "The ceiling"](SECURITY.md#the-ceiling)). What enforces that differs by vendor: a kernel sandbox for Codex, shell included, and a permission policy for Gemini ([SECURITY](SECURITY.md#per-unit-enforcement-matrix)).
-- **`gemini_image`** passes agy `--mode accept-edits`, because the image has to be saved. It starts in a temp directory; whether agy would approve an edit somewhere else is agy's policy and has not been measured.
+- **`gemini_image`** passes agy `--mode accept-edits`, because the image has to be saved. It starts in a temp directory and runs under your own agy settings. With agy's defaults a command and an edit outside that directory were refused; a saved `toolPermission: "always-proceed"` or `allowNonWorkspaceAccess: true` let them through ([measured](SECURITY.md#gemini--the-weakest-posture-documented-as-such)). Leave this tool out of the list if you saved either.
 - **`gemini_test` and `mistral_security_repro`** run code a model wrote, in a disposable copy, once `OMELETTE_ALLOW_REPRO=1` is set. Leave these two out of the list, and out of any wildcard: each call is worth a look.
 
 Allow the rest once, in `.claude/settings.json` (project) or `~/.claude/settings.json` (global):

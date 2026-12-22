@@ -67,7 +67,10 @@
  * carries NO_GIT_PREFIX.
  *   DOCUMENTED LIMITATION: this posture is agy's PERMISSION POLICY, not a
  *   kernel, and an ACCEPT-EDITS spawn (gemini_image, workspace-write research)
- *   is outside the pin: it runs under the operator's own rules. The
+ *   is outside the pin: it runs under the operator's own settings, the two
+ *   switches included (measured 2026-12-22, agy 1.6.2: under accept-edits a
+ *   saved `always-proceed` ran a command, a saved `allowNonWorkspaceAccess`
+ *   wrote outside the cwd; with neither, both were refused). The
  *   permission-shaped flags agy accepts are `--mode accept-edits|plan`,
  *   `--dangerously-skip-permissions` (never passed) and
  *   `--disable-slash-commands` (checked against agy 1.1.25's own --help,
