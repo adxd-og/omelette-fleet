@@ -185,9 +185,11 @@ test('FX3: XHigh goes with the name whatever follows it, after a space, a slash 
     ['Neon, XHIGH-thinking.', '[model]-thinking.'],
     ['Neon xhigh—thinking', '[model]—thinking'],
     ['Neon\nXHigh\nThe retry never ends.', '[model]\nThe retry never ends.'],
+    // On a line of its own words it is no part of the name above, and is masked as the level it is.
+    ['Neon\nXHigh found it', '[model]\n[model] found it'],
   ];
   for (const [text, want] of gone) assert.equal(redact(text, terms), want, JSON.stringify(text));
-  for (const kept of ['Neon XHighlights it', 'Neon/xhighway', 'Neon, XHigh2 is a label', 'Neon\nXHigh found it', 'Neon Low-thinking', 'Neon Medium-thinking']) {
+  for (const kept of ['Neon XHighlights it', 'Neon/xhighway', 'Neon, XHigh2 is a label', 'Neon Low-thinking', 'Neon Medium-thinking']) {
     assert.equal(redact(kept, terms), kept.replace('Neon', '[model]'), kept);
   }
   // Inside an address the name goes and the level word that is part of the path with it, but a longer word is left alone.

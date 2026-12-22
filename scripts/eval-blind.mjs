@@ -122,7 +122,7 @@ const DEFAULT_DIR = join(ROOT, '.omelette', 'evals');
 const USAGE = 'usage: node scripts/eval-blind.mjs --date YYYY-MM-DD [--dir D] [--seed N] | --date YYYY-MM-DD --aggregate [--dir D] [--merge YYYY-MM-DD --carry ARM [--carry ARM …]]';
 
 /** The family words the plan names, beside the catalogs' own ids and labels. */
-export const FAMILY_WORDS = ['Gemini', 'Grok', 'Codex', 'GPT', 'Argon', 'Flash', 'Sol', 'Astra', 'Mistral', 'Vibe', 'Large 4', 'GLM', 'Hydrogen', 'Helium', 'Neon', 'Carbon', 'Claude', 'Opus', 'Sonnet', 'Haiku', 'Fable', 'Nano'];
+export const FAMILY_WORDS = ['Gemini', 'Grok', 'Codex', 'GPT', 'Argon', 'Flash', 'Sol', 'Astra', 'Terra', 'Luna', 'Mistral', 'Vibe', 'Large 4', 'Medium 3.5', 'Devstral', 'Codestral', 'Magistral', 'Ministral', 'Mixtral', 'GLM', 'Hydrogen', 'Helium', 'Neon', 'Carbon', 'Claude', 'Opus', 'Sonnet', 'Haiku', 'Fable', 'Nano'];
 /** The vendors and the vendor tools an answer may name itself by. */
 export const VENDOR_WORDS = ['OpenAI', 'ChatGPT', 'Google', 'DeepMind', 'xAI', 'Antigravity', 'agy', 'Anthropic'];
 export const MASK = '[model]';
@@ -196,13 +196,14 @@ const COLLAPSE = new RegExp(`\\[model\\](?:${[
 ].join('|')})+`, 'gu');
 // A dotted version right before the mask (`5.6 Opus`). Only a dotted one: `a.js:5-6 Opus` holds a line range, `2. Opus` a list's number.
 const VERSION_BEFORE = new RegExp(`(?<![\\p{L}\\p{N}.:/-])${anyCase('v')}?\\d+(?:\\.\\d+)+${JOIN}+\\[model\\]`, 'gu');
-// A level within three words of the word "effort": before it (`xhigh reasoning effort`, `medium-effort`) or after it
-// (`effort: high`, `effort set to low`), never across a comma, a full stop or a line break (`high, effort small`).
-const EFFORT_WORD = anyCase('effort');
-const EFFORT_GAP = `(?:${SPACE}|[:='"\`(*])+`;
-const EFFORT_LEVEL = new RegExp(`(?<![\\p{L}\\p{N}_])${LEVEL}(?:${[
+// A level within three words of the word "effort" (or "thinking level"): before it (`xhigh reasoning effort`, `medium-effort`)
+// or after it (`effort: high`, `reasoning_effort: max`, `| Effort | low |`), never across a comma, a full stop or a line break
+// (`high, effort small`).
+const EFFORT_WORD = `(?:${anyCase('effort')}|${anyCase('thinking')}[ _-]${anyCase('level')})`;
+const EFFORT_GAP = `(?:${SPACE}|[:='"\`(*|])+`;
+const EFFORT_LEVEL = new RegExp(`(?<![\\p{L}\\p{N}_])${LEVEL_SLUG}(?:${[
   `(?=(?:${SPACE}+[\\p{L}-]+){0,2}(?:${SPACE}+|-)${EFFORT_WORD}(?![\\p{L}\\p{N}_]))`,
-  `(?<=(?<![\\p{L}\\p{N}_])${EFFORT_WORD}(?:${EFFORT_GAP}\\p{L}+){0,2}${EFFORT_GAP}${LEVEL})${WORD_ENDS}`,
+  `(?<=(?<![\\p{L}\\p{N}])${EFFORT_WORD}(?:${EFFORT_GAP}\\p{L}+){0,2}${EFFORT_GAP}${LEVEL_SLUG})${WORD_ENDS}`,
 ].join('|')})`, 'gu');
 // `xhigh` is no ordinary word: it names an effort level wherever it stands (`at xhigh`, `| Effort | xhigh |`).
 const BARE_XHIGH = /(?<![\p{L}\p{N}_])xhigh(?![\p{L}\p{N}_])/giu;

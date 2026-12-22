@@ -261,7 +261,8 @@ test('an effort level is masked within three words of "effort", on either side, 
     ['Run at xhigh effort.', 'Run at [model] effort.'], ['at High reasoning effort', 'at [model] reasoning effort'], ['a medium-effort run', 'a [model]-effort run'],
     ['low extended thinking effort', '[model] extended thinking effort'], ['effort: xhigh', 'effort: [model]'], ["effort = 'high'", "effort = '[model]'"],
     ['Effort level: HIGH', 'Effort level: [model]'], ['effort set to medium', 'effort set to [model]'], ['effort xhigh, then', 'effort [model], then'],
-    ['Opus 5.6 at xhigh effort', '[model] at [model] effort'],
+    ['Opus 5.6 at xhigh effort', '[model] at [model] effort'], ['at max effort', 'at [model] effort'], ['**Effort:** ultra', '**Effort:** [model]'],
+    ['reasoning_effort: high', 'reasoning_effort: [model]'], ['Thinking level: low', 'Thinking level: [model]'], ['| Effort | high |', '| Effort | [model] |'],
   ];
   for (const [text, want] of gone) assert.equal(redact(text, terms), want, text);
   for (const kept of [
