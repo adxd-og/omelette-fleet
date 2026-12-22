@@ -53,7 +53,7 @@ export { DIFF_CAP, cloneDiff } from '../../core/clone.mjs';
 
 /** core's removeRun under this tool's name: what it could not remove is one log line opening `mistral_security_repro run dir not removed:`. */
 export const removeRun = (runDir, opts = {}) => shared.removeRun(runDir, { ...opts, tool: 'mistral_security_repro' });
-export { NODEUP_NONE, assertNodeReach, nodeEnv, nodeReach, nodeUp, profileRefusal, readEnv, regexLiteral } from '../../core/seatbelt.mjs';
+export { NODEUP_NONE, assertNodeReach, nodeEnv, nodeReach, nodeUp, pathEnv, profileRefusal, readEnv, regexLiteral } from '../../core/seatbelt.mjs';
 
 /** macOS with an executable `sandbox-exec`, or the reason repro cannot run here. */
 export function reproSupported({ platform = process.platform, sandboxExec = SANDBOX_EXEC } = {}) {

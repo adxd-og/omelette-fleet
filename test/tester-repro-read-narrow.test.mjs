@@ -59,7 +59,7 @@ function nodeTree(prefix, { realNpm = false } = {}) {
  * `<temp root>/omelette-…` is otherwise read-denied by the profile's own rule on the fleet's temp dirs, which has nothing to do
  * with the node's reach). `home` is the HOME the profile denies.
  */
-function world({ tmproot, prefix, home, tmprootRe = regexLiteral(tmproot), PATH = '/usr/bin:/bin' }) {
+function world({ tmproot, prefix, home, tmprootRe = regexLiteral(tmproot), OMELETTE_REPRO_PATH = '/usr/bin:/bin' }) {
   const base = realpathSync(mkdtempSync(join(tmproot, 'omelette-nrwt-run-')));
   made.push(base);
   const runs = join(base, 'runs');
@@ -71,7 +71,7 @@ function world({ tmproot, prefix, home, tmprootRe = regexLiteral(tmproot), PATH 
   const { dir } = ensureHome({ home: fleet, profile: 'repro' });
   const binary = join(prefix, 'bin', 'node');
   const env = {
-    PATH, HOME: home, OMELETTE_FLEET_HOME: realpathSync(fleet), OMELETTE_REPRO_CLONE: clone, OMELETTE_REPRO_TMP: tmp, OMELETTE_REPRO_OUT: out,
+    PATH: '/usr/bin:/bin', OMELETTE_REPRO_PATH, HOME: home, OMELETTE_FLEET_HOME: realpathSync(fleet), OMELETTE_REPRO_CLONE: clone, OMELETTE_REPRO_TMP: tmp, OMELETTE_REPRO_OUT: out,
     OMELETTE_REPRO_RUNS: runs, OMELETTE_REPRO_RUN: run, OMELETTE_REPRO_TMPROOT: tmprootRe, OMELETTE_REPRO_SRC: src,
     ...(() => { const r = nodeReach({ home, prefix, binary }); return { OMELETTE_REPRO_NODE: r.node, OMELETTE_REPRO_NODEUP: r.up }; })(),
     ...readEnv({ tmproot, run, prefix }), TMPDIR: tmp, T_PREFIX: prefix,
@@ -184,7 +184,7 @@ test('a real node under /private/tmp with this machine\'s real npm tree: npm --v
   made.push(parent);
   const prefix = join(parent, 'v20');
   nodeTree(prefix, { realNpm: true });
-  const w = world({ tmproot: realpathSync(tmpdir()), prefix, home: fakeHome(), PATH: `${join(prefix, 'bin')}:/usr/bin:/bin` });
+  const w = world({ tmproot: realpathSync(tmpdir()), prefix, home: fakeHome(), OMELETTE_REPRO_PATH: `${join(prefix, 'bin')}:/usr/bin:/bin` });
   mkdirSync(join(w.clone, 'pkg'));
   writeFileSync(join(w.clone, 'pkg', 'package.json'), JSON.stringify({ name: 'p', version: '1.0.0', scripts: { test: 'node --test' } }));
   writeFileSync(join(w.clone, 'pkg', 'ok.test.mjs'), "import test from 'node:test';\ntest('ok', () => {});\n");
@@ -237,7 +237,7 @@ for (const [name, mkHome] of [['under the home', () => realpathSync(homedir())],
   test(`this machine's node ${name}: node, npm --version, npm test, git and python3 run in the clone`, { skip: !KERNEL }, () => {
     const prefix = realpathSync(dirname(dirname(process.execPath)));
     const home = mkHome();
-    const w = world({ tmproot: realpathSync(tmpdir()), prefix, home, PATH: `${dirname(process.execPath)}:/usr/bin:/bin` });
+    const w = world({ tmproot: realpathSync(tmpdir()), prefix, home, OMELETTE_REPRO_PATH: `${dirname(process.execPath)}:/usr/bin:/bin` });
     // nodeReach for the real binary, as reproOnce hands it on (the world builds it for prefix/bin/node: the same file)
     mkdirSync(join(w.clone, 'pkg'));
     writeFileSync(join(w.clone, 'pkg', 'package.json'), JSON.stringify({ name: 'p', version: '1.0.0', scripts: { test: 'node --test' } }));

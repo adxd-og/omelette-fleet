@@ -19,7 +19,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { assertNodeReach } from '../core/seatbelt.mjs';
 import { ensureHome } from '../units/mistral/home.mjs';
-import { clearRun, fixModes, nodeEnv, prepareClone, readEnv, regexLiteral, removeRun } from '../units/mistral/repro.mjs';
+import { clearRun, fixModes, nodeEnv, pathEnv, prepareClone, readEnv, regexLiteral, removeRun } from '../units/mistral/repro.mjs';
 
 const DARWIN = process.platform === 'darwin';
 const KERNEL = DARWIN && spawnSync('/usr/bin/sandbox-exec', ['-p', '(version 1)(allow default)', '/usr/bin/true']).status === 0;
@@ -109,7 +109,7 @@ function runAt(root, { prefix } = {}) {
   const home = realpathSync(homedir());
   const reach = prefix ? nodeEnv({ home, prefix, binary: join(prefix, 'bin', 'node') }) : nodeEnv({ home });
   const env = {
-    PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: home, TMPDIR: run.tmp, OMELETTE_FLEET_HOME: realpathSync(fleet),
+    PATH: '/usr/bin:/bin', ...pathEnv({ home, tmproot: root }), HOME: home, TMPDIR: run.tmp, OMELETTE_FLEET_HOME: realpathSync(fleet),
     OMELETTE_REPRO_CLONE: run.clone, OMELETTE_REPRO_TMP: run.tmp, OMELETTE_REPRO_OUT: run.out,
     OMELETTE_REPRO_RUNS: realpathSync(dirname(run.runDir)), OMELETTE_REPRO_RUN: run.runDir,
     OMELETTE_REPRO_TMPROOT: regexLiteral(root), OMELETTE_REPRO_SRC: realpathSync(run.top),

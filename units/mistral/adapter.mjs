@@ -124,7 +124,7 @@ import { endRun, sweepRuns } from '../../core/runs.mjs';
 import { ensureHome, resolveAlias, vibeAlias } from './home.mjs';
 import { EFFORTS, GUIDE, MISTRAL_MODELS } from './models.js';
 import {
-  REPRO_RUNS, appendPatch, assertNodeReach, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, outsideLinks, prepareClone, profileCheck, profileRefusal, readEnv, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot,
+  REPRO_RUNS, appendPatch, assertNodeReach, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, outsideLinks, pathEnv, prepareClone, profileCheck, profileRefusal, readEnv, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot,
 } from './repro.mjs';
 
 export const catalog = makeCatalog({
@@ -749,8 +749,11 @@ async function reproOnce(ctx, { prompt, cwd, requested }) {
     if (notLoaded !== null) return { text: `${profileRefusal('mistral_security_repro', vibeText(notLoaded))}${kept}`, isError: true };
     fix = () => fixModes({ wrapper, env: childEnv, paths: [run.clone, run.tmp], log: ctx.log });
     clear = () => clearRun({ wrapper, env: childEnv, paths: [run.clone, run.tmp] });
+    // The commands' PATH: the server's own holds entries the profile does not read, and npm's search for `sh` ends at one.
+    // Vibe's alone: the helpers above run on childEnv's.
+    const commandPath = pathEnv({ home, tmproot: realpathSync(tmpdir()) });
     // A process a command backgrounded must not outlive the call and wait for the next run.
-    const res = await ctx.spawn({ args, cwd: run.clone, extraEnv, hardKillMs: ctx.cfg.reproTimeoutS * 1000, killGroupOnExit: true });
+    const res = await ctx.spawn({ args, cwd: run.clone, extraEnv: { ...extraEnv, ...commandPath }, hardKillMs: ctx.cfg.reproTimeoutS * 1000, killGroupOnExit: true });
     // A command that swapped the clone or tmp for a link would point the adapter's chmod and git at the operator's files.
     assertRun(run);
     // Before answerFrom: the real footer and markers come after the model's text, which can pass for none of them.

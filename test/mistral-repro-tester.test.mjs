@@ -430,7 +430,7 @@ test('the child\'s env is the allowlist plus the six names the run sets; no key 
   const r = await w.repro();
   assert.equal(r.isError, undefined, r.text);
   const [s] = w.spawns();
-  const allowed = new Set([...ALLOWED_ENV, 'VIBE_HOME', 'TMPDIR', 'OMELETTE_FLEET_HOME', 'OMELETTE_REPRO_CLONE', 'OMELETTE_REPRO_TMP', 'OMELETTE_REPRO_OUT', 'OMELETTE_REPRO_RUNS', 'OMELETTE_REPRO_RUN', 'OMELETTE_REPRO_TMPROOT', 'OMELETTE_REPRO_SRC', 'OMELETTE_REPRO_NODE', 'OMELETTE_REPRO_NODEUP', 'OMELETTE_REPRO_TMPREAD', 'OMELETTE_REPRO_RUNUP']);
+  const allowed = new Set([...ALLOWED_ENV, 'VIBE_HOME', 'TMPDIR', 'OMELETTE_FLEET_HOME', 'OMELETTE_REPRO_CLONE', 'OMELETTE_REPRO_TMP', 'OMELETTE_REPRO_OUT', 'OMELETTE_REPRO_RUNS', 'OMELETTE_REPRO_RUN', 'OMELETTE_REPRO_TMPROOT', 'OMELETTE_REPRO_SRC', 'OMELETTE_REPRO_NODE', 'OMELETTE_REPRO_NODEUP', 'OMELETTE_REPRO_TMPREAD', 'OMELETTE_REPRO_RUNUP', 'OMELETTE_REPRO_PATH']);
   // __CF_USER_TEXT_ENCODING is put there by macOS for every process it starts, not by the fleet.
   assert.deepEqual(Object.keys(s.env).filter((k) => !allowed.has(k) && k !== '__CF_USER_TEXT_ENCODING'), []);
   for (const k of ['MISTRAL_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'GITHUB_TOKEN', 'OMELETTE_PROBE_SECRET', 'SSH_AUTH_SOCK']) assert.equal(s.env[k], undefined, k);

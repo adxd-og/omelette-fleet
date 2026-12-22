@@ -50,8 +50,10 @@
  *                regex of the directories from the outermost denied place
  *                down to the run and down to the node prefix's
  *                lib/node_modules (metadata only, none listable) from
- *                OMELETTE_REPRO_RUNUP.
- *                Any of these or
+ *                OMELETTE_REPRO_RUNUP. PATH is OMELETTE_REPRO_PATH (the
+ *                adapter's node, then the server's entries the profile
+ *                reads), or stays as it was when that is unset or empty: it
+ *                guards nothing. Any of the others or
  *                HOME unset or empty stops
  *                the wrapper before sandbox-exec (`${…:?}`): an empty HOME or
  *                SRC would hand the profile `(subpath "")` in place of the
@@ -212,7 +214,9 @@ export function renderVibeConfig({ models, profile, home, version }) {
 export function renderWrapper({ profile, home }) {
   checkProfile(profile);
   const run = profile === 'repro'
-    ? 'd="$(/usr/bin/xcode-select -p 2>/dev/null)"; [ -n "$d" ] && [ -d "$d/usr/bin" ] && export PATH="$d/usr/bin:$PATH"\n'
+    // The unit's PATH, not the server's (core's sandboxPath). It guards nothing, so a run an older server started, which passes none, goes on with the PATH it had.
+    ? 'export PATH="${OMELETTE_REPRO_PATH:-$PATH}"\n'
+      + 'd="$(/usr/bin/xcode-select -p 2>/dev/null)"; [ -n "$d" ] && [ -d "$d/usr/bin" ] && export PATH="$d/usr/bin:$PATH"\n'
       // The profile gets the real HOME (its words expand before the assignment); bash gets the run's tmp as its HOME.
       + 'HOME="${OMELETTE_REPRO_TMP:?}" exec /usr/bin/sandbox-exec -D CLONE="${OMELETTE_REPRO_CLONE:?}" -D TMP="${OMELETTE_REPRO_TMP:?}" -D HOME="${HOME:?}" '
       + `-D FLEET="\${OMELETTE_FLEET_HOME:?}" -D OUT="\${OMELETTE_REPRO_OUT:?}" -D RUNS="\${OMELETTE_REPRO_RUNS:?}" -D RUN="\${OMELETTE_REPRO_RUN:?}" `

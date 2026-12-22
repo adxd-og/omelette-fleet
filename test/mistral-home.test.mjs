@@ -414,3 +414,30 @@ test('both wrappers open #!/bin/bash -p; with SHELLOPTS, BASH_ENV or an exported
     assert.match(r.stderr.toString().split('\n')[0], /^sandbox-exec: /, name);
   }
 });
+
+// Debt U1: PATH on the command path is the unit's own (OMELETTE_REPRO_PATH); an older server's run passes none and goes on.
+test('the repro wrapper gives a command OMELETTE_REPRO_PATH as its PATH, the inherited one without it, and the login-env probe the PATH it inherited', { skip: process.platform !== 'darwin' || !existsSync('/usr/bin/sandbox-exec') }, () => {
+  if (spawnSync('/usr/bin/sandbox-exec', ['-p', '(version 1)(allow default)', '/usr/bin/true'], { timeout: 5_000 }).status !== 0) return;
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-mistral-path-')));
+  const fleet = join(base, 'fleet');
+  const { dir } = ensureHome({ home: fleet, profile: 'repro' });
+  const [clone, tmpd, home, out] = ['clone', 'tmp', 'home', 'out'].map((n) => join(base, n));
+  for (const d of [clone, tmpd, home, out]) mkdirSync(d);
+  const env = {
+    PATH: '/inherited/bin:/usr/bin:/bin', HOME: home, OMELETTE_REPRO_CLONE: clone, OMELETTE_REPRO_TMP: tmpd, OMELETTE_FLEET_HOME: fleet, OMELETTE_REPRO_OUT: out,
+    OMELETTE_REPRO_RUNS: join(base, 'runs'), OMELETTE_REPRO_RUN: base, OMELETTE_REPRO_TMPROOT: realpathSync(tmpdir()), OMELETTE_REPRO_SRC: join(base, 'src'),
+    ...nodeEnv({ home }), ...readEnv({ tmproot: realpathSync(tmpdir()), run: base }),
+  };
+  const run = (args, extra = {}) => spawnSync(join(dir, 'shell.sh'), args, { env: { ...env, ...extra }, encoding: 'utf8', timeout: 5_000 });
+  // The developer dir's binaries, where there is one, stay ahead of both.
+  const dev = spawnSync('/usr/bin/xcode-select', ['-p'], { encoding: 'utf8', timeout: 5_000 }).stdout.trim();
+  const ahead = dev && existsSync(join(dev, 'usr/bin')) ? `${dev}/usr/bin:` : '';
+  for (const [extra, want] of [[{ OMELETTE_REPRO_PATH: '/unit/bin:/usr/bin:/bin' }, '/unit/bin:/usr/bin:/bin'], [{}, '/inherited/bin:/usr/bin:/bin'], [{ OMELETTE_REPRO_PATH: '' }, '/inherited/bin:/usr/bin:/bin']]) {
+    const r = run(['-c', 'printf %s "$PATH"'], extra);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, `${ahead}${want}`);
+  }
+  const marker = 'mistralai-vibe-login-env-0f3a9c1d2b4e5a6f';
+  const probe = run(['-lc', `printf '%s' ${marker}; exec env -0`], { OMELETTE_REPRO_PATH: '/unit/bin' });
+  assert.ok(probe.stdout.slice(marker.length).split('\0').includes(`PATH=${env.PATH}`), probe.stdout);
+});

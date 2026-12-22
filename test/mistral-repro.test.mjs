@@ -21,7 +21,7 @@ import unit, { REPRO_PREFIX } from '../units/mistral/adapter.mjs';
 import { PARTIAL_MARK_RE } from '../core/partial.mjs';
 import { ensureHome } from '../units/mistral/home.mjs';
 import {
-  NODEUP_NONE, appendPatch, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, nodeReach, nodeUp, prepareClone, readEnv, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot,
+  NODEUP_NONE, appendPatch, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, nodeReach, nodeUp, pathEnv, prepareClone, readEnv, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot,
 } from '../units/mistral/repro.mjs';
 import { createUnitRuntime } from '../core/unit.mjs';
 
@@ -123,8 +123,9 @@ let n = 0;
  * runtime whose tools spawn the fake. `edit(scenario)` sets the command the
  * fake runs through the wrapper (`shell`), the answer, the exit code, the export.
  * `syncStub` is the repro tool's ctx.spawnSync: the profile check before Vibe.
+ * `serverPath(home, root)` is the PATH the server runs with.
  */
-function world({ config, edit = () => {}, files, uncommitted, homes = HOMES, hardKillMs, syncStub } = {}) {
+function world({ config, edit = () => {}, files, uncommitted, homes = HOMES, hardKillMs, syncStub, serverPath = () => process.env.PATH } = {}) {
   const root = join(BASE, `w${++n}`);
   mkdirSync(root);
   const home = mkdtempSync(join(homes, 'omelette-mistral-t3-home-'));
@@ -141,7 +142,7 @@ function world({ config, edit = () => {}, files, uncommitted, homes = HOMES, har
   edit(scenario);
   const scenarioPath = join(root, 'scenario.json');
   writeFileSync(scenarioPath, JSON.stringify(scenario));
-  const env = { PATH: process.env.PATH, HOME: home, OMELETTE_HOME: fleet, VIBE_BIN: process.execPath };
+  const env = { PATH: serverPath(home, root), HOME: home, OMELETTE_HOME: fleet, VIBE_BIN: process.execPath };
   const records = [];
   let retries = 0;
   const rt = createUnitRuntime({
@@ -159,7 +160,7 @@ function world({ config, edit = () => {}, files, uncommitted, homes = HOMES, har
   const spawns = () => (existsSync(record) ? readFileSync(record, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
   const call = (args = {}) => rt.callTool('mistral_security_repro', { prompt: 'reproduce the auth bug', cwd: work, ...args });
   // The adapter takes HOME from its own process (resolved): the world's home is that HOME for the call.
-  const repro = (args = {}) => withEnv({ OMELETTE_ALLOW_REPRO: '1', HOME: home }, () => call(args));
+  const repro = (args = {}) => withEnv({ OMELETTE_ALLOW_REPRO: '1', HOME: home, PATH: env.PATH }, () => call(args));
   const review = () => withEnv({ HOME: home }, () => rt.callTool('mistral_security_review', { prompt: 'find the auth bug', cwd: work }));
   return { root, home, fleet, work, head, records, spawns, retries: () => retries, call, repro, review };
 }
@@ -1133,12 +1134,43 @@ test('npm runs in the clone under the real HOME, a node under it included (NODE,
       'npm --version >/dev/null 2>&1; echo npmversion=$?',
       'npm test >/dev/null 2>&1; echo npmtest=$?',
       'ls "$T_HOME" >/dev/null 2>&1; echo lshome=$?',
-    ].join('\n')], { env: { ...env, PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, T_HOME: home }, cwd: run.clone, encoding: 'utf8', timeout: 120_000 });
+    ].join('\n')], { env: { ...env, ...pathEnv({ home }), T_HOME: home }, cwd: run.clone, encoding: 'utf8', timeout: 120_000 });
     const rows = Object.fromEntries([...r.stdout.matchAll(/^(\w+)=(\d+)$/gm)].map((m) => [m[1], Number(m[2])]));
     assert.deepEqual(rows, { npmversion: 0, npmtest: 0, lshome: 1 }, r.stdout + r.stderr);
   } finally {
     removeRun(run.runDir);
   }
+});
+
+// Debt U1: the server's PATH opened with a directory under the home, npm's search for sh ended there with EPERM and npm exited 255.
+test('npm test runs in the clone when the server\'s PATH opens with a directory under the home, a link there to it and one outside; the command\'s PATH holds none of them, nor a denied place', { skip: !KERNEL || !existsSync(join(dirname(process.execPath), 'npm')), timeout: 120_000 }, async () => {
+  const denied = realpathSync(mkdtempSync('/private/tmp/omelette-mistral-t3-path-'));
+  made.push(denied);
+  let bad;
+  const w = world({
+    files: { 'package.json': JSON.stringify({ name: 'p', version: '1.0.0', scripts: { test: 'node --test' } }) },
+    edit: (s) => { s.shell = 'npm test; echo "npmtest=$?"; printf "path=%s\\n" "$PATH"'; },
+    serverPath: (home, root) => {
+      const own = join(home, '.local', 'bin');
+      mkdirSync(own, { recursive: true });
+      // A link inside the home (an installer's `active/bin`) is what ends the search: its target cannot be read.
+      const active = join(home, 'active');
+      symlinkSync(own, active);
+      const link = join(root, 'into-home');
+      symlinkSync(own, link);
+      bad = [own, active, link, denied, 'relative/bin'];
+      return [...bad, process.env.PATH].join(':');
+    },
+  });
+  const r = await w.repro();
+  assert.equal(r.isError, undefined, r.text);
+  const [{ ran, env }] = w.spawns();
+  assert.match(ran.stdout, /^npmtest=0$/m, ran.stdout + ran.stderr);
+  const path = env.OMELETTE_REPRO_PATH.split(':');
+  assert.equal(path[0], dirname(realpathSync(process.execPath)));
+  for (const gone of bad) assert.equal(path.includes(gone), false, gone);
+  assert.ok(path.includes('/usr/bin') && path.includes('/bin'), env.OMELETTE_REPRO_PATH);
+  assert.ok(/^path=(.*)$/m.exec(ran.stdout)[1].endsWith(env.OMELETTE_REPRO_PATH), ran.stdout);
 });
 
 test('fixModes gives the owner back a 000 directory and a 000 file, and leaves a 755 file\'s exec bit', { skip: !KERNEL }, () => {
