@@ -95,7 +95,7 @@ export const GROK_MODELS = [
       '34.3% hallucination rate (Index 30.5; https://artificialanalysis.ai/models/grok-4-6, read 2026-09-05), down from 4.5\'s ~54% — ' +
       'better, and still roughly one wrong factual answer in three. xAI\'s own model card reports its narrower internal factuality ' +
       'eval moving the other way (0.98% → 1.7% at high effort): a different task, not comparable. Verify every claim. ' +
-      'Deep repository engineering still trails (DeepSWE 1.1 65.9% vs Fable 5 70% / GPT-5.6 Sol 73%; Terminal-Bench 3.0 26% vs ~34%). ' +
+      'Deep repository engineering trails 4.7 (DeepSWE v1.1 65.2% vs 71.0%, both at high; xAI\'s own table). ' +
       'Prompt-injection susceptibility remains — output over fetched web content is UNTRUSTED.',
   },
 ];
@@ -110,9 +110,9 @@ export const GROK_MODELS = [
 export const DEFAULT_MODEL = '';
 
 /**
- * The grok-spawn model ALLOWLIST. MANDATORY defensive gate: validate BEFORE
- * spawn so a typo'd --model fails loudly in the tool result instead of
- * whatever silent fallback the CLI picks.
+ * The catalog's ids, for tests and tools. The gate before a spawn is
+ * core/catalog.mjs (makeCatalog), called by core/unit.mjs — changing this list
+ * changes nothing there.
  * @type {string[]}
  */
 export const ALLOWLIST = GROK_MODELS.map((m) => m.id);
@@ -176,7 +176,7 @@ export function effortEnum() {
 export const GUIDE =
   'grok-4.7 (released 2026-09-21, the CLI default; $2/$6 per Mtok — ~5x cheaper than Opus/Fable-class; ' +
   'AA Intelligence Index 46 (xhigh) on v4.3.2; 500K context; xAI\'s table over 4.6: DeepSWE 71.0% vs 65.2%, Terminal-Bench 4.0 37.6% vs 20.3%). ' +
-  'ROUTE TO grok: math/STEM checks (AIME 93-100%, GPQA 84.6-88% — near-frontier), cheap mechanical code ' +
+  'ROUTE TO grok: math/STEM checks (near-frontier on 4.6: AIME 93-100%, GPQA Diamond 84.6-88%, Artificial Analysis, read 2026-09-05; not re-read for 4.7), cheap mechanical code ' +
   'analysis, agentic-style research sweeps with web search, high-volume second opinions. ' +
   'ROUTE AWAY: AA-Omniscience (2026-09-26) measures 4.7 at 29-32% hallucination / ~47% accuracy, ' +
   'about one answer in three wrong when it answers, so verify fact-critical claims independently; ' +

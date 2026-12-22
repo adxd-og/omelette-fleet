@@ -184,8 +184,8 @@
  * prompt came back as a search answer. How often an exact-page prompt ends empty
  * is not known: one prompt, one run per model. "Web research" on this unit is
  * search-grounded as far as measured. Since which agy version is not known.
- * Gemini 4 Hydrogen draws on the Gemini pool: Antigravity's usage on Google AI Pro
- * (read 2026-11-13) shows a Gemini pool with a 5-hour and a weekly window, a weekly
+ * Gemini 4 Hydrogen (out of the catalog since 1.17.2) drew on the Gemini pool:
+ * Antigravity's usage on Google AI Pro (read 2026-11-13) shows a Gemini pool with a 5-hour and a weekly window, a weekly
  * window of Argon's own and a Claude/GPT pool, and no Hydrogen window. One reading
  * at the 1.11.0 live gate (2026-11-13, the operator's usage snapshot before and after,
  * 24 minutes apart): two research calls (High, XHigh), one deep-research run and about
@@ -251,8 +251,9 @@ export const GEMINI_MODELS = [
       'High\'s profile at a lighter level: synthesis, structured summaries and light analysis when High\'s latency or ' +
       'token spend is unwanted, and — when no gemini.model is configured — the decompose and gather stages of ' +
       'gemini_deep_research (a configured model runs every stage). The fleet default is High, so ' +
-      'Medium is a deliberate exit, not a fallback. Not measured by the fleet as of 2026-12-19; no public figure ' +
-      'cited. How agy\'s (Medium) maps to the API\'s thinking levels is not published.',
+      'Medium is a deliberate exit, not a fallback. Measured by the fleet on agy 1.6.1 (round four, 2026-12-19, ' +
+      'docs/MEASUREMENTS.md): research 13 correct, 3 partly, 0 wrong of 16, median 33 s over all 24 calls — but 5 of its 14 cited pages ' +
+      'did not hold the claim, against 1 of 15 at High; review not measured. No public figure cited. How agy\'s (Medium) maps to the API\'s thinking levels is not published.',
     avoid:
       'As Helium (High). A question that wants depth wants High, the default.',
   },
@@ -265,11 +266,13 @@ export const GEMINI_MODELS = [
     tier: 'balanced',
     useFor:
       'The FLEET DEFAULT for delegated research and agentic work — a policy the config carries (gemini.model): with ' +
-      'none set, agy\'s own default model runs. Not measured by the fleet as of 2026-12-19; no public figure cited. ' +
+      'none set, agy\'s own default model runs. Measured by the fleet on agy 1.6.1 (round four, ' +
+      '2026-12-19, docs/MEASUREMENTS.md): research 12 correct, 4 partly, 0 wrong of 16, median 97 s over all 24 calls; review 6 of 14 ' +
+      'key defects at 36 % precision with 2 fabricated findings, and 7 of 8 public bugs. No public figure cited. ' +
       'How agy\'s (High) maps to the API\'s thinking levels is not published.',
     avoid:
-      'Reading one exact URL is not measured on Helium: send an exact-page read to Grok or Codex research. The step ' +
-      'up from Helium, terminal agents and terminal science included, is Neon (High), named per call.',
+      'Reading one exact URL: agy 1.6.2 gives it no page-reading tool (measured 2026-12-22) — send an exact-page read ' +
+      'to Grok or Codex research. The step up from Helium, terminal agents and terminal science included, is Neon (High), named per call.',
   },
   {
     id: 'Gemini Helium (XHigh)',
@@ -321,8 +324,8 @@ export const GEMINI_MODELS = [
       '36.9, GDP.pdf 32.8, HLE-Diamond 63.6, CritPt v2 (Hard Subset) 61.5, AA-Omniscience v1.1 51. How agy\'s ' +
       '(Medium) maps to the API\'s thinking levels is not published.',
     avoid:
-      'As Neon (High): the default stays Helium (High) and deep research stays on Helium. AA\'s dollars are API ' +
-      'prices, and what a Neon call costs the Gemini pool is not measured. Terminal agents and terminal science want High ' +
+      'As Neon (High): the default stays Helium (High) and deep research stays on Helium unless `model` or ' +
+      'gemini.model names another, which the code allows. AA\'s dollars are API prices, and what a Neon call costs the Gemini pool is not measured. Terminal agents and terminal science want High ' +
       '(AA: Terminal-Bench 4.0 61.6 and Terminal-Bench-Science 0.1 65.7 at high, against 54.5 and 54.8 at medium).',
   },
   {
@@ -361,7 +364,8 @@ export const GEMINI_MODELS = [
       '46.2 against Opus 5.5\'s 47.3, Chartography 73.5 against GPT-6.2 Sol\'s 75.1. Reading one exact URL: on agy ' +
       '1.5.12 (2026-11-19, one run) it reached for run_command with curl, agy denied it and the run ended empty ("agy ' +
       'produced no output") — send an exact-page read to Grok or Codex research. The card\'s full safety report was ' +
-      '"available in the coming days" as of 2026-11-19.',
+      '"available in the coming days" as of 2026-11-19. A long review can end at gemini.timeoutS (300 s built in): its ' +
+      'median review call was 403 s (docs/MEASUREMENTS.md, round two) — raise it in the config.',
   },
   {
     id: 'Gemini 4 Neon (XHigh)',
@@ -457,7 +461,7 @@ export const GEMINI_MODELS = [
     effort: 'High',
     tier: 'heavy',
     useFor:
-      'An independent Opus-class second opinion or a hard verification pass on Antigravity\'s SEPARATE Claude quota — a generation behind the fleet\'s own coder and reviewer (Opus 5.6 since 1.17.3), so it adds an independent read, not a stronger one. One named call per question, when the Claude Code pool is the constraint or the question deserves two Opus reads. Opus 5.5 (Medium) and Sonnet 5.5 (High) ran headless via agy 1.2.14 on 2026-10-03; the other two ids are listed by agy models and share the id form, and did not run — the bucket answered RESOURCE_EXHAUSTED to both that afternoon, after three calls, which is the point.',
+      'An independent Opus-class second opinion or a hard verification pass on Antigravity\'s SEPARATE Claude quota — a generation behind the fleet\'s own coder and reviewer (Opus 5.6 since 1.17.3), so it adds an independent read, not a stronger one. One named call per question, when the Claude Code pool is the constraint or the question deserves two Opus reads. Opus 5.5 (Medium) and Sonnet 5.5 (High) ran headless via agy 1.2.14 on 2026-10-03; Opus 5.5 (High) answered two counted calls on 2026-11-20, median 59 s, before the bucket stopped; on 2026-10-03 the bucket was empty after three calls, which is the point.',
     avoid:
       'Anything routine, any sweep, any loop, and every deep-research stage (gemini_deep_research refuses Claude ids) and never as the configured default (gemini_research and gemini_image refuse it): the Antigravity Claude bucket is small and shared by all four Claude entries, apart from the Gemini pool. Not a fleet role: the guard, the diff and the transcript live in Claude Code. Citation-heavy research goes to Gemini (web grounding via agy is unverified for the Claude family).',
   },
@@ -481,7 +485,7 @@ export const GEMINI_MODELS = [
     effort: 'High',
     tier: 'heavy',
     useFor:
-      'A cheap second opinion or a volume read on the Antigravity Claude quota instead of the native Claude Code pool — reviewing a document, checking a set of claims, a second read of a tester report. Listed since 2026-10-03: the two pools are separate and the native one is the expensive one.',
+      'One cheap second opinion on the Antigravity Claude quota instead of the native Claude Code pool — reviewing a document, checking a set of claims, a second read of a tester report. Listed since 2026-10-03: the two pools are separate and the native one is the expensive one.',
     avoid:
       'Sweeps and loops all the same — the bucket is small and shared with Opus. Not a tester or a coder: those roles need the guard and the diff. Helium (High) stays the default for research, Helium (Low) for anything cheap.',
   },
@@ -515,21 +519,17 @@ export const EXCLUDED_CLAUDE_MODELS = [];
 export const DEFAULT_MODEL = '';
 
 /**
- * The agy-spawn ALLOWLIST: exactly the ids in GEMINI_MODELS (Gemini + Claude
- * Opus 5.5 and Sonnet 5.5 at High and Medium). The route
- * validates against this BEFORE spawn, for two reasons — note
- * that "agy would silently fall back to its default" is NOT one of them any
- * more: as of 2026-07-29 an unknown --model makes agy exit 1 with an error on
- * stderr and an empty stdout, which callers surface loudly. What the allowlist
- * still buys:
- *   1. POLICY — it keeps every id agy lists but the catalog does not admit (the
- *      Claude Low tiers, Gemini 4 Carbon (Low), the three Orchestrator rows and
- *      the swept Argon, Hydrogen and 3.8 Flash ids today, a next model
- *      tomorrow) out of the agy path until the catalog says so. agy itself would
- *      happily run them.
+ * The catalog's ids, for tests and tools. The gate before a spawn is
+ * core/catalog.mjs (makeCatalog), called by core/unit.mjs — changing this list
+ * changes nothing there. What that gate buys (as of 2026-07-29 an unknown
+ * --model makes agy exit 1 with an error on stderr and an empty stdout, which
+ * callers surface loudly):
+ *   1. POLICY — it keeps every id agy lists but the catalog does not admit
+ *      (every other row `agy models` prints) out of the agy path until the
+ *      catalog says so. agy itself would happily run them.
  *   2. A local rejection with the valid ids instead of paying a process spawn
  *      to be told the same thing.
- * If a future agy release goes back to silent fallback, this gate is also the
+ * If a future agy release goes back to silent fallback, the gate is also the
  * thing that keeps a typo from quietly running on the wrong model.
  * @type {string[]}
  */
@@ -589,4 +589,4 @@ export const GUIDE =
   'cross-check — when the Claude Code pool is the constraint; never the default, never a sweep, never a ' +
   'deep-research stage (gemini_deep_research refuses Claude ids), never configured as gemini.model (gemini_research and gemini_image refuse a Claude default); a generation behind the fleet\'s own roles, so ' +
   'an independent read, not a stronger one; prefer Gemini for citation-heavy research. ' +
-  'Omit the model param to keep agy\'s default.';
+  'Omit the model param for the fleet default (gemini.model), or the tool\'s own when none is set.';

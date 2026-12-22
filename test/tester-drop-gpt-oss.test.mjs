@@ -103,11 +103,12 @@ test('nothing the unit serves routes a caller to GPT-OSS or Hydrogen: the model 
   assert.equal(spawns.length, 0);
 });
 
-test('no Helium entry carries a number but the date of "not measured": every figure measured on Hydrogen left with it, XHigh included', () => {
+test('no Helium entry carries a number outside its "measured" sentences or the date of "not measured": every figure measured on Hydrogen left with it, XHigh included', () => {
   const helium = GEMINI_MODELS.filter((m) => m.id.startsWith('Gemini Helium'));
   assert.equal(helium.length, 4);
   for (const m of helium) {
-    const text = (m.useFor + ' ' + m.avoid).replaceAll('2026-12-19', '');
+    const text = (m.useFor + ' ' + m.avoid).replace(/Measured by the fleet on agy 1\.6\.1 \(round four, 2026-12-19, docs\/MEASUREMENTS\.md\): .*? No public figure cited\./, '')
+      .replace('agy 1.6.2 gives it no page-reading tool (measured 2026-12-22)', '').replaceAll('2026-12-19', '');
     assert.doesNotMatch(text, /\d/, m.id + ': ' + text);
   }
 });

@@ -2,14 +2,13 @@
  * omelette-fleet :: core/catalog.mjs
  * A unit's model catalog: the allowlist of `model` ids that may ever reach a
  * spawn, the optional `effort` allowlist, and the "which model for what"
- * cheat-sheet that goes into tool descriptions. Vendor CLIs fall back to a
- * default SILENTLY on an unknown --model, so the allowlist is a correctness
+ * cheat-sheet that goes into tool descriptions. An unknown --model makes one
+ * CLI exit and another fall back silently, so the allowlist is a correctness
  * gate, not a convenience.
  *
  * Adapters build one from their own models file:
  *   makeCatalog({ models: GEMINI_MODELS, guide: GUIDE })
- * so a catalog synced from elsewhere (units/gemini/models.js is a verbatim
- * copy of ORION's source of truth) stays byte-identical to its origin.
+ * and a catalog is edited in its own models file; nothing syncs it.
  */
 
 /**

@@ -101,8 +101,8 @@ test('every slug in the catalog is unique, so no two ids reach agy as one model'
 });
 
 // 2026-12-19 (spec 2026-12-19-drop-gpt-oss-design.md, Task 2): Helium (Low|Medium|High) took Hydrogen's roles with
-// none of its figures; (XHigh) keeps no role.
-test('gemini_models shows Helium (Low|Medium|High) unmeasured with no number but the date, (XHigh) with no role, and no Hydrogen id or Carbon (Low)', async () => {
+// none of its figures; (XHigh) keeps no role. Round four (2026-12-19) then measured Medium and High.
+test('gemini_models shows Helium (Medium|High) with the figures of round four alone, (Low) unmeasured with no number but the date, (XHigh) with no role, and no Hydrogen id or Carbon (Low)', async () => {
   const { rt, spawns } = world();
   const r = await rt.callTool('gemini_models', {});
   assert.ok(!r.isError, r.text);
@@ -117,9 +117,14 @@ test('gemini_models shows Helium (Low|Medium|High) unmeasured with no number but
       assert.match(block, /Not measured by the fleet as of 2026-12-19/);
       assert.match(block, /A default or a review role/);
       assert.doesNotMatch(block, /\d+(\.\d+)?\s*%/, 'no benchmark figure');
-    } else {
+    } else if (level === 'Low') {
       assert.ok(block.includes('Not measured by the fleet as of 2026-12-19; no public figure cited.'), block);
       assert.doesNotMatch(block.replaceAll('2026-12-19', ''), /\d/, 'no number carried over');
+    } else {
+      const measured = /Measured by the fleet on agy 1\.6\.1 \(round four, 2026-12-19, docs\/MEASUREMENTS\.md\): .*? No public figure cited\./;
+      assert.match(block, measured);
+      assert.doesNotMatch(block, /Not measured by the fleet/);
+      assert.doesNotMatch(block.replace(measured, '').replace('agy 1.6.2 gives it no page-reading tool (measured 2026-12-22)', ''), /\d/, 'no number carried over');
     }
   }
   assert.ok(!r.text.includes('Gemini 4 Hydrogen'));

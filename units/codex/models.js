@@ -298,6 +298,11 @@ export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
 export const DEFAULT_MODEL = '';
 
+/**
+ * The catalog's ids, for tests and tools. The gate before a spawn is
+ * core/catalog.mjs (makeCatalog), called by core/unit.mjs — changing this list
+ * changes nothing there.
+ */
 export const ALLOWLIST = CODEX_MODELS.map((m) => m.id);
 
 export function isAllowedModel(id) {

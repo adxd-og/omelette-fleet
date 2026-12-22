@@ -49,7 +49,7 @@ test('the guide and gemini_models name the small separate Claude quota and the d
   assert.ok(GUIDE.includes('gemini_deep_research refuses Claude ids'));
   assert.ok(!GUIDE.includes('Opus 4.6'));
   assert.ok(!GUIDE.includes('intentionally NOT exposed'));
-  assert.ok(GUIDE.endsWith("Omit the model param to keep agy's default."));
+  assert.ok(GUIDE.endsWith("Omit the model param for the fleet default (gemini.model), or the tool's own when none is set."));
   const models = unit.tools.find((t) => t.name === 'gemini_models');
   assert.ok(models.description.includes('the Gemini/Claude models'));
   assert.ok(models.description.includes('refused by gemini_deep_research'));
@@ -182,7 +182,7 @@ test('an exhausted Claude run says so once, with no retry; a Helium run keeps th
 
 test('round 2 texts: the verification sentence and the picker default', () => {
   const byId = Object.fromEntries(GEMINI_MODELS.map((m) => [m.id, m]));
-  assert.ok(byId['Claude Opus 5.5 (High)'].useFor.endsWith('Opus 5.5 (Medium) and Sonnet 5.5 (High) ran headless via agy 1.2.14 on 2026-10-03; the other two ids are listed by agy models and share the id form, and did not run — the bucket answered RESOURCE_EXHAUSTED to both that afternoon, after three calls, which is the point.'));
+  assert.ok(byId['Claude Opus 5.5 (High)'].useFor.endsWith('Opus 5.5 (Medium) and Sonnet 5.5 (High) ran headless via agy 1.2.14 on 2026-10-03; Opus 5.5 (High) answered two counted calls on 2026-11-20, median 59 s, before the bucket stopped; on 2026-10-03 the bucket was empty after three calls, which is the point.'));
   assert.ok(!byId['Claude Opus 5.5 (High)'].useFor.includes('Verified headless'));
   assert.ok(byId['Claude Opus 5.5 (High)'].avoid.includes('every deep-research stage (gemini_deep_research refuses Claude ids) and never as the configured default (gemini_research and gemini_image refuse it): the Antigravity'));
   assert.ok(byId['Claude Opus 5.5 (Medium)'].useFor.startsWith("Antigravity's picker default for Claude (2026-10-03): an Opus-class second opinion where High's latency is not worth it — "));
