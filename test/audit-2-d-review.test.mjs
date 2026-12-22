@@ -76,6 +76,9 @@ function world({ config, extraEnv = {}, edit = () => {} } = {}) {
 
 /* ── a cleanup that fails ─────────────────────────────────────────────────── */
 
+/** The code a directory that cannot be emptied fails with: Node 26 on macOS reports the parent it then cannot remove. */
+const NOT_EMPTIED = /EACCES|ENOTEMPTY/;
+
 test('review: a spool that cannot be removed costs one log line, never the answer and never a second run', { skip: ROOT_USER }, async () => {
   const w = world({ edit: (s) => { s.lock = true; } });
   const r = await w.review();
@@ -87,7 +90,7 @@ test('review: a spool that cannot be removed costs one log line, never the answe
     assert.equal(w.records[0].status, 'ok');
     const lines = w.logs.filter((l) => l.includes('not removed'));
     assert.equal(lines.length, 1, w.logs.join(' | '));
-    assert.match(lines[0], /\/review-[^ ]+ .*EACCES/);
+    assert.match(lines[0], new RegExp(`/review-[^ ]+ .*${NOT_EMPTIED.source}`));
   } finally {
     for (const d of spools) { if (existsSync(join(d, 'left'))) chmodSync(join(d, 'left'), 0o700); rmSync(d, { recursive: true, force: true }); }
   }
@@ -117,7 +120,7 @@ test('releaseWorkDir throws at no caller: a directory it cannot empty is one std
   process.stderr.write = (s) => { lines.push(String(s)); return true; };
   try { assert.doesNotThrow(() => releaseWorkDir(dir)); } finally { process.stderr.write = write; chmodSync(locked, 0o700); }
   assert.equal(lines.length, 1, lines.join(''));
-  assert.ok(lines[0].includes(dir) && lines[0].includes('EACCES') && lines[0].endsWith('\n'), lines[0]);
+  assert.ok(lines[0].includes(dir) && NOT_EMPTIED.test(lines[0]) && lines[0].endsWith('\n'), lines[0]);
 });
 
 /* ── the id a call names, and what the record says ran ────────────────────── */

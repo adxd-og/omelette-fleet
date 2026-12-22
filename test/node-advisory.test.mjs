@@ -46,10 +46,14 @@ function doctor(dir, nodeArgs) {
 
 test('doctor prints a node line on an affected version and keeps its exit code', () => {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-node-advisory-'));
-  const preload = join(dir, 'fake-version.mjs');
-  writeFileSync(preload, "Object.defineProperty(process, 'version', { value: 'v26.15.0', configurable: true, enumerable: true, writable: false });\n");
-  const affected = doctor(dir, ['--import', pathToFileURL(preload).href]);
-  const plain = doctor(dir, []);
+  // Both versions are stated: the Node this file runs on may be an affected one.
+  const as = (version) => {
+    const preload = join(dir, `${version}.mjs`);
+    writeFileSync(preload, `Object.defineProperty(process, 'version', { value: '${version}', configurable: true, enumerable: true, writable: false });\n`);
+    return doctor(dir, ['--import', pathToFileURL(preload).href]);
+  };
+  const affected = as('v26.15.0');
+  const plain = as('v26.15.1');
   const nodeLines = (out) => out.split('\n').filter((l) => l.startsWith('node          '));
   assert.equal(nodeLines(affected.out).length, 1, affected.out);
   assert.ok(nodeLines(affected.out)[0].startsWith('node          v26.15.0 has CVE-2026-143945'));

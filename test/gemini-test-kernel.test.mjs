@@ -246,12 +246,15 @@ const NPM_PROJECT = {
   't.test.mjs': "import test from 'node:test';\ntest('ok', () => {});\n",
 };
 
+/** `node --test` with no terminal prints TAP up to Node 22 and its spec report after it. */
+const REPORTED_ONE_PASS = /^(?:#|ℹ) pass 1$/m;
+
 test('npm test runs', { ...KROW, skip: !KERNEL || !NPM }, async () => {
   const w = world({ files: NPM_PROJECT });
   try {
     const r = await w.exec({ args: [realpathSync(NPM), 'test'] });
     assert.equal(r.code, 0, r.tail);
-    assert.match(r.tail, /# pass 1/);
+    assert.match(r.tail, REPORTED_ONE_PASS);
   } finally { w.done(); }
 });
 
