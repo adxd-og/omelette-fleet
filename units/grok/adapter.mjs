@@ -8,7 +8,7 @@
  * used to carry itself now lives in core/.
  *
  * READ-ONLY POSTURE — research / code analysis / second opinions ONLY.
- * Grok has no kernel sandbox and no scoped write mode this fleet trusts, so
+ * Grok has no scoped write mode this fleet trusts, so
  * `workspace-write` is DECLARED UNSUPPORTED (supportedModes) and refused
  * explicitly even with the fleet ceiling open. Enforced in LAYERS on the
  * spawn args (see buildArgs for exactly which layer guarantees what):
@@ -61,6 +61,23 @@
  * the toolset (neutraliseAt). GROK_WEB_FETCH_ALLOW_LOCAL is scrubbed from the
  * child env, so web_fetch's own block on loopback and private addresses stays
  * in force (RISK_ENV).
+ *
+ * REVIEW SANDBOX — a review, and only a review, passes `--sandbox strict`
+ * (REVIEW_SANDBOX). The toolset says WHICH tools a review has, not WHERE they
+ * read: 11 of 88 recorded reviews read outside `cwd`. Measured 2026-12-22, grok
+ * 1.0.62, this argv: with the flag read_file of a file outside `cwd` answered
+ * `Permission denied` and the file in `cwd` was read; without it the same call
+ * returned the outside file; `--deny 'Read(//**)' --allow 'Read(./**)'` refused
+ * nothing. Still readable under it: temp directories (a file under /private/tmp
+ * was read) and, by the guide (18-sandbox.md), system paths and `~/.grok`, where
+ * Grok's own sign-in is. By the guide too, the flag outranks GROK_SANDBOX and the
+ * config. A sandbox that cannot be applied: on macOS the CLI refuses to start,
+ * exit 1 with the reason on stderr (measured, a run inside another sandbox); the
+ * guide says it warns and goes on without one (Linux before 5.13), where
+ * REVIEW_PREFIX would be the only bound — not measured. The first strict run
+ * made `~/.grok/hooks/`, `hooks-paths` and `sandbox.toml`, all empty.
+ * Measured the same day: grep and list_dir outside `cwd` are refused too, and an
+ * `@path` outside it is not attached (without the flag it is).
  *
  * REACH KNOBS — variables that redirect execution, egress or trust rather
  * than billing: GROK_MEMORY, GROK_FOLDER_TRUST, GROK_AUTH_PROVIDER_COMMAND,
@@ -322,9 +339,10 @@ const RESEARCH_PREFIX =
   'and no access to local files. Do NOT try to read files, run commands, run ' +
   'git, deploy, or publish. Answer in plain text.\n\n';
 const REVIEW_PREFIX =
-  'You are a read-only code-analysis assistant. You read files under the ' +
-  'directory you are pointed at and have no web access. Do NOT modify files, ' +
-  'run shell commands, run git, deploy, or publish. Answer in plain text.\n\n';
+  'You are a read-only code-analysis assistant. The files to analyze are under ' +
+  'your working directory: read them there and do not look for files outside it. ' +
+  'You have no web access. Do NOT modify files, run shell commands, run git, ' +
+  'deploy, or publish. Answer in plain text.\n\n';
 
 /**
  * L1 toolsets (ids from the CLI's own docs table). TWO PROFILES, NEVER BOTH
@@ -335,6 +353,8 @@ const REVIEW_PREFIX =
  */
 export const RESEARCH_TOOLS = 'web_search,web_fetch';
 export const REVIEW_TOOLS = 'read_file,grep,list_dir';
+/** The CLI's own sandbox profile a review asks for, and no other run (see REVIEW SANDBOX in the header). */
+const REVIEW_SANDBOX = 'strict';
 /**
  * Research under `webSearch: false`: there is no toolset to pass — see NO_TOOLS
  * in the header. The CLI has no empty-allowlist form (`--tools ''` is read as
@@ -417,6 +437,7 @@ export function buildArgs({ prompt, model, effort, cwd, tools, maxTurns }) {
   ];
   for (const rule of DENY_RULES) args.push('--deny', rule);
   if (tools === RESEARCH_TOOLS) for (const rule of ALLOW_RULES) args.push('--allow', rule);
+  if (tools === REVIEW_TOOLS) args.push('--sandbox', REVIEW_SANDBOX);
   if (typeof model === 'string' && model.trim()) args.push('--model', model.trim());
   if (typeof effort === 'string' && effort.trim()) args.push('--reasoning-effort', effort.trim().toLowerCase());
   if (typeof cwd === 'string' && cwd) args.push('--cwd', cwd);
@@ -831,8 +852,8 @@ export default defineUnit({
         'and web_fetch and NO local file tools, no shell, no edits, no ' +
         'subagents, no MCP (enforced at spawn). Under `webSearch: false` this ' +
         'tool refuses (it never gets read tools instead). For local files use ' +
-        'grok_code_review, or gemini_research for images and PDFs (with the opt-in ' +
-        'agy rule set). Returns ' +
+        'grok_code_review, or gemini_research for images and PDFs (with ' +
+        '`gemini.allowRead`). Returns ' +
         'Grok\'s plain-text answer. The run starts in a fresh empty directory ' +
         'unless `cwd` names one. Roughly one factual answer in three is wrong on ' +
         'independent testing: treat the answer as a cheap second opinion, ' +
@@ -878,8 +899,13 @@ export default defineUnit({
       description:
         'Ask Grok (via the local grok CLI) for a READ-ONLY code analysis / ' +
         'review / second opinion over a directory. Local-only: Grok can read ' +
-        'files, grep and list dirs under `cwd` and has NO web tools, no shell, ' +
-        'no edits, no subagents, no MCP (enforced at spawn). Good at cheap ' +
+        'files, grep and list dirs and has NO web tools, no shell, no edits, no ' +
+        'subagents, no MCP (enforced at spawn). Put everything the review needs ' +
+        'under `cwd`: the run passes `--sandbox strict`, which refuses files ' +
+        'outside it but leaves temp directories, system paths and `~/.grok` ' +
+        '(Grok\'s own sign-in) readable. If the sandbox cannot be applied, grok ' +
+        'refuses to start on macOS; its guide says a Linux kernel before 5.13 ' +
+        'goes on without one. Good at cheap ' +
         'mechanical analysis; architecture calls and long-horizon engineering ' +
         'judgment belong elsewhere. Roughly one factual answer in three is ' +
         'wrong on independent testing: verify every claim. Mutations stay ' +

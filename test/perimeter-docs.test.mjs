@@ -13,5 +13,5 @@ test('the Gemini local-file route names gemini.allowRead', async () => {
   assert.match(gemini.instructions, pointer);
   assert.match(gemini.tools.find((t) => t.name === 'gemini_research').description, pointer);
   const grok = (await import('../units/grok/adapter.mjs')).default;
-  assert.match(grok.tools.find((t) => t.name === 'grok_research').description, /gemini_research for images and PDFs \(with the opt-in agy rule set\)/);
+  assert.match(grok.tools.find((t) => t.name === 'grok_research').description, /gemini_research for images and PDFs \(with `gemini\.allowRead`\)/);
 });
