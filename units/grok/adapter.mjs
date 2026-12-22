@@ -79,6 +79,19 @@
  * Measured the same day: grep and list_dir outside `cwd` are refused too, and an
  * `@path` outside it is not attached (without the flag it is).
  *
+ * THE OPERATOR'S CLAUDE FILES — by default the CLI loads the operator's
+ * `~/.claude` instructions and lists the skills there, which are no part of the
+ * brief the session wrote. Research and review set its three switches (agents,
+ * rules, skills) to `false` in the child env (CLAUDE_FILES_OFF), after the
+ * passthrough, so no operator pattern turns them back on. Measured 2026-12-22,
+ * grok 1.0.62: the run's prompt_context.json then names no file under
+ * `~/.claude`, and the skills of `~/.claude/skills` are not listed. The reviewed
+ * project's own CLAUDE.md, AGENTS.md and `.claude/` files did not reach a review
+ * in a folder Grok was not told to trust, with the switches or without them.
+ * Still listed, by name, description and path: the skills of Claude plugins
+ * (`~/.claude/plugins`) and of `~/.agents/skills`; no switch for them was found.
+ * Image spawns do not set the three.
+ *
  * REACH KNOBS — variables that redirect execution, egress or trust rather
  * than billing: GROK_MEMORY, GROK_FOLDER_TRUST, GROK_AUTH_PROVIDER_COMMAND,
  * GROK_WEB_FETCH_PROXY, the GROK_TRACE_UPLOAD_* set and the Claude/Cursor hook
@@ -355,6 +368,12 @@ export const RESEARCH_TOOLS = 'web_search,web_fetch';
 export const REVIEW_TOOLS = 'read_file,grep,list_dir';
 /** The CLI's own sandbox profile a review asks for, and no other run (see REVIEW SANDBOX in the header). */
 const REVIEW_SANDBOX = 'strict';
+/** Child env of a research or review run: none of the operator's `~/.claude` files (see the header). */
+const CLAUDE_FILES_OFF = {
+  GROK_CLAUDE_AGENTS_ENABLED: 'false',
+  GROK_CLAUDE_RULES_ENABLED: 'false',
+  GROK_CLAUDE_SKILLS_ENABLED: 'false',
+};
 /**
  * Research under `webSearch: false`: there is no toolset to pass — see NO_TOOLS
  * in the header. The CLI has no empty-allowlist form (`--tools ''` is read as
@@ -727,7 +746,7 @@ async function runGrokRaw(ctx, { prompt, cwd, tools, maxTurns }) {
   ctx.log(`grok spawn · tools=${tools} · model=${ctx.model || '(grok default)'} · effort=${ctx.effort || '(default)'} · cwd=${cwd || '(process cwd)'}`);
   let res;
   try {
-    res = await ctx.spawn({ args, cwd: cwd || undefined, extraEnv: { GROK_WEB_FETCH: '1' } });
+    res = await ctx.spawn({ args, cwd: cwd || undefined, extraEnv: { GROK_WEB_FETCH: '1', ...(jsonMode ? CLAUDE_FILES_OFF : {}) } });
   } catch (e) {
     if (/\bE2BIG\b/.test((e && e.message) || '')) throw promptTooLong(size, 'the operating system refused the argument list (E2BIG)');
     throw e;
@@ -905,7 +924,8 @@ export default defineUnit({
         'outside it but leaves temp directories, system paths and `~/.grok` ' +
         '(Grok\'s own sign-in) readable. If the sandbox cannot be applied, grok ' +
         'refuses to start on macOS; its guide says a Linux kernel before 5.13 ' +
-        'goes on without one. Good at cheap ' +
+        'goes on without one. No `~/.claude` instructions are loaded: write any ' +
+        'rule the review must apply into the prompt. Good at cheap ' +
         'mechanical analysis; architecture calls and long-horizon engineering ' +
         'judgment belong elsewhere. Roughly one factual answer in three is ' +
         'wrong on independent testing: verify every claim. Mutations stay ' +

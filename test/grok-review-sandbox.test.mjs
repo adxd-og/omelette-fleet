@@ -12,6 +12,8 @@ import { join } from 'node:path';
 import { createUnitRuntime } from '../core/unit.mjs';
 import unit from '../units/grok/adapter.mjs';
 
+const CLAUDE_SWITCHES = ['GROK_CLAUDE_AGENTS_ENABLED', 'GROK_CLAUDE_RULES_ENABLED', 'GROK_CLAUDE_SKILLS_ENABLED'];
+
 /**
  * A runtime whose "grok" is `node <fake>`. The fake files its argv and env in
  * `seen.json`, prints `stderr` and, unless it `refuses`, answers as the CLI does: an NDJSON `result`
@@ -67,6 +69,20 @@ test('a review is spawned with --sandbox strict; research and both image runs na
     sandbox[tool] = argv.flatMap((x, i) => (x === '--sandbox' ? [argv[i + 1]] : []));
   }
   assert.deepEqual(sandbox, { grok_research: [], grok_code_review: ['strict'], grok_image: [], grok_image_edit: [] });
+});
+
+test('research and review switch the operator\'s Claude agents, rules and skills off, whatever a passthrough pattern admits', async () => {
+  const on = Object.fromEntries(CLAUDE_SWITCHES.map((n) => [n, 'true']));
+  for (const env of [{}, { ...on, OMELETTE_ENV_PASSTHROUGH: 'GROK_*' }]) {
+    const grok = fakeGrok({ env });
+    for (const tool of ['grok_research', 'grok_code_review']) {
+      const child = (await grok.spawned(tool)).env;
+      assert.deepEqual(CLAUDE_SWITCHES.map((n) => child[n]), ['false', 'false', 'false'], tool);
+      assert.equal(child.GROK_WEB_FETCH, '1', tool);
+    }
+  }
+  const image = (await fakeGrok().spawned('grok_image')).env;
+  assert.deepEqual(CLAUDE_SWITCHES.filter((n) => n in image), [], 'an image run\'s env is as it was');
 });
 
 test('a review whose sandbox grok could not apply is an error that says so, not an answer', async () => {
