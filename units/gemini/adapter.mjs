@@ -300,7 +300,7 @@ const sessionSettings = (allow) => JSON.stringify({ agentMode: '', toolPermissio
 
 /**
  * The `--settings` of an accept-edits spawn: the same pins with no allow rule at all, `gemini.allowRead` or not, and no
- * `agentMode` — `--mode` names the mode, and which of the two wins in agy is not measured.
+ * `agentMode`: `--mode` names the mode, and a saved `"agentMode":"auto"` did not outrank it under this pin (2026-12-23, agy 1.6.2).
  */
 const EDIT_SETTINGS = JSON.stringify({ toolPermission: 'request-review', allowNonWorkspaceAccess: false, permissions: { allow: [] } });
 
