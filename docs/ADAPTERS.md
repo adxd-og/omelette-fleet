@@ -190,7 +190,7 @@ A tool's shape is `{ name, description, inputSchema, kind, mutateGate?, modelKey
 | `stderr` | The tail of stderr |
 | `code` | The exit code |
 | `signal` | The signal the process ended on, or `null` |
-| `killed` | The wall-clock SIGKILL fired |
+| `killed` | The wall-clock SIGKILL ended the run; `false` when the CLI had already exited 0 with something written and the kill met only what it had left on its pipes |
 | `capped` | The tail cap dropped the beginning of stdout — see [Handle `capped`](#handle-capped) |
 | `cancelled` | `true` marks the kill the CLIENT asked for (the same kill, under `cancel: kill`): neither bound was reached, so "raise `timeoutS`" is the wrong thing to tell an operator |
 

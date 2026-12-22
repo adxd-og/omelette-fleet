@@ -322,6 +322,10 @@ const isGone = (dir) => {
  *   killSettleMs: that bound after a kill under 'close' — KILL_SETTLE_MS; a test shortens it.
  * @returns {Promise<{stdout:string, stderr:string, code:number|null, signal:string|null,
  *                    killed:boolean, capped:boolean, cancelled:boolean}>}
+ *   killed: the hard kill or the abort ended the run. False when the child had already been seen to exit with code 0
+ *     before the hard kill, which then met only what it had left on its pipes, it had written something, and the call
+ *     was not cancelled: the answer is whole. With nothing written there is no answer to keep whole, and a unit would
+ *     buy the same wait again. The exit log line says HARD-KILLED for that one too.
  *   capped: the cap dropped characters, so `stdout` starts mid-stream.
  *   cancelled: the run was killed because the REQUEST was cancelled, not because it ran long.
  */
@@ -405,6 +409,8 @@ export function runProcess({
     }
 
     let killed = false;
+    // The child had been seen to exit with code 0 when the hard kill fired: it ended by itself (see `killed` above).
+    let endedCleanly = false;
     let cancelled = false;
     let settled = false;
     // A process GROUP, not a process: `detached: true` above made this child a
@@ -435,6 +441,7 @@ export function runProcess({
     let pipeBound = null;
     let pipesHeld = false;
     const hardKill = () => {
+      if (!killed) endedCleanly = !!leaderExit && leaderExit.code === 0;
       killed = true;
       if (mayKillGroup()) killGroup();
       if (settle === 'exit' || pipeBound) return;
@@ -508,7 +515,7 @@ export function runProcess({
       if (capping && total > outputCap) chunks[0] = chunks[0].slice(total - outputCap);
       const out = chunks.join('');
       log(`exit ${bin} · code=${code} · signal=${sig || '-'}${killed ? ' · HARD-KILLED' : ''}${cancelled ? ' · CANCELLED' : ''}${pipesHeld ? ' · PIPES-HELD' : ''}${capped ? ` · OUTPUT-CAPPED at ${outputCap}` : ''}`);
-      resolve({ stdout: out, stderr: errBuf, code, signal: sig, killed, capped, cancelled });
+      resolve({ stdout: out, stderr: errBuf, code, signal: sig, killed: killed && (cancelled || !endedCleanly || !out.trim()), capped, cancelled });
     };
     if (settle === 'exit') {
       child.on('exit', (code, sig) => {

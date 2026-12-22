@@ -26,9 +26,9 @@ const scratch = () => realpathSync(mkdtempSync(join(tmpdir(), 'omelette-kill-set
 /**
  * A fake CLI. It writes its pid to `pidFile` (whole, by a rename), leaves a process holding its stdout and stderr for
  * HOLD_MS — `holder: 'detached'` in a group of its own (setsid), `'member'` in the CLI's own group, `null` none — prints
- * `answer` and exits 3; with `exits: false` it holds the pipes itself for HOLD_MS instead.
+ * `answer` (`answer\n`) and exits `code`; with `exits: false` it holds the pipes itself for `lifeMs`, then exits 0.
  */
-function cli(dir, { holder = 'detached', exits = true } = {}) {
+function cli(dir, { holder = 'detached', exits = true, code = 3, lifeMs = HOLD_MS, answer = 'answer\n' } = {}) {
   const bin = join(dir, 'fake-cli');
   const pidFile = join(dir, 'cli-pid');
   const holders = join(dir, 'holder-pids');
@@ -41,8 +41,8 @@ function cli(dir, { holder = 'detached', exits = true } = {}) {
     holder
       ? `const h = spawn(process.execPath, ['-e', 'setTimeout(() => {}, ${HOLD_MS})'], { detached: ${holder === 'detached'}, stdio: ['ignore', 'inherit', 'inherit'] }); appendFileSync(${JSON.stringify(holders)}, h.pid + '\\n'); h.unref();`
       : '',
-    "process.stdout.write('answer\\n');",
-    exits ? 'process.exit(3);' : `setTimeout(() => process.exit(0), ${HOLD_MS});`,
+    `process.stdout.write(${JSON.stringify(answer)});`,
+    exits ? `process.exit(${code});` : `setTimeout(() => process.exit(0), ${lifeMs});`,
   ].join('\n'));
   chmodSync(bin, 0o755);
   // NaN, never 0, until the CLI wrote its pid: `process.kill(0, …)` would name this very process group.
@@ -172,4 +172,89 @@ test('a leader whose exit is never seen settles at the bound as killed: code nul
     killQuietly(fake.pid());
     fake.cleanup();
   }
+});
+
+/* ── Debt C5: a run that ended by itself with code 0 was not killed ──────── */
+
+/** runProcess on a clock the test moves: the hard kill and the bound fire at `tick`, not after a wait. */
+function clockedRun(t, fake, o = {}) {
+  const lines = [];
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const call = runProcess({ bin: fake.bin, args: [], hardKillMs: HARD_MS, killSettleMs: SETTLE_MS, log: (m) => lines.push(m), ...o });
+  return { call, lines, tick: (ms) => t.mock.timers.tick(ms) };
+}
+
+/** `until` with this process's real clock, for a test whose setTimeout is mocked. */
+const realSetTimeout = setTimeout;
+async function untilReal(check, what) {
+  const end = Date.now() + HOLD_MS;
+  while (!check()) {
+    if (Date.now() > end) throw new Error(`gave up waiting for ${what}`);
+    await new Promise((res) => realSetTimeout(res, 10));
+  }
+}
+
+test('a CLI that exited 0 before the hard kill, its pipes held by a process it left: not killed, and the log line says what happened', { timeout: 20_000 }, async (t) => {
+  const fake = cli(scratch(), { code: 0 });
+  try {
+    const { call, lines, tick } = clockedRun(t, fake);
+    await untilReal(fake.reaped, 'the CLI to exit');
+    tick(HARD_MS);
+    tick(SETTLE_MS);
+    const r = await call;
+    assert.equal(r.killed, false);
+    assert.equal(r.cancelled, false);
+    assert.equal(r.code, 0);
+    assert.equal(r.signal, null);
+    assert.equal(r.stdout, 'answer\n');
+    assert.match(exitLine(lines), / · HARD-KILLED · PIPES-HELD/);
+  } finally { t.mock.restoreAll(); t.mock.timers.reset(); fake.cleanup(); }
+});
+
+test('…but one that wrote nothing is killed all the same: there is no answer to keep whole, and a unit would retry it', { timeout: 20_000 }, async (t) => {
+  const fake = cli(scratch(), { code: 0, answer: '' });
+  try {
+    const { call, tick } = clockedRun(t, fake);
+    await untilReal(fake.reaped, 'the CLI to exit');
+    tick(HARD_MS);
+    tick(SETTLE_MS);
+    const r = await call;
+    assert.equal(r.killed, true);
+    assert.equal(r.stdout, '');
+  } finally { t.mock.restoreAll(); t.mock.timers.reset(); fake.cleanup(); }
+});
+
+for (const [when, steps] of [
+  ['before the hard kill', ({ controller }) => { controller.abort(); }],
+  ['between the hard kill and the bound', ({ controller, tick }) => { tick(HARD_MS); controller.abort(); }],
+]) {
+  test(`…but a cancel ${when} keeps \`killed: true\`, whatever code the CLI exited with`, { timeout: 20_000 }, async (t) => {
+    const fake = cli(scratch(), { code: 0 });
+    const controller = new AbortController();
+    try {
+      const { call, tick } = clockedRun(t, fake, { signal: controller.signal });
+      await untilReal(fake.reaped, 'the CLI to exit');
+      steps({ controller, tick });
+      tick(SETTLE_MS);
+      const r = await call;
+      assert.equal(r.code, 0);
+      assert.equal(r.cancelled, true);
+      assert.equal(r.killed, true);
+    } finally { t.mock.restoreAll(); t.mock.timers.reset(); fake.cleanup(); }
+  });
+}
+
+test('…and so does an exit 0 seen only after the hard kill', { timeout: 20_000 }, async (t) => {
+  const fake = cli(scratch(), { holder: null, exits: false, lifeMs: 1000 });
+  // The kill is recorded and swallowed: the CLI reaches its own exit 0 after it.
+  const sent = recordGroupSignals(t, { deliver: false });
+  try {
+    const { call, tick } = clockedRun(t, fake);
+    await untilReal(() => fake.pid() > 0, 'the CLI to start');
+    tick(HARD_MS);
+    const r = await call;
+    assert.deepEqual(sent, [[-fake.pid(), 'SIGKILL']]);
+    assert.equal(r.code, 0);
+    assert.equal(r.killed, true);
+  } finally { t.mock.restoreAll(); t.mock.timers.reset(); fake.cleanup(); }
 });
