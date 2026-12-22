@@ -837,7 +837,7 @@ Raise it per unit (`omelette-fleet set codex.outputCap=2000000`) when a legitima
 
 ## What the result spool keeps
 
-Every tool call that spawns a vendor CLI has its answer written to `<home>/results/<unit>/<resultId>.md` **before the response is sent** — a fenced header, then the answer verbatim. `omelette-fleet results <unit> <id>` and `<unit>_result` print the same string, because both render the file they just read. Errors and refusals are spooled too: a call refused before the spawn is still an answer the caller may have lost.
+Every tool call that spawns a vendor CLI has its answer written to `<home>/results/<unit>/<resultId>.md` **before the response is sent** — a fenced header, then the answer verbatim. `omelette-fleet results <unit> <id>` and `<unit>_result` with that id print the same string, because both render the file they just read. Errors and refusals are spooled too: a call refused before the spawn is still an answer the caller may have lost.
 
 | Header field | Holds |
 |---|---|
@@ -847,7 +847,7 @@ Every tool call that spawns a vendor CLI has its answer written to `<home>/resul
 | usage | The tokens the run reported — [The `usage:` line](#the-usage-line) |
 | timestamps, duration | When it started and ended, and how long it ran |
 | status, `partial`, `detached` | How it ended, as the status feed records it |
-| cwd | Where the run happened |
+| cwd | The `cwd` the call named; empty when it named none |
 | prompt preview | The first 200 characters of the prompt |
 
 | The model line shows | When |
@@ -859,6 +859,10 @@ Every tool call that spawns a vendor CLI has its answer written to `<home>/resul
 | The literal `(vendor default)` | A tool that hands the choice to its CLI and never learns the id (`gemini_research`, `gemini_image` and every grok tool) |
 
 It exists because an answer can outlive the request that asked for it. Claude Code abandons a stdio tool call at `MCP_TOOL_TIMEOUT`, and again after 30 minutes without progress; a cancelled call under `cancel: finish` is left to finish deliberately. In each case the run was paid for and the client is gone. `<unit>_result` (in a session) and `omelette-fleet results` (in a shell) read the file back, and neither starts a run.
+
+**Whose answer it is.** Every session on a unit writes to the one spool, so the newest answer may be another project's. `<unit>_result` with no id still returns the newest; when another server process wrote it, one line above the header says so, with that process's pid and the call's `cwd` (`no cwd recorded` when the call named none). A server started again after a restart is another process too. An answer asked for by its id prints without the line.
+
+**A listing line** — the last ten under a `<unit>_result` with no id, and `omelette-fleet results` — is `<result id>  <tool>  <status>[ partial][ detached]  <duration>ms  <startedAt>  <cwd>  "<the first 60 characters of the prompt>"`, with the unit after the id in the shell's listing and `(no cwd)` for a call that named none.
 
 **Mistral's `export.json`.** Beside the spool, the Mistral unit keeps Vibe's raw `export.json` of every run (outcome, stop reason, usage, estimated cost, steps, the effective config) at `<home>/results/mistral/exports/<ISO time>-<pid>-<seq>.export.json`, `0600`, the newest `resultsKeep`. The answer's footer names it (`export=<path>`) and the alias that ran. The unit's fallback check rests on it, because the homes turn Vibe's session log off and no journal remains.
 

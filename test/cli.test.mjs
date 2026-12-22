@@ -2695,8 +2695,8 @@ test('results: the last ten across the fleet, newest first, with the unit named'
   assert.equal(r.code, 0, r.err);
   const lines = r.out.trim().split('\n');
   assert.deepEqual(lines, [
-    '20260908T150000Z-1-1  grok  grok_research  cancelled partial detached  42ms  2026-09-08T15:00:00.000Z',
-    '20260908T142501Z-1-1  codex  codex_code_review  ok  1081000ms  2026-09-08T14:25:01.000Z',
+    '20260908T150000Z-1-1  grok  grok_research  cancelled partial detached  42ms  2026-09-08T15:00:00.000Z  (no cwd)  "x"',
+    '20260908T142501Z-1-1  codex  codex_code_review  ok  1081000ms  2026-09-08T14:25:01.000Z  /tmp/p  "review it"',
   ]);
 
   const one = cli(['results', 'codex'], { dir });

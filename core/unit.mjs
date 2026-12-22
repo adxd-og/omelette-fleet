@@ -117,7 +117,7 @@ import { stopSweeps } from './runs.mjs';
 import { killLiveGroups, removeWorkDirs, runProcess } from './spawn.mjs';
 import { createStatus, previewText } from './status.mjs';
 import { KEY_SCHEMA, MAX_TIMER_MS, configRefusal, unitConfig } from './config.mjs';
-import { createResultStore, formatEntry, isValidResultId, renderResult } from './results.mjs';
+import { createResultStore, formatEntry, isValidResultId, otherWriterLine, renderResult } from './results.mjs';
 import { makeLog, makeOnceLog } from './log.mjs';
 import { VERSION, announceUpdate } from './update.mjs';
 
@@ -312,7 +312,7 @@ function answerResult(store, args, unitName) {
     return { text: `Error: the ${unitName} result spool is empty — nothing has been spooled yet, or ${unitName}.results is false in the fleet config.`, isError: true };
   }
   return {
-    text: `${renderResult({ ...newest.header, text: newest.text })}\n\nRecent results:\n${recent.map((e) => formatEntry(e)).join('\n')}`,
+    text: `${otherWriterLine(recent[0].resultId, { unit: unitName, cwd: newest.header.cwd })}${renderResult({ ...newest.header, text: newest.text })}\n\nRecent results:\n${recent.map((e) => formatEntry(e)).join('\n')}`,
   };
 }
 

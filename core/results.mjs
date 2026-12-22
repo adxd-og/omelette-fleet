@@ -49,6 +49,7 @@
  */
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { visible } from './log.mjs';
 
 /** `<YYYYMMDDTHHMMSSZ>-<pid>-<seq>`, as core/unit.mjs's makeResultId builds it. */
 export const RESULT_ID_RE = /^\d{8}T\d{6}Z-\d+-\d+$/;
@@ -184,11 +185,33 @@ export function parseResult(fileText) {
   return { header, text: s.slice(i) };
 }
 
-/** One listing line: `<resultId>  [<unit>  ]<tool>  <status>[ partial][ detached]  <durationMs>ms  <startedAt>`. */
+/** How much of the prompt preview a listing line carries. */
+const LISTED_PREVIEW_CHARS = 60;
+
+/**
+ * One listing line: `<resultId>  [<unit>  ]<tool>  <status>[ partial][ detached]
+ * <durationMs>ms  <startedAt>  <cwd>  "<preview>"`. A call that named no `cwd`
+ * says `(no cwd)`; the preview is JSON-quoted, as in the header. An invisible
+ * character or a line separator in either prints as its escape.
+ */
 export function formatEntry(entry, { unit = '' } = {}) {
   const e = entry || {};
   const state = `${e.status || '?'}${e.partial ? ' partial' : ''}${e.detached ? ' detached' : ''}`;
-  return [e.resultId, ...(unit ? [unit] : []), e.tool || '?', state, `${e.durationMs || 0}ms`, e.startedAt || ''].join('  ');
+  return [e.resultId, ...(unit ? [unit] : []), e.tool || '?', state, `${e.durationMs || 0}ms`, e.startedAt || '',
+    visible(line1(e.cwd, 1024)) || '(no cwd)', visible(JSON.stringify([...line1(e.promptPreview, 200)].slice(0, LISTED_PREVIEW_CHARS).join('')))].join('  ');
+}
+
+/**
+ * The line `<unit>_result` puts above the newest answer when ANOTHER server
+ * process wrote it, or '' for this process's own. Two sessions on one unit
+ * share its spool, so the newest answer may be the other project's; the process
+ * is the pid in the result id.
+ */
+export function otherWriterLine(resultId, { unit, cwd } = {}) {
+  const pid = String(resultId).split('-')[1];
+  if (pid === String(process.pid)) return '';
+  const where = visible(line1(cwd, 1024));
+  return `[${unit}: written by another server process (pid ${pid}) — another session's, or this one's before a restart; ${where ? `cwd: ${where}` : 'no cwd recorded'}]\n`;
 }
 
 /**
@@ -301,6 +324,8 @@ export function createResultStore({ home, unit, keep = 50, maxBytes = 50 * 1024 
         durationMs: (h && h.durationMs) || 0,
         startedAt: (h && h.startedAt) || '',
         endedAt: (h && h.endedAt) || '',
+        cwd: (h && h.cwd) || '',
+        promptPreview: (h && h.promptPreview) || '',
         usage: (h && h.usage) || null,
       });
     }
@@ -308,8 +333,8 @@ export function createResultStore({ home, unit, keep = 50, maxBytes = 50 * 1024 
     return rows;
   }
 
-  const publicShape = ({ resultId, tool, status, partial, detached, durationMs, startedAt, endedAt, path }) =>
-    ({ resultId, tool, status, partial, detached, durationMs, startedAt, endedAt, path });
+  const publicShape = ({ resultId, tool, status, partial, detached, durationMs, startedAt, endedAt, cwd, promptPreview, path }) =>
+    ({ resultId, tool, status, partial, detached, durationMs, startedAt, endedAt, cwd, promptPreview, path });
 
   function list(limit = 10) {
     const n = Number(limit);

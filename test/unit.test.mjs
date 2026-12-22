@@ -670,6 +670,30 @@ test('<unit>_result: no id gives the newest answer plus the last ten; an id give
   assert.equal((await rt.callTool('fake_result', { id: '   ' })).isError, undefined);
 });
 
+test('<unit>_result without an id says so when another server process wrote the newest answer, and where it ran', async () => {
+  const { dir, env: e } = env(null);
+  const rt = createUnitRuntime(fakeUnit(), { env: e });
+  await rt.callTool('fake_research', { prompt: 'mine', cwd: dir });
+  assert.match((await rt.callTool('fake_result', {})).text, /^---\nunit: fake\n/, 'an answer of this process has nothing above it');
+
+  const store = createResultStore({ home: dir, unit: 'fake' });
+  const pid = process.pid + 1;
+  const theirs = (seq, cwd) => ({
+    resultId: `29990101T000000Z-${pid}-${seq}`, tool: 'fake_research', status: 'ok', cwd,
+    startedAt: `2999-01-01T00:00:0${seq}.000Z`, endedAt: `2999-01-01T00:00:0${seq}.000Z`, promptPreview: 'theirs', text: 'their answer',
+  });
+  store.write(theirs(1, '/tmp/other project'));
+  const other = (await rt.callTool('fake_result', {})).text;
+  const [notice, ...rest] = other.split('\n');
+  assert.equal(notice, `[fake: written by another server process (pid ${pid}) — another session's, or this one's before a restart; cwd: /tmp/other project]`);
+  assert.equal(rest[0], '---', 'one line, then the answer as it always prints');
+  // Asked for by its id, it is the answer the caller named: nothing above it.
+  assert.match((await rt.callTool('fake_result', { id: theirs(1).resultId })).text, /^---\n/);
+
+  store.write(theirs(2, ''));
+  assert.equal((await rt.callTool('fake_result', {})).text.split('\n')[0], `[fake: written by another server process (pid ${pid}) — another session's, or this one's before a restart; no cwd recorded]`);
+});
+
 test('a server logs an invalid `contract` once at start, beside the contract it falls back to', () => {
   const { env: e } = env({ version: 1, contract: 'shrot' }, { OMELETTE_UPDATE_CHECK: '0' });
   const r = spawnSync(node, [join(ROOT, 'servers', 'codex.mjs')], { cwd: e.OMELETTE_HOME, env: e, input: '', encoding: 'utf8', timeout: 5000 });

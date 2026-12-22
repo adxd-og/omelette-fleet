@@ -11,7 +11,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createResultStore, formatEntry, isValidResultId, parseResult, renderResult, RESULT_ID_RE } from '../core/results.mjs';
+import { createResultStore, formatEntry, isValidResultId, otherWriterLine, parseResult, renderResult, RESULT_ID_RE } from '../core/results.mjs';
 
 const posixPerms = !(process.platform === 'win32' || (process.getuid && process.getuid() === 0));
 const symlinksWork = process.platform !== 'win32';
@@ -162,15 +162,33 @@ test('list: newest by endedAt first, the filename breaks a tie, and the limit is
   assert.deepEqual(all[1], {
     resultId: '20260908T142501Z-1-2', tool: 'b', status: 'cancelled', partial: true, detached: true,
     durationMs: 5, startedAt: REC.startedAt, endedAt: '2026-09-08T14:40:00.000Z',
+    cwd: '/tmp/project', promptPreview: 'review the Movie app',
     path: join(spool(dir), '20260908T142501Z-1-2.md'),
   });
   assert.equal(s.list(1).length, 1);
   assert.equal(s.list(0).length, 0);
   assert.equal(
     formatEntry(all[1], { unit: 'fake' }),
-    '20260908T142501Z-1-2  fake  b  cancelled partial detached  5ms  2026-09-08T14:25:01.000Z',
+    '20260908T142501Z-1-2  fake  b  cancelled partial detached  5ms  2026-09-08T14:25:01.000Z  /tmp/project  "review the Movie app"',
   );
-  assert.equal(formatEntry(all[2]), '20260908T142501Z-1-1  a  ok  1081000ms  2026-09-08T14:25:01.000Z');
+  assert.equal(formatEntry(all[2]), '20260908T142501Z-1-1  a  ok  1081000ms  2026-09-08T14:25:01.000Z  /tmp/project  "review the Movie app"');
+});
+
+test('a listing line: the first 60 characters of the prompt, a call without a cwd said so, and one line whatever the file held', () => {
+  const e = { resultId: '20260908T142501Z-1-1', tool: 'a', status: 'ok', durationMs: 5, startedAt: 'T' };
+  const long = `${'x'.repeat(59)}😀tail`;
+  assert.equal(formatEntry({ ...e, cwd: '', promptPreview: long }), `20260908T142501Z-1-1  a  ok  5ms  T  (no cwd)  "${'x'.repeat(59)}😀"`);
+  assert.equal(
+    formatEntry({ ...e, cwd: '/tmp/p', promptPreview: 'one\n20260908T142501Z-9-9  forged' }),
+    '20260908T142501Z-1-1  a  ok  5ms  T  /tmp/p  "one 20260908T142501Z-9-9  forged"',
+  );
+  // Not a control character, but some readers break a line on it (and U+202E turns the rest of it round).
+  assert.equal(
+    formatEntry({ ...e, cwd: '/tmp/p\u2028forged', promptPreview: 'one\u2029\u202eforged' }),
+    '20260908T142501Z-1-1  a  ok  5ms  T  /tmp/p\\u2028forged  "one\\u2029\\u202eforged"',
+  );
+  const other = otherWriterLine('20260908T142501Z-1-1', { unit: 'fake', cwd: '/tmp/p\u2028forged' });
+  assert.ok(other.includes('cwd: /tmp/p\\u2028forged]'), other);
 });
 
 test('retention by count: resultsKeep survivors, oldest dropped first', () => {
