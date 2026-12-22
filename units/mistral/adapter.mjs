@@ -124,7 +124,7 @@ import { endRun, sweepRuns } from '../../core/runs.mjs';
 import { ensureHome, resolveAlias, vibeAlias } from './home.mjs';
 import { EFFORTS, GUIDE, MISTRAL_MODELS } from './models.js';
 import {
-  REPRO_RUNS, appendPatch, assertNodeReach, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, outsideLinks, pathEnv, prepareClone, profileCheck, profileRefusal, readEnv, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot, takenOutLine,
+  REPRO_RUNS, appendPatch, assertNodeReach, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, outsideLinks, pathEnv, prepareClone, printedPath, profileCheck, profileRefusal, readEnv, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot, takenOutLine,
 } from './repro.mjs';
 
 export const catalog = makeCatalog({
@@ -703,12 +703,16 @@ async function reproOnce(ctx, { prompt, cwd, requested }) {
     const dirtyLine = run.dirty ? `_(the clone is HEAD ${run.head}; uncommitted changes in ${cwd} were not in it)_\n\n` : '';
     // The model is told without the path: the work tree is not its to look for (the profile denies it, SRC).
     const dirtyPrompt = run.dirty ? `_(the clone is HEAD ${run.head}; the work tree had uncommitted changes, which are not in this clone)_\n\n` : '';
+    // Vibe stands at the clone's top whatever directory the call named: both are told which it was, without the work tree's path.
+    const at = printedPath(run.prefix);
+    const atLine = run.prefix ? `_(the clone is the repository's top; the call named its directory ${at}, and the paths below are relative to the top)_\n\n` : '';
+    const atPrompt = run.prefix ? `_(this clone is the repository's top; the call named its directory ${at}, so a path in the request may be relative to that directory \u{2014} yours are relative to the top)_\n\n` : '';
     const takenOut = takenOutLine(run);
     const takenLine = takenOut ? `${takenOut}\n\n` : '';
     // The names stay out of the prompt: the repository's author chose them.
     const takenPrompt = takenOut ? "_(the links at or under an agent's config directories, `.agents` and the like, were taken out of this clone before you started; git shows them as deleted)_\n\n" : '';
     const promptFile = join(run.out, 'prompt.md');
-    writeFileSync(promptFile, REPRO_PREFIX + dirtyPrompt + takenPrompt + prompt, { flag: 'wx', mode: 0o600 });
+    writeFileSync(promptFile, REPRO_PREFIX + dirtyPrompt + atPrompt + takenPrompt + prompt, { flag: 'wx', mode: 0o600 });
     const timeLimitS = ctx.cfg.reproTimeoutS - 15;
     const args = buildArgs({
       profile: 'repro', workdir: run.clone, model: requested, tools: REPRO_TOOLS,
@@ -782,7 +786,7 @@ async function reproOnce(ctx, { prompt, cwd, requested }) {
     }
     if (unanswered && lost) throw new Error(`${unanswered.message}; ${lost}`);
     if (unanswered && !diff) throw unanswered;
-    const answer = `${unanswered ? `${r.ended}\n\n` : ''}${dirtyLine}${takenLine}${r.text}`;
+    const answer = `${unanswered ? `${r.ended}\n\n` : ''}${dirtyLine}${atLine}${takenLine}${r.text}`;
     const text = lost ? `${answer}\n\n_(${lost})_` : appendPatch(answer, diff);
     return { ...r, text: text + kept };
   } catch (e) {

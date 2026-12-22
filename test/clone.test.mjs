@@ -394,3 +394,9 @@ test('takenOutLine names five paths at most with the count, each on the line and
     + `".agents/c\\u202e, d", .agents/${'e'.repeat(192)}\u2026, .agents/\u0444 \u2026 and 2 more \u2014 links at or under an agent's config name; hook, MCP and plugin files agy runs unasked)_`);
   assert.equal(core.takenOutLine({ links: ['.gemini'], agentFiles: [] }), "_(taken out of the copy before the run, 1 in all: .gemini \u2014 links at or under an agent's config name)_");
 });
+
+test('prepareClone says which directory of the work tree cwd is', () => {
+  const src = committedWith({ 'units/x y/a.txt': 'a\n' });
+  assert.equal(open(src).prefix, '');
+  assert.equal(open(join(src, 'units', 'x y')).prefix, 'units/x y');
+});

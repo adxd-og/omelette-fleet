@@ -361,8 +361,8 @@ export function runsRootAt(name, unit) {
  * uncommitted changes, or git could not say (uncommitted: it errs towards
  * true, and a state it cannot read is one `log` line) — `ids`, the lstat
  * `{ dev, ino }` of the clone and of
- * every dir but `out` (assertRun), `top`, the work tree's top,
- * and `links` and `agentFiles`, what takeOut
+ * every dir but `out` (assertRun), `top`, the work tree's top, `prefix`, `cwd`
+ * relative to it ('' at the top), and `links` and `agentFiles`, what takeOut
  * removed after `setup` and before the `.git` copy, so that no diff shows it
  * (`agentFiles` as an argument is takeOut's `{ dirs, names }`, the caller's
  * constants; without it only links go). Each entry
@@ -391,7 +391,7 @@ export function prepareClone({ cwd, log = () => {}, unit, tool, root, drop = [],
   if (typeof tool !== 'string' || !tool) throw new Error('prepareClone: tool must name the calling tool (gemini_test, mistral_security_repro)');
   if (!Array.isArray(dirs)) throw new Error('prepareClone: dirs must be an array of directory names');
   for (const d of dirs) {
-    if (!/^[a-z][a-z0-9-]*$/.test(d) || ['clone', 'head', 'dirty', 'ids', 'top', 'links'].includes(d)) {
+    if (!/^[a-z][a-z0-9-]*$/.test(d) || ['clone', 'head', 'dirty', 'ids', 'top', 'prefix', 'links'].includes(d)) {
       throw new Error(`prepareClone: dirs entry ${JSON.stringify(d)} is not a plain directory name, or collides with a key of the result`);
     }
   }
@@ -407,6 +407,7 @@ export function prepareClone({ cwd, log = () => {}, unit, tool, root, drop = [],
     throw new Error(`${unit}: ${cwd} is not a git work tree (git rev-parse --is-inside-work-tree: ${inside}) — ${tool} clones its HEAD, so it needs one`);
   }
   const top = git([...CLONE_CONFIG, '-C', cwd, 'rev-parse', '--show-toplevel'], { env }).trim();
+  const prefix = git([...CLONE_CONFIG, '-C', cwd, 'rev-parse', '--show-prefix'], { env }).replace(/\/?\n$/, '');
   // `root` as a function is called only now: a refused cwd has made nothing, and its refusal comes before the runs root's own.
   const runDir = realpathSync(mkdtempSync(join(typeof root === 'function' ? root() : root, 'run-')));
   try {
@@ -444,7 +445,7 @@ export function prepareClone({ cwd, log = () => {}, unit, tool, root, drop = [],
     const idOf = (p) => { const st = lstatSync(p); return { dev: st.dev, ino: st.ino }; };
     const ids = { clone: idOf(clone), ...Object.fromEntries(dirs.filter((d) => d !== 'out').map((d) => [d, idOf(made[d])])) };
     log(`${tool} clone of ${top} at ${head}${dirty ? ' (the work tree had uncommitted changes, not in the clone)' : ''}: ${clone} — LFS files are pointers, not content`);
-    return { runDir, clone, ...made, head, dirty, ids, top, ...taken };
+    return { runDir, clone, ...made, head, dirty, ids, top, prefix, ...taken };
   } catch (e) {
     removeRun(runDir);
     throw e;

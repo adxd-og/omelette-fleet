@@ -262,7 +262,18 @@ test('the clone is HEAD only and the answer says the tree was dirty', { skip: !D
   assert.equal(s.reflog, false, 'the clone keeps no reflog, whose clone line names the work tree');
 });
 
-// Debt U2: a removed link is said in the answer.
+// Debt U2: a call on a subdirectory works at the top, and says so to both; a removed link is said in the answer.
+test('repro called on a subdirectory names it to the model and in the answer, with the clone at the repository\'s top', { skip: !DARWIN }, async () => {
+  const w = world({ files: { 'units/x/a.mjs': 'export {};\n' }, uncommitted: { 'wip.txt': 'x\n' } });
+  const r = await w.repro({ cwd: join(w.work, 'units', 'x') });
+  assert.equal(r.isError, undefined, r.text);
+  const [s] = w.spawns();
+  assert.ok(s.files.includes('README.md') && s.cwd === s.workdir, 'the model stands at the top');
+  assert.equal(r.text.split('\n\n')[1], "_(the clone is the repository's top; the call named its directory units/x, and the paths below are relative to the top)_");
+  assert.ok(s.prompt.endsWith("_(this clone is the repository's top; the call named its directory units/x, so a path in the request may be relative to that directory \u2014 yours are relative to the top)_\n\nreproduce the auth bug"), s.prompt);
+  assert.ok(!s.prompt.includes(realpathSync(w.work)), 'the prompt names no work tree');
+});
+
 test('repro says which links it took out of the clone, proposes no patch for them and keeps a committed hook file', { skip: !KERNEL }, async () => {
   const w = world({ files: { '.agents/hooks.json': '{}\n' }, edit: (s) => { s.shell = 'ls .agents'; } });
   symlinkSync('../units', join(w.work, '.agents', 'skills'));
@@ -729,7 +740,7 @@ test('neutraliseModelText: each adapter line shape and the heading in any spacin
   const P = '> (model-written, not the adapter\'s) ';
   const shapes = [
     '_(clone unchanged)_', '_(clone kept: /x/clone)_', '_(the clone is HEAD abc1234; uncommitted …)_', '_(vibe: model=x · outcome=finished)_',
-    '_(taken out of the copy before the run, 1 in all: x)_',
+    "_(the clone is the repository's top; the call …)_", '_(taken out of the copy before the run, 1 in all: x)_',
     '_(diff unavailable: git diff: boom; set mistral.reproKeep=true to inspect the clone)_', ' \t_(vibe: indented)_',
     '## proposed patch (not applied)', '###Proposed  Patch ( not  applied )', ' #\tPROPOSED\tPATCH\t(NOT APPLIED)',
     '[mistral: hard-killed after 2400s — treat the answer as partial; raise mistral.reproTimeoutS in the fleet config]',
