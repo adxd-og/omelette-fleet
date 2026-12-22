@@ -750,6 +750,7 @@ The versions the live gate ran on, from the ledgers' live-gate lines and the CHA
 | 1.17.1 (2026-12-19) | 1.6.0 | 1.0.62 | 0.166.0 | 3.2.1 |
 | 1.17.2 (2026-12-19) | 1.6.0 | 1.0.62 | 0.166.0 | 3.2.1 |
 | 1.17.3 (2026-12-21) | 1.6.1 | 1.0.62 | 0.166.0 | 3.2.1 |
+| 1.17.4 (2026-12-22) | 1.6.1 | 1.0.62 | 0.166.0 | 3.2.1 |
 
 Each release adds its row at the live gate (a step of the release procedure the ledger records; this repository's own checklist is the operator's, not a published file). From 1.14.7 the same step sets each unit's `measured` (`units/<unit>/adapter.mjs`) to the row's version, before the merge: `doctor` notes a CLI newer than it, and `test/cli-versions.test.mjs` fails until the two agree.
 
