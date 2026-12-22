@@ -11,7 +11,8 @@ import { ALLOWED_ENV } from '../core/spawn.mjs';
 import { checkDeps } from '../units/gemini/test-run.mjs';
 
 const ID = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
-const GENV = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', ...ID };
+// No maintenance of its own after a commit: it runs on in the background, and a repository copied then loses files under the copy.
+const GENV = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'maintenance.auto', GIT_CONFIG_VALUE_0: 'false', ...ID };
 const gitIn = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { stdio: 'pipe', env: GENV, timeout: 20_000 }).toString();
 const BASE = realpathSync(mkdtempSync(join(tmpdir(), 'clone-git-programs-')));
 const ROOT = join(BASE, 'runs');
