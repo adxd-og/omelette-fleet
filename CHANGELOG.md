@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.18.0 — 2026-12-22
+
+The third wave of the 2026-12-22 audit: what a unit can reach. Each defect was reproduced first, by a failing test or a live run of the vendor CLI.
+
+- **Changed: Gemini research no longer runs under your agy permissions.** `gemini_research` in read-only mode and every stage of `gemini_deep_research` used your `permissions.allow`, so a `command(...)` rule of yours ran for a prompt that can come from the web; a saved `toolPermission: "always-proceed"` or `allowNonWorkspaceAccess: true` opened it too. The unit now pins those settings and its own allow list, empty by default, for each run. Your deny rules still hold. `gemini_image`, and `gemini_research` in `workspace-write` with a `cwd`, still run under yours.
+- **New key `gemini.allowRead`** (boolean, `false`). A saved `read_file(*)` rule does nothing for research any more; a file outside the call's `cwd` is read only with this key on. What it opens: [SECURITY](docs/SECURITY.md#recommended-agy-allow-rules).
+- **Changed: a Grok review reads its `cwd`.** It passes Grok's `--sandbox strict`; before, 11 of 88 recorded reviews had read outside. Temp directories, system paths and `~/.grok` stay readable. Put a spec or a diff under `cwd`, or in the prompt. On macOS Grok refuses to start where the sandbox cannot be applied, inside another sandbox for one, and the call is an error.
+- **Changed: Grok research and review no longer load your `~/.claude` instructions** or list `~/.claude/skills`. A rule a review must apply goes into its prompt.
+- **`mistral_security_repro` and `gemini_test` start no program your repository names.** Their own git, which runs outside the sandbox, no longer runs a clean or process filter of the reviewed repository or of one nested in it, nor a partial clone's promisor remote, and finds no `git` at a relative `PATH` entry. It gets the environment allowlist, not the server's environment. A variable your git needs has to be named in `OMELETTE_ENV_PASSTHROUGH`; a `GIT_*` name is never let through. **Changed:** a partial clone that lacks an object of its HEAD no longer clones on git 2.38.1 either (2.54.0 refused it already): fetch the object first.
+- **The proposed diff is whole.** A new file that your own global git ignore file matches is in it.
+- **A reproduction command cannot write the copy's agent config** (`.gemini`, `.agents`, `.antigravity`), which the next agy round would read. It can delete a committed one.
+- **`install` finds the copy it left.** With the entry gone after a failed add or a signal, a re-run takes `env` and `timeout` from the copy in `install-restore/`, says so, and removes the copy once the add succeeds. `uninstall` names each copy left. A very long value of an entry is no longer printed when the add fails.
+- **A fleet home that is a dangling link is a broken config,** not an absent one that switches disabled units back on. `install --dry-run` exits 1 on a config it could not create.
+- **Docs:** README and INSTALL say which tools write and where, and the allowlist they suggest leaves out `gemini_test` and `mistral_security_repro`.
+- **To upgrade:** restart the sessions whose unit servers are running; a server keeps the old code and the old sandbox profile until then. agy has to be 1.5.14 or newer. If Gemini read local files for you, run `omelette-fleet set gemini.allowRead=true`. If you added the suggested wildcard for Gemini or Mistral to your Claude Code allowlist, replace it. A copy an earlier version left in `install-restore/` is applied by the next `install` that finds its entry gone, tokens included: delete one you do not want.
+- **Known, not fixed here:** on Linux before 5.13 Grok's guide says a review goes on without its sandbox; not measured. Skills of your Claude plugins and of `~/.agents/skills` are still listed to Grok by name. Your default git attributes file still shapes the proposed diff; it starts no program.
+
 ## 1.17.5 — 2026-12-22
 
 The second wave of the 2026-12-22 audit: defects in the config, the CLI, and the Grok, Gemini and Mistral units, each reproduced by a failing test first.
