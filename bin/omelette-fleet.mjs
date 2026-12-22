@@ -18,7 +18,8 @@
  * operator put on the entry it replaces, its `env` and `timeout`, is read
  * before the remove and registered again (carriedOver). An `env` can hold a
  * token: no value of it is ever printed, and what the entry held waits in a
- * file only its owner reads until the `add` is through (writeCopy).
+ * file only its owner reads until the `add` is through (writeCopy). A run that
+ * finds the entry gone and that file there takes both from it (readCopy).
  *
  * --dry-run IS THE TESTED PATH. Everything that would change the machine
  * (claude commands, the config file) prints instead of running, so the whole
@@ -148,8 +149,11 @@ const COMMANDS = {
       'shipped example if it does not exist yet (never overwritten).',
       'A unit whose vendor CLI is not in PATH is skipped unless --force.',
       'Over an entry that is already there it keeps that entry\'s `env` and',
-      '`timeout` and names what it kept. With a .claude.json that cannot be',
-      'read it registers nothing, exit 1.',
+      '`timeout` and names what it kept. With the entry gone, it takes both',
+      'from the copy an earlier run left, <home>/install-restore/<name>.json,',
+      'and removes that copy once the registration is through. An entry that',
+      'is there wins over a copy. With a .claude.json that cannot be read it',
+      'registers nothing, exit 1.',
       '--rules then does `rules --agents --hooks` in the current directory:',
       'the operating rules, the five sub-agent definitions, the /omelette-test',
       'skill and the guard script, followed by the settings.json snippet',
@@ -165,7 +169,9 @@ const COMMANDS = {
       'fleet config and the status files are never touched. Removing a',
       'server that is not registered is a no-op; a removal that FAILS for',
       'one that IS registered exits 1. So does a .claude.json that cannot be',
-      'read, and then nothing is removed.',
+      'read, and then nothing is removed. A copy `install` left of one of',
+      'them, <home>/install-restore/<name>.json, is named, since it can hold',
+      'tokens, and not deleted.',
     ],
   },
   update: {
@@ -1612,9 +1618,10 @@ const asciiJson = (v) => JSON.stringify(v).replace(/[\u007f-\u2025\u2027-\uffff]
 const addJson = (name, entry) => ['claude', 'mcp', 'add-json', '-s', 'user', name, asciiJson(entry)];
 
 /**
- * What a re-run of `install` takes over from the entry it replaces: the two
- * fields the docs send an operator there for. A value `claude` refuses in an
- * entry would fail the `add` after the `remove` — it is left out, and named.
+ * What a re-run of `install` takes over from the entry it replaces, or from the
+ * copy of one that is gone: the two fields the docs send an operator there for.
+ * A value `claude` refuses in an entry would fail the `add` after the `remove`
+ * — it is left out, and named.
  * @returns {{fields:{env?:object, timeout?:number}, kept:string, dropped:string}}
  *   `kept` and `dropped` are the words of the two lines, '' for none. A
  *   variable is named without its value, which may be a secret; an `env` that
@@ -1643,7 +1650,7 @@ function carriedOver(old) {
 /** Whether an entry holds what a bare registration does not: a `timeout`, or an `env` other than the `{}` `claude mcp add` writes. */
 const holdsMore = (old) => old.timeout !== undefined || (old.env !== undefined && !(isObj(old.env) && !Object.keys(old.env).length));
 
-/** Where the copy of the entry `id` is while `install` replaces it. */
+/** Where the copy of the entry `id` is while `install` replaces it, and after a run that did not get to the end. */
 const copyPath = (id) => join(fleetHome(), 'install-restore', `${id}.json`);
 
 /**
@@ -1667,6 +1674,34 @@ function writeCopy(id, entry) {
     try { unlinkSync(tmp); } catch { /* already gone */ }
     throw e;
   }
+}
+
+/**
+ * What an earlier run left at the copy's place: null for nothing, the `entry`
+ * it holds, or `why` it is none. As in writeCopy, no link is followed, at the
+ * file's name or at the directory's; the file is read through one fd that does
+ * not wait on a FIFO. `why` holds no byte of it: a JSON error quotes them.
+ * @returns {null|{path:string, entry:object}|{path:string, why:string}}
+ */
+function readCopy(id) {
+  const path = copyPath(id);
+  try {
+    const st = lstatSync(path);
+    if (!lstatSync(dirname(path)).isDirectory()) return { path, why: `${dirname(path)} is not a directory` };
+    if (st.isSymbolicLink()) return { path, why: 'a symbolic link' };
+    const text = st.isFile() ? readRegularFile(path) : null;
+    if (text === null) return { path, why: 'not a regular file' };
+    let entry;
+    try { entry = JSON.parse(text); } catch { return { path, why: 'not valid JSON' }; }
+    return isObj(entry) ? { path, entry } : { path, why: 'not a JSON object' };
+  } catch (e) {
+    return e.code === 'ENOENT' || e.code === 'ENOTDIR' ? null : { path, why: e.code || 'read error' };
+  }
+}
+
+/** The one line about what readCopy found for `id` and this command leaves where it is; none when it found nothing. */
+function sayCopyLeft(id, copy, indent = '') {
+  if (copy) out(`${indent}left alone: ${copy.path}${copy.why ? ` (${copy.why})` : ''}, where install keeps a copy of ${id} — it can hold tokens, delete it if you do not need it`);
 }
 
 /** The copy is not needed any more. One that stays all the same is said, by its path. */
@@ -1827,13 +1862,17 @@ async function cmdInstall(argv) {
     const binPath = whichBin(bin);
     const server = serverPathFor(name);
     const id = `${prefix}-${name}`;
+    const present = Object.hasOwn(oldEntries, id);
     const old = isObj(oldEntries[id]) ? oldEntries[id] : null;
-    const { fields, kept, dropped } = carriedOver(old);
+    const copy = readCopy(id);
+    // The entry is gone and an earlier run's copy of it is there: registered from the copy, which goes once the add is through.
+    const restored = !present && !!copy && !!copy.entry;
+    const { fields, kept, dropped } = carriedOver(restored ? copy.entry : old);
     const entry = { type: 'stdio', command: 'node', args: [server], ...fields };
     const add = kept ? addJson(id, entry) : ['claude', 'mcp', 'add', '-s', 'user', id, '--', 'node', server];
     const masked = Object.keys(fields.env || {});
     return {
-      name, id, bin, binPath, server, old, entry, kept, dropped, masked,
+      name, id, bin, binPath, server, present, old, copy, restored, entry, kept, dropped, masked,
       copied: !!old && holdsMore(old),
       skip: binPath || flags.force ? null : `${bin} not found in PATH`,
       remove: ['claude', 'mcp', 'remove', '-s', 'user', id],
@@ -1842,10 +1881,16 @@ async function cmdInstall(argv) {
       dryAdd: masked.length ? addJson(id, { ...entry, env: Object.fromEntries(masked.map((k) => [k, '…'])) }) : add,
     };
   });
-  /** What becomes of the old entry's fields, under the line that registered the new one or would. */
+  /** What becomes of the fields of the old entry, or of its copy, under the line that registered the new one or would. */
   const sayCarried = (p, verb, indent = '        ') => {
-    if (p.kept) out(`${indent}${verb} from the old entry: ${p.kept}`);
+    if (p.kept) out(`${indent}${verb} from ${p.restored ? `the copy ${p.copy.path}` : 'the old entry'}: ${p.kept}`);
     if (p.dropped) out(`${indent}NOT kept, not valid in an entry: ${p.dropped}`);
+  };
+  /** The one line about a copy this run neither registers from nor writes over. */
+  const sayCopy = (p, indent = '        ') => {
+    if (!p.copy) return;
+    if (p.present || p.restored) sayCopyLeft(p.id, p.copy, indent);
+    else out(`${indent}NOT used, left as it is: the copy ${p.copy.path} (${p.copy.why})`);
   };
 
   out(`FLEET INSTALL · prefix "${prefix}" · servers from ${join(ROOT, 'servers')}`);
@@ -1867,18 +1912,24 @@ async function cmdInstall(argv) {
     out();
     let failed = 0;
     for (const p of plans) {
-      if (p.skip) { out(`  # ${p.name}: ${p.skip} — skipped (re-run with --force to register anyway)`); continue; }
+      const note = `  # ${p.name}: `;
+      if (p.skip) {
+        out(`${note}${p.skip} — skipped (re-run with --force to register anyway)`);
+        sayCopy(p, note);
+        continue;
+      }
       if (p.kept) {
         // The entry to register, not the old one: that can be another checkout's, or hold what `claude` refuses.
         try { writeCopy(p.id, p.entry); }
         catch (e) {
           failed = 1;
-          out(`  # ${p.name}: FAILED: no command, it would lose the old entry's ${p.kept}: ${copyPath(p.id)} cannot be written (${e.message})`);
+          out(`${note}FAILED: no command, it would lose the ${p.restored ? "copy's" : "old entry's"} ${p.kept}: ${copyPath(p.id)} cannot be written (${e.message})`);
+          sayCopy(p, note);
           continue;
         }
-      }
-      sayCarried(p, 'keeps', `  # ${p.name}: `);
-      if (p.kept) out(`  # ${p.name}: the entry with its values is in ${copyPath(p.id)}, where the second command reads it; the file stays until you delete it`);
+      } else sayCopy(p, note);
+      sayCarried(p, 'keeps', note);
+      if (p.kept) out(`${note}the entry with its values is in ${copyPath(p.id)}, where the second command reads it; the file stays until you delete it`);
       out(`  ${printed(p.remove)}`);
       out(`  ${p.kept ? addFromCopy(p.id) : printed(p.add)}`);
     }
@@ -1898,9 +1949,11 @@ async function cmdInstall(argv) {
       skipped.push(p.name);
       const hint = UNITS[p.name].bin.env ? ` (install it, or point ${UNITS[p.name].bin.env} at it)` : '';
       out(`${pad(p.name, 7)} ${p.skip}${hint} — SKIPPED, use --force to register anyway`);
+      sayCopy(p);
       continue;
     }
     out(`${pad(p.name, 7)} ${p.bin} → ${p.binPath || '(not found, --force)'}`);
+    if (!p.copied && !p.restored) sayCopy(p);
     if (dry) {
       out(`        would run: ${printed(p.remove)}`);
       out(`        would run: ${printed(p.dryAdd)}`);
@@ -1914,6 +1967,7 @@ async function cmdInstall(argv) {
     catch (e) {
       failed.push(p.name);
       out(`        FAILED: the old entry's env and timeout cannot be copied to ${copyPath(p.id)} (${e.message}) — nothing was removed`);
+      sayCopy(p);
       continue;
     }
     const { removed, added, exit } = step;
@@ -1921,17 +1975,21 @@ async function cmdInstall(argv) {
       registered.push(p.name);
       out(`        registered ${p.id} → node ${p.server}`);
       sayCarried(p, 'kept');
-      if (p.copied) dropCopy(p.id);
+      if (p.copied || p.restored) dropCopy(p.id);
       if (exit) return exit;
       continue;
     }
     failed.push(p.name);
     const said = [added ? `        FAILED (exit ${added.code}): ${claudeSaid(added, p.entry.env)}` : `        ${p.id} was not registered`];
+    const unknown = `        the old entry is gone, and ${claude.path} does not say what it held`;
+    if (p.restored) {
+      if (removed.code === 0) said.push(unknown);
+      said.push(`        the copy ${p.copy.path} stays as it was — a re-run of install reads it again`);
     // A `remove` that did not say it worked can have been killed after it did: the registry knows.
-    if (removed.code === 0 || (p.old && !isObj(userEntries(readClaudeConfig())[p.id]))) {
+    } else if (removed.code === 0 || (p.old && !isObj(userEntries(readClaudeConfig())[p.id]))) {
       said.push(p.old
         ? '        the old entry is gone — restore it with:'
-        : `        the old entry is gone, and ${claude.path} does not say what it held — register again with:`);
+        : `${unknown} — register again with:`);
       said.push(`          ${p.copied ? addFromCopy(p.id) : printed(p.old ? addJson(p.id, p.old) : p.add)}`);
       if (p.copied) said.push(`        the entry with its values is in ${copyPath(p.id)}; the file stays until you delete it`);
     } else if (p.copied) dropCopy(p.id);
@@ -1972,7 +2030,8 @@ async function cmdUninstall(argv) {
   // never there is idempotence working, removing one that IS there and failing
   // is a real failure the operator has to hear about.
   const claude = readClaudeConfig();
-  if (claude.unreadable) { err(`omelette-fleet uninstall: ${claudeUnreadable(claude)}; nothing was removed`); return 1; }
+  const sayCopies = () => { for (const n of names) sayCopyLeft(`${prefix}-${n}`, readCopy(`${prefix}-${n}`)); };
+  if (claude.unreadable) { err(`omelette-fleet uninstall: ${claudeUnreadable(claude)}; nothing was removed`); sayCopies(); return 1; }
   const registered = (n) => !!findRegistration(claude.config, `${prefix}-${n}`, serverPathFor(n));
 
   out(`FLEET UNINSTALL · prefix "${prefix}"`);
@@ -1982,6 +2041,7 @@ async function cmdUninstall(argv) {
     out();
     for (const n of names) out(`  claude mcp remove -s user ${prefix}-${n}`);
     out();
+    sayCopies();
     out('The fleet config and the status files were not touched.');
     return 0;
   }
@@ -2000,6 +2060,7 @@ async function cmdUninstall(argv) {
   }
   out();
   if (failed.length) out(`Still registered: ${failed.map((n) => `${prefix}-${n}`).join(', ')}.`);
+  sayCopies();
   out(`${dry ? 'Nothing was changed (--dry-run). ' : ''}The fleet config and the status files were not touched.`);
   return failed.length ? 1 : 0;
 }

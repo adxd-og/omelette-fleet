@@ -2,7 +2,8 @@
  * omelette-fleet :: test/install-registrations.test.mjs
  * What the CLI does with the registrations Claude Code already holds (audit
  * 2026-12-22, cli #3, #5, #6 and the nit about a closed stdout): a re-run of
- * `install` keeps an entry's `env` and `timeout`, a `.claude.json` nobody can
+ * `install` keeps an entry's `env` and `timeout`, and takes them from the copy an
+ * interrupted run left when the entry is gone, a `.claude.json` nobody can
  * read is an error and never "not registered", `call` waits as long as the tool
  * may take, and a reader that goes away ends a command between two steps.
  *
@@ -13,7 +14,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,14 +42,14 @@ function sandbox(registry, { vendorMs = 0 } = {}) {
     "const cfg = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};",
     'const servers = (cfg.mcpServers = cfg.mcpServers || {});',
     'const [, verb, , , name, ...rest] = argv;', // mcp <verb> -s user <name> …
-    // The copy `install` keeps of the entry, as it is while this command runs.
+    // The copy `install` keeps of the entry, as it is while this command runs; what is no such copy is not opened, or not logged.
     "const copy = path.join(process.env.OMELETTE_HOME, 'install-restore', name + '.json');",
-    `if (fs.existsSync(copy)) fs.appendFileSync(${JSON.stringify(s.copies)}, JSON.stringify([verb, (fs.lstatSync(copy).mode & 0o777).toString(8), (fs.lstatSync(path.dirname(copy)).mode & 0o777).toString(8), JSON.parse(fs.readFileSync(copy, 'utf8'))]) + '\\n');`,
+    `try { if (fs.lstatSync(copy).isFile()) fs.appendFileSync(${JSON.stringify(s.copies)}, JSON.stringify([verb, (fs.lstatSync(copy).mode & 0o777).toString(8), (fs.lstatSync(path.dirname(copy)).mode & 0o777).toString(8), JSON.parse(fs.readFileSync(copy, 'utf8'))]) + '\\n'); } catch {}`,
     // Held until the test lets it go (3 s at most), then it does its work.
     `if (process.env.CLAUDE_HOLDS === verb) { fs.writeFileSync(${JSON.stringify(s.held)}, ''); for (let i = 0; i < 300 && !fs.existsSync(${JSON.stringify(s.go)}); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10); }`,
     "const fail = (why) => { console.error(why); process.exit(1); };",
     "if ((process.env.CLAUDE_FAILS || '').split(',').includes(verb)) fail('claude cannot ' + verb + (process.env.CLAUDE_ECHOES ? ': ' + rest.join(' ') : ''));",
-    "if (verb === 'remove') { if (!servers[name]) fail('No user-scoped MCP server found'); delete servers[name]; }",
+    "if (verb === 'remove') { if (!servers[name] && !process.env.CLAUDE_REMOVES_ANY) fail('No user-scoped MCP server found'); delete servers[name]; }",
     "else if (servers[name]) fail('already exists');",
     "else if (verb === 'add') servers[name] = { type: 'stdio', command: rest[1], args: rest.slice(2), env: {} };",
     "else if (verb === 'add-json') {",
@@ -320,6 +321,163 @@ test('a signal during the `add` lets it finish, and one over an entry that is st
   assert.doesNotMatch(r.out + r.err, /gone|s3cret/);
   assert.deepEqual(serversOf(kept), { 'omelette-codex': was });
   assert.deepEqual(copiesIn(kept), [], 'the registry still holds the entry: no second copy of its values is left');
+});
+
+// ─── install and uninstall beside a copy an earlier install left ─────────────
+
+/** The copy of omelette-<unit> an earlier run left: `held` as its JSON, or as its bytes when it is a string. */
+function plantCopy(s, unit, held) {
+  mkdirSync(join(s.dir, 'fleet', 'install-restore'), { recursive: true, mode: 0o700 });
+  writeFileSync(copyOf(s, unit), typeof held === 'string' ? held : JSON.stringify(held), { mode: 0o600 });
+}
+/** What an earlier run copied: another checkout's entry, with a value `claude` refuses and a field `install` never carries. */
+const LEFT = { type: 'stdio', command: '/elsewhere/node', args: ['/elsewhere/servers/codex.mjs'], env: { TOKEN: 's3cret one', BAD: { x: 's3cret two' } }, timeout: 5000, alwaysLoad: true };
+const lineCount = (text, part) => text.split('\n').filter((l) => l.includes(part)).length;
+
+test('install with the entry gone registers from the copy a failed run left: its env and timeout, never its command, and the copy goes once the add is through', () => {
+  const s = sandbox({ mcpServers: { 'omelette-codex': LEFT } });
+  assert.equal(cli(s, ['install', '--units', 'codex'], { CLAUDE_FAILS: 'add-json' }).code, 1);
+  assert.deepEqual(serversOf(s), {});
+  const r = cli(s, ['install', '--units', 'codex']);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual(serversOf(s), { 'omelette-codex': entry('codex', { env: { TOKEN: 's3cret one' }, timeout: 5000 }) });
+  assert.ok(r.out.includes(`\n        kept from the copy ${copyOf(s, 'codex')}: env TOKEN · timeout 5000 ms\n`), r.out);
+  assert.match(r.out, /NOT kept, not valid in an entry: env BAD$/m);
+  assert.doesNotMatch(r.out + r.err, /s3cret|elsewhere|old entry/);
+  assert.deepEqual(copiesIn(s), []);
+});
+
+test('the copy install registers from stays as it was when the add fails or a signal comes, is named, and no value of it is printed', async () => {
+  const over = { CLAUDE_ECHOES: '1' };
+  const cases = [
+    ['the add fails', (s) => cli(s, ['install', '--units', 'codex'], { ...over, CLAUDE_FAILS: 'add-json' }), 1],
+    // An entry registered after the registry was read: the remove takes it, and nothing says what it held.
+    ['the remove took an entry nobody read', (s) => cli(s, ['install', '--units', 'codex'], { ...over, CLAUDE_FAILS: 'add-json', CLAUDE_REMOVES_ANY: '1' }), 1],
+    ['a signal', (s) => interruptedInstall(s, 'remove', 'SIGTERM'), 143],
+    ['a signal and no reader', (s) => interruptedInstall(s, 'remove', 'SIGINT', { deaf: true }), 130],
+  ];
+  for (const [what, run, code] of cases) {
+    const s = sandbox({ mcpServers: {} });
+    plantCopy(s, 'codex', LEFT);
+    const before = readFileSync(copyOf(s, 'codex'), 'utf8');
+    const r = await run(s);
+    const said = r.out + r.err;
+    assert.equal(r.code, code, `${what}: ${said}`);
+    assert.deepEqual(serversOf(s), {}, what);
+    assert.equal(readFileSync(copyOf(s, 'codex'), 'utf8'), before, what);
+    assert.ok(said.includes(`        the copy ${copyOf(s, 'codex')} stays as it was — a re-run of install reads it again\n`), `${what}: ${said}`);
+    assert.doesNotMatch(said, /s3cret|kept from/, what);
+    assert.equal(/the old entry is gone/.test(said), what === 'the remove took an entry nobody read', said);
+  }
+});
+
+test('install --dry-run and install with no claude take the copy too: masked and untouched, or rewritten as this checkout\'s entry for the printed command', () => {
+  const s = sandbox({ mcpServers: {} });
+  plantCopy(s, 'codex', LEFT);
+  const before = readFileSync(copyOf(s, 'codex'), 'utf8');
+  const dry = cli(s, ['install', '--units', 'codex', '--dry-run']);
+  assert.equal(dry.code, 0, dry.err);
+  assert.deepEqual(addedByPrinted(dry.out), entry('codex', { env: { TOKEN: '…' }, timeout: 5000 }));
+  assert.ok(dry.out.includes(`\n        would keep from the copy ${copyOf(s, 'codex')}: env TOKEN · timeout 5000 ms\n`), dry.out);
+  assert.equal(readFileSync(copyOf(s, 'codex'), 'utf8'), before);
+  assert.deepEqual(claudeRan(s), []);
+
+  const byHand = cli(s, ['install', '--units', 'codex'], { PATH: join(s.dir, 'nothing-here') });
+  assert.equal(byHand.code, 0, byHand.err);
+  assert.ok(byHand.out.includes(`\n  # codex: keeps from the copy ${copyOf(s, 'codex')}: env TOKEN · timeout 5000 ms\n`), byHand.out);
+  assert.deepEqual(addedByPrinted(byHand.out), entry('codex', { env: { TOKEN: 's3cret one' }, timeout: 5000 }));
+  assert.doesNotMatch(dry.out + dry.err + byHand.out + byHand.err, /s3cret|elsewhere/);
+});
+
+test('install over an entry that is there leaves a copy beside it alone and names it in one line, on every path that does not write its own', () => {
+  const left = (s) => `left alone: ${copyOf(s, 'codex')}, where install keeps a copy of omelette-codex — it can hold tokens`;
+  const bare = entry('codex', { env: {} });
+  for (const [what, args, env, was] of [
+    ['a run', [], {}, bare],
+    ['a dry run', ['--dry-run'], {}, bare],
+    ['no claude', [], { PATH: 'nothing-here' }, bare],
+    ['a unit that is skipped', [], { CODEX_BIN: '/nothing/here' }, entry('codex', { env: { A: 'a' } })],
+    ['an entry that is no object', ['--dry-run'], {}, 'not an entry'],
+  ]) {
+    const s = sandbox({ mcpServers: { 'omelette-codex': was } });
+    plantCopy(s, 'codex', LEFT);
+    const before = readFileSync(copyOf(s, 'codex'), 'utf8');
+    const r = cli(s, ['install', '--units', 'codex', ...args], env);
+    assert.equal(r.code, 0, `${what}: ${r.out}${r.err}`);
+    assert.deepEqual(serversOf(s), { 'omelette-codex': was }, what);
+    assert.equal(lineCount(r.out, left(s)), 1, `${what}: ${r.out}`);
+    assert.equal(lineCount(r.out, copyOf(s, 'codex')), 1, `${what}: ${r.out}`);
+    assert.equal(readFileSync(copyOf(s, 'codex'), 'utf8'), before, what);
+    assert.doesNotMatch(r.out + r.err, /s3cret/, what);
+  }
+  // Its own copy cannot be written: the one that is there is named.
+  for (const env of [{}, { PATH: 'nothing-here' }]) {
+    const s = sandbox({ mcpServers: { 'omelette-codex': entry('codex', { env: { A: 'a' } }) } });
+    mkdirSync(join(s.dir, 'fleet'));
+    mkdirSync(join(s.dir, 'other'));
+    writeFileSync(join(s.dir, 'other', 'omelette-codex.json'), JSON.stringify(LEFT));
+    symlinkSync(join(s.dir, 'other'), dirname(copyOf(s, 'codex')));
+    const r = cli(s, ['install', '--units', 'codex'], env);
+    assert.equal(r.code, 1, r.out + r.err);
+    assert.equal(lineCount(r.out, `left alone: ${copyOf(s, 'codex')} (${dirname(copyOf(s, 'codex'))} is not a directory), where`), 1, r.out);
+  }
+  // Its own copy goes over the one that is there, and away with it: nothing is left to name.
+  const s = sandbox({ mcpServers: { 'omelette-codex': entry('codex', { env: { A: 'a' } }) } });
+  plantCopy(s, 'codex', LEFT);
+  const r = cli(s, ['install', '--units', 'codex']);
+  assert.match(r.out, /kept from the old entry: env A$/m);
+  assert.doesNotMatch(r.out, /install-restore/);
+  assert.deepEqual([copiesIn(s), serversOf(s)['omelette-codex'].env], [[], { A: 'a' }]);
+});
+
+/** The mode bits bind this process: not root. */
+const bitsBind = process.getuid?.() !== 0;
+
+test('a copy that cannot be used is named with the reason, never followed, waited on or quoted; the unit is registered as with none, and the copy stays', () => {
+  const aside = (s) => { const f = join(s.dir, 'aside.json'); writeFileSync(f, JSON.stringify(LEFT)); return f; };
+  const atCopy = (plant) => (s) => { plantCopy(s, 'codex', ''); rmSync(copyOf(s, 'codex')); plant(s, copyOf(s, 'codex')); };
+  for (const [what, plant, why] of [
+    ['a link', atCopy((s, at) => symlinkSync(aside(s), at)), () => 'a symbolic link'],
+    ['a directory', atCopy((s, at) => mkdirSync(at)), () => 'not a regular file'],
+    ['a FIFO', atCopy((s, at) => { const r = spawnSync('/usr/bin/mkfifo', [at], { timeout: 5000 }); assert.equal(r.status, 0, String(r.stderr)); }), () => 'not a regular file'],
+    ['cut JSON', (s) => plantCopy(s, 'codex', '{"env":{"TOKEN": s3cret'), () => 'not valid JSON'],
+    ['an array', (s) => plantCopy(s, 'codex', [LEFT]), () => 'not a JSON object'],
+    ...(bitsBind ? [['a file nobody may read', (s) => { plantCopy(s, 'codex', LEFT); chmodSync(copyOf(s, 'codex'), 0); }, () => 'EACCES']] : []),
+    ['a link at the directory', (s) => { mkdirSync(join(s.dir, 'fleet')); mkdirSync(join(s.dir, 'other')); writeFileSync(join(s.dir, 'other', 'omelette-codex.json'), JSON.stringify(LEFT)); symlinkSync(join(s.dir, 'other'), join(s.dir, 'fleet', 'install-restore')); }, (s) => `${join(s.dir, 'fleet', 'install-restore')} is not a directory`],
+  ]) {
+    for (const args of [['--dry-run'], []]) {
+      const s = sandbox({ mcpServers: {} });
+      plant(s);
+      const was = lstatSync(copyOf(s, 'codex')).ino;
+      const r = cli(s, ['install', '--units', 'codex', ...args]);
+      assert.equal(r.code, 0, `${what}: ${r.out}${r.err}`);
+      assert.equal(lineCount(r.out, `        NOT used, left as it is: the copy ${copyOf(s, 'codex')} (${why(s)})`), 1, `${what}: ${r.out}`);
+      assert.deepEqual(serversOf(s), args.length ? {} : { 'omelette-codex': entry('codex', { env: {} }) }, what);
+      assert.equal(lstatSync(copyOf(s, 'codex')).ino, was, what);
+      assert.doesNotMatch(r.out + r.err, /s3cret|kept|keep/, what);
+    }
+  }
+});
+
+test('uninstall names each copy left for the units it was asked about, on every path, deletes none, and its exit code is the one it had', () => {
+  const plant = (registry) => { const s = sandbox(registry); for (const unit of ['codex', 'grok']) plantCopy(s, unit, LEFT); return s; };
+  const both = { mcpServers: { 'omelette-codex': entry('codex'), 'omelette-grok': entry('grok') } };
+  for (const [what, registry, args, env, code] of [
+    ['a run', both, [], {}, 0],
+    ['an entry that is not there', { mcpServers: {} }, [], {}, 0],
+    ['a remove that fails', both, [], { CLAUDE_FAILS: 'remove' }, 1],
+    ['a dry run', both, ['--dry-run'], {}, 0],
+    ['no claude', both, [], { PATH: 'nothing-here' }, 0],
+    ['a registry nobody can read', '{', [], {}, 1],
+  ]) {
+    const s = plant(registry);
+    const r = cli(s, ['uninstall', '--units', 'codex', ...args], env);
+    assert.equal(r.code, code, `${what}: ${r.out}${r.err}`);
+    assert.equal(lineCount(r.out, `left alone: ${copyOf(s, 'codex')}, where install keeps a copy of omelette-codex — it can hold tokens`), 1, `${what}: ${r.out}`);
+    assert.doesNotMatch(r.out + r.err, /omelette-grok|s3cret/, what);
+    assert.deepEqual(copiesIn(s).sort(), ['omelette-codex.json', 'omelette-grok.json'], what);
+  }
+  assert.doesNotMatch(cli(sandbox(both), ['uninstall']).out, /install-restore/);
 });
 
 // ─── a .claude.json nobody can read ──────────────────────────────────────────
