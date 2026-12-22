@@ -146,9 +146,9 @@ test('a ledger that changes while it is being cut is not cut: the archive writte
   const text = `${HEAD}${FIRST}\n${X}\n## Handoff - undated\nstate\n`;
   p.write('.omelette/ledger-lane.md', text);
   const path = join(p.dir, '.omelette', 'ledger-lane.md');
-  // An undated handoff makes the cut ask the clock after it has read the ledger: another writer appends there.
+  // An undated handoff makes the cut ask the day after it has read the ledger: another writer appends there.
   class LateWriter extends Date {
-    toISOString() { appendFileSync(path, 'a line another session wrote\n'); return super.toISOString(); }
+    getFullYear() { appendFileSync(path, 'a line another session wrote\n'); return super.getFullYear(); }
   }
   const r = sweepLedgers(p.dir, { now: new LateWriter(NOW.getTime()), hygiene: H });
   assert.deepEqual(r.lines, ['lane: ledger-lane.md not cut — it changed while it was being cut; the next sweep tries again']);

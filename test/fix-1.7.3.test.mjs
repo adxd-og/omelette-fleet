@@ -195,17 +195,18 @@ test('ledger open names the branch, not heads/<branch>, when a tag has the same 
   assert.equal(existsSync(join(p.dir, '.omelette', 'ledger-y.md')), false);
 });
 
-test('master and trunk are standing as main is: never asked of git, never swept, and doctor counts them standing', { skip: GIT_SKIP }, () => {
+test('master and trunk are standing as main is: never closed, their rulings taken, and doctor counts them standing', { skip: GIT_SKIP }, () => {
   assert.deepEqual(STANDING_BRANCHES, ['main', 'master', 'trunk']);
   assert.equal(Object.isFrozen(STANDING_BRANCHES), true);
   const p = project(); // on main: neither master nor trunk exists as a branch
-  p.write('.omelette/ledger-m.md', ledger('master', '- 2026-10-01 Ruling(binding): standing — never swept — cost: none'));
+  p.write('.omelette/ledger-m.md', ledger('master', '- 2026-10-01 Ruling(binding): standing — never closed — cost: none'));
   p.write('.omelette/ledger-t.md', ledger('trunk'));
   assert.deepEqual(classifyLedger(p.dir, 'ledger-m.md', { env: NO_GIT }), { name: 'ledger-m.md', plan: 'm', state: 'standing', branch: 'master' });
   assert.deepEqual(classifyLedger(p.dir, 'ledger-t.md', { env: NO_GIT }), { name: 'ledger-t.md', plan: 't', state: 'standing', branch: 'trunk' });
   assert.deepEqual(ledgerRows(cli(p, ['doctor']).out), [
     'ledgers       0 open, 2 standing (ledger-m.md, ledger-t.md), 0 untracked, 0 archived',
-    'decisions     .omelette/decisions.md — none yet',
+    '              standing: ledger-m.md — 1 binding ruling → .omelette/decisions.md',
+    'decisions     .omelette/decisions.md — 1 line, 0 struck, 0 stale pointers',
   ]);
   assert.equal(existsSync(join(p.dir, '.omelette', 'ledger-m.md')), true, 'a standing ledger stays in the root');
 });

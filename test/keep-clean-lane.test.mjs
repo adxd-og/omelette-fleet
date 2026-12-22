@@ -140,9 +140,9 @@ test('an archive that is a symlink: not cut, nothing written through it', { skip
   assert.deepEqual(readdirSync(elsewhere), []);
 });
 
-test('a fence the header lines open and the cut part closes: not cut — the rewrite would hide its last handoff from the print', () => {
+test('a fence the header lines open and the cut part closes, another below the last handoff: not cut — the rewrite would hide its last handoff from the print', () => {
   const p = project({ git: false });
-  const fenced = [FENCE, 'branch: main', FENCE, '', '## Handoff (2026-12-01 - first)', FILL, ...TAIL, ''].join('\n');
+  const fenced = [FENCE, 'branch: main', FENCE, '', '## Handoff (2026-12-01 - first)', FILL, ...TAIL, FENCE, 'npm test', FENCE, ''].join('\n');
   p.write('.omelette/ledger-lane.md', fenced);
   const before = p.snapshot();
   const refused = ['lane: ledger-lane.md not cut — its last handoff would not read as one after the cut (a fence opens in its header)'];

@@ -80,7 +80,7 @@ test('every precondition stops before the first write: an archive that is a syml
   assert.equal(readFileSync(target, 'utf8'), 'victim\n');
 });
 
-test('the register goes through tmp + rename: a hard-linked register keeps its other name intact, its mode survives, no tmp is left, a missing final newline is supplied', { skip: POSIX || GIT_SKIP }, () => {
+test('the register is appended to in place: the same inode, its mode kept, a hard-linked register the same file under both names, no tmp left, a missing final newline supplied', { skip: POSIX || GIT_SKIP }, () => {
   const p = project();
   p.write('.omelette/ledger-gone.md', ledger('feat/gone', rule('one')));
   p.write('.omelette/decisions.md', 'register: docs/DECISIONS.md\n');
@@ -90,9 +90,9 @@ test('the register goes through tmp + rename: a hard-linked register keeps its o
   linkSync(join(p.dir, 'docs', 'DECISIONS.md'), other);
   const inoBefore = statSync(join(p.dir, 'docs', 'DECISIONS.md')).ino;
   sweepLedgers(p.dir, { now: NOW });
-  assert.equal(readFileSync(other, 'utf8'), '# head\n- old line without newline', 'the other name of the old inode is not rewritten in place');
   assert.equal(p.read('docs/DECISIONS.md'), '# head\n- old line without newline\n- 2026-10-02 · gone · Ruling(binding): one — why — cost\n');
-  assert.notEqual(statSync(join(p.dir, 'docs', 'DECISIONS.md')).ino, inoBefore, 'a new inode: written beside, renamed over');
+  assert.equal(readFileSync(other, 'utf8'), p.read('docs/DECISIONS.md'));
+  assert.equal(statSync(join(p.dir, 'docs', 'DECISIONS.md')).ino, inoBefore);
   assert.equal(statSync(join(p.dir, 'docs', 'DECISIONS.md')).mode & 0o777, 0o640);
   assert.deepEqual(readdirSync(join(p.dir, 'docs')).sort(), ['DECISIONS.md', 'other-name.md']);
   assert.deepEqual(readdirSync(join(p.dir, '.omelette')).filter((n) => n.endsWith('.tmp')), []);
@@ -122,7 +122,7 @@ test('a ledger without a final newline gets one before the closed line, and a cl
   assert.equal(existsSync(join(p.dir, '.omelette', 'decisions.md')), false, 'no register created for nothing');
 });
 
-test('an undated binding ruling is dated with the sweep day in UTC, not the machine\'s local day', { skip: GIT_SKIP }, () => {
+test('an undated binding ruling is dated with the machine\'s local day, not the UTC one', { skip: GIT_SKIP }, () => {
   const was = process.env.TZ;
   process.env.TZ = 'Pacific/Auckland';
   try {
@@ -131,7 +131,7 @@ test('an undated binding ruling is dated with the sweep day in UTC, not the mach
     const p = project();
     p.write('.omelette/ledger-gone.md', ledger('feat/gone', 'Ruling(binding): undated — why — cost'));
     sweepLedgers(p.dir, { now: late });
-    assert.equal(p.read('.omelette/decisions.md'), '- 2026-11-02 · gone · Ruling(binding): undated — why — cost\n');
+    assert.equal(p.read('.omelette/decisions.md'), '- 2026-11-03 · gone · Ruling(binding): undated — why — cost\n');
   } finally {
     if (was === undefined) delete process.env.TZ; else process.env.TZ = was;
   }
@@ -171,7 +171,7 @@ test('a register already written but the moves not (retry) adds no register line
   const ino = statSync(join(p.dir, '.omelette', 'decisions.md')).ino;
   sweepLedgers(p.dir, { now: NOW });
   assert.equal(p.read('.omelette/decisions.md'), registerBefore);
-  assert.equal(statSync(join(p.dir, '.omelette', 'decisions.md')).ino, ino, 'nothing fresh: the register is not even rewritten');
+  assert.equal(statSync(join(p.dir, '.omelette', 'decisions.md')).ino, ino, 'nothing fresh: the register is not touched');
   assert.deepEqual(readdirSync(join(p.dir, '.omelette', 'archive')).sort(), ['ledger-a.md', 'ledger-b.md']);
 });
 
@@ -186,21 +186,21 @@ test('a register too big to read stops the sweep before any ledger is touched', 
   assert.deepEqual(p.snapshot(), before);
 });
 
-test('the register\'s directory unwritable: one "cannot write" line, no ledger touched', { skip: NOT_ROOT || GIT_SKIP }, () => {
+test('the register unwritable: one "cannot write" line, no ledger touched', { skip: NOT_ROOT || GIT_SKIP }, () => {
   const p = project();
   p.write('.omelette/ledger-gone.md', ledger('feat/gone', rule('x')));
   p.write('.omelette/ledger-other.md', ledger('feat/other', 'no binding here'));
   p.write('.omelette/decisions.md', 'register: docs/DECISIONS.md\n');
   p.write('docs/DECISIONS.md', '# head\n');
   const before = p.snapshot();
-  chmodSync(join(p.dir, 'docs'), 0o555);
+  chmodSync(join(p.dir, 'docs', 'DECISIONS.md'), 0o444);
   try {
     const r = sweepLedgers(p.dir, { now: NOW });
     assert.deepEqual(r.lines, ['register: cannot write docs/DECISIONS.md (EACCES) — nothing swept']);
     assert.equal(r.error, r.lines[0]);
     assert.equal(r.archived, 0);
   } finally {
-    chmodSync(join(p.dir, 'docs'), 0o755);
+    chmodSync(join(p.dir, 'docs', 'DECISIONS.md'), 0o644);
   }
   assert.deepEqual(p.snapshot(), before);
 });

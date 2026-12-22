@@ -17,8 +17,10 @@ const REGISTER_HEAD = '# Decisions\n\nWhat a line is: …\nHow a line dies: …\
 const EXPECTED = [
   '- hooks/omelette-guard.mjs:1 · `managed by` · 2026-10-02 · gone · Ruling(binding): the guard is containment — a hostile agent has other ways — cost: false safety',
   '- 2026-11-02 · gone · Ruling(binding): undated — the sweep dates it — cost: a wrong day',
+  '- 2026-10-01 · lane · Ruling(binding): standing — never closes — cost: none',
 ];
 const CLOSED = 'closed: ledger-gone.md (feat/gone gone) — 2 binding rulings → docs/DECISIONS.md, moved to .omelette/archive/';
+const STANDING = 'standing: ledger-lane.md — 1 binding ruling → docs/DECISIONS.md';
 const UNTRACKED = 'untracked: ledger-old.md (no branch: header — add one, or move it to archive/ by hand)';
 
 /** Four root ledgers — open, standing, untracked, closed — and a redirected register. */
@@ -37,12 +39,12 @@ function closedProject() {
   return p;
 }
 
-test('the sweep moves exactly the closed ledger: its binding rulings to the register with date and plan, a closed line, then archive/', { skip: GIT_SKIP }, () => {
+test('the sweep moves exactly the closed ledger: its binding rulings to the register with date and plan, a closed line, then archive/; of the standing one it takes the rulings alone', { skip: GIT_SKIP }, () => {
   const p = closedProject();
   const untouched = ['ledger-open.md', 'ledger-lane.md', 'ledger-old.md'].map((n) => [n, p.read(`.omelette/${n}`)]);
   const gone = p.read('.omelette/ledger-gone.md');
   const r = sweepLedgers(p.dir, { now: NOW });
-  assert.deepEqual(r.lines, [CLOSED, UNTRACKED]);
+  assert.deepEqual(r.lines, [CLOSED, STANDING, UNTRACKED]);
   assert.equal(r.error, null);
   assert.equal(r.archived, 1);
   assert.deepEqual(r.ledgers.map((l) => `${l.name}:${l.state}`), ['ledger-lane.md:standing', 'ledger-old.md:untracked', 'ledger-open.md:open']);
@@ -59,7 +61,7 @@ test('the sweep is idempotent: a second run has nothing to move, and a register 
   const after = p.snapshot();
   assert.deepEqual(sweepLedgers(p.dir, { now: NOW }).lines, [UNTRACKED]);
   assert.deepEqual(p.snapshot(), after);
-  // A run cut short after the register write: the lines are there, the ledger is still in the root.
+  // A run cut short after the register write: the lines are there (the standing ledger's too), the ledger is still in the root.
   const q = closedProject();
   q.write('docs/DECISIONS.md', `${REGISTER_HEAD}${EXPECTED.join('\n')}\n`);
   assert.deepEqual(sweepLedgers(q.dir, { now: NOW }).lines, [CLOSED, UNTRACKED]);
@@ -84,6 +86,7 @@ test('--dry-run: the same lines, nothing written', { skip: GIT_SKIP }, () => {
 
 test('an archive collision leaves that ledger where it is and writes nothing for it; an archive that is not a directory stops the sweep', { skip: GIT_SKIP }, () => {
   const p = closedProject();
+  p.write('.omelette/ledger-lane.md', ledger('main')); // no ruling of its own to take
   p.write('.omelette/archive/ledger-gone.md', 'an older plan of the same name\n');
   const before = p.snapshot();
   const r = sweepLedgers(p.dir, { now: NOW });
@@ -138,7 +141,8 @@ test('the git child sees no relative PATH entry, and a git that hangs is killed 
   p.write('.omelette/ledger-gone.md', ledger('feat/gone'));
   const abs = mkdtempSync(join(tmpdir(), 'omelette-stub-'));
   const seen = join(abs, 'seen-path');
-  writeFileSync(join(abs, 'git'), `#!/bin/sh\nprintf '%s' "$PATH" > '${seen}'\nexit 1\n`);
+  // Nothing tracked (ls-files), no such ref and a detached HEAD (the rest).
+  writeFileSync(join(abs, 'git'), `#!/bin/sh\nprintf '%s' "$PATH" > '${seen}'\ncase "$*" in *ls-files*) exit 0;; esac\nexit 1\n`);
   chmodSync(join(abs, 'git'), 0o755);
   chmodSync(p.write('bin/git', `#!/bin/sh\n: > '${join(p.dir, 'RELATIVE-RAN')}'\nexit 1\n`), 0o755);
   const r = sweepLedgers(p.dir, { now: NOW, dryRun: true, env: { PATH: ['bin', abs].join(delimiter) } });
@@ -150,6 +154,6 @@ test('the git child sees no relative PATH entry, and a git that hangs is killed 
   writeFileSync(join(slow, 'git'), '#!/bin/sh\nexec /bin/sleep 5\n');
   chmodSync(join(slow, 'git'), 0o755);
   const t0 = Date.now();
-  assert.deepEqual(sweepLedgers(p.dir, { now: NOW, env: { PATH: slow }, timeoutMs: 300 }).lines, ['sweep: git show-ref did not answer within 0.3 s — nothing swept']);
+  assert.deepEqual(sweepLedgers(p.dir, { now: NOW, env: { PATH: slow }, timeoutMs: 300 }).lines, ['sweep: git ls-files did not answer within 0.3 s — nothing swept']);
   assert.ok(Date.now() - t0 < 4000, 'killed at the wall clock, not waited out');
 });

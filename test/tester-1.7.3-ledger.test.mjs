@@ -119,7 +119,7 @@ test('git is asked exactly two things, read-only, and every failure maps to its 
     ['--no-optional-locks', 'symbolic-ref', '--quiet', 'HEAD'],
   ]);
   g.mode('fail');
-  assert.deepEqual(branchExists(p.dir, 'feat/x', { env: g.env }), { error: 'git-failed' });
+  assert.deepEqual(branchExists(p.dir, 'feat/x', { env: g.env }), { error: 'git-failed', detail: 'fatal: something else' });
   assert.deepEqual(openLedger(p.dir, 'x', { env: g.env }), { error: 'git symbolic-ref failed' });
   assert.deepEqual(branchExists(p.dir, 'feat/x', { env: NO_GIT }), { error: 'no-git' });
   assert.deepEqual(openLedger(p.dir, 'x', { env: NO_GIT }), { error: 'git not found on PATH' });
@@ -190,7 +190,7 @@ test('openLedger writes only a new regular file inside a real .omelette: a symli
   assert.deepEqual(u.snapshot(), snap);
 });
 
-test('harvestBindings: a fence closes only on its own character and at least its own length; an unclosed fence swallows the rest; four spaces is no fence', () => {
+test('harvestBindings: a fence closes only on its own character and at least its own length; an unclosed fence hides nothing; four spaces is no fence', () => {
   const R = (s) => `Ruling(binding): ${s} — why — cost`;
   const text = [
     `${FENCE}md`, '~~~', R('in backtick fence, tilde did not close it'), FENCE,
@@ -200,9 +200,10 @@ test('harvestBindings: a fence closes only on its own character and at least its
     '`'.repeat(4), FENCE, R('in a four-backtick fence, a three-backtick line did not close it'), '`'.repeat(5),
     R('3 after a five-backtick closer'),
     `    ${FENCE}`, R('4 four spaces make no fence'),
-    `   ${FENCE}`, R('in a fence opened with three spaces'),
+    `   ${FENCE}`, R('in a fence opened with three spaces'), FENCE,
+    FENCE, R('5 nothing closes the fence above'),
   ].join('\n');
-  assert.deepEqual(harvestBindings(text).map((h) => h.ruling), [R('1 after a backtick fence'), R('2 after a tilde fence'), R('3 after a five-backtick closer'), R('4 four spaces make no fence')]);
+  assert.deepEqual(harvestBindings(text).map((h) => h.ruling), [R('1 after a backtick fence'), R('2 after a tilde fence'), R('3 after a five-backtick closer'), R('4 four spaces make no fence'), R('5 nothing closes the fence above')]);
 });
 
 test('harvestBindings: the first unquoted marker wins and one line is one ruling; the date is only a leading one', () => {
