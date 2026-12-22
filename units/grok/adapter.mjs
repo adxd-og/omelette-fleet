@@ -42,6 +42,9 @@
  *       Grep`, review `--deny WebFetch --deny WebSearch`, so "never both" does
  *       not rest on --tools alone. All seven are tool names the guide of grok
  *       1.0.116 lists (22-permissions-and-safety.md, "Recognized tool names").
+ *       An image run passes `--deny Bash` alone: on 1.0.116 an `Edit` or a
+ *       `Write` rule, either one, refuses image_gen too, since the tool writes
+ *       its file, and the run ends at exit 0 with no image (measured 2026-12-23).
  *   L5 `--max-turns <N>` — runaway-loop cap (config maxTurns, default 30).
  *   L6 Prompt level, two separate things. (a) A read-only preamble per
  *       profile (RESEARCH_PREFIX / REVIEW_PREFIX) is on every research and
@@ -410,8 +413,13 @@ export const IMAGE_EDIT_TOOLS = 'image_edit';
 const DENY_TOOLS = 'search_tool,use_tool,Agent';
 /** L4: permission-layer deny rules (Claude-compat rule names; repeatable flag). */
 const DENY_RULES = ['Bash', 'Edit', 'Write'];
-/** L4, per profile: the reach the other profile has. */
-const PROFILE_DENY_RULES = { [RESEARCH_TOOLS]: ['Read', 'Grep'], [REVIEW_TOOLS]: ['WebFetch', 'WebSearch'] };
+/** L4, per profile: the common rules and the reach the other profile has; an image tool falls under `Edit` and `Write` itself (see the header). */
+const PROFILE_DENY_RULES = {
+  [RESEARCH_TOOLS]: [...DENY_RULES, 'Read', 'Grep'],
+  [REVIEW_TOOLS]: [...DENY_RULES, 'WebFetch', 'WebSearch'],
+  [IMAGE_GEN_TOOLS]: ['Bash'],
+  [IMAGE_EDIT_TOOLS]: ['Bash'],
+};
 /** Permission-layer ALLOW rules for the research profile only — see "WEB APPROVAL" in the header. */
 const ALLOW_RULES = ['WebFetch', 'WebSearch'];
 /** grok_research's answer under `webSearch: false` — no empty-allowlist form exists (see NO_TOOLS). */
@@ -479,7 +487,7 @@ export function buildArgs({ prompt, model, effort, cwd, tools, maxTurns }) {
     ...(streaming ? ['--no-memory'] : []),
     '--max-turns', String(maxTurns),
   ];
-  for (const rule of [...DENY_RULES, ...(PROFILE_DENY_RULES[tools] || [])]) args.push('--deny', rule);
+  for (const rule of PROFILE_DENY_RULES[tools] || DENY_RULES) args.push('--deny', rule);
   if (tools === RESEARCH_TOOLS) for (const rule of ALLOW_RULES) args.push('--allow', rule);
   if (tools === REVIEW_TOOLS) args.push('--sandbox', REVIEW_SANDBOX);
   if (typeof model === 'string' && model.trim()) args.push('--model', model.trim());

@@ -36,11 +36,11 @@ test('the web allow rules ride on the research profile only', () => {
   }
 });
 
-test('each profile also denies, by permission rule, the reach the other one has', () => {
+test('each profile also denies, by permission rule, the reach the other one has; an image run no writer, which its own tool is', () => {
   const denies = (tools) => buildArgs({ prompt: 'p', tools, maxTurns: 30 }).flatMap((x, i, argv) => (x === '--deny' ? [argv[i + 1]] : []));
   assert.deepEqual(denies(RESEARCH_TOOLS), ['Bash', 'Edit', 'Write', 'Read', 'Grep']);
   assert.deepEqual(denies(REVIEW_TOOLS), ['Bash', 'Edit', 'Write', 'WebFetch', 'WebSearch']);
-  for (const tools of [IMAGE_GEN_TOOLS, IMAGE_EDIT_TOOLS]) assert.deepEqual(denies(tools), ['Bash', 'Edit', 'Write'], tools);
+  for (const tools of [IMAGE_GEN_TOOLS, IMAGE_EDIT_TOOLS]) assert.deepEqual(denies(tools), ['Bash'], tools);
 });
 
 test('buildArgs refuses an empty or missing toolset', () => {

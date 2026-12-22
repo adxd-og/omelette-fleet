@@ -314,7 +314,7 @@ L6  Prompt level, two separate things. (a) Each profile has its own
     they do for research.
 ```
 
-- **Image runs** swap L1 for an image-**only** toolset (`--tools image_gen` or `image_edit`): no read, web or shell tools at all. They stand in a fresh empty directory, and send no effort.
+- **Image runs** swap L1 for an image-**only** toolset (`--tools image_gen` or `image_edit`): no read, web or shell tools at all. They stand in a fresh empty directory, and send no effort. Of L4 they pass `--deny Bash` alone: Grok 1.0.116 counts an image tool as a writer, and an `Edit` or `Write` rule refuses it.
 - **Research-only allow rules.** `--allow WebFetch --allow WebSearch` is added to research runs only — review has no web tool to un-prompt — because a headless tool call that would prompt cancels the whole run (see the adapter header).
 - **A review reads its `cwd` and the few places Grok's sandbox leaves open, listed below.** Review spawns, and only they, pass `--sandbox strict`: put everything a review needs under `cwd`. Before this flag 11 of the 88 reviews in one install's records (read 2026-12-22) had read outside it.
   - **Measured** 2026-12-22, grok 1.0.62, the unit's argv: with the flag, `read_file` of a file outside `cwd` answered `Permission denied` and the file in `cwd` was read; without it the same call returned the outside file. `--deny 'Read(//**)' --allow 'Read(./**)'` refused nothing. `grep` and `list_dir` on a directory outside `cwd` were refused too, and a file outside it that the prompt named as `@path` was not attached (without the flag it was).
