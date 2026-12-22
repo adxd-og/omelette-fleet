@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
@@ -185,4 +185,131 @@ test('fence (round 3): a project reached through a symlinked cwd writes its repo
   assert.equal(write(via, '.omelette/reports/x-review.md').code, 0, 'relative, reports/ present');
   assert.equal(write(via, `${real}/.omelette/reports/x-review.md`).code, 0, 'by the real path');
   assert.equal(write(via, '.omelette/x-review.md').code, 2, 'still only reports/');
+});
+
+const bash = (cwd, command) => fire(cwd, { tool: 'Bash', input: { command } });
+/** Every call's exit code; each refusal must be the fence's sentence. */
+const codes = (rows) => rows.map(([name, r]) => {
+  assert.equal(r.err, r.code ? FENCE : '', name);
+  return [name, r.code];
+});
+const report = (dir) => join(dir, '.omelette', 'reports', 'x-review.md');
+
+test("fence: from a subdirectory the report is the project's, by Write and by Bash, and nothing else opens", () => {
+  const dir = project();
+  const sub = join(dir, 'src', 'deep');
+  mkdirSync(sub, { recursive: true });
+  assert.deepEqual(codes([
+    ['Write the report', write(sub, report(dir))],
+    ['Bash the report', bash(sub, `echo x > ${report(dir)}`)],
+    ['another name', write(sub, join(dir, '.omelette', 'reports', 'x.md'))],
+    ['a .. to it', write(sub, '../../.omelette/reports/x-review.md')],
+    ['a source', bash(sub, `echo x > ${join(dir, 'src', 'a.js')}`)],
+  ]), [['Write the report', 0], ['Bash the report', 0], ['another name', 2], ['a .. to it', 2], ['a source', 2]]);
+
+  // From a subdirectory too, a reports/ linked out of the project is refused.
+  const linked = mkdtempSync(join(tmpdir(), 'omelette-fence2-'));
+  const outside = mkdtempSync(join(tmpdir(), 'omelette-fence2-out-'));
+  mkdirSync(join(linked, '.omelette'));
+  mkdirSync(join(linked, 'src'));
+  symlinkSync(outside, join(linked, '.omelette', 'reports'));
+  assert.deepEqual(codes([['through the link', write(join(linked, 'src'), report(linked))]]), [['through the link', 2]]);
+});
+
+/**
+ * A main checkout and a linked worktree beside it, their pointer files as git writes them: the worktree's `.git` file
+ * names `<main>/.git/worktrees/wt`, whose `commondir` is `../..` and whose `gitdir` names that `.git` file back.
+ * `relative`: both pointers as `worktree.useRelativePaths` writes them.
+ */
+function worktree({ relative = false, reports = true } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-fence2-wt-')));
+  const main = join(root, 'main');
+  const wt = join(root, 'wt');
+  const admin = join(main, '.git', 'worktrees', 'wt');
+  for (const dir of [admin, join(main, 'src'), join(wt, 'src')]) mkdirSync(dir, { recursive: true });
+  if (reports) mkdirSync(join(main, '.omelette', 'reports'), { recursive: true });
+  writeFileSync(join(wt, '.git'), `gitdir: ${relative ? '../main/.git/worktrees/wt' : admin}\n`);
+  writeFileSync(join(admin, 'commondir'), '../..\n');
+  writeFileSync(join(admin, 'gitdir'), `${relative ? '../../../../wt/.git' : join(wt, '.git')}\n`);
+  return { root, main, wt, admin };
+}
+
+test('fence: from a linked worktree the report is accepted there and in the main checkout, and both are fenced', () => {
+  for (const shape of [{}, { relative: true }, { reports: false }]) {
+    for (const own of [false, true]) {
+      const { root, main, wt } = worktree(shape);
+      if (own) mkdirSync(join(wt, '.omelette'));
+      for (const cwd of [wt, join(wt, 'src')]) {
+        const name = `${JSON.stringify(shape)}, its own .omelette/ ${own}, from ${cwd === wt ? 'its root' : 'src/'}`;
+        assert.deepEqual(codes([
+          ['Write in main', write(cwd, report(main))],
+          ['Bash in main', bash(cwd, `echo x > ${report(main)}`)],
+          ['Write in the worktree', write(cwd, report(wt))],
+          ['Bash in the worktree', bash(cwd, `echo x > ${report(wt)}`)],
+          ["main's source", bash(cwd, `echo x > ${join(main, 'src', 'a.js')}`)],
+          ["main's source, after a cd", bash(cwd, `cd ${main} && echo x > src/a.js`)],
+          ["the worktree's source", bash(cwd, `echo x > ${join(wt, 'src', 'a.js')}`)],
+          ['both, from above', bash(cwd, `rm -rf ${root}`)],
+          ['another name in main', write(cwd, join(main, '.omelette', 'reports', 'x.md'))],
+          ['beside both', bash(cwd, `echo x > ${join(root, 'out.txt')}`)],
+        ]), [
+          ['Write in main', 0], ['Bash in main', 0], ['Write in the worktree', 0], ['Bash in the worktree', 0],
+          ["main's source", 2], ["main's source, after a cd", 2], ["the worktree's source", 2], ['both, from above', 2],
+          ['another name in main', 2], ['beside both', 0],
+        ], name);
+      }
+    }
+  }
+});
+
+test("fence: from a worktree, a reports/ linked out of the main checkout is refused, and the other roles are not fenced", () => {
+  const { root, main, wt } = worktree({ reports: false });
+  mkdirSync(join(root, 'out'));
+  mkdirSync(join(main, '.omelette'));
+  symlinkSync(join(root, 'out'), join(main, '.omelette', 'reports'));
+  assert.deepEqual(codes([['linked out', write(wt, report(main))]]), [['linked out', 2]]);
+  for (const agent of [null, 'omelette-coder', 'omelette-tester']) {
+    assert.equal(fire(wt, { agent, tool: 'Bash', input: { command: `echo x > ${join(main, 'src', 'a.js')}` } }).code, 0, agent ?? 'main thread');
+  }
+});
+
+// A `.git` file is text the project's author wrote. What it names may be fenced, never opened: a report is accepted in
+// another checkout only where that checkout's own .git records this worktree.
+test('fence: a .git file that points at a repository which does not record it opens nothing there', () => {
+  const victim = worktree();
+  const evil = join(victim.root, 'evil');
+  const fake = join(evil, 'fake');
+  mkdirSync(fake, { recursive: true });
+  const back = `${join(evil, '.git')}\n`;
+  const point = (gitdir, commondir) => {
+    writeFileSync(join(evil, '.git'), gitdir);
+    if (commondir !== undefined) writeFileSync(join(fake, 'commondir'), commondir);
+  };
+  writeFileSync(join(fake, 'gitdir'), back);
+  const answers = () => codes([
+    ["the victim's report", write(evil, report(victim.main))],
+    ["the victim's source", bash(evil, `echo x > ${join(victim.main, 'src', 'a.js')}`)],
+    ['its own report', write(evil, report(evil))],
+    ['its own source', bash(evil, 'echo x > a.js')],
+    ['outside both', bash(evil, `echo x > ${join(victim.root, 'out.txt')}`)],
+  ]).map(([, code]) => code);
+
+  // The victim's own record, which names the victim's worktree and not this directory.
+  point(`gitdir: ${victim.admin}\n`);
+  assert.deepEqual(answers(), [2, 2, 0, 2, 0], "the victim's record");
+  // A record of its own making that names this directory back, its commondir the victim's .git.
+  point(`gitdir: ${fake}\n`, `${join(victim.main, '.git')}\n`);
+  assert.deepEqual(answers(), [2, 2, 0, 2, 0], 'a made-up record');
+  // Pointers that name no checkout: the victim is outside the fence, as any other project is, and closed to the report.
+  for (const [name, gitdir, commondir] of [
+    ['a commondir that is no .git', `gitdir: ${fake}\n`, `${victim.main}\n`],
+    ['a commondir over 8 KiB', `gitdir: ${fake}\n`, `${join(victim.main, '.git')}${'\n'.repeat(8192)}`],
+    ['a target with no commondir', `gitdir: ${join(victim.main, '.git')}\n`],
+    ['no gitdir: line', `${victim.admin}\n`],
+    ['a NUL', `gitdir: ${victim.admin}\0\n`],
+    ['nothing', ''],
+  ]) {
+    point(gitdir, commondir);
+    assert.deepEqual(answers(), [2, 0, 0, 2, 0], name);
+  }
 });

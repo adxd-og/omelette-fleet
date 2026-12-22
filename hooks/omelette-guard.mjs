@@ -7103,7 +7103,8 @@ const FENCED_TOOLS = new Set(['Write', 'Edit', 'NotebookEdit']);
 
 /**
  * Whether the reviewer may write `filePath`: a `<name>-review.md` directly in
- * `<cwd>/.omelette/reports/`. Anchored on the realpath'd project: its
+ * `.omelette/reports/` of one of its projects (reviewerProjects, isReportOf).
+ * Anchored on the realpath'd project: its
  * `.omelette` must be a real directory, never a link out. Compared through
  * realpathSync.native, so a case alias resolves to the on-disk case and a
  * symlinked file or directory fails the equality. The file is realpath'd when
@@ -7121,9 +7122,14 @@ function reviewerMayWrite(cwd, filePath) {
   if (!filePath || filePath.includes('\0') || filePath.split('/').includes('..')) return false;
   const name = basename(filePath);
   if (!/^[^/]+-review\.md$/.test(name)) return false;
+  const resolved = resolve(cwd, filePath);
+  return reviewerProjects(cwd).reports.some((project) => isReportOf(project, resolved, name));
+}
+
+/** Whether `resolved`, a path named `name`, lies directly in `.omelette/reports/` of the project at `at` (reviewerMayWrite). */
+function isReportOf(at, resolved, name) {
   try {
-    const root = realpathSync.native(cwd);
-    const resolved = resolve(cwd, filePath);
+    const root = realpathSync.native(at);
     let own;
     try { own = lstatSync(join(root, '.omelette')); } catch (e) {
       if (!e || e.code !== 'ENOENT') return false;
@@ -7138,6 +7144,77 @@ function reviewerMayWrite(cwd, filePath) {
     return join(realpathSync.native(dirname(dir)), basename(dir)) === expected;
   } catch { return false; }
 }
+
+/** The most read of a worktree's pointer files (gitPointer): each holds one path. */
+const GIT_POINTER_MAX = 8 * 1024;
+
+/**
+ * The path a git pointer file holds after `prefix`, made absolute as git reads it: against the directory the file lies in, not
+ * the one its path is spelled through (a link there would hand a relative pointer another meaning) —
+ * or null: nothing there, a link, not a regular file, past GIT_POINTER_MAX, no prefix or no path.
+ */
+function gitPointer(file, prefix = '') {
+  let fd = null;
+  try {
+    fd = openSync(file, constants.O_RDONLY | NOFOLLOW | NONBLOCK);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > GIT_POINTER_MAX) return null;
+    const text = readFileSync(fd, 'utf8').replace(/[\r\n]+$/, '');
+    return text.startsWith(prefix) && text.length > prefix.length ? resolve(realpathSync.native(dirname(file)), text.slice(prefix.length)) : null;
+  } catch { return null; } finally {
+    if (fd !== null) { try { closeSync(fd); } catch { /* already gone */ } }
+  }
+}
+
+/** `path`'s realpath, or null when it has none. */
+const realOrNull = (path) => { try { return realpathSync.native(path); } catch { return null; } };
+
+/**
+ * THE LINKED WORKTREES a cwd lies in, nearest first, read from git's own files and never by running git: a `.git` that
+ * is a file names the worktree's record, `<main>/.git/worktrees/<id>`, and the `commondir` file in that record names
+ * the main checkout's `.git`. A target without a `commondir` is a submodule's, no worktree. `main` is null when the
+ * directory named is not called `.git` (a bare repository): no main checkout can be told from it.
+ * `recorded`: the record lies in that very `.git`, and its `gitdir` names this `.git` file back. The `.git` file is
+ * text the project's author wrote and may name any repository; the record agrees only when that repository's own `.git`
+ * was written to.
+ */
+function linkedWorktrees(cwd) {
+  const found = [];
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+    const own = join(dir, '.git');
+    const record = gitPointer(own, 'gitdir: ');
+    const common = record === null ? null : gitPointer(join(record, 'commondir'));
+    if (common !== null) {
+      const real = realOrNull(common);
+      const main = real !== null && basename(real) === '.git' ? dirname(real) : null;
+      const back = gitPointer(join(record, 'gitdir'));
+      const recorded = main !== null && back !== null
+        && realOrNull(dirname(record)) === join(real, 'worktrees') && realOrNull(back) === realOrNull(own);
+      found.push({ root: dir, main, recorded });
+    }
+    if (dirname(dir) === dir) return found;
+  }
+}
+
+/**
+ * The reviewer's projects from `cwd`: `fenced`, where its writes are refused — the project (projectRoot), each linked
+ * worktree the cwd lies in and its main checkout — and `reports`, where its report is accepted: those, and the cwd
+ * itself, a project with no `.omelette/` yet. A main checkout that does not record the worktree is fenced and takes no
+ * report: what a `.git` file claims may refuse a write, never allow one.
+ */
+function reviewerProjects(cwd) {
+  if (!reviewerCache.has(cwd)) {
+    const worktrees = linkedWorktrees(cwd);
+    const mains = worktrees.filter(({ main }) => main !== null);
+    const own = [projectRoot(cwd).root, ...worktrees.map(({ root }) => root)];
+    reviewerCache.set(cwd, {
+      fenced: [...new Set([...own, ...mains.map(({ main }) => main)])],
+      reports: [...new Set([resolve(cwd), ...own, ...mains.filter(({ recorded }) => recorded).map(({ main }) => main)])],
+    });
+  }
+  return reviewerCache.get(cwd);
+}
+const reviewerCache = new Map(); // cwd → reviewerProjects' answer, once per event
 
 /** True when something — a dangling symlink included — sits at `path`. */
 function lstatExists(path) {
@@ -7215,7 +7292,8 @@ function kernelPath(spelled) {
 
 /**
  * Does a reviewer's Bash command write inside the project (1.16.0, spec T6.3, the operator's ruling on backlog line
- * 163)? The project is the nearest directory holding `.omelette/` (projectRoot), by its path as given and by its
+ * 163)? The project is the nearest directory holding `.omelette/` (projectRoot) and, from a linked worktree, that
+ * worktree and its main checkout as well (reviewerProjects), each by its path as given and by its
  * realpath; a write's path is read as text and as it lies on disk (onDisk): a case alias of the project's path, or a
  * link above the write, reaches inside. A write outside it, one under /dev/, and the report itself (reviewerMayWrite)
  * are the reviewer's; anything else inside is fenced, as a Write there is — an `mv`'s source too (kind `away`) when
@@ -7234,9 +7312,8 @@ function kernelPath(spelled) {
  * Expansions spend the event's read budget: TooMuchToRead (spendRead) is thrown for the caller to refuse.
  */
 function reviewerBashWrite(cwd, found) {
-  const { root } = projectRoot(cwd);
-  const roots = [root];
-  try { const real = realpathSync.native(root); if (real !== root) roots.push(real); } catch { /* a root that is gone: its path as given alone */ }
+  // Each project's path as given, and its realpath; one that is gone has the first alone.
+  const roots = [...new Set(reviewerProjects(cwd).fenced.flatMap((root) => [root, realOrNull(root) ?? root]))];
   const under = (dir, abs) => {
     const rel = relative(dir, abs);
     return rel === '' || (!isAbsolute(rel) && rel.split(sep)[0] !== '..');
