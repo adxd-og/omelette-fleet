@@ -35,8 +35,8 @@ Round one's ten single-fact R questions are the record: they live in `suites/R-2
 | P | Gemini 4 Neon (High); Gemini 4 Hydrogen (High); Claude Opus 5.5 (High) through agy where its quota answers | 2 per task; the Opus arm once |
 | I | Gemini 4 Hydrogen (High); Gemini 4 Neon (Medium, High) | 2 per task |
 
-- **The native reviewer** is a Claude Code sub-agent, not a unit. `scripts/eval-hand.mjs brief` makes its snapshot and writes its brief, which opens with a fixed paragraph confining it to the snapshot; the session dispatches it, then files its answer with `eval-hand.mjs file` as a run line marked `hand: true`. From there blinding, grading and the aggregate treat it like any arm.
-- **Carried arms.** Round one's Codex (gpt-6.1-sol, gpt-6-astra) and Grok V arms are carried into the new aggregate as context, each named with `--carry`; nothing is carried unnamed. Their captions say they come from 2026-10-16 and older CLI versions. R arms are carried only from a date with the same question set, so round one's are left out.
+- **The native reviewer** is a Claude Code sub-agent, not a unit. `scripts/eval-hand.mjs brief` makes its snapshot and writes its brief, which opens with a fixed paragraph confining it to the snapshot; the session dispatches it, then files its answer with `eval-hand.mjs file` as a run line marked `hand: true`. File a task's native runs only after all of them are back: filing removes the task's shared copy. From there blinding, grading and the aggregate treat it like any arm.
+- **Carried arms.** Round one's Codex (gpt-6.1-sol, gpt-6-astra) and Grok V arms are carried into the new aggregate as context, each named with `--carry`; nothing is carried unnamed. Their captions say they come from 2026-10-16 and older CLI versions. R arms are carried only from a date with the same question set and key, so round one's are left out.
 - **Gates.** Every eval call runs with the write gates closed and under the stock environment allowlist, as the unit runs for anyone.
 
 ## Method
@@ -56,6 +56,8 @@ The order matters: a later step refuses what an earlier one left undone.
 
 - **A run number is per task**: run n is a task's n-th answer. An arm's `total` is summed over its calls; `mean` holds per-run averages beside it. Where the two differ (runs of uneven size, a run with no finding), `total` is the measure: its recall and precision are pooled over calls.
 - **Arms run different numbers of times** (the Opus arm through agy once, the others twice), so a clause that compares counts between arms is read from `perPass`: each count scaled to one pass over the arm's tasks.
+- **Precision is over the findings somebody ruled on**: those on the key or `confirmed`, over those and the `fabricated` ones. A `plausible` finding is unruled, stays out of it and is counted beside it. An aggregate from before this rule is marked `oldRules`.
+- **An answer with no grade line is `ungraded`, not quiet.** The grader writes a `none` line for an answer that finds nothing; the controls of a date graded before that line existed read as ungraded until they are graded again.
 - **A failed call counts against its arm**: its question, key items or bug stay in the denominators. A run whose calls all failed has no score of its own, stays out of the per-run means and is counted in `failedRuns`.
 - **A call that hit the vendor's quota is not a call the arm made.** It is filed `exhausted`, leaves every count, and is reported per arm.
 - **An arm is `incomplete`** when a run does not hold all its tasks, when it misses a task of its suite, or when a call was exhausted; the caption names it with counts. A count bar scales to the arm's own tasks, never to tasks it was not asked.
