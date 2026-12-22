@@ -15,6 +15,7 @@ import unit from '../units/grok/adapter.mjs';
 /** The unit over a fake CLI that files its argv, its cwd and what the cwd holds, then runs `then`. */
 function fakeGrok(then, config = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-grok-image-run-test-'));
+  const records = [];
   const fake = join(dir, 'fake-grok.mjs');
   const seen = join(dir, 'seen.json');
   const saved = join(dir, 'saved.jpg');
@@ -29,16 +30,17 @@ function fakeGrok(then, config = {}) {
   writeFileSync(join(dir, 'fleet.config.json'), JSON.stringify({ units: { grok: { timeoutS: 5, ...config } } }));
   const rt = createUnitRuntime(
     { ...unit, tools: unit.tools.map((t) => (t.run ? { ...t, run: (a, ctx) => t.run(a, { ...ctx, spawn: (o) => ctx.spawn({ ...o, args: [fake, ...o.args] }) }) } : t)) },
-    { env: { ...process.env, OMELETTE_HOME: dir, GROK_BIN: process.execPath } },
+    { env: { ...process.env, OMELETTE_HOME: dir, GROK_BIN: process.execPath }, onResult: (r) => records.push(r) },
   );
   return {
+    records,
     saved,
     call: (tool) => rt.callTool(tool, { prompt: 'q', ...(tool === 'grok_image_edit' ? { imagePath: source } : {}) }),
     seen: () => JSON.parse(readFileSync(seen, 'utf8')),
   };
 }
 
-test('an image run stands in a fresh empty directory, named by --cwd and gone after it, and sends no effort', async () => {
+test('an image run stands in a fresh empty directory, named by --cwd and gone after it, and sends no effort and records none', async () => {
   for (const tool of ['grok_image', 'grok_image_edit']) {
     const grok = fakeGrok('writeFileSync(saved, "JPEG"); process.stdout.write(saved);', { effort: 'high' });
     const r = await grok.call(tool);
@@ -50,6 +52,7 @@ test('an image run stands in a fresh empty directory, named by --cwd and gone af
     assert.notEqual(cwd, process.cwd());
     assert.deepEqual(holds, []);
     assert.ok(!argv.includes('--reasoning-effort'), argv.join(' '));
+    assert.equal(grok.records[0].effort, '', 'the configured effort is not claimed');
     assert.ok(!existsSync(cwd), `${cwd} is still there`);
   }
 });

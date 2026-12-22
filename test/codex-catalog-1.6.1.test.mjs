@@ -540,7 +540,7 @@ test('1b core: codex_image claims no effort — not in the argv, the feed\'s act
   assert.match(record, /^effort:$/m, record);
 });
 
-test('1b core: `pairedEffort` is an opt-in — without it the built-in beats a pairing, with it the pairing wins, an image tool gets none, and it must be a boolean', async () => {
+test('1b core: `pairedEffort` is an opt-in — without it the built-in beats a pairing, with it the pairing wins, an image tool gets none either way, and it must be a boolean', async () => {
   const catalog = makeCatalog({ models: [{ id: 'a', effort: 'low' }, { id: 'b', effort: 'medium' }, { id: 'c', effort: 'High' }], efforts: ['low', 'medium', 'high'] });
   assert.equal(catalog.pairedEffort('b'), 'medium');
   assert.equal(catalog.pairedEffort('c'), '', 'a tag the effort list does not hold is no pairing');
@@ -560,7 +560,7 @@ test('1b core: `pairedEffort` is an opt-in — without it the built-in beats a p
   assert.equal((await paired.callTool('acme_research', { model: 'c' })).text, 'high|builtin', 'no usable pairing: the built-in');
   assert.equal((await paired.callTool('acme_research', { model: 'b', effort: 'low' })).text, 'low|call');
   assert.equal((await paired.callTool('acme_image', { model: 'b' })).text, '|');
-  assert.equal((await plain.callTool('acme_image', { model: 'b' })).text, 'high|builtin', 'without the opt-in an image tool is as it was');
+  assert.equal((await plain.callTool('acme_image', { model: 'b' })).text, '|', 'nor with the opt-in absent: no image tool sends one');
   assert.throws(() => make('yes'), /pairedEffort must be a boolean/);
 });
 
@@ -593,12 +593,11 @@ function acmeRuntime({ pairedEffort = true, config } = {}) {
 }
 const say = async (rt, tool, args) => (await rt.callTool(tool, args)).text;
 
-test('1b round 3 (A): an image tool of a paired unit ignores a stray call `effort` too — effort and effortFrom empty', async () => {
+test('1b round 3 (A): an image tool ignores a stray call `effort` too — effort and effortFrom empty', async () => {
   const rt = acmeRuntime();
   assert.equal(await say(rt, 'acme_image', { model: 'b', effort: 'low' }), '|');
   assert.equal(await say(rt, 'acme_image', { effort: 'bogus' }), '|', 'not even refused: it is not an effort this tool sends');
-  // Without the opt-in an image tool is as it always was: the call's effort counts.
-  assert.equal(await say(acmeRuntime({ pairedEffort: false }), 'acme_image', { effort: 'low' }), 'low|call');
+  assert.equal(await say(acmeRuntime({ pairedEffort: false }), 'acme_image', { effort: 'low' }), '|', 'nor one of a unit that does not pair');
 });
 
 test('1b round 3 (A): a stray `effort: "max"` on the real codex_image reaches neither the argv, the feed\'s active entry nor the record', async () => {

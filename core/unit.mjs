@@ -49,14 +49,14 @@
  * effortFrom, modelFrom, spawn, retry, log, catalog, home, signal, usedModel }
  * and returns a string or { text, usage?, isError?, partial? }.
  * EFFORT: `ctx.effort` is the call's `effort`, else the configured one (the
- * built-in included) when the catalog lists it, else ''. A unit that declares
+ * built-in included) when the catalog lists it, else ''. An `image` tool of any
+ * unit gets none at all, a call's own `effort` included, because it sends none.
+ * A unit that declares
  * `pairedEffort: true` (codex) resolves it differently, in order: the call's;
  * else one the OPERATOR configured (file or env — not the built-in); else the
  * catalog pairing of the model the run resolves to (the explicit or configured
  * model, else the catalog head; `catalog.pairedEffort`); else the unit's
- * built-in, a configured value the catalog refuses included — and an `image`
- * tool of such a unit gets none at all, a call's own `effort` included,
- * because it sends none.
+ * built-in, a configured value the catalog refuses included.
  * It is resolved before the status feed's `start`, so the feed, the spooled
  * record and `ctx.effort` agree on what was sent. `ctx.effortFrom` names the
  * step that decided: 'call' | 'config' | 'pairing' | 'builtin' | ''.
@@ -503,9 +503,9 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
     const pinnedModel = model || (unit.pairedEffort ? unit.catalog.ids[0] || '' : '');
     // effort: see EFFORT in the header. Resolved HERE, before the status feed's
     // `start`, so the feed, the record and ctx.effort name what is sent.
-    // An image run of a paired unit sends no effort at all, so it claims none
-    // either — not even one a caller passed that the tool's schema never offered.
-    const noEffort = unit.pairedEffort && tool.kind === 'image';
+    // An image run sends no effort at all, so it claims none either — not even
+    // one a caller passed that the tool's schema never offered.
+    const noEffort = tool.kind === 'image';
     let effort = !noEffort && typeof args.effort === 'string' ? args.effort.trim().toLowerCase() : '';
     let effortFrom = effort ? 'call' : '';
     if (!effort && !noEffort && unit.catalog.efforts.length) {

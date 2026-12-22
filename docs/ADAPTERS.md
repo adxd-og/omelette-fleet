@@ -171,7 +171,7 @@ A tool's shape is `{ name, description, inputSchema, kind, mutateGate?, modelKey
 |---|---|---|
 | `cfg` | The resolved value bag | yes |
 | `mode` | The *effective* mode after the ceiling | yes |
-| `model`, `effort` | The resolved model and effort for this call. With `pairedEffort: true` in the definition (codex), a model named with no effort configured brings its catalog pairing, and an `image` tool gets no effort — core/unit.mjs, EFFORT | no |
+| `model`, `effort` | The resolved model and effort for this call. With `pairedEffort: true` in the definition (codex), a model named with no effort configured brings its catalog pairing. An `image` tool of any unit gets no effort — core/unit.mjs, EFFORT | no |
 | `effortFrom` | Which step decided `effort`: `call`, `config` (the operator's), `pairing`, `builtin`, or empty when there is none — read-only, for a log line | no |
 | `modelFrom` | Which step decided `model`: `call`, `config` (the built-in included), or empty when nothing named one. A unit whose ids carry their level may declare `runsAs({ model, modelFrom, effort, effortFrom })`, returning the `{ model, effort }` that will run: the feed and the record name that pair, `ctx` keeps the resolved one (core/unit.mjs, EFFORT) | no |
 | `spawn(o)` | The bounded child-process call (below) | no |
