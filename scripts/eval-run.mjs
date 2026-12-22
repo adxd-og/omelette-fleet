@@ -785,7 +785,7 @@ const NO_OUTPUT = /produced no output|ended with no answer/i;
 export const isEmptyCall = ({ ok, answer, error }) => (ok ? !String(answer ?? '').trim() : NO_OUTPUT.test(String(error ?? '')));
 
 /** A failure that says the arm's quota is spent: every later call of the arm would fail the same way. */
-const EXHAUSTED = /quota exhausted|RESOURCE_EXHAUSTED/i;
+export const EXHAUSTED = /quota exhausted|RESOURCE_EXHAUSTED|usage limit|hit your (?:[\w-]+ ){0,3}limit/i;
 
 /** The write gates an eval never opens: a unit under test runs read-only, whatever the caller's shell exports. */
 export const WRITE_GATES = ['OMELETTE_ALLOW_WRITE', 'ORION_ALLOW_GEMINI_MUTATE', 'OMELETTE_ALLOW_REPRO'];

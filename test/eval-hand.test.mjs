@@ -165,6 +165,23 @@ test('a failed hand call is filed failed, and an empty answer empty', () => {
   assert.deepEqual([e.ok, e.empty, e.run, e.startedAt], [true, true, 2, '2026-11-20T11:00:00.000Z']);
 });
 
+test('a hand call that hit the vendor\'s quota is filed exhausted, and the blinder takes it for no call of the arm', () => {
+  const dir = evalsDir({ V: [V01] });
+  const words = ['You have reached your usage limit, invented', "You've hit your limit", "You've hit your session limit · resets 3pm", "You've hit your monthly spend limit"];
+  for (const said of words) {
+    const spent = fileV01(dir, ['--failed', said, '--wall-ms', '1']);
+    assert.equal(spent.status, 0, spent.stderr);
+  }
+  // The words in an answer say nothing of the call that gave it.
+  assert.equal(fileV01(dir, ['--answer', answerFile(dir, 'a.md', 'It retries on RESOURCE_EXHAUSTED.'), '--wall-ms', '1']).status, 0);
+  const lines = readLines(join(dir, 'runs', '2026-11-20', 'V-native-omelette-reviewer.jsonl'));
+  assert.deepEqual(lines.map((l) => [l.ok, l.exhausted]), [...words.map(() => [false, true]), [true, undefined]]);
+  const b = spawnSync(process.execPath, [BLIND, '--date', '2026-11-20', '--dir', dir, '--seed', '1'], { encoding: 'utf8', timeout: 5000 });
+  assert.equal(b.status, 0, b.stderr);
+  const mapping = JSON.parse(readFileSync(join(dir, 'grading', '2026-11-20', 'mapping.json'), 'utf8'));
+  assert.deepEqual(mapping.failed.map((f) => f.exhausted), words.map(() => true));
+});
+
 test('usage errors exit 2 and file nothing; an unknown task exits 1', () => {
   const dir = evalsDir({ V: [V01] });
   const answer = answerFile(dir, 'answer.md', 'An invented review.');

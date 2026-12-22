@@ -22,7 +22,8 @@
  * FILE appends one run line, marked `hand: true`, to
  * `<D>/runs/<date>/<suite>-<arm>.jsonl` (`<date>` defaulting to today, local):
  * the answer file's text (a P line's answer is the text holding its diff), or
- * the failure. `usage` is `{total}`, the harness's sub-agent token total — not
+ * the failure, marked `exhausted: true` when its text says the quota is spent,
+ * as eval-run marks its own. `usage` is `{total}`, the harness's sub-agent token total — not
  * input plus output, which the harness does not report apart. A P task
  * without a fresh gold proof is refused, as BRIEF refuses it, and nothing is
  * filed; so is a `--run` the arm already filed for the task. Once the line is
@@ -39,7 +40,7 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { removeStage } from './eval-patch.mjs';
 import {
-  appendRunLine, armSlug, assertProven, briefFor, DEFAULT_DIR, isEmptyCall, localDate, nextRunFor, prepareTasks, readTasks, runsFor, selectTasks,
+  appendRunLine, armSlug, assertProven, briefFor, DEFAULT_DIR, EXHAUSTED, isEmptyCall, localDate, nextRunFor, prepareTasks, readTasks, runsFor, selectTasks,
   treeCopyPath, writePrivate,
 } from './eval-run.mjs';
 
@@ -154,6 +155,7 @@ function cmdFile({ dir, suite, v, now, err }) {
     answer,
     error,
     empty: isEmptyCall({ ok, answer, error }),
+    ...(!ok && EXHAUSTED.test(error) ? { exhausted: true } : {}),
     usage: v.tokens === undefined ? null : { total: wholeFrom(v.tokens, 0) },
     resultId: null,
     agyConversations: null,
