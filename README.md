@@ -90,9 +90,10 @@ The **guard**, an optional hook script, refuses a `git commit` by the shipped su
 
 ## Is it really read-only?
 
-- **Closed by default.** No unit can write to your project while `OMELETTE_ALLOW_WRITE` stays closed (the default). The image tools save outside it: in a temp directory, or in Grok's own session directory.
+- **Closed by default.** While `OMELETTE_ALLOW_WRITE` stays closed (the default), a research or review run is given no edit tool; Codex, the one with a shell, has it inside a read-only kernel sandbox.
+- **What writes, writes elsewhere.** The image tools save in a temp directory, or in Grok's own session directory. `gemini_test` and `mistral_security_repro` run code a model wrote, in a disposable copy under a kernel sandbox, and only once you set `OMELETTE_ALLOW_REPRO=1`.
 - **Two keys open it.** A unit writes only when the config file sets its `mode` to `workspace-write` *and* the unit is named in `OMELETTE_ALLOW_WRITE`, in the MCP server's environment. The config alone can only narrow.
-- **The strength differs by vendor.** Codex runs inside a kernel sandbox. Grok refuses write mode outright. Gemini rests on agy's own permission policy, so it holds only while your agy settings allow no edit or shell tool: the weakest of the four. Mistral's review is policy too (a tool allow-list, no shell); its repro runs every command under a kernel sandbox in a disposable clone, behind its own gate.
+- **The strength differs by vendor.** Codex runs inside a kernel sandbox. Grok refuses write mode outright. Gemini rests on agy's own permission policy, a policy and not a kernel: the weakest of the four. Its research runs under the unit's own settings; `gemini_image` runs under yours, so keep edit and shell tools out of your agy allow list. Mistral's review is policy too (a tool allow-list, no shell); its repro runs every command under a kernel sandbox in a disposable clone, behind its own gate.
 
 The threat model, each unit's layers and what is only best-effort: [docs/SECURITY.md](docs/SECURITY.md). To test it on your own machine: `doctor --probe-sandbox` ([INSTALL](docs/INSTALL.md#the-sandbox-probe)).
 
