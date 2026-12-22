@@ -269,7 +269,7 @@ function parseJsonl(stdout) {
 /** Unwrap Codex's error payloads, which arrive as JSON-in-a-string. */
 function errorText(raw) {
   if (!raw) return '';
-  let s = String(raw);
+  let s = typeof raw === 'object' ? JSON.stringify(raw) : String(raw);
   for (let i = 0; i < 3; i++) {
     try {
       const o = JSON.parse(s);
@@ -325,11 +325,14 @@ export function extractResult(res, { timeoutS, capped = res.capped, outputCap = 
       ? partialMark('codex', 'cancelled')
       : partialMark('codex', 'killed', { after: timeoutS ?? '?' });
     if (messages.length) return cap(withPartial({ text: messages.at(-1), usage, searches }, killMarker));
+    // What the CLI had reported before the kill is often the real cause.
+    const said = (failed && errorText(failed.error && (failed.error.message || failed.error))) || errors.at(-1) || '';
+    const reported = said ? ` — the CLI had reported: ${said}` : '';
     // A cancelled run has no answer because the caller asked for none: neither
     // bound was reached, so neither is named.
-    if (res.cancelled) throw new Error('codex cancelled by the client');
-    if (capped) throw new Error(`codex hard-killed after ${timeoutS ?? '?'}s and output exceeded the ${outputCap} char cap — raise codex.timeoutS or codex.outputCap in the fleet config`);
-    throw new Error(`codex hard-killed after ${timeoutS ?? '?'}s (raise codex.timeoutS in the fleet config)`);
+    if (res.cancelled) throw new Error(`codex cancelled by the client${reported}`);
+    if (capped) throw new Error(`codex hard-killed after ${timeoutS ?? '?'}s and output exceeded the ${outputCap} char cap — raise codex.timeoutS or codex.outputCap in the fleet config${reported}`);
+    throw new Error(`codex hard-killed after ${timeoutS ?? '?'}s (raise codex.timeoutS in the fleet config)${reported}`);
   }
   // A turn the CLI reported as failed is answered by that failure even when the
   // run was capped: it survived in the tail, it names the real cause (a rejected

@@ -163,6 +163,37 @@ test('extractResult: a run the CLIENT cancelled says so — neither timeoutS nor
   );
 });
 
+test('extractResult: a killed run with no answer still carries the error the CLI had reported (U7)', () => {
+  const LIMIT = '{"type":"error","message":"{\\"error\\":{\\"message\\":\\"You have hit your usage limit\\"}}"}\n';
+  const FAILED = '{"type":"turn.failed","error":{"message":"You have hit your usage limit"}}\n';
+  const opts = { timeoutS: 300, outputCap: 2000 };
+  const said = ' — the CLI had reported: You have hit your usage limit';
+  for (const stdout of [LIMIT, FAILED]) {
+    for (const [flags, message] of [
+      [{}, `codex hard-killed after 300s (raise codex.timeoutS in the fleet config)${said}`],
+      [{ capped: true }, `codex hard-killed after 300s and output exceeded the 2000 char cap — raise codex.timeoutS or codex.outputCap in the fleet config${said}`],
+      [{ cancelled: true }, `codex cancelled by the client${said}`],
+    ]) assert.throws(() => extractResult({ stdout, stderr: '', code: null, killed: true, ...flags }, opts), { message });
+  }
+});
+
+test('runtime with a fake codex: a killed run that had reported an error names it, and is not retried (U7)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'omelette-codex-kill-said-'));
+  const runs = join(dir, 'runs');
+  const fake = join(dir, 'fake-codex-kill-said.mjs');
+  writeFileSync(fake, [
+    'import { appendFileSync } from "node:fs";',
+    `appendFileSync(${JSON.stringify(runs)}, "x");`,
+    'process.stdout.write(JSON.stringify({type:"error",message:"You have hit your usage limit"})+"\\n");',
+    'setTimeout(() => {}, 30000);',
+  ].join('\n'));
+  writeFileSync(join(dir, 'fleet.config.json'), JSON.stringify({ units: { codex: { timeoutS: 1 } } }));
+  const r = await wrapCodex({ ...process.env, OMELETTE_HOME: dir, CODEX_BIN: process.execPath }, fake).callTool('codex_research', { prompt: 'q' });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /codex hard-killed after 1s \(raise codex\.timeoutS in the fleet config\) — the CLI had reported: You have hit your usage limit/);
+  assert.equal(readFileSync(runs, 'utf8').length, 1, 'the run was not retried');
+});
+
 test('unit contract: four tools, catalog non-empty, efforts fixed, tools/list is clean', () => {
   assert.equal(unit.name, 'codex');
   assert.deepEqual(unit.tools.map((t) => t.name), ['codex_research', 'codex_code_review', 'codex_image', 'codex_models']);
