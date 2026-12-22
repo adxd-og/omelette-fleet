@@ -151,7 +151,7 @@ Live lines run as a dashed stroke from caller to callee, and a running box's fra
 | Reads | From |
 |---|---|
 | Agents, their models and efforts, tool calls, hand-backs | The engine's own events (`agent.spawn`, `turn.step`, `tool.call`, the sub-agent stop, `turn.complete` for a workflow agent's end) |
-| Agents it never saw spawn (after a reload or a resume), and each agent's status (a held agent or an idle teammate reads as waiting) | `$.agent.list()`, at each `session.start`, at open and with the status feed, at most every 2 s, and, while the pane is closed and an agent runs, from the orchestrator's own model requests, at most every 5 s |
+| Agents it never saw spawn (after a reload or a resume), and each agent's status (a held agent or an idle teammate reads as waiting) | `$.agent.list()`, at each `session.start`, at open and with the status feed, at most every 2 s, and, while the pane is closed and an agent runs or waits, from the orchestrator's own model requests, at most every 5 s |
 | Context fill and the rate-limit windows | `$.session.usage()` and the engine's measure event |
 | Whether a turn of the main loop is running, for the gate | `turn.start` and `turn.complete`; `$.session.info()` while neither has been heard since the module loaded |
 | A unit's model, start time, and calls made by other sessions (shown as `← other`) | The units' status snapshots, `status-<unit>-<pid>.json` under `$OMELETTE_HOME` (default `~/.omelette`), schema 2. See [STATUS-FEED](STATUS-FEED.md). |

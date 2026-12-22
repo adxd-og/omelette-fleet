@@ -79,6 +79,8 @@ omelette-fleet rules --hooks    # the guard script, plus the settings snippet to
 omelette-fleet install --rules  # the registrations AND `rules --agents --hooks` here, in one run
 ```
 
+On a broken fleet config `rules` refuses and writes nothing (`--remove` excepted): [CONFIG, "Live reload"](CONFIG.md#live-reload).
+
 Each kind of managed file reaches a running session on its own schedule:
 
 | Managed file | Lands in a session | Restart needed when | What the CLI says |
@@ -487,7 +489,7 @@ What to watch for: an `active` entry whose `startedAt` is older than that unit's
 
 In the answers themselves, watch for a trailing `[… treat the answer as partial]` or `[… run ended early …]` marker: the unit kept the text because the call was paid for, but it did not finish — re-run it, narrow the question, or raise the bound the marker names rather than acting on it (`[<unit>: hard-killed after <N>s — treat the answer as partial; raise <unit>.timeoutS in the fleet config]` names `timeoutS` itself; `[grok: output capped at <N> chars — the beginning of the stream was dropped; treat the answer as partial]` is fixed by raising `grok.outputCap` or narrowing the task); which ending gives which marker, `status` and `partial`, and why a partial image run carries no marker at all: [STATUS-FEED](STATUS-FEED.md#what-ok-error-and-cancelled-mean).
 
-A hard-killed Grok run returns the text it had produced: `grok_research` and `grok_code_review` ask the CLI for `--output-format streaming-messages-json --include-partial-messages`, and Grok, the slowest unit to give up (`timeoutS` 1800 s in the shipped config, after observed 15-minute reviews), is the unit where that shows; the measurement behind the streaming format: [ADAPTERS](ADAPTERS.md#prefer-a-streaming-output-format).
+A hard-killed Grok run returns the text it had produced, and so does any other cut run (one that died by itself, was signalled, or exited non-zero): `grok_research` and `grok_code_review` ask the CLI for `--output-format streaming-messages-json --include-partial-messages`, and Grok, the slowest unit to give up (`timeoutS` 1800 s in the shipped config, after observed 15-minute reviews), is the unit where that shows; the measurement behind the streaming format: [ADAPTERS](ADAPTERS.md#prefer-a-streaming-output-format). A Grok error names the exit code (or the signal) and stderr's last line; a prompt too long for the spawn (over 131071 bytes on Linux, the system's `E2BIG` elsewhere) is refused as `the prompt is too long: …`, as Gemini's is.
 
 The feed's `end` event and `lastEvent` carry a `resultId`, and that id is exactly the file name under `<home>/results/<unit>/`: a supervisor watching a run end can read the answer straight off disk without asking the model for it again, and `omelette-fleet results` prints the same listing from a shell.
 

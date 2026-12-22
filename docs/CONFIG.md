@@ -59,7 +59,7 @@ $OMELETTE_HOME/fleet.config.json      # OMELETTE_HOME set
 ~/.omelette/fleet.config.json         # default
 ```
 
-`OMELETTE_HOME` (the fleet home) also holds the status feed (`status-<unit>-<pid>.json`, `fleet-log.ndjson`), the result spool (`results/<unit>/<resultId>.md`, and `results/mistral/exports/`), Mistral's two Vibe homes (`vibe/review/`, `vibe/repro/`, [below](#the-mistral-unit-keys-and-homes)), the update-check cache (`update-check.json`) and the record of the guard scripts `rules --hooks` rendered (`guards.json`, [below](#guards-json)). The file is optional: with no file at all, every unit runs on built-in defaults, read-only, with no warnings. `omelette-fleet set` writes it atomically (temp file + rename) with mode `0600` and `"version": 1`.
+`OMELETTE_HOME` (the fleet home) also holds the status feed (`status-<unit>-<pid>.json`, `fleet-log.ndjson`), the result spool (`results/<unit>/<resultId>.md`, and `results/mistral/exports/`), Mistral's two Vibe homes (`vibe/review/`, `vibe/repro/`, [below](#the-mistral-unit-keys-and-homes)), the update-check cache (`update-check.json`) and the record of the guard scripts `rules --hooks` rendered (`guards.json`, [below](#guards-json)). The file is optional: with no file at all, every unit runs on built-in defaults, read-only, with no warnings. `omelette-fleet set` writes it atomically (temp file + rename) with mode `0600` and `"version": 1`; through a symlinked config it writes the link's target and leaves the link a link.
 
 ## Shape
 
@@ -469,7 +469,7 @@ Every unit understands these. Adapters may add their own (below).
 | `resultsMaxBytes` | positive int | `52428800` | Byte budget for this unit's spool (50 MB). The newest result is never dropped for size |
 | `cancel` | `"finish"` \| `"kill"` | `"finish"` | What a client's cancellation does to a run already in flight — see [Cancellation](#cancellation) |
 
-Booleans accept JSON booleans and the strings `1/true/on/yes` and `0/false/off/no`, so the same values work from a file or an environment variable. Every key typed **positive int** in these tables (the common ones above, `agents.tester.maxTurns`, and the unit extras) is a WHOLE number above zero, given as a number or a numeric string. A fraction is refused rather than rounded, and so are zero, negatives and anything that is not a number.
+Booleans accept JSON booleans and the strings `1/true/on/yes` and `0/false/off/no`, so the same values work from a file or an environment variable. Every key typed **positive int** in these tables (the common ones above, `agents.tester.maxTurns`, and the unit extras) is a WHOLE number above zero, given as a number or a numeric string. A fraction is refused rather than rounded, and so are zero, negatives and anything that is not a number. `timeoutS`, `mistral.reproTimeoutS`, `gemini.testTimeoutS` and `gemini.testRunTimeoutS` are also refused above 2147483.
 
 ### Unit-specific extras and built-in overrides
 
@@ -494,7 +494,7 @@ Booleans accept JSON booleans and the strings `1/true/on/yes` and `0/false/off/n
 | `cancel` | yes — the runtime honours it for every unit | yes | yes | yes |
 | `imageMaxTurns` | — | image runs only | — | — |
 
-Keys that a unit ignores are still valid config — they are simply never read. An unknown key *name* warns and is ignored, in `defaults` as well as in `units.<unit>`. One consequence of `defaults` being checked per unit: a key that is valid for one unit only (`imageMaxTurns`) warns for the units that do not know it, so put unit-specific extras under `units.<unit>`.
+Keys that a unit ignores are still valid config — they are simply never read. An unknown key *name* warns and is ignored, in `defaults` as well as in `units.<unit>`; so do, once each, an unknown unit under `units`, a unit entry that is not an object (`units.<name>: false`) and an unknown top-level block. One consequence of `defaults` being checked per unit: a key that is valid for one unit only (`imageMaxTurns`) warns for the units that do not know it, so put unit-specific extras under `units.<unit>`.
 
 Leaving `model` unset means "the vendor's own default" for Gemini and Grok. **Not for Codex**: that unit runs with `--ignore-user-config`, so it pins the first catalog entry (`gpt-6.1-sol`) instead and logs that it did. Its built-in `effort` is `xhigh`, the fleet default since 2026-09-30, and a named model brings its own pairing unless an effort is configured: a run's effort is the call's `effort`, else one the operator configured (the file or `CODEX_EFFORT`), else the catalog pairing of the model the run resolved to (`gpt-6-luna` medium, `gpt-6-sol` high — each entry's `effort` in `codex_models`), else the built-in. `show codex` still prints the built-in with its source. A `codex.effort` in the file forces that one effort on every model, which is why the shipped example leaves it unset.
 
@@ -526,7 +526,7 @@ Every `mistral` key is flat, `mistral.<key>`; there is no nested block.
 
 There is no `reproTools` key: a repro run gives Vibe `bash` only, because Vibe's in-process `read_file` follows a symlink out of the workdir (measured 2026-11-06), and beside a kernel sandbox it would be the hole.
 
-**The two homes.** `VIBE_HOME` is `<fleet home>/vibe/review/` for review and `<fleet home>/vibe/repro/` for repro. The unit renders both before every spawn from its catalog (`units/mistral/models.js`) and the policy block: a file whose bytes differ is rewritten, a symlink on the way is refused. Whenever it renders, it writes `rendered.json` (`{ version, at }`) beside them. Vibe rewrites `config.toml` on every run and drops the version marker, so `doctor` reads the sidecar to print `rendered v<version> at <time>`. The repro home also holds `repro.sb`, rendered from the text the server read when it started (a server keeps it until its session restarts), and `shell.sh`. The operator's `~/.vibe` is never read or written. Edit nothing in a home: the next spawn overwrites it.
+**The two homes.** `VIBE_HOME` is `<fleet home>/vibe/review/` for review and `<fleet home>/vibe/repro/` for repro. The unit renders both before every spawn from its catalog (`units/mistral/models.js`) and the policy block: a file whose bytes differ is rewritten, a symlink on the way is refused. It also removes `auth_mechanism.json` from the home on every call: Vibe writes it, and a copy saying `api_key` outlived a move to OIDC sign-in, so every run failed with «Missing MISTRAL_API_KEY». A link at that name is unlinked, never followed. Whenever it renders, it writes `rendered.json` (`{ version, at }`) beside them. Vibe rewrites `config.toml` on every run and drops the version marker, so `doctor` reads the sidecar to print `rendered v<version> at <time>`. The repro home also holds `repro.sb`, rendered from the text the server read when it started (a server keeps it until its session restarts), and `shell.sh`. The operator's `~/.vibe` is never read or written. Edit nothing in a home: the next spawn overwrites it. A work directory that cannot be removed does not cost the answer; a repro run that changed the clone and ended without a final text returns the diff as a partial answer; a Vibe refusal naming «Missing MISTRAL_API_KEY» adds the sign-in help (`run `vibe` once in a terminal and sign in through the browser`).
 
 **Environment.** `MISTRAL_DEFAULT_MODEL`, `MISTRAL_EFFORT`, `MISTRAL_TIMEOUT_S` set `model`, `effort`, `timeoutS`; `VIBE_BIN` points at a `vibe` that is not on `PATH`. `OMELETTE_ALLOW_REPRO` is the gate for the repro tool ([SECURITY](SECURITY.md#mistral--policy-for-reads-a-kernel-for-every-shell-command)), and for `gemini_test` on the gemini registration ([the Gemini keys](#the-gemini-unit-gemini_test-keys-and-the-call)).
 
@@ -625,7 +625,7 @@ An invalid value does not poison the key — it warns and falls through to the n
 
 ### Editing with `set`
 
-`omelette-fleet set` takes any number of assignments, validates each against the same schema (unknown unit, unknown key or an invalid value is refused and **nothing** is written), and keeps the rest of the file. The forms mix freely in one command:
+`omelette-fleet set` takes any number of assignments, validates each against the same schema (unknown unit, unknown key or an invalid value is refused and **nothing** is written), and keeps the rest of the file, writing through a symlinked config. The forms mix freely in one command:
 
 | Form | Example | Edits | Reaches a session on |
 |---|---|---|---|
@@ -718,7 +718,7 @@ The mod's three options (`autoOpen`, `animate`, `handoffGate`) are not in `fleet
 
 The file is `stat`ed on **every** resolution and re-parsed only when its mtime changes. A toggle therefore takes effect on the next tool call — no server restart, no session restart.
 
-A malformed file is a **warning, never an exception**: the last good parse of that same file stays in force, and if there never was one, the built-in defaults do. The config layer cannot throw into a tool call. Warnings are logged once per process (stderr, prefixed with the unit name) rather than repeated on every call.
+A file that cannot be read as a JSON object is **broken**: unparsable (a byte-order mark and an empty file count), or a path that exists but cannot be resolved (a dangling link, a link loop). Only a path with nothing at it is an absent file, which runs on the built-in defaults. A running server keeps the last good parse of that same file. With no good parse, `rules` and `install --rules` write nothing, a unit server refuses to start, a running server refuses the tools that run its vendor CLI (`<unit>_models` and `<unit>_result` still answer), and `doctor` prints a `FAULT` and exits 1. The config layer cannot throw into a tool call. Warnings are logged once per process (stderr, prefixed with the unit name) rather than repeated on every call.
 
 `contract` is read when a unit server starts, and the `agents`, `handoff` and `workflow` blocks are the other exception, for a plain reason: nothing reads any of them at call time. They are rendered into files on disk — `agents` into the sub-agent definitions by `rules --agents`, `handoff` into the guard script by `rules --hooks`, `workflow` into the rules file by `rules` — and until you run that command, the config and the files a session is reading disagree. (`hygiene` is read at every sweep and is not an exception.)
 
@@ -784,7 +784,7 @@ Two related guarantees, neither of them configurable:
 | Unit | Behaviour |
 |---|---|
 | **gemini** | The value is handed to the CLI as `--print-timeout <timeoutS>s`, and the process-group SIGKILL sits **60 s above it** — so agy gets to report its own timeout first, and a hard kill means agy itself hung. The hard-kill error therefore names `timeoutS + 60`. A run agy ends at its own print timeout is not retried: with no text it is an error naming `gemini.timeoutS`, with text a partial answer. Default 300 s |
-| **grok** | No CLI-side timeout flag exists, so the process-group SIGKILL at `timeoutS` is the only wall-clock bound. Default 300 s; the example config raises it to 1800 s — a thorough `grok_code_review` has been observed running 15 minutes, and a kill now returns the partial answer rather than nothing |
+| **grok** | No CLI-side timeout flag exists, so the process-group SIGKILL at `timeoutS` is the only wall-clock bound. Default 300 s; the example config raises it to 1800 s — a thorough `grok_code_review` has been observed running 15 minutes, and a run the unit killed, or one that died by itself, returns every finished turn and the open one, marked partial. Exit 0 with no output is an error |
 | **codex** | Same — hard kill only, at `timeoutS`. Default 600 s, because `codex_code_review` over a directory is a long call |
 | **mistral** | Vibe gets `--time-limit timeoutS - 15` and stops itself first (`outcome: deadline`), still writing its answer and `export.json`; the answer comes back marked `stopped at the <timeoutS - 15>s time limit`. The process-group SIGKILL at `timeoutS` is the backstop (`hard-killed after <N>s`). Default 1500 s for `mistral_security_review`. `mistral_security_repro` reads `reproTimeoutS` (default 2400 s) in the same way, and its markers name `mistral.reproTimeoutS` as the key to raise |
 

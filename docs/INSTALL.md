@@ -55,11 +55,12 @@ alias omelette-fleet=/path/to/omelette-fleet/bin/omelette-fleet.mjs
 
 What `install` does:
 
-- It registers one MCP server per unit with `claude mcp add -s user`. The name is `<prefix>-<unit>`, and the default prefix is `omelette`: `omelette-gemini`, `omelette-grok`, `omelette-codex`, `omelette-mistral`. `--prefix <name>` picks another; `--units <a,b,c>` picks a subset.
+- It registers one MCP server per unit with `claude mcp add -s user`. The name is `<prefix>-<unit>`, and the default prefix is `omelette`: `omelette-gemini`, `omelette-grok`, `omelette-codex`, `omelette-mistral`. `--prefix <name>` picks another; `--units <a,b,c>` picks a subset. A re-run keeps the entry's `env` and `timeout` (through `claude mcp add-json`) and says what it kept, by name. Until the add succeeds, a copy of the entry sits in `<fleet home>/install-restore/<name>.json` (mode `0600`); a failed add, or a signal between the remove and the add, prints the command that restores the entry from that file.
 - It skips a unit whose vendor CLI is not on `PATH`, unless you pass `--force`.
 - It creates `~/.omelette/fleet.config.json` from `examples/fleet.config.json` if you have none. An existing file is never overwritten. What the example holds: [CONFIG, "Shape"](CONFIG.md#shape).
-- Without `claude` on `PATH`, it registers nothing. It still writes the fleet config and prints the exact `claude mcp add` commands to run later.
-- `--dry-run` prints every command and every write, and runs nothing.
+- Without `claude` on `PATH`, it registers nothing. It still writes the fleet config and prints the exact `claude mcp add` commands to run later. For an entry with `env` or `timeout` it writes that copy, which stays, and prints `claude mcp add-json … "$(cat '<file>')"`.
+- `--dry-run` prints every command and every write, and runs nothing. Kept `env` values are masked as `…` and no copy is written.
+- An unreadable `.claude.json` stops the registrations: none is made and `install` exits 1, though it still does the fleet config (and the `--rules` files). Unreadable means a read error other than no-such-file, a dangling link, bytes that are not JSON, or a top level that is not an object; the message gives a position, never the file's bytes. Under `CLAUDE_CONFIG_DIR` with no `.claude.json` of its own, a broken `~/.claude.json` is not the registry and is ignored.
 
 Restart Claude Code afterwards. The tools then appear as `mcp__<prefix>-<unit>__<tool>`, for example `mcp__omelette-codex__codex_code_review`.
 
@@ -72,7 +73,7 @@ cd /path/to/your/project
 omelette-fleet rules --agents --hooks
 ```
 
-You get the operating rules, the five sub-agent definitions, the `/omelette-test` skill, the guard script and the settings snippet to paste. `install --rules` does both halves in one run: it registers the servers, then runs exactly `rules --agents --hooks` in the current directory. Run that from the project, not from the clone. `install --rules --dry-run` prints both halves and changes nothing.
+You get the operating rules, the five sub-agent definitions, the `/omelette-test` skill, the guard script and the settings snippet to paste. `install --rules` does both halves in one run: it registers the servers, then runs exactly `rules --agents --hooks` in the current directory. Run that from the project, not from the clone. `install --rules --dry-run` prints both halves and changes nothing. On a broken fleet config ([CONFIG, "Live reload"](CONFIG.md#live-reload)) `install --rules` changes no registration, writes no file and exits 1.
 
 The same files, one kind at a time:
 
@@ -145,18 +146,18 @@ A registration counts as ours by **where it points**, not by what it is called: 
 |---|---|---|
 | `node` | Only on a Node with CVE-2026-143945 (26.x before 26.15.1, the 27 alphas before 27.0.0-alpha.0.4.0): the version, the fixed release, and that the sessions running the units need a restart ([SECURITY](SECURITY.md#node-advisory)) | No: the exit code does not change |
 | `version` | The fleet's own version and the latest release (`version … · latest …`), with `[run: omelette-fleet update]` when you are behind, or `latest check disabled` | No: an unreachable GitHub is never a finding |
-| `fleet home`, `fleet config` | Where the fleet keeps its files, and the config file it read; `(absent — built-in defaults in force)` when there is none | No |
-| `claude CLI`, `claude config` | The `claude` binary it found, or `not found in PATH`; the `.claude.json` it read, with `[via CLAUDE_CONFIG_DIR]` when that variable sent it there | No |
+| `fleet home`, `fleet config` | Where the fleet keeps its files, and the config file it read; `(absent — built-in defaults in force)` when there is none, `(cannot be read — see the FAULT above)` when it is broken: a `FAULT` line at the top | Yes, when the config cannot be read |
+| `claude CLI`, `claude config` | The `claude` binary it found, or `not found in PATH`; the `.claude.json` it read, with `[via CLAUDE_CONFIG_DIR]` when that variable sent it there, or `(cannot be read — see the FAULT above)` with a `FAULT` line at the top | Yes, when the file cannot be read |
 | `mcp.json` | The project's `.mcp.json`, when there is one | No |
 | `prefix` | The prefix it found on the registrations, when it is not `omelette` ([Which registrations are ours](#which-registrations-are-ours)) | No |
 | `rules`, `agents`, `skills`, `hooks` | Each managed kind at both scopes, with its marker version; `hooks` also says whether the guard is wired ([every NOT-wired reason](ORCHESTRATION.md#what-doctor-says-about-the-wiring)) | No: a missing file is never counted |
 | `guard` | The two deliveries of the guard: the settings hook and the fleet pane mod, each as it stands ([The two deliveries](ORCHESTRATION.md#the-two-deliveries)) | No |
 | `handoff` | What the installed guard will do, read back out of the script itself: `stamp and print on · ledgers: 1`; `off (handoff.enabled=false)` when the switch is off; `ledgers: none (nothing to stamp — omelette-fleet ledger open <plan> starts one)` when the project keeps no ledger. Then the print after a `/clear` or a compaction carries the register and the backlog alone | No |
 | `ledgers`, `decisions` | `ledgers` and `decisions` are printed when the project has an `.omelette/`; without a register the `decisions` row reads `.omelette/decisions.md — none yet`. `doctor` runs the ledger sweep first and prints its lines. `ledgers` counts the open, untracked and archived ledgers; `decisions` counts the register's lines, the struck ones and the pointers `check` does not find ok. A `warning` line follows past 30 unstruck lines, or with more than one open ledger. Every form: [CONFIG, "Ledgers and the decisions register"](CONFIG.md#ledgers-and-the-decisions-register) | No |
-| `contract` | Which contract the unit servers send this project: `short (rules installed here)`, or the full one ([CONFIG](CONFIG.md#the-contract-and-why-auto-is-the-default)) | No |
-| `merge policy`, `push policy` | The configured policy of each, and whether the rendered rules file carries its sentence yet: `(rules rendered)`, `(config; no rules file)`, `(config; rules not re-rendered — run rules)`, or `(config; rules from another version — run rules)` when the file is ours but spells none of the key's sentences; a global file is re-rendered with `run rules --global`, and with a project file and a global one both ours and either one behind, the parenthesis names each: `config; project rules <state>, global rules <state> — run <commands>` (since 1.15.1; [CONFIG](CONFIG.md#workflow-settings)) | No: the PR-gated hint on `merge policy` is a hint |
+| `contract` | Which contract the unit servers send this project: `short (rules installed here)`, or the full one ([CONFIG](CONFIG.md#the-contract-and-why-auto-is-the-default)). Left out on a broken fleet config. | No |
+| `merge policy`, `push policy` | The configured policy of each, and whether the rendered rules file carries its sentence yet: `(rules rendered)`, `(config; no rules file)`, `(config; rules not re-rendered — run rules)`, or `(config; rules from another version — run rules)` when the file is ours but spells none of the key's sentences; a global file is re-rendered with `run rules --global`, and with a project file and a global one both ours and either one behind, the parenthesis names each: `config; project rules <state>, global rules <state> — run <commands>` (since 1.15.1; [CONFIG](CONFIG.md#workflow-settings)). Left out on a broken fleet config. | No: the PR-gated hint on `merge policy` is a hint |
 | `rules` (a second line) | Printed under the policy lines, one row per rules file of ours (the project's, then the global one, indented like a continuation row), only while that file was rendered with other units switched off than the config switches off: `rules         rendered with <units or none> switched off, the config says <units or none> — run omelette-fleet rules` (`… rules --global` on the global file's row). Nothing when they agree | No |
-| `mcp timeout` | The client's own two timeout walls: the wall-clock `MCP_TOOL_TIMEOUT` against the longest call the enabled units can make, and the 30-minute stdio idle abort. It prints the snippet to merge when the first one is short ([CONFIG](CONFIG.md#client-timeouts)) | No: informational |
+| `mcp timeout` | The client's own two timeout walls: the wall-clock `MCP_TOOL_TIMEOUT` against the longest call the enabled units can make, and the 30-minute stdio idle abort. It prints the snippet to merge when the first one is short ([CONFIG](CONFIG.md#client-timeouts)). Left out on a broken fleet config. | No: informational |
 | `.omelette` | What the project's `.omelette/` weighs after `doctor`'s own sweep: files and size, reports and how many are past their keep, the lane ledger. A `warning` follows when the lane ledger is over `hygiene.laneMaxKB`, the directory is over 50 MB, or the hygiene settings could not be read whole. Printed only when the project has an `.omelette/` ([CONFIG](CONFIG.md#ledgers-and-the-decisions-register)) | No |
 | `stragglers` | `none`, or one row per process the fleet left running: pid, age, class (`unit server with no parent`, `node under a fleet scratch`) and path, this user's processes only, closed by `nothing killed — <reason>`; `unknown (…)` when `ps` cannot answer. Kills nothing ([CONFIG](CONFIG.md#the-stragglers-line)) | No |
 | `runs` | Printed only when a runs root (`gemini_test`'s or `mistral_security_repro`'s, under the OS temp directory) holds a `run-*`: `runs          <n> kept, <n> in use, <n> to sweep at the next call`, zero counts left out. A run with no owner record that is 24 hours old or less counts as in use. It counts and never sweeps; a pid the system gave to another process keeps a dead server's run in the `in use` count ([SECURITY](SECURITY.md#run-sweep)) | No |
@@ -165,19 +166,21 @@ A registration counts as ours by **where it points**, not by what it is called: 
 | `login` | The CLI's login state (Mistral: the `~/.vibe` file check, `unknown — absent …` when neither file is there, which is not a fault). A `login status` with no explicit signal is `unknown (exit N)` with the tail of its output, never "signed out" | Yes, when the CLI says it is signed out; `unknown` is not |
 | `homes`, `repro`, `billing` (mistral) | The two Vibe homes with the version and time of the last render (`not rendered yet` until the first call), the repro gate as doctor's own shell sees it (`open in this shell` or `closed in this shell`; the registration's env decides what the unit does) with whether `sandbox-exec` was found, and the billing scrub (`MISTRAL_API_KEY` scrubbed; the Keychain login is the only route) | No |
 | `models` (grok, codex, mistral) | The CLI's own default model beside the catalog (Mistral prints the catalog head and the alias count, because Vibe reports no default); for Codex, also the model the fleet pins ([CONFIG](CONFIG.md#which-unit-actually-uses-which-key)) | No |
-| `config` | The resolved config with sources, the effective mode and the write ceiling | No |
+| `config` | The resolved config with sources, the effective mode and the write ceiling. On a broken fleet config: `not known — the fleet config cannot be read`. | No |
 | `test` (gemini) | `gemini_test`'s gate as `doctor`'s own shell sees it (the registration's env decides what the unit does), whether `sandbox-exec` was found (`macOS only` where not), and the model a call that names none runs on, marked when `gemini.testModel` is not in the catalog or not a Gemini id, which makes every call refuse ([CONFIG](CONFIG.md#the-gemini-unit-gemini_test-keys-and-the-call)) | No |
 | `notice` (gemini) | Antigravity's terms are a grey zone for this unit on consumer plans. Printed when agy is found or the unit is registered ([SECURITY](SECURITY.md#antigravitys-terms-a-grey-zone)) | No |
-| `mcp` | The registration, and whether its server file exists | Yes, when the registration points at a server file that no longer exists |
-| `status feed`, `results` | Whether the status-feed directory is writable; the result spool's directory and bounds | No |
+| `mcp` | The registration, and whether its server file exists. On an unreadable `.claude.json`: `<name> not known — <path> cannot be read`. | Yes, when the registration points at a server file that no longer exists |
+| `status feed`, `results` | Whether the status-feed directory is writable; the result spool's directory and bounds. `results` is left out on a broken fleet config. | No |
 | `FAULT` | Last in a unit's block: `enabled and registered, but: <reasons>`, where a reason is a missing binary, a signed-out login, a CLI older than the unit's floor, or a registered server file that no longer exists ([When doctor exits 1](#when-doctor-exits-1)) | Yes: it is the fault |
-| `sandbox` (`--probe-sandbox` only) | The probe's verdict: `held`, `BREACHED` or `skipped` with its reason ([The sandbox probe](#the-sandbox-probe)) | Yes, for `BREACHED` |
+| `sandbox` (`--probe-sandbox` only) | The probe's verdict: `held`, `BREACHED` or `skipped` with its reason ([The sandbox probe](#the-sandbox-probe)). On a broken fleet config `--probe-sandbox` and `--probe-models` run no unit. | Yes, for `BREACHED` |
 
 ### The next ladder
 
 While something is missing, `doctor` prints ONE `next` line: the first of these that applies, in this order.
 
 ```
+next          fix or remove <fleet home>/fleet.config.json, then run doctor again
+next          fix <path to .claude.json>, then run doctor again
 next          omelette-fleet install
 next          <path> is a symlink — omelette-fleet refuses to manage it; remove the link, then rules --agents --hooks
 next          a managed file has no omelette-fleet marker (see the rules/agents/skills/hooks lines) — inspect it, then `omelette-fleet rules --agents --hooks --force` replaces it
@@ -197,7 +200,7 @@ Once every step is done it prints nothing.
 
 ### When doctor exits 1
 
-`doctor` exits 1 only for a unit that is **enabled and registered** and broken: the vendor binary is missing, the CLI says it is signed out, the CLI is older than the unit's floor (`agy` below 1.5.7), or the registration points at a server file that no longer exists. Under `--probe-sandbox`, a `BREACHED` verdict exits 1 too. A unit you never wired up is not a fault, and neither is a login state of `unknown`.
+`doctor` exits 1 on a broken fleet config or an unreadable `.claude.json`. Otherwise it exits 1 only for a unit that is **enabled and registered** and broken: the vendor binary is missing, the CLI says it is signed out, the CLI is older than the unit's floor (`agy` below 1.5.7), or the registration points at a server file that no longer exists. Under `--probe-sandbox`, a `BREACHED` verdict exits 1 too. A unit you never wired up is not a fault, and neither is a login state of `unknown`.
 
 ### The sandbox probe
 
@@ -240,18 +243,18 @@ No unit tool can write to your project: each vendor CLI runs under that vendor's
 
 | Command | What it does |
 |---|---|
-| `install [--prefix <name>] [--units <a,b,c>] [--rules] [--dry-run] [--force]` | Registers the units and creates the fleet config; `--rules` also runs `rules --agents --hooks` in the current directory. [Install the units](#install-the-units) |
-| `uninstall [--prefix <name>] [--units <a,b,c>] [--dry-run]` | Removes those registrations with `claude mcp remove -s user`. The fleet config and the status files stay. Exits 1 when the removal of a registered server fails |
+| `install [--prefix <name>] [--units <a,b,c>] [--rules] [--dry-run] [--force]` | Registers the units and creates the fleet config; `--rules` also runs `rules --agents --hooks` in the current directory. [Install the units](#install-the-units). With an unreadable `.claude.json` it registers nothing and exits 1 |
+| `uninstall [--prefix <name>] [--units <a,b,c>] [--dry-run]` | Removes those registrations with `claude mcp remove -s user`. The fleet config and the status files stay. Exits 1 when the removal of a registered server fails, and, removing nothing, on an unreadable `.claude.json` |
 | `update [--check]` | Brings this checkout up to date; `--check` only reports. [Keeping it up to date](#keeping-it-up-to-date) |
-| `rules [--global] [--agents] [--hooks] [--mods] [--print] [--remove] [--force] [--dry-run]` | Writes the operating rules, the sub-agent definitions, the `/omelette-test` skill and the guard into the project, or prints how to install the pane. [ORCHESTRATION, Layer 2](ORCHESTRATION.md#layer-2-the-rules-file-and-its-marker) |
+| `rules [--global] [--agents] [--hooks] [--mods] [--print] [--remove] [--force] [--dry-run]` | Writes the operating rules, the sub-agent definitions, the `/omelette-test` skill and the guard into the project, or prints how to install the pane. On a broken fleet config it writes nothing and exits 1 (`--remove` excepted). [ORCHESTRATION, Layer 2](ORCHESTRATION.md#layer-2-the-rules-file-and-its-marker) |
 | `doctor [--prefix <name>] [--probe-models] [--probe-sandbox]` | Checks the install. [What doctor tells you](#what-doctor-tells-you) |
 | `show [<unit> \| fleet \| agents \| handoff \| workflow \| hygiene]`, `set <key>=<value> [...]` | Print and change the config keys, with where each value came from. [CONFIG, Editing with set](CONFIG.md#editing-with-set) |
-| `call <unit> <tool> [json-args] [--timeout <seconds>]` | Drives a unit's server over real stdio, with no client. Below the table |
+| `call <unit> <tool> [json-args] [--timeout <seconds>]` | Drives a unit's server over real stdio, with no client. Without `--timeout` it waits the tool's own bound plus 60 s. Below the table |
 | `results [<unit>] [<id>] [--path] [--stats [--since <when>]]` | Reads the answers the units spooled, and what the spool cost. Spends nothing. [CONFIG, What the result spool keeps](CONFIG.md#what-the-result-spool-keeps) |
 | `check <file.md> [--strict] [--require <n>] [--root <dir>]` | Verifies the `path:line · fragment · claim` pointers of a sub-agent report. [ORCHESTRATION, Evidence with pointers](ORCHESTRATION.md#evidence-with-pointers) |
 | `ledger open <plan>`, `ledger sweep [--dry-run]` | Opens a plan ledger; the sweep archives closed ledgers into the decisions register, then prunes old reports and cuts an oversized standing ledger in `.omelette/`. `doctor` and the guard run it too. [CONFIG, Ledgers and the decisions register](CONFIG.md#ledgers-and-the-decisions-register), [Hygiene settings](CONFIG.md#hygiene-settings) |
 
-`call` is the way to test a unit without a client: `omelette-fleet call codex codex_models '{}'`. It tells apart the two failures that matter. A tool that answered with an error exits 2: the unit is talking. A server that errored at the protocol level or died mid-call exits 1: the pipe broke. Neither is reported as an empty success. An interrupted `call` or `doctor` stops what it started (`call` its server, `doctor` the CLIs it is probing) and exits 130 (SIGINT), 143 (SIGTERM) or 129 (SIGHUP).
+`call` is the way to test a unit without a client: `omelette-fleet call codex codex_models '{}'`. It tells apart the two failures that matter. A tool that answered with an error exits 2: the unit is talking. A server that errored at the protocol level or died mid-call exits 1: the pipe broke. Neither is reported as an empty success. An interrupted `call` or `doctor` stops what it started (`call` its server, `doctor` the CLIs it is probing) and exits 130 (SIGINT), 143 (SIGTERM) or 129 (SIGHUP). A `call` that runs out of its wait says so and names `--timeout`. A command whose stdout reader has gone stops after the step in flight: exit 141 where steps remained, the command's own code where its one step finished.
 
 Without `claude` in `PATH`, `uninstall` prints its commands and changes nothing; `install` prints its own and still writes the fleet config ([Install the units](#install-the-units)). Every file the CLI and the servers write: [SECURITY, "What the fleet writes down locally"](SECURITY.md#what-the-fleet-writes-down-locally). What they never do, shelling out included: [SECURITY, "What this package never does"](SECURITY.md#what-this-package-never-does).
 
