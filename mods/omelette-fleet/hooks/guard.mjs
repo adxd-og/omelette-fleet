@@ -4,9 +4,11 @@
  * one tool call, as Claude Code's PreToolUse settings hook asks it. The script
  * decides, for every loop (the role gate is its own); this file finds it,
  * hands it the event on stdin and reads its exit code. Exit 2 is a refusal,
- * stderr its reason; anything else — another exit, a timeout, no rendered
- * script, no `node` — lets the call go on, so the mod never refuses for a
- * reason of its own. A missing script or `node` is said once per module load.
+ * stderr its reason; another exit, no rendered script and no `node` let the
+ * call go on. The mod's one refusal of its own is a guarded role's call on
+ * which the script gave no answer within its clock (noAnswer): what was not
+ * read is not let through. A missing script or `node` is said once per module
+ * load.
  *
  * Only a copy this install rendered runs (spec T7). `omelette-fleet rules
  * --hooks` records each guard it writes in the fleet home's guards.json, path →
@@ -28,6 +30,7 @@
  * source and refuses a call it did not see.
  */
 import { projectDirs, sessionRoot, trimmed } from './project.mjs';
+import { ROLES } from './roles.mjs';
 
 /** One guard run's wall clock, the settings hook's git clock (GIT_TIMEOUT_MS). */
 export const GUARD_TIMEOUT_MS = 2000;
@@ -80,6 +83,9 @@ const SHA256 = /^[0-9a-f]{64}$/;
 
 /** What the mod denies with when the script exits 2 and writes nothing: still the script's refusal. */
 const UNSAID = 'omelette-guard refused this call (no reason on stderr)';
+
+/** What the mod denies a guarded role's call with when the script's run ended without an answer: its clock ran out, or it never started. */
+const noAnswer = (role) => `${role}: the guard gave no answer on this call (it ran past its ${GUARD_TIMEOUT_MS / 1000} s, or did not start) — refused; try again, a long command split, or report it`;
 
 /** The deny text's bound in UTF-8 bytes, the CUT mark of a cut included: a reason, not a log. */
 const DENY_MAX_BYTES = 2048;
@@ -264,13 +270,14 @@ const verifiedRun = (copy) => ['node', '-e', VERIFY_SOURCE, copy.path, copy.sha2
  * bytes are not its recorded ones (UNVERIFIED_EXIT) hands the call to the next,
  * a project copy saying so once (UNRECORDED). The first copy that runs
  * answers: `{ deny }` with its stderr on exit 2 (denyText: no ANSI, 2 KB at
- * most), `{}` on any other exit. `{}` too on a run that does not start or
- * outlasts the clock (said once when no `node` is in PATH), with no absolute
+ * most), `{}` on any other exit. A run that rejects outlasted the clock or did
+ * not start: with no `node` in PATH, `{}`, said once; else `{ deny }` for a
+ * guarded role (noAnswer) and `{}` for anybody else. `{}` too with no absolute
  * PATH entry, for an event JSON cannot hold (nothing run, nothing said), and
  * when no copy ran (NO_SCRIPT, once).
  * @param {any} $ the engine interface
  * @param {GuardCopy[]} copies findGuardScript's answer
- * @param {object} event the PreToolUse event (toPreToolUse)
+ * @param {{ agent_type?: string }} event the PreToolUse event (toPreToolUse)
  * @returns {Promise<{ deny?: string }>}
  */
 export async function askGuard($, copies, event) {
@@ -291,8 +298,11 @@ export async function askGuard($, copies, event) {
       ran = await $.process.run(verifiedRun(copy), { stdin, timeoutMs: GUARD_TIMEOUT_MS, env: { PATH: path } });
     } catch {
       // It did not start, or ran past the clock: which one, only PATH says.
-      if (!(await hasNode($, path))) sayOnce($, NO_NODE);
-      return {};
+      if (!(await hasNode($, path))) {
+        sayOnce($, NO_NODE);
+        return {};
+      }
+      return ROLES.includes(event.agent_type) ? { deny: noAnswer(event.agent_type) } : {};
     }
     if (ran.exitCode !== UNVERIFIED_EXIT) return ran.exitCode === 2 ? { deny: denyText(ran.stderr ?? '') || UNSAID } : {};
     // Not the bytes this install rendered: the next copy answers.

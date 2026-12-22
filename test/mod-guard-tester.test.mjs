@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { NO_NODE, NO_SCRIPT, UNRECORDED, VERIFY_SOURCE, askGuard, denyText, findGuardScript, touchedLine } from '../mods/omelette-fleet/hooks/guard.mjs';
 import { initialState, reduce } from '../mods/omelette-fleet/hooks/model.mjs';
+import { ROLES } from '../mods/omelette-fleet/hooks/roles.mjs';
 
 /** A `$` with the files that exist, the texts `fs.read` answers (else it rejects), the environment, and what a run answers (a function, so a test can throw). */
 function fake({ exists = [], files = {}, env = {}, run = () => ({ exitCode: 0, stdout: '', stderr: '' }) } = {}) {
@@ -99,6 +100,16 @@ test('askGuard: a failed run with node on PATH says nothing; with none, the noti
   await askGuard(absent.$, COPIES, {});
   await askGuard(absent.$, COPIES, {});
   assert.deepEqual(absent.logs.filter((line) => line === NO_NODE), [NO_NODE]);
+});
+
+test('askGuard: a run that fails with node on PATH denies each guarded role, and nobody else; with no node it denies nobody', async () => {
+  const failing = () => { throw new Error('still running after 2000 ms'); };
+  const ask = (agent_type, exists) => askGuard(fake({ exists, env: { PATH: '/n' }, run: failing }).$, COPIES, { tool_name: 'Bash', agent_type });
+  for (const role of ROLES) {
+    assert.deepEqual(await ask(role, ['/n/node']), { deny: `${role}: the guard gave no answer on this call (it ran past its 2 s, or did not start) — refused; try again, a long command split, or report it` });
+    assert.deepEqual(await ask(role, []), {}, `${role}, no node`);
+  }
+  for (const other of [undefined, 'general-purpose', 'omelette-coder-2']) assert.deepEqual(await ask(other, ['/n/node']), {}, String(other));
 });
 
 test('askGuard: a copy whose bytes are not the recorded ones (exit 64) hands the call to the next copy, and the project copy says so once', async () => {

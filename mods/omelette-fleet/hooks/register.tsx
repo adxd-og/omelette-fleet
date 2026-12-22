@@ -7,8 +7,9 @@
  * never rewrites or blocks, and a failure of its own bookkeeping never reaches
  * an event (every state write goes through `apply`, which cannot throw). The
  * one refusal it answers is the rendered guard's (guard v2, 1.8.0, guard.mjs):
- * exit 2 from the script is `{ deny }`; anything else, its own failures
- * included, lets the call go on. The one rewrite is the pin (1.8.0, roles.mjs):
+ * exit 2 from the script is `{ deny }`, and so is no answer from it on a
+ * guarded role's call; anything else, the mod's own failures included, lets
+ * the call go on. The one rewrite is the pin (1.8.0, roles.mjs):
  * a guarded role spawned on a model its definition does not name runs on the
  * definition's. The handoff (1.8.0, handoff.mjs) adds to what the session is
  * sent: the rendered guard's print as a SessionStart context entry, when the
@@ -590,8 +591,9 @@ const flagEffort = async ($: EngineInterface, agentId: string | undefined, effor
 }
 
 /**
- * The rendered guard's refusal of this call, or none: no script, no `node`,
- * an exit other than 2 or a run past the clock let it go on. The directory
+ * The rendered guard's refusal of this call, or none: no script, no `node` or
+ * an exit other than 2 let it go on; a run past the clock refuses a guarded
+ * role's call and no other. The directory
  * the script is told, as the settings hook tells it, is where the call runs
  * (a relative path in the call is read there): `$.session.cwd()`, "the
  * directory the session runs in"; the 2.1.312 and 2.1.316 declarations add

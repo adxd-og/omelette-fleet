@@ -1543,21 +1543,37 @@ describe('guard v2: the mod runs the rendered guard (1.8.0)', () => {
     expect(guard.logs).toEqual([])
   })
 
-  for (const [name, answer] of [['exit 1', { exitCode: 1, stderr: 'SyntaxError: Unexpected token' }], ['a rejection (timeout)', { reject: 'still running after 2000 ms' }]] as const) {
-    test(`(c) ${name}: the call goes through, and the mod denies nothing of its own`, async ($, on) => {
-      const world = worldOf(on, RECORDED)
-      mock.clock(on, { now: NOW })
-      mock.env(on, { HOME, PATH: NODE_DIR })
-      const guard = guardOf(on, { answer })
-      await coderLoop($, on)
+  test('(c) exit 1: the call goes through, and the mod denies nothing of its own', async ($, on) => {
+    const world = worldOf(on, RECORDED)
+    mock.clock(on, { now: NOW })
+    mock.env(on, { HOME, PATH: NODE_DIR })
+    const guard = guardOf(on, { answer: { exitCode: 1, stderr: 'SyntaxError: Unexpected token' } })
+    await coderLoop($, on)
 
-      expect(await $.tool.call({ tool: 'Edit', file_path: `${CWD}/a.mjs`, old_string: 'a', new_string: 'b', agentId: 'agent-c1', tool_use_id: 'toolu_c3' } as never)).toMatchObject(BASH_RESULT)
-      expect(guard.runs).toHaveLength(1)
-      expect(guard.tools).toEqual(['Edit'])
-      expect(guard.logs, 'node is on PATH: nothing to say').toEqual([])
-      expect(world.fleet?.counts).toBeUndefined()
-    })
-  }
+    expect(await $.tool.call({ tool: 'Edit', file_path: `${CWD}/a.mjs`, old_string: 'a', new_string: 'b', agentId: 'agent-c1', tool_use_id: 'toolu_c3' } as never)).toMatchObject(BASH_RESULT)
+    expect(guard.runs).toHaveLength(1)
+    expect(guard.tools).toEqual(['Edit'])
+    expect(guard.logs, 'node is on PATH: nothing to say').toEqual([])
+    expect(world.fleet?.counts).toBeUndefined()
+  })
+
+  test('(c) a run past its 2 s: the guarded role\'s call is denied with a sentence saying so; the main thread\'s goes through', async ($, on) => {
+    const world = worldOf(on, RECORDED)
+    mock.clock(on, { now: NOW })
+    mock.env(on, { HOME, PATH: NODE_DIR })
+    const guard = guardOf(on, { answer: { reject: 'still running after 2000 ms' } })
+    await coderLoop($, on)
+
+    expect(await $.tool.call({ tool: 'Bash', command: 'npm test', agentId: 'agent-c1', tool_use_id: 'toolu_c4' } as never)).toMatchObject({ deny: 'omelette-coder: the guard gave no answer on this call (it ran past its 2 s, or did not start) — refused; try again, a long command split, or report it' })
+    expect(guard.tools, 'the tool never ran').toEqual([])
+    expect(nodeOf(world, 'agent-c1')?.activity, 'the row shows the refusal').toBe('refused')
+    expect(world.fleet?.counts?.refusals).toEqual({ mod: 1 })
+
+    expect(await $.tool.call({ tool: 'Bash', command: 'npm test', tool_use_id: 'toolu_c5' } as never)).toMatchObject(BASH_RESULT)
+    expect(guard.runs).toHaveLength(2)
+    expect(guard.tools).toEqual(['Bash'])
+    expect(guard.logs).toEqual([])
+  })
 
   test('(d) no rendered script, in the project or under HOME: every call goes through, node never runs, and the mod says so once', async ($, on) => {
     worldOf(on, RECORDED)
