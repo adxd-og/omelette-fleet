@@ -206,7 +206,7 @@ Reading it back is deliberately narrow. A result id must match `^\d{8}T\d{6}Z-\d
 **The whole inventory.** Everything this package writes, by who writes it; nothing outside this list is written by the fleet itself:
 
 - `<home>/fleet.config.json` — `install` creates it when missing (never overwrites) and `set` merges keys into it; `0600`. Through a symlinked config the write lands on the link's target, which may be outside the fleet home; whoever can swap that link, or a directory of the Vibe home, already writes the fleet home, so it is not a boundary.
-- `<home>/install-restore/<name>.json` — the copy of a registration `install` is replacing when it holds an `env` or a `timeout`; file `0600`, directory `0700`. It can hold tokens. Removed after a successful add; it stays after a failed add, a signal, and when `claude` is not on `PATH`.
+- `<home>/install-restore/<name>.json` — the copy of a registration `install` is replacing when it holds an `env` or a `timeout`; file `0600`, directory `0700`. It can hold tokens. Removed once the add that follows succeeds; it stays while the entry is gone (a failed add, a signal) and when `claude` is not on `PATH`. A later `install` does not look for a copy left behind: restore from it with the printed command, then delete it.
 - `<home>/guards.json` — the record of guard scripts `rules --hooks` rendered (path to sha256 and version); `0600`; written by the CLI only ([CONFIG](CONFIG.md#guards-json)).
 - `<home>/update-check.json` — the 24-hour update cache ([Network](#network)); `0600`. `doctor` also creates and removes one probe file in `<home>` to prove the directory takes a write.
 - The status feed and the result spool, above — written by the unit servers.
