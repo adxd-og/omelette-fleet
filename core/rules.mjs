@@ -600,7 +600,7 @@ export function agentSettings(env = process.env) {
   for (const role of Object.keys(block)) {
     const retired = retiredAgentByRole(role);
     if (retired) warnings.push(`fleet config: agents.${role} is ignored — its definition was removed in ${retired.removed}: ${retired.why}`);
-    else if (!(role in AGENT_SETTINGS_SCHEMA)) warnings.push(`fleet config: agents.${role} is not a known agent — ignored`);
+    else if (!Object.hasOwn(AGENT_SETTINGS_SCHEMA, role)) warnings.push(`fleet config: agents.${role} is not a known agent — ignored`);
   }
 
   const values = {};
@@ -619,7 +619,7 @@ export function agentSettings(env = process.env) {
       else warnings.push(`fleet config: agents.${role}.${key} = ${JSON.stringify(fromFile[key])} is invalid — ignored`);
     }
     for (const key of Object.keys(fromFile)) {
-      if (!(key in schema)) warnings.push(`fleet config: agents.${role}.${key} is not a known key — ignored`);
+      if (!Object.hasOwn(schema, key)) warnings.push(`fleet config: agents.${role}.${key} is not a known key — ignored`);
     }
   }
   return { ...values, sources, warnings, configPath: path };

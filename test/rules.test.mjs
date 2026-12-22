@@ -308,6 +308,14 @@ test('agentSettings: a block of the wrong shape, an unknown role and a malformed
   assert.ok(broken.warnings.some((w) => /fleet config:/.test(w)));
 });
 
+test('agentSettings: a name every object inherits is an unknown role and an unknown key like any other', () => {
+  const s = agentSettings({ OMELETTE_HOME: home({ agents: { toString: { model: 'x' }, coder: { constructor: 1 } } }) });
+  assert.deepEqual(s.warnings, [
+    'fleet config: agents.toString is not a known agent — ignored',
+    'fleet config: agents.coder.constructor is not a known key — ignored',
+  ]);
+});
+
 test('renderAgentFile renders the settings it is given, and leaves no placeholder behind', () => {
   const s = agentSettings({
     OMELETTE_HOME: home({ agents: { coder: { model: 'opus-4', effort: 'max' }, tester: { model: 'haiku', effort: 'low', maxTurns: 120 } } }),
