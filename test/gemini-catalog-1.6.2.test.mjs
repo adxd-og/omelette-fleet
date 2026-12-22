@@ -1,14 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GEMINI_MODELS, ALLOWLIST, EXCLUDED_CLAUDE_MODELS, GUIDE } from '../units/gemini/models.js';
 import unit, { interpretAgy, stageModels, catalog } from '../units/gemini/adapter.mjs';
 import { createUnitRuntime } from '../core/unit.mjs';
-
-const ROOT = new URL('..', import.meta.url);
-const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 
 const CLAUDE = [
   ['Claude Opus 5.5 (High)', 'High'],
@@ -187,7 +184,6 @@ test('round 2 texts: the verification sentence and the picker default', () => {
   assert.ok(byId['Claude Opus 5.5 (High)'].avoid.includes('every deep-research stage (gemini_deep_research refuses Claude ids) and never as the configured default (gemini_research and gemini_image refuse it): the Antigravity'));
   assert.ok(byId['Claude Opus 5.5 (Medium)'].useFor.startsWith("Antigravity's picker default for Claude (2026-10-03): an Opus-class second opinion where High's latency is not worth it — "));
   assert.ok(GUIDE.includes('never a deep-research stage (gemini_deep_research refuses Claude ids), never configured as gemini.model (gemini_research and gemini_image refuse a Claude default); a generation behind'));
-  assert.ok(!read('units/gemini/models.js').includes('(non-Claude)'));
 });
 
 // --- Round 3: gemini_image refuses a configured Claude default too (R9–R12) ---

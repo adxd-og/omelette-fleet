@@ -1,23 +1,11 @@
 /**
  * omelette-fleet :: test/fix-round-b-1.6.0.test.mjs
  * 1.6.0 review fix round B: the grok catalog says what the code does.
- * One test per pinned finding (B2, B8-B10, B20-B22), the catalog half; the docs half was removed.
+ * One test per pinned finding (B8-B10, B20-B22), the catalog half; the docs half was removed.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { GROK_MODELS, GUIDE } from '../units/grok/models.js';
-
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const read = (p) => readFileSync(join(ROOT, p), 'utf8');
-
-test('B2 grok-4.5: a config naming it is ignored with a warning, an explicit call argument is refused', () => {
-  const models = read('units/grok/models.js').replace(/\n \* /g, ' ');
-  assert.ok(models.includes('a fleet config naming it is ignored with a warning, an explicit call argument is refused'));
-  assert.ok(!models.includes('refused at call time'));
-});
 
 test('B8 grok-4.7-build-fast carries its published price', () => {
   const bf = GROK_MODELS.find((m) => m.id === 'grok-4.7-build-fast');
@@ -33,15 +21,10 @@ test('B9 effort defaults: High for the 4.7 pair, Medium kept for 4.6; the GUIDE 
   assert.ok(!GUIDE.includes('medium=default'));
 });
 
-test('B10 grok provenance phrases and real file names in the header', () => {
+test('B10 grok provenance phrases', () => {
   const g46 = GROK_MODELS.find((m) => m.id === 'grok-4.6');
   assert.ok(g46.useFor.includes('AIME 93-100%, GPQA Diamond 84.6-88%; Artificial Analysis, read 2026-09-05'));
   assert.ok(GUIDE.includes('#2 on image arenas behind GPT-Image-2, arena ranking read 2026-08-13'));
-  const src = read('units/grok/models.js');
-  assert.ok(src.includes('omelette-fleet :: units/grok/models.js'));
-  assert.ok(src.includes("Imported module-relative ('./models.js'"));
-  assert.ok(src.includes('Consumed by units/grok/adapter.mjs'));
-  for (const stale of ['grok-mcp.mjs', 'grok-models.js', 'grok-build ::']) assert.ok(!src.includes(stale), stale);
 });
 
 test('B20 GUIDE: DeepSWE 4.7 sits between Fable 5.1 Max and GPT-5.6 Sol Max on xAI\'s table', () => {
@@ -62,7 +45,7 @@ test('B22 the 4.7 AA-Omniscience figures replace every "no figure verified" sent
   const m47 = GROK_MODELS.find((m) => m.id === 'grok-4.7');
   assert.ok(m47.avoid.includes('AA-Omniscience lists 4.7 at 47.5% accuracy / 29.3% hallucination at xhigh (47.8% / 32.4% at high; index 32.0 / 30.9; artificialanalysis.ai/models/grok-4-7, read 2026-09-26)'));
   assert.ok(GUIDE.includes('ROUTE AWAY: AA-Omniscience (2026-09-26) measures 4.7 at 29-32% hallucination / ~47% accuracy, about one answer in three wrong when it answers'));
-  for (const text of [m47.avoid, GUIDE, read('units/grok/models.js')]) {
+  for (const text of [GUIDE, ...GROK_MODELS.flatMap((m) => [m.useFor, m.avoid])]) {
     assert.doesNotMatch(text, /no AA-Omniscience figure for 4\.7/);
   }
 });

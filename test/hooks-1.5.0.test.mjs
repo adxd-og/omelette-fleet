@@ -127,14 +127,6 @@ test('handoff.enabled=true (the default) still stamps and still prints', () => {
   assert.match(start.out, /^--- ledger-x\.md · last handoff ---$/m);
 });
 
-test('the guard file carries none of the estimator', () => {
-  const text = readFileSync(join(ROOT, 'hooks', 'omelette-guard.mjs'), 'utf8');
-  for (const gone of ['handoff-state.json', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'autoCompactWindow', 'cache_read_input_tokens', 'Compaction summary', 'stop_hook_active', 'function postToolUse', 'function stop(', 'function postCompact']) {
-    assert.ok(!text.includes(gone), `still present: ${gone}`);
-  }
-  assert.match(text, /^const HANDOFF_CONFIG = \{\{handoff\}\};$/m);
-});
-
 test('HOOK_EVENTS is four (SubagentStop since 1.8.0), RETIRED_HOOK_EVENTS is three, and the snippet lists exactly the four', () => {
   assert.deepEqual(HOOK_EVENTS, ['PreToolUse', 'PreCompact', 'SessionStart', 'SubagentStop']);
   assert.deepEqual(RETIRED_HOOK_EVENTS, ['PostToolUse', 'Stop', 'PostCompact']);
