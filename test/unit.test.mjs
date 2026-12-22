@@ -970,6 +970,40 @@ const oneTool = (run, overrides = {}) => fakeUnit({
   tools: [{ name: 'fake_one', kind: 'research', description: 'd', inputSchema: { type: 'object', properties: {} }, run }], ...overrides,
 });
 
+test('ctx.retry says on one line what the first attempt failed with, before it waits', async () => {
+  let n = 0;
+  const run = (_a, ctx) => ctx.retry(async () => { n++; if (n === 1) throw new Error('the backend\nhung up'); return 'second'; }, { delayMs: 1 });
+  const rt = createUnitRuntime(oneTool(run), env(null));
+  let r;
+  const err = await stderrOf(async () => { r = await rt.callTool('fake_one', {}); });
+  assert.equal(r.text, 'second');
+  assert.equal(err.split('\n').filter((l) => /the backend.*hung up/.test(l)).length, 1, err);
+});
+
+test('boundedRetry: a cancel during the wait rejects with `cancelled` and the first error; the line was logged by then', async () => {
+  const c = new AbortController();
+  const lines = [];
+  let n = 0;
+  const log = (m) => { lines.push(m); setImmediate(() => c.abort()); };
+  await assert.rejects(
+    boundedRetry(async () => { n++; throw new Error('the backend hung up'); }, { delayMs: 60_000, signal: c.signal, log }),
+    /^Error: cancelled\b.*the backend hung up/,
+  );
+  assert.equal(n, 1);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /the backend hung up/);
+});
+
+test('a run whose directory is gone is not tried again: a second attempt cannot find it either', async () => {
+  let n = 0;
+  const { dir, env: e } = env(null);
+  const run = (_a, ctx) => ctx.retry(async () => { n++; return (await ctx.spawn({ args: ['-e', ''], cwd: join(dir, 'gone') })).stdout; }, { delayMs: 1 });
+  const r = await createUnitRuntime(oneTool(run), { env: e }).callTool('fake_one', {});
+  assert.equal(r.isError, true);
+  assert.ok(r.text.includes(join(dir, 'gone')), r.text);
+  assert.equal(n, 1);
+});
+
 test('after shutdown a call still unwinding starts no other process: a pipeline\'s next stage would outlive the server', async () => {
   const { dir, env: e } = env(null);
   const [ready, second] = [join(dir, 'ready'), join(dir, 'second')];

@@ -248,18 +248,28 @@ export function locateBin(bin, env = process.env) {
 
 /**
  * One bounded retry on empty output — safe for read-only one-shots. `skipIf(err)`
- * names the deterministic failures a retry cannot fix (auth, quota, permission).
+ * names the deterministic failures a retry cannot fix (auth, quota, permission);
+ * a run directory that is gone (core/spawn.mjs, `cwdGone`) is one for every unit.
+ * What the first attempt failed with is one `log` line before the wait: both
+ * attempts are paid for, and the second one's answer does not mention the first.
  * `signal` (passed only under `cancel: kill`) ends the delay and cancels the
  * second attempt: a request nobody is waiting for buys nothing by trying again.
+ * The rejection then says `cancelled`, and the first attempt's error if it had one.
  */
-export async function boundedRetry(fn, { skipIf = () => false, delayMs = 1500, signal } = {}) {
+export async function boundedRetry(fn, { skipIf = () => false, delayMs = 1500, signal, log = () => {} } = {}) {
+  let firstError = '';
   try {
     const r = await fn();
     if (r && (typeof r === 'string' ? r.trim() : r.text)) return r;
   } catch (e) {
-    if (skipIf(e)) throw e;
+    if ((e && e.cwdGone) || skipIf(e)) throw e;
+    firstError = String((e && e.message) || e);
   }
-  if (signal && signal.aborted) throw new Error('cancelled');
+  const stopIfCancelled = () => {
+    if (signal && signal.aborted) throw new Error(firstError ? `cancelled — the first attempt failed: ${firstError}` : 'cancelled');
+  };
+  stopIfCancelled();
+  log(`first attempt failed: ${firstError.replace(/\s+/g, ' ').slice(0, 500) || 'an empty answer'} — one more in ${delayMs} ms`);
   await new Promise((resolve) => {
     function done() {
       clearTimeout(t);
@@ -269,7 +279,7 @@ export async function boundedRetry(fn, { skipIf = () => false, delayMs = 1500, s
     const t = setTimeout(done, delayMs);
     if (signal) signal.addEventListener('abort', done, { once: true });
   });
-  if (signal && signal.aborted) throw new Error('cancelled');
+  stopIfCancelled();
   return fn();
 }
 
@@ -672,7 +682,7 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
       catalog: unit.catalog,
       home: cfg.home,
       spawn: (o) => spawnFor(cfg, o, killSignal),
-      retry: (fn, opts = {}) => boundedRetry(fn, { ...opts, signal: killSignal }),
+      retry: (fn, opts = {}) => boundedRetry(fn, { ...opts, signal: killSignal, log }),
       // Present under `cancel: kill` only: under `finish` there is nothing for
       // an adapter to observe, because the run is deliberately left to end.
       signal: killSignal,
