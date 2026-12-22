@@ -23,7 +23,7 @@ const KINDS = {
   // gemini_test: a round's CLI failed (sign-in, quota, no envelope) after round 1, or in a round 1 that left files.
   stopped: ({ n }) => `CLI failed in round ${n} — treat the answer as partial`,
   early: ({ stopReason }) => `run ended early — stopReason=${stopReason}`,
-  status: ({ status }) => `run ended early — status=${status}`,   // gemini: agy reported a non-SUCCESS status, or deep research's synthesis failed
+  status: ({ status }) => `run ended early — status=${status}`,   // gemini: agy reported a non-SUCCESS status, deep research's synthesis failed, or a SUCCESS envelope's error field says the quota is empty
   unfinished: () => 'run ended before turn.completed — treat as partial',
   stages: ({ n, m }) => `${n} of ${m} stages returned partial answers`,
   gathers: ({ n, m, subs }) => `${n} of ${m} gathers failed: ${subs}`,

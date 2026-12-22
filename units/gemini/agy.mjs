@@ -9,7 +9,7 @@
  * Zero deps.
  */
 
-/** Exhaustion strings => quota is empty. Checked ONLY on FAILED turns (adapter.mjs, QUOTA). */
+/** Exhaustion strings => quota is empty. Matched on what a run says of itself, a successful turn included (adapter.mjs, QUOTA); gemini_test scans its round's whole output. */
 export const EXHAUSTED_PATTERNS = [
   /RESOURCE_EXHAUSTED/i,
   /exhausted your (?:current )?quota/i,
