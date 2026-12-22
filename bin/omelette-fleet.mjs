@@ -2104,7 +2104,14 @@ async function cmdUninstall(argv) {
   const claude = readClaudeConfig();
   const sayCopies = () => { for (const n of names) sayCopyLeft(`${prefix}-${n}`, readCopy(`${prefix}-${n}`)); };
   if (claude.unreadable) { err(`omelette-fleet uninstall: ${claudeUnreadable(claude)}; nothing was removed`); sayCopies(); return 1; }
-  const registered = (n) => !!findRegistration(claude.config, `${prefix}-${n}`, serverPathFor(n));
+  // `-s user` is the scope the command acts on: an entry in a project's scope is neither removed by it nor a failure of it.
+  const entries = userEntries(claude);
+  const { projects } = claudeRegistry(claude);
+  const sayProjects = (id) => {
+    const dirs = Object.entries(isObj(projects) ? projects : {})
+      .filter(([, p]) => isObj(p) && isObj(p.mcpServers) && Object.hasOwn(p.mcpServers, id)).map(([dir]) => dir);
+    if (dirs.length) out(`        left alone: ${id} in the scope of project ${visible(dirs.join(', '))} — \`claude mcp remove -s local ${id}\`, run there, removes it`);
+  };
 
   out(`FLEET UNINSTALL · prefix "${prefix}"`);
   out();
@@ -2120,15 +2127,25 @@ async function cmdUninstall(argv) {
   const failed = [];
   for (const n of names) {
     await betweenSteps();
-    const cmd = ['claude', 'mcp', 'remove', '-s', 'user', `${prefix}-${n}`];
-    const was = registered(n);
-    if (dry) { out(`${pad(n, 7)} would run: ${cmd.join(' ')}${was ? '' : '   (not registered — a no-op)'}`); continue; }
+    const id = `${prefix}-${n}`;
+    const cmd = ['claude', 'mcp', 'remove', '-s', 'user', id];
+    const was = Object.hasOwn(entries, id);
+    if (dry) {
+      out(`${pad(n, 7)} would run: ${cmd.join(' ')}${was ? '' : '   (not registered — a no-op)'}`);
+      if (!was) sayProjects(id);
+      continue;
+    }
     const res = await runClaude(claudePath, cmd);
-    if (res.code === 0) { out(`${pad(n, 7)} removed ${prefix}-${n}`); continue; }
-    const why = firstLine(res.stderr) || firstLine(res.stdout) || 'no output';
-    if (!was) { out(`${pad(n, 7)} ${prefix}-${n} was not registered — nothing to remove`); continue; }
+    if (res.code === 0) { out(`${pad(n, 7)} removed ${id}`); continue; }
+    if (!was) {
+      out(`${pad(n, 7)} ${id} was not registered — nothing to remove`);
+      sayProjects(id);
+      continue;
+    }
     failed.push(n);
-    out(`${pad(n, 7)} FAILED to remove ${prefix}-${n} (exit ${res.code}): ${why}`);
+    const involved = [entries[id], ...entryInCopy(readCopy(id))];
+    out(`${pad(n, 7)} FAILED to remove ${id} (exit ${res.code}): ${claudeSaid(res, involved)}`);
+    if (!involved.every(isBare)) out(`          ${inProfile(cmd.join(' '))}`);
   }
   out();
   if (failed.length) out(`Still registered: ${failed.map((n) => `${prefix}-${n}`).join(', ')}.`);

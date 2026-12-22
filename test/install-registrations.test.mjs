@@ -818,6 +818,27 @@ test('where the message of `claude` is not shown, a command that shows it is pri
   }
 });
 
+test('a failed remove of an entry that holds values, or whose copy does: uninstall gives the exit code and the command, never the message', () => {
+  const bare = entry('codex', { env: {} });
+  for (const [what, was, copy, shown] of [
+    ['a token', entry('codex', { env: { TOKEN: 's3cret' } }), null, false],
+    ...Object.entries(HOLDS).map(([field, e]) => [field, e, null, false]),
+    ['a bare entry beside a copy that is not', bare, HOLDS.headers, false],
+    ['a bare entry', bare, null, true],
+    ['a bare entry beside a bare copy', bare, bare, true],
+  ]) {
+    const s = sandbox({ mcpServers: { 'omelette-codex': was } });
+    if (copy) plantCopy(s, 'codex', copy);
+    const r = cli(s, ['uninstall', '--units', 'codex'], { CLAUDE_FAILS: 'remove' });
+    assert.equal(r.code, 1, what);
+    assert.match(r.out, /FAILED to remove omelette-codex \(exit 1\): /, what);
+    assert.equal(/claude cannot remove/.test(r.out + r.err), shown, `${what}: ${r.out}`);
+    assert.equal(NOT_SHOWN.test(r.out), !shown, `${what}: ${r.out}`);
+    assert.equal(/^ +claude mcp remove -s user omelette-codex$/m.test(r.out), !shown, `${what}: ${r.out}`);
+    assert.doesNotMatch(r.out + r.err, /s3cret/, what);
+  }
+});
+
 test('every field install does not carry over is named, without its value, from the entry and from the copy, in the dry run too', () => {
   const was = { ...HOLDS.args, env: { A: 's3cret' }, timeout: 's3cret', headers: { X: 's3cret' }, alwaysLoad: true };
   const line = /NOT kept, not valid in an entry: timeout; install does not carry over: args, headers, alwaysLoad$/m;
@@ -875,4 +896,26 @@ test('a directory of copies nobody may enter is said to be that, with the code, 
   const r = cli(s, ['install', '--units', 'codex']);
   assert.equal(r.code, 0, r.out + r.err);
   assert.equal(lineCount(r.out, `an older copy is there and is written over: ${copyOf(s, 'codex')}`), 1, r.out);
+});
+
+test('uninstall judges by the user scope: an entry in a project\'s scope alone was not registered, exit 0, and the line names the project', () => {
+  const projects = { '/work/one': { mcpServers: { 'omelette-codex': entry('codex', { env: { TOKEN: 's3cret' } }) } }, '/work/two': { mcpServers: {} } };
+  for (const [what, args, says] of [
+    ['a run', [], /omelette-codex was not registered — nothing to remove$/m],
+    ['a dry run', ['--dry-run'], /\(not registered — a no-op\)$/m],
+  ]) {
+    const r = cli(sandbox({ projects }), ['uninstall', '--units', 'codex,grok', ...args]);
+    assert.equal(r.code, 0, `${what}: ${r.out}${r.err}`);
+    assert.match(r.out, says, what);
+    assert.doesNotMatch(r.out, /Still registered|FAILED|s3cret/, what);
+    assert.equal(lineCount(r.out, '/work/one'), 1, `${what}: ${r.out}`);
+    assert.doesNotMatch(r.out, /work\/two/, what);
+  }
+  // Under a CLAUDE_CONFIG_DIR with no registry yet, HOME's is not the one `claude` uses: neither its entries nor its projects count.
+  const s = sandbox({ mcpServers: { 'omelette-codex': entry('codex') }, projects });
+  mkdirSync(join(s.dir, 'other'));
+  const r = cli(s, ['uninstall', '--units', 'codex'], { CLAUDE_CONFIG_DIR: join(s.dir, 'other') });
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.match(r.out, /omelette-codex was not registered/);
+  assert.doesNotMatch(r.out, /work\/one/);
 });
