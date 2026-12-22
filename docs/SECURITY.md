@@ -159,7 +159,7 @@ A vendor CLI's environment is **built from scratch**, never inherited. In order:
 
 4. **The billing scrub** — the `BILLING_ENV` names in `core/spawn.mjs`, the union of the four units' `riskEnv` lists, are deleted from every unit's child *after* steps 2 and 3, which is why a `CODEX_*` pattern in `OMELETTE_ENV_PASSTHROUGH` cannot re-admit `CODEX_API_KEY` and a `GOOGLE_*` pattern cannot hand `GOOGLE_API_KEY` to Codex or Grok. The keys: `OPENAI_API_KEY`, `CODEX_API_KEY`, `XAI_API_KEY`, `GROK_CODE_XAI_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `MISTRAL_API_KEY`, with the Google Cloud credentials `GOOGLE_APPLICATION_CREDENTIALS` and `GOOGLE_CREDENTIALS` and the Vertex switch `GOOGLE_GENAI_USE_VERTEXAI`. The list also holds reach knobs the patterns would admit, names that redirect execution, egress or trust rather than billing: `GROK_WEB_FETCH_ALLOW_LOCAL`, `GROK_MEMORY`, `GROK_FOLDER_TRUST`, `GROK_AUTH_PROVIDER_COMMAND`, `GROK_WEB_FETCH_PROXY`, `GROK_TRACE_UPLOAD_URL`, `GROK_TRACE_UPLOAD_BUCKET`, `GROK_TRACE_UPLOAD_ENDPOINT_URL`, `GROK_TRACE_UPLOAD_CREDENTIALS_FILE`, `GROK_CLAUDE_HOOKS_ENABLED` and `GROK_CURSOR_HOOKS_ENABLED` for grok, `CODEX_EXEC_SERVER_URL` for codex and `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES` for gemini; `GROK_HOME` and `AGY_ADC_AUTH` pass, as your choices; `GROK_MODELS_BASE_URL` does not — it redirects inference, and an operator who wants it names it in `OMELETTE_ENV_PASSTHROUGH`. A vendor credential that its own unit passes by name (`VENDOR_CREDENTIALS` in `core/spawn.mjs`, today `CODEX_ACCESS_TOKEN`) is scrubbed the same way from every child whose unit does not name it, so Codex keeps its token and Grok, Gemini and Mistral never see it. The Mistral unit has no key-billing route; it runs on the Keychain login only.
 
-5. **The adapter's own additions**, applied last and unconditionally — for example `GROK_WEB_FETCH=1`, and on Grok's research and review `GROK_CLAUDE_AGENTS_ENABLED`, `GROK_CLAUDE_RULES_ENABLED` and `GROK_CLAUDE_SKILLS_ENABLED` at `false`.
+5. **The adapter's own additions**, applied last and unconditionally — for example `GROK_WEB_FETCH=1`, and on Grok's research and review `GROK_CLAUDE_AGENTS_ENABLED`, `GROK_CLAUDE_RULES_ENABLED` and `GROK_CLAUDE_SKILLS_ENABLED` at `false`, and on every Grok run `GROK_CLAUDE_HOOKS_ENABLED`, `GROK_CURSOR_HOOKS_ENABLED`, `GROK_CLAUDE_MCPS_ENABLED` and `GROK_CURSOR_MCPS_ENABLED` at `false`.
 
 This is an environment policy, not configuration isolation: the files a CLI reads on its own are under "Configuration the fleet did not choose" in the [Threat model](#threat-model).
 
@@ -297,6 +297,8 @@ L4  --deny Bash --deny Edit --deny Write
     Permission-layer deny rules (deny > ask > allow, enforced in every
     mode). BEST-EFFORT redundancy: if a future CLI version ever injects a
     shell/edit tool past L1/L2, the permission engine still denies it.
+    Each profile also denies the reach of the other: research --deny Read
+    --deny Grep, review --deny WebFetch --deny WebSearch.
 L5  --max-turns <N> — runaway-loop cap (config maxTurns, default 30).
 L6  Prompt level, two separate things. (a) Each profile has its own
     preamble (web-only / local-only). (b) The fleet's MUTATE_RE intent
@@ -320,7 +322,8 @@ L6  Prompt level, two separate things. (a) Each profile has its own
 - **What the CLI still reads.** Where a research run starts without a `cwd`: the [Threat model](#threat-model). A run still carries:
   - the names, descriptions and paths of the skills in `~/.agents/skills` and of your Claude plugins (`~/.claude/plugins`); no switch for them was found (2026-12-22, grok 1.0.62);
   - your `~/.grok` rules, loaded into context;
-  - a connection to the MCP servers of your own user-level Claude config; L2 removes the tools that would call them. A project's `.mcp.json` is not started (measured 2026-09-25, grok 1.0.41).
+  - by the guide, a connection to the MCP servers of your own Grok config; L2 removes the tools that would call them.
+- **Your Claude and Cursor hooks and MCP servers are switched off in every run the Grok unit starts**, image runs included (`doctor`'s `grok --version` and `grok models` set nothing): the unit sets their four switches to `false`, after the passthrough. The names are from the guide of grok 1.0.116; the effect is not measured. A project's `.mcp.json` is not started (measured 2026-09-25, grok 1.0.41).
 
 ### Gemini — the weakest posture, documented as such
 

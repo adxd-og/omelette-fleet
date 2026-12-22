@@ -36,6 +36,13 @@ test('the web allow rules ride on the research profile only', () => {
   }
 });
 
+test('each profile also denies, by permission rule, the reach the other one has', () => {
+  const denies = (tools) => buildArgs({ prompt: 'p', tools, maxTurns: 30 }).flatMap((x, i, argv) => (x === '--deny' ? [argv[i + 1]] : []));
+  assert.deepEqual(denies(RESEARCH_TOOLS), ['Bash', 'Edit', 'Write', 'Read', 'Grep']);
+  assert.deepEqual(denies(REVIEW_TOOLS), ['Bash', 'Edit', 'Write', 'WebFetch', 'WebSearch']);
+  for (const tools of [IMAGE_GEN_TOOLS, IMAGE_EDIT_TOOLS]) assert.deepEqual(denies(tools), ['Bash', 'Edit', 'Write'], tools);
+});
+
 test('buildArgs refuses an empty or missing toolset', () => {
   assert.throws(() => buildArgs({ prompt: 'p', tools: '', maxTurns: 30 }), /non-empty toolset/);
   assert.throws(() => buildArgs({ prompt: 'p', tools: null, maxTurns: 30 }), /non-empty toolset/);
@@ -86,13 +93,13 @@ test('research prompts reach the CLI with every @ turned into ＠; review prompt
   assert.equal(count(kept, '＠'), 0, kept);
 });
 
-test('GROK_WEB_FETCH_ALLOW_LOCAL never reaches the child; GROK_WEB_FETCH still does', async () => {
+test('GROK_WEB_FETCH_ALLOW_LOCAL never reaches the child; GROK_WEB_FETCH reaches research and not review', async () => {
   const rt = fakeGrokRuntime({ GROK_WEB_FETCH_ALLOW_LOCAL: '1' });
-  for (const tool of ['grok_research', 'grok_code_review']) {
+  for (const [tool, webFetch] of [['grok_research', '1'], ['grok_code_review', null]]) {
     const r = await rt.callTool(tool, { prompt: 'q' });
     assert.equal(r.isError, undefined, r.text);
     const seen = JSON.parse(r.text);
     assert.equal(seen.allowLocal, null, tool);
-    assert.equal(seen.webFetch, '1', tool);
+    assert.equal(seen.webFetch, webFetch, tool);
   }
 });

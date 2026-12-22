@@ -42,7 +42,7 @@ test('buildArgs: research runs stream NDJSON and carry every layer L1-L5 plus th
   assert.equal(a[a.indexOf('--disallowed-tools') + 1], 'search_tool,use_tool,Agent');
   assert.ok(a.includes('--no-subagents'));
   assert.equal(a[a.indexOf('--max-turns') + 1], '30');
-  assert.equal(a.filter((x) => x === '--deny').length, 3);
+  assert.equal(a.filter((x) => x === '--deny').length, 5);
   assert.equal(a.filter((x) => x === '--allow').length, 2);
   assert.equal(a[a.indexOf('--model') + 1], 'grok-4.6');
   assert.equal(a[a.indexOf('--reasoning-effort') + 1], 'high');
@@ -486,7 +486,7 @@ test('runtime with a fake grok: the streamed answer is assembled, usage reaches 
   assert.match(rv.text, /^ARGS /); // the deltas / result line assembled back into one answer
   assert.match(rv.text, /--output-format streaming-messages-json --include-partial-messages/);
   assert.match(rv.text, /--max-turns 12/);
-  assert.match(rv.text, /WEBFETCH=1/);
+  assert.match(rv.text, /WEBFETCH=undefined/);
   const snapshot = JSON.parse(readFileSync(join(dir, `status-grok-${process.pid}.json`), 'utf8'));
   assert.deepEqual(snapshot.lastEvent.usage, { input: 11, output: 7 }); // Grok reported no usage before 0.3.1
   // A count the run never reported reads as "?" in the log, never "null".

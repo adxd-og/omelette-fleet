@@ -81,11 +81,22 @@ test('research and review switch the operator\'s Claude agents, rules and skills
     for (const tool of ['grok_research', 'grok_code_review']) {
       const child = (await grok.spawned(tool)).env;
       assert.deepEqual(CLAUDE_SWITCHES.map((n) => child[n]), ['false', 'false', 'false'], tool);
-      assert.equal(child.GROK_WEB_FETCH, '1', tool);
     }
   }
   const image = (await fakeGrok().spawned('grok_image')).env;
-  assert.deepEqual(CLAUDE_SWITCHES.filter((n) => n in image), [], 'an image run\'s env is as it was');
+  assert.deepEqual(CLAUDE_SWITCHES.filter((n) => n in image), [], 'an image run does not set these three');
+});
+
+test('every spawn switches the operator\'s Claude and Cursor hooks and MCP servers off, whatever a passthrough pattern admits', async () => {
+  const names = ['GROK_CLAUDE_HOOKS_ENABLED', 'GROK_CURSOR_HOOKS_ENABLED', 'GROK_CLAUDE_MCPS_ENABLED', 'GROK_CURSOR_MCPS_ENABLED'];
+  const on = Object.fromEntries(names.map((n) => [n, 'true']));
+  for (const env of [{}, { ...on, OMELETTE_ENV_PASSTHROUGH: 'GROK_*' }]) {
+    const grok = fakeGrok({ env });
+    for (const tool of ['grok_research', 'grok_code_review', 'grok_image', 'grok_image_edit']) {
+      const child = (await grok.spawned(tool)).env;
+      assert.deepEqual(names.map((n) => child[n]), names.map(() => 'false'), tool);
+    }
+  }
 });
 
 test('a review whose sandbox grok could not apply is an error that says so, not an answer, and is not run again', async () => {

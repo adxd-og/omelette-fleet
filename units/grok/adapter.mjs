@@ -38,6 +38,10 @@
  *       Permission-layer deny rules (deny > ask > allow, enforced in every
  *       mode). BEST-EFFORT redundancy: if a future CLI version ever injects a
  *       shell/edit tool past L1/L2, the permission engine still denies it.
+ *       Each profile adds the reach of the other: research `--deny Read --deny
+ *       Grep`, review `--deny WebFetch --deny WebSearch`, so "never both" does
+ *       not rest on --tools alone. All seven are tool names the guide of grok
+ *       1.0.116 lists (22-permissions-and-safety.md, "Recognized tool names").
  *   L5 `--max-turns <N>` — runaway-loop cap (config maxTurns, default 30).
  *   L6 Prompt level, two separate things. (a) A read-only preamble per
  *       profile (RESEARCH_PREFIX / REVIEW_PREFIX) is on every research and
@@ -54,8 +58,8 @@
  * grep/list_dir AND web_search/web_fetch, so injected content could read any
  * file the operator can and carry it out in a URL. The WebFetch/WebSearch
  * allow rules ride on the research profile only. web_fetch is off by default
- * in the CLI — opted in via GROK_WEB_FETCH=1 in the child env, kept on review
- * spawns too (harmless with no web_fetch in L1, simpler than branching).
+ * in the CLI — opted in via GROK_WEB_FETCH=1 in the child env, which a review
+ * does not get.
  * Research prompts have every `@` replaced by `＠`, because the CLI attaches
  * any existing file a prompt names as `@path` before the model runs, whatever
  * the toolset (neutraliseAt). GROK_WEB_FETCH_ALLOW_LOCAL is scrubbed from the
@@ -91,6 +95,13 @@
  * Still listed, by name, description and path: the skills of Claude plugins
  * (`~/.claude/plugins`) and of `~/.agents/skills`; no switch for them was found.
  * Image spawns do not set the three.
+ *
+ * HOOKS AND MCP SERVERS OF HIS OTHER TOOLS — by the guide (05-configuration.md,
+ * "Harness compatibility") the CLI also scans `~/.claude/settings.json` and
+ * `~/.cursor/hooks.json` for hooks and `~/.claude.json` and `~/.cursor/mcp.json`
+ * for MCP servers, all on by default, and an environment variable outranks
+ * config.toml. Every spawn sets the four switches to `false` (HOOKS_AND_MCPS_OFF), after the passthrough and
+ * the scrub. Read in the guide of grok 1.0.116, not measured.
  *
  * REACH KNOBS — variables that redirect execution, egress or trust rather
  * than billing: GROK_MEMORY, GROK_FOLDER_TRUST, GROK_AUTH_PROVIDER_COMMAND,
@@ -375,6 +386,15 @@ const CLAUDE_FILES_OFF = {
   GROK_CLAUDE_SKILLS_ENABLED: 'false',
 };
 /**
+ * Child env of every run: no hook and no MCP server of the operator's Claude or Cursor setup (see the header). Two of the names are in RISK_ENV too: the scrub alone would leave the CLI's default, which is on.
+ */
+const HOOKS_AND_MCPS_OFF = {
+  GROK_CLAUDE_HOOKS_ENABLED: 'false',
+  GROK_CURSOR_HOOKS_ENABLED: 'false',
+  GROK_CLAUDE_MCPS_ENABLED: 'false',
+  GROK_CURSOR_MCPS_ENABLED: 'false',
+};
+/**
  * Research under `webSearch: false`: there is no toolset to pass — see NO_TOOLS
  * in the header. The CLI has no empty-allowlist form (`--tools ''` is read as
  * no allowlist at all), so this is null and grok_research refuses before any
@@ -387,6 +407,8 @@ export const IMAGE_EDIT_TOOLS = 'image_edit';
 const DENY_TOOLS = 'search_tool,use_tool,Agent';
 /** L4: permission-layer deny rules (Claude-compat rule names; repeatable flag). */
 const DENY_RULES = ['Bash', 'Edit', 'Write'];
+/** L4, per profile: the reach the other profile has. */
+const PROFILE_DENY_RULES = { [RESEARCH_TOOLS]: ['Read', 'Grep'], [REVIEW_TOOLS]: ['WebFetch', 'WebSearch'] };
 /** Permission-layer ALLOW rules for the research profile only — see "WEB APPROVAL" in the header. */
 const ALLOW_RULES = ['WebFetch', 'WebSearch'];
 /** grok_research's answer under `webSearch: false` — no empty-allowlist form exists (see NO_TOOLS). */
@@ -454,7 +476,7 @@ export function buildArgs({ prompt, model, effort, cwd, tools, maxTurns }) {
     ...(streaming ? ['--no-memory'] : []),
     '--max-turns', String(maxTurns),
   ];
-  for (const rule of DENY_RULES) args.push('--deny', rule);
+  for (const rule of [...DENY_RULES, ...(PROFILE_DENY_RULES[tools] || [])]) args.push('--deny', rule);
   if (tools === RESEARCH_TOOLS) for (const rule of ALLOW_RULES) args.push('--allow', rule);
   if (tools === REVIEW_TOOLS) args.push('--sandbox', REVIEW_SANDBOX);
   if (typeof model === 'string' && model.trim()) args.push('--model', model.trim());
@@ -746,7 +768,7 @@ async function runGrokRaw(ctx, { prompt, cwd, tools, maxTurns }) {
   ctx.log(`grok spawn · tools=${tools} · model=${ctx.model || '(grok default)'} · effort=${ctx.effort || '(default)'} · cwd=${cwd || '(process cwd)'}`);
   let res;
   try {
-    res = await ctx.spawn({ args, cwd: cwd || undefined, extraEnv: { GROK_WEB_FETCH: '1', ...(jsonMode ? CLAUDE_FILES_OFF : {}) } });
+    res = await ctx.spawn({ args, cwd: cwd || undefined, extraEnv: { ...(tools === REVIEW_TOOLS ? {} : { GROK_WEB_FETCH: '1' }), ...HOOKS_AND_MCPS_OFF, ...(jsonMode ? CLAUDE_FILES_OFF : {}) } });
   } catch (e) {
     if (/\bE2BIG\b/.test((e && e.message) || '')) throw promptTooLong(size, 'the operating system refused the argument list (E2BIG)');
     throw e;
