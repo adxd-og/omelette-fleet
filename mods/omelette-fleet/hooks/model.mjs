@@ -32,7 +32,7 @@
 /** @typedef {{ at: number, from: string, to: string, label: string, fromRole?: string, toRole?: string }} FleetLink  node ids, or a SendMessage's raw target; a forgotten agent's end keeps its role */
 /** @typedef {{ contextPercent?: number, fiveHour?: number, sevenDay?: number }} FleetUsage */
 /** @typedef {{ day: string, refusals: { mod?: number, hook?: number }, pins?: number }} FleetCounts  the day's counts (UTC `YYYY-MM-DD`), started again on a new day; refusals by delivery, spawns pinned */
-/** @typedef {{ nodes: FleetNode[], history: FleetLink[], usage: FleetUsage, now: number, isOpen: boolean, forgotten?: ({ id: string, role: string } | string)[], counts?: FleetCounts }} FleetState  `forgotten`: the agents dropped after their report, newest last (a bare id from an older build) */
+/** @typedef {{ nodes: FleetNode[], history: FleetLink[], usage: FleetUsage, now: number, isOpen: boolean, forgotten?: ({ id: string, role: string } | string)[], counts?: FleetCounts }} FleetState  `forgotten`: the agents dropped after their report or once the engine's list stopped naming them, newest last (a bare id from an older build) */
 /**
  * @typedef {{ type: 'spawn', at: number, agentId: string, role: string, parentId?: string, model?: string, workflow?: boolean }
  *   | { type: 'step', at: number, agentId: string, model?: string, effort?: string }

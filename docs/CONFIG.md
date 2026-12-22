@@ -522,7 +522,7 @@ Every `mistral` key is flat, `mistral.<key>`; there is no nested block.
 | `reproKeep` | `false` | `true` keeps the repro run's directory (clone, tmp, output) and names the clone in the answer. A kept run is never swept: its owner record says `kept` and the sweep refuses it (1.15.1; a run kept earlier has no record and goes once a day old, so move it out of the runs root) |
 | `maxTurns` | `150` | Vibe's `--max-turns`, both tools |
 | `outputCap` | `400000` | Characters of stdout kept |
-| `model`, `effort` | `mistral-large-4-0-3`, `high` | The unit default; `effort` moves the alias within its family |
+| `model`, `effort` | `mistral-large-4-0-3`, `high` | The unit default; `effort` moves the alias within its family, except that a configured or env effort does not move an id that states its level (`-low`, `-medium`, `-max`, `-off`) and is named in a call with no `effort`; a family's plain id still moves |
 
 There is no `reproTools` key: a repro run gives Vibe `bash` only, because Vibe's in-process `read_file` follows a symlink out of the workdir (measured 2026-11-06), and beside a kernel sandbox it would be the hole.
 
@@ -783,7 +783,7 @@ Two related guarantees, neither of them configurable:
 
 | Unit | Behaviour |
 |---|---|
-| **gemini** | The value is handed to the CLI as `--print-timeout <timeoutS>s`, and the process-group SIGKILL sits **60 s above it** — so agy gets to report its own timeout first, and a hard kill means agy itself hung. The hard-kill error therefore names `timeoutS + 60`. Default 300 s |
+| **gemini** | The value is handed to the CLI as `--print-timeout <timeoutS>s`, and the process-group SIGKILL sits **60 s above it** — so agy gets to report its own timeout first, and a hard kill means agy itself hung. The hard-kill error therefore names `timeoutS + 60`. A run agy ends at its own print timeout is not retried: with no text it is an error naming `gemini.timeoutS`, with text a partial answer. Default 300 s |
 | **grok** | No CLI-side timeout flag exists, so the process-group SIGKILL at `timeoutS` is the only wall-clock bound. Default 300 s; the example config raises it to 1800 s — a thorough `grok_code_review` has been observed running 15 minutes, and a kill now returns the partial answer rather than nothing |
 | **codex** | Same — hard kill only, at `timeoutS`. Default 600 s, because `codex_code_review` over a directory is a long call |
 | **mistral** | Vibe gets `--time-limit timeoutS - 15` and stops itself first (`outcome: deadline`), still writing its answer and `export.json`; the answer comes back marked `stopped at the <timeoutS - 15>s time limit`. The process-group SIGKILL at `timeoutS` is the backstop (`hard-killed after <N>s`). Default 1500 s for `mistral_security_review`. `mistral_security_repro` reads `reproTimeoutS` (default 2400 s) in the same way, and its markers name `mistral.reproTimeoutS` as the key to raise |
@@ -840,7 +840,7 @@ Every tool call that spawns a vendor CLI has its answer written to `<home>/resul
 |---|---|
 | unit, tool, result id | Which call this was |
 | model | Never empty — the table below |
-| effort | The effort of the call |
+| effort | The effort of the call; mistral: the level of the model that ran |
 | usage | The tokens the run reported — [The `usage:` line](#the-usage-line) |
 | timestamps, duration | When it started and ended, and how long it ran |
 | status, `partial`, `detached` | How it ended, as the status feed records it |
@@ -850,6 +850,7 @@ Every tool call that spawns a vendor CLI has its answer written to `<home>/resul
 | The model line shows | When |
 |---|---|
 | The explicit or configured id | A model was passed or configured |
+| The id that ran, after an effort's move | mistral (`runsAs`), whether or not a model was named |
 | The catalog head the adapter pinned itself | codex: it runs with `--ignore-user-config`, so it pins the catalog head and reports which one |
 | `<id> (decompose, gather) + <id> (synth)` | `gemini_deep_research`, which picks its stage models out of the catalog and reports both — collapsed to one id when an explicit model made every stage the same. The pair is filed before the first stage runs, so a cancelled or capped report is still filed under the models it asked for |
 | The literal `(vendor default)` | A tool that hands the choice to its CLI and never learns the id (`gemini_research`, `gemini_image` and every grok tool) |

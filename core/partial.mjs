@@ -16,6 +16,7 @@ const KINDS = {
   killed: ({ unit, after, key = 'timeoutS' }) => `hard-killed after ${after}s — treat the answer as partial; raise ${unit}.${key} in the fleet config`,
   // mistral: Vibe stopped itself at `--time-limit` (exit 3, outcome deadline) and still wrote its answer; `key`
   // is the config key that set the limit (review `timeoutS`, repro `reproTimeoutS`).
+  // gemini: agy ended the run at its own `--print-timeout` (`timeoutS`) with text in hand.
   deadline: ({ unit, limit, key = 'timeoutS' }) => `stopped at the ${limit}s time limit — treat the answer as partial; raise ${unit}.${key} in the fleet config`,
   // grok appends what the CLI had reported instead of the standard tail (adapter.mjs `cancelTail`).
   cancelled: ({ tail } = {}) => `cancelled by the client${tail || ' — treat the answer as partial'}`,
