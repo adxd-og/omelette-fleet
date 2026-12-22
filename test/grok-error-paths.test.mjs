@@ -141,6 +141,47 @@ test('a finished run answers with its result alone, without the turns before it,
   assert.equal((await rig({ stdout: stdout + ndjson({ type: 'error', message: 'could not save the session' }) }).call('grok_code_review')).text, 'THE REPORT');
 });
 
+// The run the CLI finished without a result text: the last turn is the report, and the model ended it itself.
+const THREE_TURNS = ndjson(SYSTEM, whole('I will read the files.'), whole('Now the tests.'), whole('THE REPORT', 'end_turn'));
+const stopped = (stop_reason) => ({ type: 'stream_event', event: { type: 'message_delta', delta: { stop_reason } } });
+
+for (const [ending, stdout] of [
+  ['no result line', THREE_TURNS],
+  ['a successful result line with a null result', THREE_TURNS + result({})],
+  ['a successful result line with an empty result', THREE_TURNS + result({ result: '', stop_reason: 'end_turn' })],
+  ['a last turn that came as deltas alone', ndjson(SYSTEM, whole('I will read the files.'), delta('THE '), delta('REPORT'), stopped('end_turn'))],
+]) {
+  test(`a run that exits 0 after a last turn of end_turn answers with that turn alone, unmarked: ${ending}`, async () => {
+    const r = rig({ stdout });
+    const out = await r.call('grok_code_review');
+    assert.deepEqual([out.isError, out.text], [undefined, 'THE REPORT']);
+    assert.ok(!r.feed().partial, JSON.stringify(r.feed()));
+  });
+}
+
+const EVERY_TURN = 'I will read the files.\n\nNow the tests.\n\nTHE REPORT';
+for (const [ending, run, text] of [
+  ['a non-zero exit', { stdout: THREE_TURNS, code: 1 }, EVERY_TURN + EXITED_1],
+  ['an outside signal', { stdout: THREE_TURNS, dieOf: 'SIGTERM' }, EVERY_TURN + EARLY('SIGTERM')],
+  ['a failed result line with no text', { stdout: THREE_TURNS + failed({}) }, EVERY_TURN + EARLY('error_during_execution')],
+  // end_turn is the stop of the turn it came with: the one cut open after it has none.
+  ['a turn cut open after the one that said end_turn', { stdout: THREE_TURNS + ndjson(delta('One more')) }, `${EVERY_TURN}\n\nOne more${EARLY('unknown')}`],
+  ['a turn that began after it and wrote nothing', { stdout: THREE_TURNS + ndjson({ type: 'stream_event', event: { type: 'message_start', message: {} } }) }, EVERY_TURN + EARLY('unknown')],
+]) {
+  test(`a turn of end_turn does not finish a run that ended otherwise, and every turn comes back marked: ${ending}`, async () => {
+    const r = rig(run);
+    assert.equal((await r.call('grok_code_review')).text, text);
+    assert.equal(r.feed().partial, true);
+  });
+}
+
+test('a failed result line with text and no subtype is the answer, marked as ended by an error', async () => {
+  const line = { type: 'result', is_error: true, result: 'HALF THE REPORT', stop_reason: null };
+  const r = rig({ stdout: ndjson(SYSTEM, whole('the last turn', 'end_turn'), line) });
+  assert.equal((await r.call('grok_code_review')).text, `HALF THE REPORT${EARLY('error')}`);
+  assert.equal(r.feed().partial, true);
+});
+
 test('a failed result line with text gives the answer too, whatever its subtype: the turns before it are left out', async () => {
   for (const subtype of ['error_max_turns', 'error_during_execution']) {
     const out = await rig({ stdout: MID_REPORT + failed({ subtype, result: 'HALF THE REPORT' }), code: 1 }).call('grok_code_review');
@@ -179,6 +220,30 @@ test('exit 0 with nothing on stdout is an error, with what stderr said', async (
     assert.equal(out.text, `Grok error: grok produced no answer — grok exited 0: ${said}`);
     assert.equal(r.spawns, 2, 'an empty run keeps its one retry');
     assert.equal(r.feed().status, 'error');
+  }
+});
+
+test('a run that failed before it printed anything shows stderr\'s last line alone', async () => {
+  const out = await rig({ stderr: `WARN ${'w'.repeat(100)}\nError: usage limit reached\n\n`, code: 1 }).call('grok_code_review');
+  assert.deepEqual([out.isError, out.text], [true, 'Grok error: grok exited 1: Error: usage limit reached']);
+});
+
+test('no control or bidi character the CLI printed is left in an error, on any path to one', async () => {
+  const raw = 'Error: \u001b[31mdenied\u009b2K \u202egnp.exe';
+  const shown = 'Error: \\u001b[31mdenied\\u009b2K \\u202egnp.exe';
+  const failedLine = ndjson(SYSTEM, { type: 'result', is_error: true, subtype: raw, errors: [raw] });
+  for (const [tool, run, text] of [
+    ['grok_code_review', { stderr: raw, code: 1 }, `grok exited 1: ${shown}`],
+    ['grok_code_review', { stderr: raw }, `grok produced no answer — grok exited 0: ${shown}`],
+    ['grok_code_review', { stdout: ndjson(SYSTEM), stderr: raw, code: 1 }, `grok run ended with no answer (stopReason=unknown) — grok exited 1: ${shown}`],
+    ['grok_code_review', { stdout: failedLine, stderr: raw, code: 1 }, `grok CLI error: ${shown} — grok exited 1: ${shown}`],
+    ['grok_code_review', { stdout: ndjson(SYSTEM, stopped(raw)) }, `grok run ended with no answer (stopReason=${shown}) — grok exited 0: (no stderr)`],
+    ['grok_image', { stdout: `line one\n${raw}`, stderr: raw }, `image run finished without a saved image path on disk — grok exited 0: ${shown}. Raw output: line one\n${shown}`],
+  ]) {
+    const r = rig({ ...run });
+    const out = await r.call(tool);
+    assert.deepEqual([out.isError, out.text], [true, `Grok error: ${text}`]);
+    assert.doesNotMatch(r.feed().error, /[\u001b\u0080-\u009f\u202a-\u202e]/);
   }
 });
 

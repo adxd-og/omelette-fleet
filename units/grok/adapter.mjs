@@ -120,13 +120,15 @@
  *      ONE PARSER for finished runs and those cut short: text_delta events
  *      assemble the running answer (thinking_delta and tool-argument
  *      input_json_delta are never part of it), and the text of the `result`
- *      line, being the authoritative full text, wins when it is there. A run
- *      that never gave one, whatever ended it (a kill, a non-zero exit, an
- *      outside signal, a failed `result` line with no text), answers with every
- *      turn's text plus the deltas of the one cut open (`captured`): the CLI
- *      prints one whole `assistant` line per turn, so the last of them can be an
- *      earlier turn's narration. Malformed lines (a kill truncates the last one)
- *      are skipped.
+ *      line, being the authoritative full text, wins when it is there. Without
+ *      one, a run that exits 0 after a last turn of end_turn is a finished run:
+ *      that turn alone is the answer (`lastTurn`), unmarked. Any other run,
+ *      whatever ended it (a kill, a non-zero exit, an outside signal, a failed
+ *      `result` line with no text, a last turn that did not end itself), answers
+ *      with every turn's text plus the deltas of the one cut open (`captured`):
+ *      the CLI prints one whole `assistant` line per turn, so the last of them
+ *      can be an earlier turn's narration. Malformed lines (a kill truncates the
+ *      last one) are skipped.
  *      interpretGrok then makes any "cancelled"/early stop VISIBLE instead of
  *      a silent truncation: text that arrived before the stop is returned with
  *      a marker line appended (`[grok: run ended early — stopReason=...]`,
@@ -237,6 +239,7 @@ import { releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
 import { makeCatalog } from '../../core/catalog.mjs';
 import { artifactMiss, extractImagePath, unfinishedRun } from '../../core/artifact.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
+import { visible } from '../../core/log.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { GROK_MODELS, EFFORTS, GUIDE } from './models.js';
 
@@ -472,12 +475,13 @@ function messageText(msg) {
  * the way a finished one's is. Line shapes in the file header.
  * `text` is what the deltas assembled; `finalText` is the authoritative whole
  * message when the run got that far; `captured` is every turn's text, the
- * unfinished one's deltas included, and `closed` says a `result` line gave the
- * run's answer — without it `finalText` is only the last turn's; `parsed` says
+ * unfinished one's deltas included, `lastTurn` the last one's alone, and
+ * `closed` says a `result` line gave the run's answer — without it `finalText`
+ * is only the last whole message's; `parsed` says
  * at least one line was a shape we know (an understood stream with no text is a
  * run that produced no answer, not a reason to hand back raw stdout). Exported
  * for tests.
- * @returns {{text:string, finalText:string, captured:string, closed:boolean, stopReason:string, usage:{input:number|null,output:number|null}|null, parsed:boolean, error:string|null}}
+ * @returns {{text:string, finalText:string, captured:string, lastTurn:string, closed:boolean, stopReason:string, usage:{input:number|null,output:number|null}|null, parsed:boolean, error:string|null}}
  */
 export function parseStream(stdout) {
   let text = '';
@@ -490,6 +494,8 @@ export function parseStream(stdout) {
   let error = null;
   let parsed = false;
   const takeStop = (s) => { if (typeof s === 'string' && s) stopReason = s; };
+  // end_turn is the stop of the turn it came with, and the run goes on: what a later turn does not say is not known.
+  const turnGoesOn = () => { if (!closed && normalizeStop(stopReason) === 'endturn') stopReason = ''; };
   // MERGE, never replace: a line that reports only output_tokens must not erase
   // the input count an earlier line already gave. Tested against null, not
   // truthiness — a reported 0 is a count, and `||` would throw it away.
@@ -510,9 +516,9 @@ export function parseStream(stdout) {
     if (o.type === 'stream_event' && o.event && typeof o.event === 'object') {
       parsed = true;
       const e = o.event;
-      if (e.type === 'content_block_delta' && e.delta && e.delta.type === 'text_delta' && typeof e.delta.text === 'string') { text += e.delta.text; openTurn += e.delta.text; }
+      if (e.type === 'content_block_delta' && e.delta && e.delta.type === 'text_delta' && typeof e.delta.text === 'string') { turnGoesOn(); text += e.delta.text; openTurn += e.delta.text; }
       else if (e.type === 'message_delta') { takeStop(e.delta && e.delta.stop_reason); takeUsage(e.usage); }
-      else if (e.type === 'message_start' && e.message) takeUsage(e.message.usage);
+      else if (e.type === 'message_start') { turnGoesOn(); if (e.message) takeUsage(e.message.usage); }
       continue;
     }
     // The whole assistant message. `assistant` is what the 1.0.13 probe emits;
@@ -536,7 +542,7 @@ export function parseStream(stdout) {
       if (typeof o.result === 'string' && o.result.trim()) { takeFinal(o.result); closed = true; }
       if (o.is_error) {
         error = (Array.isArray(o.errors) && o.errors.filter(Boolean).join('; ')) || String(o.result || o.subtype || 'run failed').slice(0, 300);
-        takeStop(o.subtype || (closed ? '' : 'error')); // a failed result carries stop_reason null; the subtype is what names the stop
+        takeStop(o.subtype || 'error'); // a failed result carries stop_reason null; the subtype is what names the stop
       } else {
         // A successful result with text CLOSES the run, so the only stop_reason
         // on it worth keeping is one that says the answer was cut short.
@@ -553,8 +559,12 @@ export function parseStream(stdout) {
     // Anything else: a line shape from a future CLI. Skipped, never fatal.
   }
   const captured = [...turns, openTurn].map((t) => t.trim()).filter(Boolean).join('\n\n');
-  return { text, finalText, captured, closed, stopReason, usage, parsed, error };
+  const lastTurn = openTurn.trim() ? openTurn : turns.at(-1) || '';
+  return { text, finalText, captured, lastTurn, closed, stopReason, usage, parsed, error };
 }
+
+/** What the CLI printed, for an error or a marker: every control and bidi character as its escape (core/log.mjs), line breaks kept. */
+const printable = (s) => s.split(/\r?\n/).map(visible).join('\n');
 
 /**
  * The answer inside one finished run's stdout, for both output formats.
@@ -563,31 +573,34 @@ export function parseStream(stdout) {
  * wrong whether or not text survived, and it is null when it said nothing:
  * a cancelled run needs the reason even when there was an answer to salvage,
  * and reading it off `error` would have meant reporting it only when there
- * was not. A run that no `result` text closed answers with everything it
- * captured (see ONE PARSER in the header).
+ * was not. A run that no `result` text closed answers with its last turn when it
+ * finished, with everything it captured when it did not (see ONE PARSER in the
+ * header).
  * @returns {{text:string, stop:string, parsed:boolean, error:string|null, reported:string|null, usage:object|null}}
  */
-function grokAnswer(out, jsonMode) {
-  const raw = String(out || '');
+function grokAnswer({ stdout, code, killed }, jsonMode) {
+  const raw = String(stdout || '');
   if (!jsonMode) return { text: raw.trim(), stop: '', parsed: false, error: null, reported: null, usage: null };
   const s = parseStream(raw);
-  const text = (s.closed ? s.finalText : s.captured).trim();
+  const finished = code === 0 && !killed && normalizeStop(s.stopReason) === 'endturn';
+  const text = (s.closed ? s.finalText : finished ? s.lastTurn : s.captured).trim();
+  const error = s.error ? printable(s.error) : null;
   // A reported failure THROWS only when it took the answer with it. A run that
   // failed after producing text (maxTurns capped, a mid-run error) is paid for
   // and its text is usually the useful part: it comes back as an early stop,
   // named by the failure's own subtype, and interpretGrok marks it.
-  if (s.error && !text) return { text: '', stop: '', parsed: true, error: s.error, reported: s.error, usage: null };
+  if (error && !text) return { text: '', stop: '', parsed: true, error, reported: error, usage: null };
   // Nothing recognized (output-cap truncation / future CLI format change):
   // fail open with the raw stdout rather than dropping a real answer.
   if (!s.parsed) return { text: raw.trim(), stop: '', parsed: false, error: null, reported: null, usage: null };
-  return { text, stop: s.error ? s.stopReason || 'error' : s.stopReason, parsed: true, error: null, reported: s.error || null, usage: s.usage };
+  return { text, stop: printable(error ? s.stopReason || 'error' : s.stopReason), parsed: true, error: null, reported: error, usage: s.usage };
 }
 
 /** How a run that was not killed ended, for its error: the exit code, or the signal that ended it from outside. */
 const ending = ({ code, signal }) => (code === null && signal ? `grok was ended by ${signal}` : `grok exited ${code}`);
 /** The same with the last line of stderr, where the CLI says why. */
 const exitNote = (res) =>
-  `${ending(res)}: ${String(res.stderr || '').trim().split('\n').at(-1).trim().slice(-500) || '(no stderr)'}`;
+  `${ending(res)}: ${visible(String(res.stderr || '').trim().split('\n').at(-1).trim().slice(-500)) || '(no stderr)'}`;
 
 /** A bare string when the text is all there is to say; the object shape when usage travels with it. */
 const answer = (text, usage) => (usage ? { text, usage } : text);
@@ -602,8 +615,8 @@ const answer = (text, usage) => (usage ? { text, usage } : text);
  * was reached, and the messages below quote it because raising it is the fix.
  */
 export function interpretGrok(res, { jsonMode, timeoutS, outputCap = GROK_OUTPUT_CAP }) {
-  const { stdout: out, stderr: errBuf, code, signal, killed, capped } = res;
-  const a = grokAnswer(out, jsonMode);
+  const { stdout: out, code, signal, killed, capped } = res;
+  const a = grokAnswer(res, jsonMode);
   // THE TAIL CAP DROPS THE BEGINNING of the stream, so a capped run is never a
   // whole answer: every path out of here marks it and flags it partial.
   const capMarker = partialMark('grok', 'capped', { outputCap });
@@ -650,7 +663,7 @@ export function interpretGrok(res, { jsonMode, timeoutS, outputCap = GROK_OUTPUT
   if (fragmentOnly) {
     throw new Error(`grok output exceeded the ${outputCap} char cap and the final result line was lost — raise grok.outputCap or narrow the task`);
   }
-  if (code !== 0 && !out.trim()) throw new Error(`${ending(res)}: ${errBuf.trim().slice(-500) || '(no stderr)'}`);
+  if (code !== 0 && !out.trim()) throw new Error(exitNote(res));
   // A non-zero exit that still produced text: keep the text — the run is paid
   // for and it is usually the useful part — but mark it, in every mode, so it
   // can never be read as a completed answer. A run an outside signal ended has
@@ -730,7 +743,7 @@ function imageAnswer(ctx, out, res, artifact) {
   const miss = artifactMiss('grok', res, { outputCap: ctx.cfg.outputCap, timeoutS: ctx.cfg.timeoutS });
   throw new Error(
     `image run finished without a saved image path on disk${miss ? ` (${miss})` : ''}${res.killed ? '' : ` — ${exitNote(res)}`}. Raw output: `
-    + ((runText(out) || '(empty)').slice(-1000)),
+    + printable((runText(out) || '(empty)').slice(-1000)),
   );
 }
 
