@@ -6,11 +6,12 @@
  *
  *   node scripts/check-doc-links.mjs [root]
  *
- * Reads <root>/README.md and <root>/docs/*.md (not recursive; root defaults to
- * this repository). For every inline link `[text](target)` and image
- * `![alt](target)` whose target is relative, the file must exist and, when the
- * target is a `.md` with a fragment, a heading of it or an `<a id>` /
- * `<a name>` in it must yield that fragment. A bare `#fragment` is looked up
+ * Reads <root>/README.md, <root>/docs/*.md (not recursive) and
+ * <root>/evals/README.md; root defaults to this repository. For every inline
+ * link `[text](target)`, image `![alt](target)`, `<a href>` and `<img src>`
+ * whose target is relative, the file must exist and, when the target is a
+ * `.md` with a fragment, a heading of it or an `<a id>` / `<a name>` in it
+ * must yield that fragment. A bare `#fragment` is looked up
  * in the file that holds it. Skipped: absolute URLs (`scheme:`), protocol-
  * relative links, reference-style definitions, and anything inside a fenced
  * block or a code span. A target that leaves the root is never opened.
@@ -36,6 +37,9 @@ const FENCE = /^\s*(`{3,}|~{3,})/;
 const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]+(.*?))?[ \t]*$/;
 /** The destination of an inline link or image: `](dest)`, `](<dest>)`, `](dest "title")`. */
 const LINK_DEST = /\]\(\s*(?:<([^<>\n]*)>|((?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))*))(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/g;
+/** An `<a>` or `<img>` tag, its attributes in group 2; a quoted value may hold a `>`. */
+const LINK_TAG = /(?<!\\)<(a|img)(?=[\s/>])((?:[^"'>]|"[^"]*"|'[^']*')*)>/gi;
+const ATTRIBUTE = /([^\s"'=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
 const HTML_ANCHOR = /<a\s(?:[^>]*?\s)?(?:id|name)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
 const HTML_TAG = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>/g;
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
@@ -130,17 +134,41 @@ function anchorsOf(markdown) {
   return anchors;
 }
 
-/** Every inline link or image destination of a markdown file, outside fences and code spans: `{ line, target }`. */
+/**
+ * The `href` of every `<a>` and the `src` of every `<img>` in `lines` (`{ n, plain }`),
+ * as `{ line, target }` with the line the tag opens on. A tag may run over several
+ * lines, never over a blank one or a fence, so an unclosed quote hides one paragraph at most.
+ */
+function htmlLinksOf(lines) {
+  const links = [];
+  let from = 0;
+  lines.forEach(({ n }, i) => {
+    const next = lines[i + 1];
+    if (next && next.n === n + 1 && next.plain.trim()) return;
+    const text = lines.slice(from, i + 1).map((l) => l.plain).join('\n');
+    for (const tag of text.matchAll(LINK_TAG)) {
+      const wanted = tag[1].toLowerCase() === 'a' ? 'href' : 'src';
+      const attribute = [...tag[2].matchAll(ATTRIBUTE)].find((a) => a[1].toLowerCase() === wanted);
+      if (!attribute) continue;
+      const opensOn = from + text.slice(0, tag.index).split('\n').length - 1;
+      links.push({ line: lines[opensOn].n, target: attribute[2] ?? attribute[3] ?? attribute[4] });
+    }
+    from = i + 1;
+  });
+  return links;
+}
+
+/** Every link or image destination of a markdown file, inline or HTML, outside fences and code spans: `{ line, target }`. */
 function linksOf(markdown) {
   const links = [];
-  for (const { n, line } of proseLines(markdown)) {
-    const plain = segments(line).map((s) => (s.code ? ' ' : s.text)).join('');
+  const lines = proseLines(markdown).map(({ n, line }) => ({ n, plain: segments(line).map((s) => (s.code ? ' ' : s.text)).join('') }));
+  for (const { n, plain } of lines) {
     for (const m of plain.matchAll(LINK_DEST)) {
       if (m.index > 0 && plain[m.index - 1] === '\\') continue;
       links.push({ line: n, target: m[1] ?? m[2] });
     }
   }
-  return links;
+  return [...links, ...htmlLinksOf(lines)];
 }
 
 const decode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
@@ -149,7 +177,7 @@ const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return 
 const toPosix = (p) => p.split(sep).join('/');
 
 /**
- * Check the relative links of <root>/README.md and <root>/docs/*.md. Returns
+ * Check the relative links of <root>/README.md, <root>/docs/*.md and <root>/evals/README.md. Returns
  * `{ files, links, breaks }`: the number of files read, the number of links
  * checked (skipped ones not counted), and one `{ file, line, link, reason }`
  * per break, file relative to root, sorted by file then line.
@@ -163,6 +191,7 @@ export function checkDocLinks(root) {
       if (name.endsWith('.md') && isFile(join(top, 'docs', name))) sources.push(join(top, 'docs', name));
     }
   }
+  if (isFile(join(top, 'evals', 'README.md'))) sources.push(join(top, 'evals', 'README.md'));
   const anchorCache = new Map();
   const anchorsAt = (path) => {
     if (!anchorCache.has(path)) anchorCache.set(path, anchorsOf(readFileSync(path, 'utf8')));

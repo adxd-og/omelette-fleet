@@ -116,6 +116,57 @@ test('absolute URLs, mailto: and protocol-relative links are skipped', () => {
   assert.deepEqual(result.breaks.filter((b) => /example\.com/.test(b.link)), []);
 });
 
+// One root per call, README.md and evals/README.md as given; `file:line link reason` for each break.
+let roots = 0;
+const breaksIn = (readme, evals) => {
+  const root = join(BASE, `html-${(roots += 1)}`);
+  mkdirSync(join(root, 'docs'), { recursive: true });
+  mkdirSync(join(root, 'evals'));
+  writeFileSync(join(root, 'README.md'), readme.join('\n') + '\n');
+  writeFileSync(join(root, 'docs', 'A.md'), '# A\n');
+  writeFileSync(join(root, 'docs', 'pic.png'), 'x');
+  if (evals) writeFileSync(join(root, 'evals', 'README.md'), evals.join('\n') + '\n');
+  return checkDocLinks(root).breaks.map((b) => `${b.file}:${b.line} ${b.link} ${b.reason}`);
+};
+
+test('<img src> and <a href> are links by the rules of a markdown link', () => {
+  assert.deepEqual(breaksIn([
+    '<img src="docs/pic.png" alt="ok"> <a href="docs/A.md#a">ok</a> <a href="#x"></a><a id="x"></a>',
+    '<img src="docs/gone.png" alt="x"> <a href="docs/A.md#nowhere">x</a> <a href="../out.md">x</a>',
+    '<a href="https://example.com/n.md"><img src="//example.com/n.png"></a> <a href="mailto:a@example.com">x</a>',
+    '`<img src="docs/spanned.png">` \\<a href="docs/escaped.md">',
+    '```html',
+    '<img src="docs/fenced.png">',
+    '```',
+  ]), [
+    'README.md:2 docs/gone.png no such file',
+    'README.md:2 docs/A.md#nowhere no such anchor',
+    'README.md:2 ../out.md outside the root',
+  ]);
+});
+
+test('an HTML link is found however its tag is written, and only in its own attribute', () => {
+  assert.deepEqual(breaksIn([
+    "<IMG alt=\"a > b\" SRC='docs/n1.png'/> <a class=x href=docs/N2.md>x</a>",
+    '<img',
+    '  alt="over three lines"',
+    '  src="docs/n3.png">',
+    '',
+    '<img alt="src=docs/alt.png" data-src="docs/data.png" src="docs/pic.png"> <abbr href="docs/abbr.md">x</abbr>',
+  ]), [
+    'README.md:1 docs/n1.png no such file',
+    'README.md:1 docs/N2.md no such file',
+    'README.md:2 docs/n3.png no such file',
+  ]);
+});
+
+test('evals/README.md is read too, its links relative to evals/', () => {
+  assert.deepEqual(breaksIn(['# R'], ['[ok](../docs/A.md#a) <img src="../docs/pic.png">', '[x](docs/A.md) <img src="charts/gone.svg">']), [
+    'evals/README.md:2 docs/A.md no such file',
+    'evals/README.md:2 charts/gone.svg no such file',
+  ]);
+});
+
 test('the CLI prints one sorted file:line · link · reason per break and the counts, and exits 1', () => {
   const r = spawnSync(process.execPath, [SCRIPT, ROOT], { encoding: 'utf8', timeout: 5000 });
   assert.equal(r.stderr, '');
