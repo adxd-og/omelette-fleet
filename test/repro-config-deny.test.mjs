@@ -87,8 +87,15 @@ test('under profile B no xattr, ACL, owner or set-id change lands on a committed
   assert.deepEqual(xattrs(dir), []);
   assert.deepEqual(acl(file), []);
   assert.equal(statSync(file).mode & 0o7777, 0o644);
-  // the control: the same commands land beside the directory
-  assert.equal(sh('echo x > beside && xattr -w user.ok x beside && /bin/chmod u+s beside').status, 0);
+  // The control: the same kinds of change land beside the directory. Not the set-id bits: up to macOS 26 a sandboxed
+  // process may set them nowhere (chmod answers EPERM on 15.8 and 26.7; 27.3 lets it), so a plain mode stands in.
+  for (const line of [
+    'echo x > beside', 'xattr -w user.ok x beside', '/bin/chmod +a "everyone allow write" beside', '/bin/chmod 600 beside',
+    '/usr/sbin/chown "$(/usr/bin/id -u)" beside',
+  ]) {
+    const r = sh(line);
+    assert.equal(r.status, 0, `${line}: ${r.stderr}`);
+  }
 });
 
 test('under profile B no time, mode or Finder info of a committed config changes, by utimes or by setattrlist', KROW, () => {
