@@ -107,7 +107,8 @@
  * bill: Vibe starts no further completion once its estimate reaches it.
  *
  * AUTH — a signed-out run prints nothing on stdout and a login hint on stderr;
- * the runtime turns that into the operator action below (never a retry).
+ * the runtime turns that into the operator action below (never a retry). A run
+ * Vibe did not start for a missing MISTRAL_API_KEY gets the same action.
  */
 import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -406,7 +407,9 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
   const error = exp.error && typeof exp.error === 'object' ? exp.error : {};
   // Vibe refused to start (a usage error — an unknown model, an unavailable approval policy): no config, its own line.
   if (!hasConfig && typeof error.message === 'string' && error.message) {
-    throw new Error(`mistral: Vibe did not start the run (${vibeText(error.message)}) — outcome=${vibeText(exp.outcome)}`);
+    // The key is scrubbed by design, so a run that misses it is a sign-in problem: say what to do about that.
+    const help = error.message.includes('Missing MISTRAL_API_KEY') ? ` — ${AUTH_HELP}` : '';
+    throw new Error(`mistral: Vibe did not start the run (${vibeText(error.message)}) — outcome=${vibeText(exp.outcome)}${help}`);
   }
   const vendorName = (catalog.find(requested) || {}).vendorName;
   // The home's own entry: the requested id behind the prefix. The plain id would be Vibe's own entry of that name.

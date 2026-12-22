@@ -94,6 +94,8 @@
  * refused, never followed. Whenever it rendered a file it also writes
  * `rendered.json` = { version, at } beside them (0600, same path): doctor reads
  * it, because Vibe rewrites config.toml on every run and drops the marker line.
+ * It also removes `auth_mechanism.json`, Vibe's own file, on every call
+ * (dropAuthPin).
  *
  * Zero deps.
  */
@@ -284,10 +286,26 @@ function writeThroughTmp(path, bytes, mode) {
 }
 
 /**
+ * Remove the home's `auth_mechanism.json`: Vibe 3.2.7 writes the sign-in
+ * mechanism it inferred there and keeps to it, so a home pinned to `api_key`
+ * fails every run once the operator signs in through the browser (the key is
+ * scrubbed from the env). A link is unlinked, never followed; a removal that
+ * fails is one log line and the run goes on.
+ */
+function dropAuthPin(dir, log) {
+  const path = join(dir, 'auth_mechanism.json');
+  try { unlinkSync(path); } catch (e) {
+    if (e && e.code === 'ENOENT') return;
+    if (typeof log === 'function') log(`mistral: could not remove ${path} (${(e && e.code) || e})`);
+  }
+}
+
+/**
  * Render one profile's home under `<home>/vibe/<profile>/`, rewriting only the
  * files whose bytes differ; a file with the right bytes and a looser mode gets
- * its mode back (logged, not counted as rendered). Throws, naming the path, on
- * a symlink.
+ * its mode back (logged, not counted as rendered). Vibe's pinned sign-in
+ * mechanism is removed (dropAuthPin), not counted either. Throws, naming the
+ * path, on a symlink anywhere else on the way.
  * @returns {{ dir: string, rendered: boolean }} rendered: some file was written (and rendered.json with it)
  */
 export function ensureHome({ home = fleetHome(), profile, models = MISTRAL_MODELS, version = VERSION, log } = {}) {
@@ -296,6 +314,7 @@ export function ensureHome({ home = fleetHome(), profile, models = MISTRAL_MODEL
   const dir = homeDir(home, profile);
   ownDir(join(home, 'vibe'));
   ownDir(dir);
+  dropAuthPin(dir, log);
   const files = [['config.toml', Buffer.from(renderVibeConfig({ models, profile, home, version })), 0o600]];
   // The profile before the wrapper (spec D): a new wrapper never stands beside an old profile, and for one writer an
   // old wrapper beside a new profile fails closed. Two servers of different versions on one home rest on the check.
