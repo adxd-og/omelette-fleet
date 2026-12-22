@@ -1,6 +1,6 @@
 # Configuration
 
-One file, read fresh on every call, and it can only ever *narrow* what a unit may do.
+One file, read fresh on every call. Alone it opens no writing and none of the tools that run code: those need the server's environment too ([SECURITY, "The ceiling"](SECURITY.md#the-ceiling)). One key widens what a unit may *read*: `gemini.allowRead`, off by default.
 
 | Question | Where |
 |---|---|

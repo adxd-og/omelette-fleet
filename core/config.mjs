@@ -33,8 +33,8 @@
  * absent file, and runs on the defaults.
  *
  * THE CEILING — the one rule that keeps a config file from being a foot-gun:
- * the config can only NARROW what a unit may write or run (what a run may read
- * has one key of its own, gemini.allowRead: SECURITY). Any `mode` wider than
+ * the config ALONE opens no writing and no tool that runs code (what a run may
+ * read has a key of its own, gemini.allowRead: SECURITY). Any `mode` wider than
  * `read-only` takes effect ONLY if the machine's environment also lists the
  * unit in OMELETTE_ALLOW_WRITE (comma-separated), which lives in the MCP
  * server's env block — outside every project, unwritable by a read-only unit.
