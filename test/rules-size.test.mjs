@@ -118,7 +118,7 @@ test('"Ledger and handoff" states the six hook obligations in full, one line eac
  * the scout-map bullet they followed left the rules, and the planner line with it).
  */
 const HANDED = [
-  "- A planner gets its spec section and the pointers the session hands it, and the plan header lists what it read.",
+  "- A planner gets its spec section and the pointers the session hands it, and the plan header lists what it read. A task is sized for about 100 tool calls.",
   // Harness 2026-12-10, G1: the xhard clause is gone, every other word stays.
   "- A coder gets its task's plan section and pointers, not the spec, whose path covers what the plan left open. Brief `omelette-coder-medium` when the section prints the exact text, diff, tests and expected numbers (the coder executes), `omelette-coder` otherwise (a new thing with no written shape, debugging with no known cause, a decision the brief explicitly delegates), `omelette-coder-hard` (Fable-class, the session's own quota) by name only, one task at a time: the plan's `hard` bucket (logic the coder must still work out in refusal or parser code, a sandbox profile or concurrency, or a cause two attempts missed — the topic alone is not the bucket: a plan that prints the rules and the tests the session probed goes to `omelette-coder`) or the third fix round, fresh, after two failed on the same finding; a Fable coder gets one fix round; a brief leaving a required decision open gets `NEEDS_CONTEXT` at any effort; the bucket and its reason go into the brief and the ledger line.",
   "- Pay for judgement, not for repetition: planners do not dry-run plans.",
@@ -161,7 +161,8 @@ const P1_REVIEWS_LINE = "- **A sub-agent review goes to `omelette-reviewer`.** I
 // Re-pinned in 1.6.1 Task 2: the tester at high, the models named by generation
 // and pinned by exact id. 1.10.0: six, the two hard coders on Fable 5.2.
 // Harness 2026-12-10, G1: five, the xhard entry and its subagent_type out.
-const P1_DEFINITIONS_LINE = "- `omelette-fleet rules --agents` installs five definitions — **`omelette-coder`** (Opus 5.6, `effort: xhigh`), **`omelette-coder-medium`** (Opus 5.6, `effort: medium`), **`omelette-coder-hard`** (Fable 5.2, `effort: high`), **`omelette-tester`** (Sonnet 5.6, `effort: high`, `maxTurns: 80` by default (config)) and **`omelette-reviewer`** (Opus 5.6, `effort: xhigh`), each model pinned by exact id (`claude-opus-5-6`, `claude-fable-5-2`, `claude-sonnet-5-6`) — plus the `/omelette-test` skill. Select a definition with `subagent_type: omelette-coder` / `omelette-coder-medium` / `omelette-coder-hard` / `omelette-tester` / `omelette-reviewer`.";
+// Debt D2, 2026-12-23: the models and efforts leave the line; both are config, the defaults in docs/CONFIG.md.
+const P1_DEFINITIONS_LINE = "- `omelette-fleet rules --agents` installs five definitions — `omelette-coder`, `omelette-coder-medium`, `omelette-coder-hard`, `omelette-tester` and `omelette-reviewer` — plus the `/omelette-test` skill. Pick one with `subagent_type:` and leave `model` out of the call: each definition carries its model, pinned by exact id, and its effort. Both are config (`agents.*`); the defaults: `docs/CONFIG.md`.";
 // Harness 2026-12-10 (prompt audit M3, M4): the coder line drops "Opus-class, xhigh" and says why the buckets exist.
 const CODER_LINE = "- **Code changes go to a coding sub-agent** (the `omelette-coder` buckets below), briefed with the approved plan and the constraints: the Opus buckets keep code off the session's own Fable quota, and a coder's diff is what the tester checks. Never to a fleet unit.";
 
@@ -173,7 +174,7 @@ for (const merge of ['session', 'pr']) {
     assert.equal(lines[plan + 1], P1_REVIEWS_LINE, 'the reviewer line follows it, whole');
   });
 
-  test(`"Spawning sub-agents" says five definitions, each with its model and effort (${merge})`, () => {
+  test(`"Spawning sub-agents" says five definitions, and that model and effort are config (${merge})`, () => {
     const lines = section(renderRulesFile('1.2.0', { merge }), '## Spawning sub-agents: model and effort').split('\n');
     assert.ok(lines.includes(P1_DEFINITIONS_LINE), 'the definitions line, whole');
     assert.ok(!lines.some((l) => l.includes('installs two definitions') || l.includes('installs three definitions') || l.includes('installs four definitions') || l.includes('installs six definitions')), 'the old counts are gone');
@@ -193,7 +194,7 @@ const BRANCH_LINE_CI_1_10_1 = " Where the project has CI, the branch is pushed �
 const P1_NESTING_LINE = "- Sub-agents may nest up to three levels deep, but every shipped definition carries `disallowedTools: Agent`: they cannot spawn anything, so the **orchestrator** spawns the tester, never the coder.";
 // 1.3.0 P2: the fourth name, and only that (the session's ruling). 1.10.0: the fifth and sixth.
 // Harness 2026-12-10, G1: xhard leaves the sentence (the guard itself still covers it).
-const P1_GUARD_LINE = "Full text with the model catalogs and escalation rules: `docs/ORCHESTRATION.md` in the omelette-fleet package. The git guard and the compaction hook are one script: `omelette-fleet rules --hooks` writes it and prints the settings snippet that calls it, and omelette-fleet never edits your settings files itself. The guard covers `omelette-coder`, `omelette-coder-medium`, `omelette-coder-hard`, `omelette-tester` and `omelette-reviewer` and names the one it caught.";
+const P1_GUARD_LINE = "Full text with the model catalogs and escalation rules: `docs/ORCHESTRATION.md` in the omelette-fleet package. The git guard and the compaction hook are one script: `omelette-fleet rules --hooks` writes it and prints the settings snippet that calls it, and omelette-fleet never edits your settings files itself. The guard covers the five definitions and names the one it caught.";
 
 for (const merge of ['session', 'pr']) {
   test(`the three lines that counted two roles name every shipped role, each whole (${merge})`, () => {
@@ -250,7 +251,7 @@ const LINES_1_8_0 = {
   '## Ledger and handoff': [
     "- **Write a dead end as a `tried:` line** when an approach is abandoned or confirmed — `- <date> tried: <approach> — failed | succeeded — <why, one clause>` — so a session after a compaction does not walk the same path; it stays in its ledger.",
     "- **Close a plan with its review yield.** One line, `review yield: <findings> found / <accepted> accepted / <rejected> rejected (wrong <n> / intentional <n> / didn't matter <n>) — <the two or three that mattered>`. It is the cheap measure of what the reviews were worth; keep it honest.",
-    "- **Under the compaction gate** (the mod's `handoffGate`, off by default), a handoff heading carries its time, `## Handoff (<date> HH:MM — <title>)`, and the plugin's note that a compaction was held back is this rule firing, not a new request: append the block in that response, in one tool call.",
+    "- **Under the compaction gate** (the mod's `handoffGate`, off by default), a handoff heading carries its time, `## Handoff (<date> HH:MM — <title>)`, and the plugin's note that a compaction was held back is this rule firing, not a new request: append the block in that response, in one tool call. A note older than the ledger's last handoff is closed, whatever a compaction's summary says.",
     "- **The curated files are appended to, never rewritten:** `.omelette/ledger-*.md`, `.omelette/backlog.md`, `.omelette/decisions.md` and the file its `register:` line names — the guard refuses a Bash write that truncates one and a Write that is not an append, for the session and every role; use Edit for a change in place, and move one first to replace it on purpose.",
   ],
   '## Reviews': [

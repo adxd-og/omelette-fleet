@@ -29,10 +29,10 @@ const ORDER = ['gemini', 'grok', 'codex', 'mistral'];
 const ROW = {
   head: '| Task | Route to |',
   sep: '|---|---|',
-  web: '| Grounded web research, fact synthesis | Gemini `gemini_research` |',
+  web: '| Grounded web research, fact synthesis | Gemini `gemini_research` — search only, it opens no exact page |',
   deep: '| Multi-source deep research (~5 CLI runs, minutes) | Gemini `gemini_deep_research`, deliberately |',
   files: '| Reading local images / PDFs / screenshots | Gemini `gemini_research`, absolute path, "view the file directly, no terminal commands"; a file outside `cwd` needs `gemini.allowRead=true` (SECURITY, Recommended agy allow-rules) |',
-  cheap: '| Cheap second opinion, mechanical review, volume sweeps | Grok `grok_research` / `grok_code_review`, then verify |',
+  cheap: '| Cheap second opinion, mechanical review, volume sweeps | Grok `grok_research` / `grok_code_review` (reads its `cwd` only), then verify |',
   review: '| Strongest code review, sandboxed terminal analysis | Codex `codex_code_review`, absolute `cwd` |',
   running: '| Research that depends on running things | Codex `codex_research` |',
   astra: '| Final pre-release security audit, when the release lets new input reach a shell, a file or the network | Codex on `gpt-6-astra` (heavy reviews only; the default is `gpt-6.1-sol`) — 2–3 runs per release, not per PR; otherwise skipped, with a ledger line |',

@@ -147,8 +147,8 @@ test('the rendered tester names its turn limit in the body: 80 by default, the c
 
 // Harness 2026-12-10, rules line 51: the second pass rides the tester's one run.
 const SECOND_PASS_STEP = '4. **The mutation check and the reviewer\'s read ride the tester\'s one run** — say so in its brief ("Second pass in the same run") — before arbitration. Skipped, with a ledger line, for a docs-only diff or a data-only task.';
-// Harness 2026-12-10, G1: five definitions, the xhard entry and its subagent_type out.
-const DEFINITIONS_1_6_1 = "- `omelette-fleet rules --agents` installs five definitions — **`omelette-coder`** (Opus 5.6, `effort: xhigh`), **`omelette-coder-medium`** (Opus 5.6, `effort: medium`), **`omelette-coder-hard`** (Fable 5.2, `effort: high`), **`omelette-tester`** (Sonnet 5.6, `effort: high`, `maxTurns: 80` by default (config)) and **`omelette-reviewer`** (Opus 5.6, `effort: xhigh`), each model pinned by exact id (`claude-opus-5-6`, `claude-fable-5-2`, `claude-sonnet-5-6`) — plus the `/omelette-test` skill. Select a definition with `subagent_type: omelette-coder` / `omelette-coder-medium` / `omelette-coder-hard` / `omelette-tester` / `omelette-reviewer`.";
+// Debt D2, 2026-12-23: the models and efforts leave the line; both are config.
+const DEFINITIONS_LINE = "- `omelette-fleet rules --agents` installs five definitions — `omelette-coder`, `omelette-coder-medium`, `omelette-coder-hard`, `omelette-tester` and `omelette-reviewer` — plus the `/omelette-test` skill. Pick one with `subagent_type:` and leave `model` out of the call: each definition carries its model, pinned by exact id, and its effort. Both are config (`agents.*`); the defaults: `docs/CONFIG.md`.";
 
 for (const merge of ['session', 'pr']) {
   test(`the rules' tester flow gains the second pass between the real runner and arbitration, six steps in order (${merge})`, () => {
@@ -164,9 +164,9 @@ for (const merge of ['session', 'pr']) {
     assert.ok(flow.some((l) => l.startsWith('1. ') && l.includes('(the shipped `omelette-tester`)')), 'step 1 names the shipped tester');
   });
 
-  test(`the definitions line names Sonnet 5.6 at high and the exact ids (${merge})`, () => {
+  test(`the definitions line names the five definitions and points at the config for their models and efforts (${merge})`, () => {
     const lines = section(renderRulesFile('1.6.1', { merge }), '## Spawning sub-agents: model and effort').split('\n');
-    assert.ok(lines.includes(DEFINITIONS_1_6_1), 'the definitions line, whole');
+    assert.ok(lines.includes(DEFINITIONS_LINE), 'the definitions line, whole');
   });
 }
 
