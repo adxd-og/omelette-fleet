@@ -91,8 +91,8 @@
  *   workspace-write (fleet ceiling open + mode set) maps to `--mode
  *   accept-edits` for research given a `cwd` (without one the run stays
  *   read-only): file edits are auto-approved by agy's OWN
- *   permission layer — whether it keeps them inside that cwd is not
- *   measured. That is WEAKER than Codex's
+ *   permission layer, and one outside that cwd is refused unless the operator
+ *   saved allowNonWorkspaceAccess (above). That is WEAKER than Codex's
  *   kernel sandbox and is documented as such. agy's `skip` / `sandbox` modes
  *   are never used by this unit.
  *   gemini_image always runs with `--mode accept-edits` regardless of mode —
