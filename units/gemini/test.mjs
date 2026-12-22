@@ -86,7 +86,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, closeSync, existsSync, openSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
-import { appendDiff, assertRun, longestRun, neutraliseModelText, removeRun } from '../../core/clone.mjs';
+import { TAKEN_OUT_LINE, appendDiff, assertRun, longestRun, neutraliseModelText, removeRun, takenOutLine } from '../../core/clone.mjs';
 import { reproAllowed } from '../../core/config.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
 import { INVISIBLE_CHARS } from '../../core/log.mjs';
@@ -105,7 +105,7 @@ export const TEST_HEADING = '## proposed tests (not applied)';
 /** That heading's name as a model may write it (demoteHeadings). */
 export const TEST_HEADING_NAME = String.raw`proposed[ \t]+tests[ \t]*\([ \t]*not[ \t]+applied[ \t]*\)`;
 /** The lines only the unit writes: marked model-written when Neon's message holds one. */
-export const TEST_ADAPTER_LINES = String.raw`^[ \t]*(_\((gemini_test:|changed outside the test directories|no file outside the test directories|left in the copy and ignored by its git rules|ignore or attributes files changed in the copy|the copy is unchanged|run kept:|diff unavailable:|Neon's last message is from round|Neon left no message|no output)|round \d+ · |\[gemini: )`;
+export const TEST_ADAPTER_LINES = String.raw`^[ \t]*(_\((gemini_test:|${TAKEN_OUT_LINE}|changed outside the test directories|no file outside the test directories|left in the copy and ignored by its git rules|ignore or attributes files changed in the copy|the copy is unchanged|run kept:|diff unavailable:|Neon's last message is from round|Neon left no message|no output)|round \d+ · |\[gemini: )`;
 
 /** The most names the outside list and the notice's list print. */
 const LIST_MAX = 50;
@@ -180,7 +180,8 @@ function last40(tail) {
 }
 
 /**
- * gemini_test's answer, blocks joined by a blank line: the header; per round
+ * gemini_test's answer, blocks joined by a blank line: the header; when `taken`
+ * (prepareTestRun's `links` and `agentFiles`) holds any, core's takenOutLine; per round
  * its roundLine with, on the next line, its last 40 lines fenced or
  * `_(no output)_` (a round's `tail` is null when its log was empty or the test
  * command did not run); Neon's last message neutralised (headed by the round
@@ -203,14 +204,16 @@ function last40(tail) {
  * `ended`, `keptRun`, `unavailable` and each round's ends are made safe and cut
  * at their first newline (a caller may pass an error message); `rounds`,
  * `changed`, `guards` and `ignored` that are not arrays are refused.
- * @param {{model: string, argv: string[], rounds: {k: number, agyEnd: string, agyMs: number, testEnd: string, testMs: number|null, tail: string|null}[], maxRounds: number, ended: string, totalMs: number, lastMessage: string, lastFrom: number, diff: string, changed: string[], guards?: string[], ignored?: string[], keptRun?: string|null, unavailable?: string|null}} o
+ * @param {{model: string, argv: string[], rounds: {k: number, agyEnd: string, agyMs: number, testEnd: string, testMs: number|null, tail: string|null}[], maxRounds: number, ended: string, totalMs: number, lastMessage: string, lastFrom: number, diff: string, changed: string[], guards?: string[], ignored?: string[], taken?: {links: string[], agentFiles: string[]}, keptRun?: string|null, unavailable?: string|null}} o
  * @returns {string}
  */
-export function assembleAnswer({ model, argv, rounds, maxRounds, ended, totalMs, lastMessage, lastFrom, diff, changed, guards = [], ignored = [], keptRun, unavailable = null }) {
+export function assembleAnswer({ model, argv, rounds, maxRounds, ended, totalMs, lastMessage, lastFrom, diff, changed, guards = [], ignored = [], taken = { links: [], agentFiles: [] }, keptRun, unavailable = null }) {
   if (!Array.isArray(rounds) || !Array.isArray(changed)) throw new Error('gemini: assembleAnswer needs rounds and changed as arrays');
   if (!Array.isArray(guards)) throw new Error('gemini: assembleAnswer needs guards as an array');
   if (!Array.isArray(ignored)) throw new Error('gemini: assembleAnswer needs ignored as an array');
   const blocks = [`_(gemini_test: ${oneSafeLine(model)} · ${rounds.length} of at most ${maxRounds} rounds · ended: ${oneSafeLine(ended)} · ${secs(totalMs)} s · test command ${JSON.stringify(argv)})_`];
+  const takenOut = takenOutLine(taken);
+  if (takenOut) blocks.push(takenOut);
   for (const r of rounds) blocks.push(`${roundLine(r)}\n${r.tail === null || r.tail === undefined ? '_(no output)_' : fenced(last40(r.tail))}`);
   const message = safeOutput(String(lastMessage ?? ''));
   if (message.trim() === '') blocks.push('_(Neon left no message)_');
@@ -882,7 +885,7 @@ async function testCall(args, ctx) {
     const shown = rounds.map((r) => (r.tail === null || r.tail === undefined ? r : { ...r, tail: cutCopyPath(r.tail, run.clone) }));
     const text = assembleAnswer({
       model: ctx.model, argv, rounds: shown, maxRounds, ended, totalMs: Date.now() - start, lastMessage: cutCopyPath(lastMessage, run.clone), lastFrom,
-      diff, changed, guards, ignored, keptRun: keep ? run.runDir : null, unavailable,
+      diff, changed, guards, ignored, taken: run, keptRun: keep ? run.runDir : null, unavailable,
     });
     return marker ? withPartial({ text, usage }, marker) : { text, usage };
   } catch (e) {

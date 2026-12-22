@@ -78,11 +78,13 @@ import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, chmodSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix } from 'node:path';
-import { CLONE_CONFIG, NO_TRANSPORT, changedPaths, cloneDiff, cloneGitEnv, gitBaseEnv, gitRun, ignoreRules, ignoredPast, prepareClone, removeRun, runsRootAt, untrackedPast } from '../../core/clone.mjs';
+import { AGENT_CONFIG_DIRS, CLONE_CONFIG, NO_TRANSPORT, changedPaths, cloneDiff, cloneGitEnv, gitBaseEnv, gitRun, ignoreRules, ignoredPast, prepareClone, removeRun, runsRootAt, untrackedPast } from '../../core/clone.mjs';
 import { INVISIBLE_CHARS } from '../../core/log.mjs';
 import { NODEUP_NONE, SANDBOX_EXEC, SHARED_DENIED, USER_TEMP_AREA, deniedPlace, nodeEnv, nodeUp, readDenied, readEnv, regexLiteral, sandboxPath, tempReadRoot } from '../../core/seatbelt.mjs';
 import { locateBin } from '../../core/unit.mjs';
 import { REPRO_PROFILE } from '../mistral/profile.mjs';
+
+export { AGENT_CONFIG_DIRS } from '../../core/clone.mjs';
 
 /** The name of gemini_test's runs root under the OS temp dir. */
 export const TEST_RUNS = 'omelette-gemini-test';
@@ -92,6 +94,13 @@ export const testRunsRoot = () => runsRootAt(TEST_RUNS, 'gemini');
 
 /** Workspace config paths agy honours, dropped from the clone: G0 found none (agy 1.5.16). */
 export const DROP = [];
+
+/**
+ * What agy runs unasked, before the prompt, from the top of its git tree: a hook's command, an MCP server's, a plugin's
+ * hook (measured on agy 1.6.2, 2026-12-23; not from `.gemini` or `.antigravity`). They leave the copy with the links
+ * (prepareClone's `agentFiles`): agy runs under profile A, the network open and its sign-in readable.
+ */
+export const AGY_RUNS = { dirs: ['.agents', '.agent', '_agents', '_agent'], names: ['hooks.json', 'mcp_config.json', 'plugins'] };
 
 const MB = 1024 * 1024;
 /** The largest patch prepareTestRun takes. */
@@ -130,12 +139,13 @@ function checkPatch(patch) {
  * gemini_test's run: a HEAD-only clone of the work tree at `cwd` (its top) with
  * the session's `patch` applied and committed, the run's `tmp/`, a scratch
  * `home/` holding only `Library/Keychains` linked to `<home>/Library/Keychains`,
- * and `out/`. `home` is the operator's resolved home. Each refusal comes before
+ * and `out/`. After the patch, the links under an agent's config name and the
+ * files agy runs unasked (AGY_RUNS) are taken out of the clone. `home` is the operator's resolved home. Each refusal comes before
  * anything is made; one after the run dir exists removes it first. `kept`
  * (`gemini.testKeep`) goes into the run's owner record (core/runs.mjs).
  * @param {{cwd: string, patch: string, home: string, log?: (line: string) => void, kept?: boolean}} o
- * @returns {{runDir: string, clone: string, tmp: string, home: string, out: string, top: string, head: string, ids: Record<string, {dev: number, ino: number}>, deps: []}}
- *   `head` is the work tree's short HEAD (the patch commit's parent); `ids` covers clone, tmp and home (assertRun); `deps` is empty until copyDeps
+ * @returns {{runDir: string, clone: string, tmp: string, home: string, out: string, top: string, head: string, ids: Record<string, {dev: number, ino: number}>, links: string[], agentFiles: string[], deps: []}}
+ *   `head` is the work tree's short HEAD (the patch commit's parent); `ids` covers clone, tmp and home (assertRun); `links` and `agentFiles` are what was taken out (core's takenOutLine); `deps` is empty until copyDeps
  */
 export function prepareTestRun({ cwd, patch, home, log = () => {}, kept = false }) {
   const top = workTreeTop(cwd);
@@ -153,7 +163,7 @@ export function prepareTestRun({ cwd, patch, home, log = () => {}, kept = false 
       '-c', 'user.name=omelette-fleet', '-c', 'user.email=gemini-test@omelette.invalid', '-c', 'commit.gpgsign=false',
       'commit', '-q', '--no-verify', '-m', 'gemini_test: the patch under test'], { env, timeout: 60_000 });
   };
-  const run = prepareClone({ cwd: top, log, unit: 'gemini', tool: 'gemini_test', root: testRunsRoot, drop: DROP, dirs: ['tmp', 'home', 'out'], setup, kept });
+  const run = prepareClone({ cwd: top, log, unit: 'gemini', tool: 'gemini_test', root: testRunsRoot, drop: DROP, agentFiles: AGY_RUNS, dirs: ['tmp', 'home', 'out'], setup, kept });
   try {
     mkdirSync(join(run.home, 'Library'), { mode: 0o700 });
     symlinkSync(join(home, 'Library', 'Keychains'), join(run.home, 'Library', 'Keychains'));
@@ -161,7 +171,7 @@ export function prepareTestRun({ cwd, patch, home, log = () => {}, kept = false 
     removeRun(run.runDir);
     throw e;
   }
-  return { runDir: run.runDir, clone: run.clone, tmp: run.tmp, home: run.home, out: run.out, top: run.top, head, ids: run.ids, deps: [] };
+  return { runDir: run.runDir, clone: run.clone, tmp: run.tmp, home: run.home, out: run.out, top: run.top, head, ids: run.ids, links: run.links, agentFiles: run.agentFiles, deps: [] };
 }
 
 /**
@@ -331,7 +341,8 @@ export function walkCopy(root, match, { max = WALK_MAX } = {}) {
  * or at a directory it cannot read, it is refused); holding no file git
  * tracks; ignored by git whole (`check-ignore` of
  * `<entry>/`, the operator's global excludes counted); overlapping no other
- * entry; on the volume of `root`, the runs root (`devOf`), so `cp -c` clones
+ * entry; at or under no directory of AGENT_CONFIG_DIRS (by device and inode);
+ * on the volume of `root`, the runs root (`devOf`), so `cp -c` clones
  * instead of copying.
  * @param {{top: string, deps: unknown[], root: string, devOf?: (p: string) => number}} o
  * @returns {string[]} the entries normalised, no trailing `/`, in the order given
@@ -353,6 +364,12 @@ export function checkDeps({ top, deps, root, devOf = (p) => statSync(p).dev, wal
     const reserved = (name) => ['.git', '.omelette'].includes(name.toLowerCase());
     if (rel.split('/').some(reserved) || lstatOrNull(join(abs, '.git')) || lstatOrNull(join(abs, '.omelette'))) {
       throw refused('is or holds .git or .omelette');
+    }
+    // The copy comes after prepareClone took the links and agy's own files out of these: by dev and inode, as there.
+    const [first] = rel.split('/');
+    const at = lstatOrNull(join(realTop, first));
+    if (at && AGENT_CONFIG_DIRS.some((name) => { const own = lstatOrNull(join(realTop, name)); return own && own.dev === at.dev && own.ino === at.ino; })) {
+      throw refused(`is or lies under an agent's config directory (${AGENT_CONFIG_DIRS.join(', ')}) — an agent run there would take it for its own setup`);
     }
     const st = lstatOrNull(abs);
     if (!st || !st.isDirectory()) throw refused('is not a directory (a symlink is not followed)');
@@ -1313,13 +1330,10 @@ export function sbString(s) {
   return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
-/** agy's workspace-level config directories: no profile lets a command write one in the copy. Profile A's deny is built from this list; units/mistral/repro.sb (profile B) is a static file and names each one itself (test/gemini-test-kernel.test.mjs holds the two together). */
-export const AGENT_CONFIG_DIRS = ['.gemini', '.agents', '.antigravity'];
-
 /**
  * Profile A — agy whole under the kernel (variant N, G0 2026-11-24): writes
  * only the run's clone, tmp and scratch home (never a copied dependency, never
- * the copy's `.gemini`, `.agents` or `.antigravity`); the operator's home
+ * one of the copy's AGENT_CONFIG_DIRS); the operator's home
  * unreadable but `Library/Keychains` (read only), agy's binary and the metadata
  * of the directories down to both; readDenied's places unreadable — the OS
  * temp root, `/private/tmp`, `/private/var/tmp`, `/Volumes` and `/Users/Shared`;
@@ -1412,7 +1426,7 @@ export function renderProfileA({ clone, tmp, shome, home, agyExe, src, fleet, ru
     `(deny file-write-unlink ${literals(clone, tmp, shome, ...ancestors)})`,
     '; the copied dependencies: read, never written (git ignores them, and the test program may live there)',
     ...deps.map((d) => `(deny file-write* ${subpaths(d)})`),
-    '; agy\'s workspace-level config directories in the copy: read, never written — Neon plants no agent config (rules, hooks, plugins) for its own next round (Measured 8)',
+    '; the agents\' workspace-level config directories in the copy: read, never written — Neon plants no agent config (rules, hooks, plugins) for its own next round (Measured 8)',
     `(deny file-write* ${subpaths(...AGENT_CONFIG_DIRS.map((d) => join(clone, d)))})`,
   ];
   return `${lines.join('\n')}\n`;

@@ -69,8 +69,8 @@ const SB_LINES = [
   '(deny file-write-flags (subpath (param "CLONE")) (subpath (param "TMP")))',
   '(deny file-write-unlink (literal (param "CLONE")) (literal (param "TMP")))',
   '(deny file-write* (subpath (string-append (param "CLONE") "/.vibe")))',
-  '(deny file-write* (subpath (string-append (param "CLONE") "/.gemini")) (subpath (string-append (param "CLONE") "/.agents")) (subpath (string-append (param "CLONE") "/.antigravity")))',
-  '(allow file-write-unlink (subpath (string-append (param "CLONE") "/.gemini")) (subpath (string-append (param "CLONE") "/.agents")) (subpath (string-append (param "CLONE") "/.antigravity")))',
+  '(deny file-write* (subpath (string-append (param "CLONE") "/.gemini")) (subpath (string-append (param "CLONE") "/.agents")) (subpath (string-append (param "CLONE") "/.agent")) (subpath (string-append (param "CLONE") "/_agents")) (subpath (string-append (param "CLONE") "/_agent")) (subpath (string-append (param "CLONE") "/.antigravity")))',
+  '(allow file-write-unlink (subpath (string-append (param "CLONE") "/.gemini")) (subpath (string-append (param "CLONE") "/.agents")) (subpath (string-append (param "CLONE") "/.agent")) (subpath (string-append (param "CLONE") "/_agents")) (subpath (string-append (param "CLONE") "/_agent")) (subpath (string-append (param "CLONE") "/.antigravity")))',
 ];
 
 test('catalog head is mistral-large-4-0-3 and resolveAlias moves within a family', () => {

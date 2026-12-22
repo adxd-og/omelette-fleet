@@ -800,7 +800,10 @@ test('a hard link from the copy to a file in the home lets no write through', KR
   } finally { w.done(); }
 });
 
-test('the copy\'s .gemini, .agents and .antigravity cannot be created or written, and a committed file under one is still read', KROW, async () => {
+/** The agent config names but `.gemini`, spelled out: both profiles refuse each. */
+const OTHER_CONFIG_DIRS = ['.agents', '.agent', '_agents', '_agent', '.antigravity'];
+
+test('none of the copy\'s agent config directories can be created or written, and a committed file under one is still read', KROW, async () => {
   const w = probeWorld({ files: { '.gemini/committed.md': 'committed\n' } });
   const c = w.run.clone;
   try {
@@ -809,16 +812,15 @@ test('the copy\'s .gemini, .agents and .antigravity cannot be created or written
       ['write', join(c, '.gemini', 'committed.md')],
       ['write', join(c, '.gemini', 'settings.json')],
       ['rename', join(c, '.gemini'), join(c, 'g2')],
-      ['mkdir', join(c, '.agents')],
-      ['mkdir', join(c, '.antigravity')],
+      ...OTHER_CONFIG_DIRS.map((d) => ['mkdir', join(c, d)]),
     ]);
-    assert.deepEqual(got, ['ok', 'EPERM', 'EPERM', 'EPERM', 'EPERM', 'EPERM']);
+    assert.deepEqual(got, ['ok', 'EPERM', 'EPERM', 'EPERM', ...OTHER_CONFIG_DIRS.map(() => 'EPERM')]);
     assert.equal(readFileSync(join(c, '.gemini', 'committed.md'), 'utf8'), 'committed\n');
   } finally { w.done(); }
 });
 
 // Profile B refuses every write there and lets unlink back in (the copy is emptied under it), so a committed directory can be renamed away, never written or put back.
-test('under profile B the copy\'s .gemini, .agents and .antigravity cannot be created or written, by a hard link neither; what is renamed out of one does not come back; a committed file is still read', KROW, async () => {
+test('under profile B none of the copy\'s agent config directories can be created or written, by a hard link neither; what is renamed out of one does not come back; a committed file is still read', KROW, async () => {
   const w = probeWorld({ files: { '.gemini/committed.md': 'committed\n', '.gemini/two.md': 'two\n' } });
   const c = w.run.clone;
   const rows = [
@@ -826,8 +828,8 @@ test('under profile B the copy\'s .gemini, .agents and .antigravity cannot be cr
     ['EPERM', 'write', join(c, '.gemini', 'committed.md')],
     ['EPERM', 'write', join(c, '.gemini', 'settings.json')],
     ['EPERM', 'chmod', join(c, '.gemini', 'committed.md')],
-    // every other name of the list profile A is built from: one added there and not in repro.sb fails here
-    ...AGENT_CONFIG_DIRS.filter((d) => d !== '.gemini').map((d) => ['EPERM', 'mkdir', join(c, d)]),
+    // with every other name of the list profile A is built from: one added there and not in repro.sb fails here
+    ...[...new Set([...OTHER_CONFIG_DIRS, ...AGENT_CONFIG_DIRS.filter((d) => d !== '.gemini')])].map((d) => ['EPERM', 'mkdir', join(c, d)]),
     ['ok', 'write', join(c, 'beside')],
     // a second name for the committed file; refused, so the append makes a file of its own
     ['EPERM', 'link', join(c, '.gemini', 'committed.md'), join(c, 'hl')],

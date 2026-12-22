@@ -49,7 +49,7 @@ import * as shared from '../../core/clone.mjs';
 import { SANDBOX_EXEC, profileNotLoaded, sandboxExecFound } from '../../core/seatbelt.mjs';
 
 export { reproAllowed } from '../../core/config.mjs';
-export { DIFF_CAP, cloneDiff } from '../../core/clone.mjs';
+export { DIFF_CAP, cloneDiff, takenOutLine } from '../../core/clone.mjs';
 
 /** core's removeRun under this tool's name: what it could not remove is one log line opening `mistral_security_repro run dir not removed:`. */
 export const removeRun = (runDir, opts = {}) => shared.removeRun(runDir, { ...opts, tool: 'mistral_security_repro' });
@@ -117,8 +117,9 @@ export function outsideLinks(dir) {
  * `runDir` (mkdtemp `run-*` under runsRoot(), resolved), `clone`, `tmp` (the
  * run's TMPDIR, 0700), `out` (Vibe's output dir and the prompt, 0700), the
  * clone's short `head`, `dirty` — the work tree had uncommitted changes —
- * `ids`, the lstat `{ dev, ino }` of the clone and tmp dirs (assertRun), and
- * `top`, the work tree's top (the profile's SRC). The clone keeps no remote and no reflog.
+ * `ids`, the lstat `{ dev, ino }` of the clone and tmp dirs (assertRun),
+ * `top`, the work tree's top (the profile's SRC),
+ * and `links`, the links taken out of the clone. The clone keeps no remote and no reflog.
  * `kept` (`mistral.reproKeep`) goes into the run's owner record (core/runs.mjs).
  * Throws, before making anything, when `cwd` is not inside a git work tree.
  */
@@ -176,13 +177,14 @@ export function profileCheck({ wrapper, env, spawn = spawnSync }) {
 const HEADING = '## proposed patch (not applied)';
 const HEADING_NAME = String.raw`proposed[ \t]+patch[ \t]*\([ \t]*not[ \t]+applied[ \t]*\)`;
 /** The lines only the adapter writes, its partial markers (core/partial.mjs) among them. */
-const ADAPTER_LINE_SRC = String.raw`^[ \t]*(_\((clone unchanged|clone kept:|the clone is HEAD|vibe:|diff unavailable:)|\[mistral: )`;
+const ADAPTER_LINE_SRC = String.raw`^[ \t]*(_\((clone unchanged|clone kept:|the clone is HEAD|${shared.TAKEN_OUT_LINE}|vibe:|diff unavailable:)|\[mistral: )`;
 
 /**
  * The model's answer made unable to pass for the adapter's lines (core's
  * neutraliseModelText): its line ends made LF, then a line that opens like one
  * of the adapter's (`_(clone unchanged)_`, `_(clone kept: …)_`,
- * `_(the clone is HEAD …)_`, `_(vibe: …)_`, `_(diff unavailable: …)_`, a
+ * `_(the clone is HEAD …)_`, core's
+ * takenOutLine, `_(vibe: …)_`, `_(diff unavailable: …)_`, a
  * `[mistral: …]` partial marker) and a heading of the adapter's name (ATX,
  * setext or HTML) get the model-written prefix, and a code fence the answer
  * left open is closed, so nothing the adapter appends after it lands inside

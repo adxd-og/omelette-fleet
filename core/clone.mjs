@@ -22,6 +22,10 @@
  * otherwise run, unsandboxed, on the cloned repo's content. The clone holds LFS
  * pointers, not content.
  *
+ * NO LINK UNDER AN AGENT'S CONFIG NAME stands in the clone (AGENT_CONFIG_DIRS): the profiles refuse a write under those
+ * names by the path it lands on, so a link the repository commits there would let one through. takeOut removes them, and
+ * for `gemini_test` the files agy runs unasked, before the `.git` copy, so no diff shows it.
+ *
  * THE REVIEWED REPOSITORY'S OWN CONFIG names programs too, and the unit's git
  * runs outside every sandbox, so none of its calls may start one (audit 3,
  * measured on git 2.38.1 and 2.54.0). The calls that read that config —
@@ -47,6 +51,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { INVISIBLE_CHARS } from './log.mjs';
 import { OWNER_FILE, OWNER_TEMP, writeOwner } from './runs.mjs';
 import { buildChildEnv } from './spawn.mjs';
 
@@ -241,6 +246,92 @@ function uncommitted(top, scratch, env, left = { repos: NESTED_MAX }) {
 export const oneLine = (p) => (/[\u0000-\u001f\u007f]/.test(p) ? JSON.stringify(p) : p);
 
 /**
+ * The agents' workspace-level config directories, at the top of a clone: no profile lets a command write under one, and
+ * no link stands at or under one (takeOut). Profile A's deny is built from this list; units/mistral/repro.sb (profile B)
+ * is a static file and names each one itself (test/gemini-test-kernel.test.mjs holds the two together). agy 1.6.2 runs
+ * what it finds in the four `agent` names unasked (measured 2026-12-23).
+ */
+export const AGENT_CONFIG_DIRS = ['.gemini', '.agents', '.agent', '_agents', '_agent', '.antigravity'];
+
+/**
+ * The entries of the directory `dir` that its volume opens under one of `names`, in the spelling they have on the disk:
+ * compared by device and inode (lstat), since a case-insensitive volume opens `.AGENTS` as `.agents`.
+ */
+function entriesNamed(dir, names) {
+  const idOf = (name) => {
+    const st = lstatSync(join(dir, name), { bigint: true, throwIfNoEntry: false });
+    return st && `${st.dev}:${st.ino}`;
+  };
+  const ids = new Set(names.map(idOf).filter(Boolean));
+  return ids.size ? readdirSync(dir, { withFileTypes: true }).filter((d) => ids.has(idOf(d.name))) : [];
+}
+
+/**
+ * Takes out of the fresh clone, the tree and the index both, every symbolic link that is one of AGENT_CONFIG_DIRS at its
+ * top or lies under one, and, with `agentFiles` (`{ dirs, names }`), every entry of `names` directly under one of `dirs`
+ * at its top, a directory whole. No link is followed: a link is unlinked, a directory is entered only when lstat says it
+ * is one. Runs before any command has, so nothing moves under it. The index loses exactly the entries whose file this
+ * removal took (gone from the disk after it and not before): on a case-insensitive volume two of them can be one link. A
+ * clone with nothing to take out is not touched.
+ * @returns {{links: string[], agentFiles: string[]}} the paths taken out, relative to the clone, each list sorted; a
+ *   link inside a directory that went whole is not named
+ */
+function takeOut(clone, { env, config, agentFiles }) {
+  const linksUnder = (rel, entry) => {
+    if (entry.isSymbolicLink()) return [rel];
+    return entry.isDirectory() ? readdirSync(join(clone, rel), { withFileTypes: true }).flatMap((d) => linksUnder(`${rel}/${d.name}`, d)) : [];
+  };
+  const files = !agentFiles ? [] : entriesNamed(clone, agentFiles.dirs).filter((d) => d.isDirectory()).flatMap((dir) => entriesNamed(join(clone, dir.name), agentFiles.names)
+    .filter((d) => !d.isSymbolicLink()).map((d) => `${dir.name}/${d.name}`)).sort();
+  const links = entriesNamed(clone, AGENT_CONFIG_DIRS).flatMap((d) => linksUnder(d.name, d)).filter((p) => !underAny(p, files)).sort();
+  if (!links.length && !files.length) return { links, agentFiles: files };
+  const missing = () => git([...config, '-C', clone, 'diff-files', '--name-only', '-z', '--diff-filter=D', '--ignore-submodules=dirty'], { env }).split('\0').filter(Boolean);
+  const before = new Set(missing());
+  for (const p of links) unlinkSync(join(clone, p));
+  for (const p of files) rmSync(join(clone, p), { recursive: true });
+  const entries = missing().filter((p) => !before.has(p));
+  if (entries.length) git([...config, '--literal-pathspecs', '-C', clone, 'rm', '-q', '--cached', '--pathspec-from-file=-', '--pathspec-file-nul'], { env, input: entries.join('\0') });
+  return { links, agentFiles: files };
+}
+
+/** The most paths takenOutLine names, and the most characters (code points) of each. */
+const TAKEN_MAX = 5;
+const TAKEN_NAME_MAX = 200;
+/** INVISIBLE_CHARS, and the letters and marks Unicode says print as nothing (a Hangul filler, a variation selector). */
+const UNSEEN = String.raw`${INVISIBLE_CHARS.source}|\p{Default_Ignorable_Code_Point}`;
+const UNSEEN_ANY = new RegExp(UNSEEN, 'u');
+const UNSEEN_ALL = new RegExp(UNSEEN, 'gu');
+
+/**
+ * A path of the repository's as one of the unit's own lines prints it: cut at TAKEN_NAME_MAX, and in quotes unless it is
+ * letters, digits, spaces and `._@+/-` only, its quotes and backslashes escaped and each control or invisible character
+ * written as `\uXXXX`.
+ */
+export function printedPath(p) {
+  const chars = [...String(p)];
+  const s = chars.length > TAKEN_NAME_MAX ? `${chars.slice(0, TAKEN_NAME_MAX).join('')}\u{2026}` : String(p);
+  if (/^[\p{L}\p{M}\p{N}._@+/ \u{2026}-]+$/u.test(s) && !UNSEEN_ANY.test(s)) return s;
+  const hex = (c) => [...Array(c.length).keys()].map((i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, '0')}`).join('');
+  return `"${s.replace(/[\\"]/g, (c) => `\\${c}`).replace(UNSEEN_ALL, hex)}"`;
+}
+
+/** What takenOutLine's line opens with, a regex source: a unit marks a model's line of that shape as model-written. */
+export const TAKEN_OUT_LINE = String.raw`taken out of the copy before the run`;
+
+/**
+ * The answer's line on what prepareClone took out of the clone ('' when nothing): the count, at most TAKEN_MAX of the
+ * paths (printedPath), and what they are. A finding about one of them cannot be reproduced in the clone.
+ * @param {{links: string[], agentFiles: string[]}} run prepareClone's result
+ */
+export function takenOutLine({ links, agentFiles }) {
+  const all = [...links, ...agentFiles];
+  if (!all.length) return '';
+  const more = all.length > TAKEN_MAX ? ` \u{2026} and ${all.length - TAKEN_MAX} more` : '';
+  const what = [...(links.length ? ["links at or under an agent's config name"] : []), ...(agentFiles.length ? ['hook, MCP and plugin files agy runs unasked'] : [])];
+  return `_(taken out of the copy before the run, ${all.length} in all: ${all.slice(0, TAKEN_MAX).map(printedPath).join(', ')}${more} \u{2014} ${what.join('; ')})_`;
+}
+
+/**
  * A unit's one parent of every run (`run-*`): `<OS temp>/<name>`, created 0700
  * when absent. Already there, it must be a real directory of this user's — a
  * symlink, a file or another user's directory is refused, the refusal opening
@@ -270,7 +361,11 @@ export function runsRootAt(name, unit) {
  * uncommitted changes, or git could not say (uncommitted: it errs towards
  * true, and a state it cannot read is one `log` line) — `ids`, the lstat
  * `{ dev, ino }` of the clone and of
- * every dir but `out` (assertRun), and `top`, the work tree's top. Each entry
+ * every dir but `out` (assertRun), `top`, the work tree's top,
+ * and `links` and `agentFiles`, what takeOut
+ * removed after `setup` and before the `.git` copy, so that no diff shows it
+ * (`agentFiles` as an argument is takeOut's `{ dirs, names }`, the caller's
+ * constants; without it only links go). Each entry
  * of `dirs` is a plain name (`[a-z][a-z0-9-]*`) and no key of the result, or
  * prepareClone throws before anything else. The clone keeps no remote and no
  * reflog; each path of `drop` — literal relative paths, the caller's
@@ -292,11 +387,11 @@ export function runsRootAt(name, unit) {
  * `tool`, the time, `kept` — the tool's keep key — and not ended) is written
  * right after the mkdtemp, before anything else in the run dir.
  */
-export function prepareClone({ cwd, log = () => {}, unit, tool, root, drop = [], dirs = ['tmp', 'out'], setup = null, kept = false }) {
+export function prepareClone({ cwd, log = () => {}, unit, tool, root, drop = [], agentFiles = null, dirs = ['tmp', 'out'], setup = null, kept = false }) {
   if (typeof tool !== 'string' || !tool) throw new Error('prepareClone: tool must name the calling tool (gemini_test, mistral_security_repro)');
   if (!Array.isArray(dirs)) throw new Error('prepareClone: dirs must be an array of directory names');
   for (const d of dirs) {
-    if (!/^[a-z][a-z0-9-]*$/.test(d) || ['clone', 'head', 'dirty', 'ids', 'top'].includes(d)) {
+    if (!/^[a-z][a-z0-9-]*$/.test(d) || ['clone', 'head', 'dirty', 'ids', 'top', 'links'].includes(d)) {
       throw new Error(`prepareClone: dirs entry ${JSON.stringify(d)} is not a plain directory name, or collides with a key of the result`);
     }
   }
@@ -341,13 +436,15 @@ export function prepareClone({ cwd, log = () => {}, unit, tool, root, drop = [],
         throw new Error('prepareClone: setup must be synchronous — it returned a promise');
       }
     }
+    // After setup, so what a patch adds goes too; before the .git copy, so the removal is in no diff.
+    const taken = takeOut(clone, { env, config: CLONE_CONFIG, agentFiles });
     // The diff is taken against this copy of the fresh .git, in OUT, which no sandboxed command can read or write.
     cpSync(join(clone, '.git'), join(runDir, 'out', 'git'), { recursive: true });
     const head = git([...CLONE_CONFIG, '-C', clone, 'rev-parse', '--short', 'HEAD'], { env }).trim();
     const idOf = (p) => { const st = lstatSync(p); return { dev: st.dev, ino: st.ino }; };
     const ids = { clone: idOf(clone), ...Object.fromEntries(dirs.filter((d) => d !== 'out').map((d) => [d, idOf(made[d])])) };
     log(`${tool} clone of ${top} at ${head}${dirty ? ' (the work tree had uncommitted changes, not in the clone)' : ''}: ${clone} — LFS files are pointers, not content`);
-    return { runDir, clone, ...made, head, dirty, ids, top };
+    return { runDir, clone, ...made, head, dirty, ids, top, ...taken };
   } catch (e) {
     removeRun(runDir);
     throw e;

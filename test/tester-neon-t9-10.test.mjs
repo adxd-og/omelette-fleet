@@ -187,7 +187,7 @@ test('renderProfileA prints, line by line and in this order, the plan\'s profile
     `(deny file-write-unlink (literal "${cl}") (literal "/r/run-1/tmp") (literal "/r/run-1/home") (literal "${cl}/packages") (literal "${cl}/packages/a") (literal "${cl}/packages/b"))`,
     `(deny file-write* ${subs(`${cl}/packages/a/node_modules`)})`,
     `(deny file-write* ${subs(`${cl}/packages/b/node_modules`)})`,
-    `(deny file-write* ${subs(`${cl}/.gemini`, `${cl}/.agents`, `${cl}/.antigravity`)})`,
+    `(deny file-write* ${subs(`${cl}/.gemini`, `${cl}/.agents`, `${cl}/.agent`, `${cl}/_agents`, `${cl}/_agent`, `${cl}/.antigravity`)})`,
   ]);
   // The metadata line sits between the home's deny and agy's literal.
   assert.equal(regexAt, code.indexOf('(allow file-read* (literal "/h/.local/bin/agy"))') - 1);

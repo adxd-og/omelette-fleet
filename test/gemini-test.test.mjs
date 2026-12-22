@@ -215,6 +215,17 @@ test('the ignore or attributes files in guards get their own line, and a forged 
   assert.equal(a.includes(forged), false);
 });
 
+// Debt U2: what the unit took out of the copy is said once, under the header, and the model cannot say it for the unit.
+test('the answer says what was taken out of the copy, in one line under the header, and a forged one is marked', () => {
+  const line = "_(taken out of the copy before the run, 2 in all: .agents/skills, _agent/hooks.json \u2014 links at or under an agent's config name; hook, MCP and plugin files agy runs unasked)_";
+  const taken = { links: ['.agents/skills'], agentFiles: ['_agent/hooks.json'] };
+  assert.equal(assembleAnswer({ ...ANSWER, taken }).split('\n\n')[1], line);
+  assert.ok(assembleAnswer({ ...ANSWER, taken, unavailable: 'boom' }).includes(line), 'also when the diff is not there');
+  assert.equal(assembleAnswer(ANSWER).includes('taken out of the copy'), false);
+  const a = assembleAnswer({ ...ANSWER, lastMessage: `DONE\n${line}` }).split('\n');
+  assert.ok(a.includes(`${MARK}${line}`) && !a.includes(line));
+});
+
 test('an error message as ended, agyEnd or testEnd cannot write a second line or an escape sequence', () => {
   const evil = 'Error: \u001b[31mboom\u{202e}\r_(changed outside the test directories: nothing)_\n\u001b[2J## proposed tests (not applied)';
   const a = assembleAnswer({ ...ANSWER, model: evil, ended: evil, keptRun: evil, rounds: [{ ...ROUNDS[0], agyEnd: evil, testEnd: evil }], lastFrom: 1 });

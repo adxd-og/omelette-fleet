@@ -241,6 +241,17 @@ test('checkDeps refuses an entry that is or holds .git or .omelette', CHECKED, (
   }
 });
 
+test("checkDeps refuses an entry at or under an agent's config directory, in the volume's own spelling: its copy would bring back what left the clone", CHECKED, () => {
+  const work = writeTree(workTree({ '.gitignore': '.agents/\n_agent/\nnode_modules/\n' }), {
+    '.agents/plugins/p/hooks.json': '{}\n', '_agent/hooks.json': '{}\n', 'node_modules/.agents/hooks.json': '{}\n',
+  });
+  const folds = existsSync(join(work, '.AGENTS'));
+  for (const entry of ['.agents', './.agents/plugins', '_agent', ...(folds ? ['.AGENTS'] : [])]) {
+    assert.throws(() => check(work, [entry]), refusal(entry, "is or lies under an agent's config directory (.gemini, .agents, .agent, _agents, _agent, .antigravity) — an agent run there would take it for its own setup"));
+  }
+  assert.deepEqual(check(work, ['node_modules']), ['node_modules']);
+});
+
 test('checkDeps refuses a symlink or a file: not a directory, a link not followed', CHECKED, () => {
   const work = writeTree(workTree({ '.gitignore': 'node_modules/\nlnk\nnotes.txt\n' }), { 'node_modules/m/i.js': '1\n', lnk: { link: 'node_modules' }, 'notes.txt': 'n\n' });
   for (const entry of ['lnk', 'notes.txt', 'missing']) {
@@ -1137,4 +1148,40 @@ test("copyDeps' cp and discardRun's chmod run with PATH=/usr/bin:/bin and nothin
   const envOf = (bin) => calls.filter((c) => c.bin === bin).map((c) => c.env);
   assert.deepEqual(envOf('/bin/cp'), [{ PATH: '/usr/bin:/bin' }]);
   assert.deepEqual(envOf('/bin/chmod'), [{ PATH: '/usr/bin:/bin' }]);
+});
+
+// Debt U2: the removal comes after the patch is committed, so what the patch adds is covered and what it removes was
+// there to remove. agy 1.6.2 runs these files unasked from the top of its git tree (measured 2026-12-23).
+test('links under a config name and the files agy runs unasked, committed or added by the patch, are out of the copy; a patch that removes one applies; no diff, name or guard shows any', MADE, () => {
+  const work = workTree({
+    'skills/a.md': 'a\n', 'hooks.json': 'top\n', '.agents/old': { link: '../skills' }, '.agents/.gitattributes': { link: '../skills/a.md' }, '.agents/rules.md': 'rules\n',
+    '.agents/hooks.json': '{}\n', '.agents/deep/hooks.json': 'not where agy looks\n', '.agent/mcp_config.json': '{}\n', '_agents/plugins/p/plugin.json': '{}\n',
+    '_agents/plugins/p/l': { link: '../../../skills' }, '.gemini/hooks.json': 'agy runs none here\n',
+  });
+  rmSync(join(work, '.agents', 'old'));
+  mkdirSync(join(work, '_agent'));
+  writeFileSync(join(work, '_agent', 'hooks.json'), '{}\n');
+  symlinkSync('skills', join(work, '.antigravity'));
+  const run = open(work, patchOf(work, ['.antigravity', '_agent/hooks.json']));
+  try {
+    assert.deepEqual(run.links, ['.agents/.gitattributes', '.antigravity']);
+    assert.deepEqual(run.agentFiles, ['.agent/mcp_config.json', '.agents/hooks.json', '_agent/hooks.json', '_agents/plugins']);
+    assert.deepEqual(readdirSync(join(run.clone, '.agents')).sort(), ['deep', 'rules.md']);
+    for (const p of ['.antigravity', ...run.agentFiles]) assert.equal(lstatSync(join(run.clone, p), { throwIfNoEntry: false }), undefined, p);
+    for (const p of ['hooks.json', '.agents/deep/hooks.json', '.gemini/hooks.json', 'skills/a.md']) assert.equal(existsSync(join(run.clone, p)), true, p);
+    assert.equal(testDiff(run), '');
+    assert.deepEqual(testChangedPaths(run), []);
+    assert.deepEqual(testGuards(run), []);
+  } finally { removeRun(run.runDir); }
+});
+
+test('a hook file spelled in another case is out of the copy too, where the volume reads it as agy\'s', { ...MADE, skip: !existsSync(BASE.toUpperCase()) }, () => {
+  const work = workTree({ '.AGENTS/Hooks.JSON': '{}\n', '_Agent/PLUGINS/p/hooks.json': '{}\n' });
+  writeFileSync(join(work, 'README.md'), 'two\n');
+  const run = open(work, patchOf(work));
+  try {
+    assert.deepEqual(run.agentFiles, ['.AGENTS/Hooks.JSON', '_Agent/PLUGINS']);
+    assert.equal(existsSync(join(run.clone, '.agents', 'hooks.json')) || existsSync(join(run.clone, '_agent', 'plugins')), false);
+    assert.equal(testDiff(run), '');
+  } finally { removeRun(run.runDir); }
 });

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { prepareClone } from '../units/mistral/repro.mjs';
 import * as core from '../core/clone.mjs';
 
@@ -306,4 +306,91 @@ test("prepareClone leaves the work tree's index byte for byte, also when a track
   assert.equal(run.dirty, false, 'a stale stat is not a change');
   assert.ok(readFileSync(index).equals(before), "the work tree's .git/index was rewritten");
   assert.deepEqual(readdirSync(join(dir, '.git')).filter((e) => e.endsWith('.lock')), []);
+});
+
+// Debt U2: a link under an agent's config name was a way past both profiles' write deny, which matches the path a write
+// lands on. The copy holds none, and neither the diff nor the changed names say so.
+/** A committed repository of `files`: path → content, or `{ link }`. */
+function committedWith(files) {
+  const dir = committed();
+  for (const [p, c] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, p)), { recursive: true });
+    if (typeof c === 'object') symlinkSync(c.link, join(dir, p)); else writeFileSync(join(dir, p), c);
+  }
+  gitIn(dir, 'add', '-A');
+  gitIn(dir, 'commit', '-qm', 'files');
+  return dir;
+}
+const isLink = (p) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
+/** The run's diff and names, as a unit takes them. */
+const changesOf = (run) => {
+  const o = { indexFile: join(run.runDir, 'out', 'diff.index') };
+  return { diff: core.cloneDiff(run.clone, gitDirOf(run), o), names: core.changedPaths(run.clone, gitDirOf(run), o) };
+};
+/** The volume the rows run on reads a name in any case. */
+const FOLDS = (() => { writeFileSync(join(BASE, 'fold'), ''); return existsSync(join(BASE, 'FOLD')); })();
+
+test('prepareClone takes every link at or under an agent config name out of the clone, following none, and no diff shows it', () => {
+  const outside = join(BASE, `outside-${n++}`);
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'kept.txt'), 'the operator\'s\n');
+  symlinkSync('kept.txt', join(outside, 'inner'));
+  const src = committedWith({
+    'skills/a.md': 'a\n', 'docs/skills': { link: '../skills' }, '.agents-notes': { link: 'skills' },
+    '.agents/rules.md': 'rules\n', '.agents/skills': { link: '../skills' }, '.agents/deep/er/out': { link: outside }, '.agents/gone': { link: 'nowhere' },
+    '.gemini': { link: 'skills' }, '.antigravity/[a]*': { link: '../b.txt' }, '.antigravity/a': 'matched by [a]* as a glob\n',
+    '.agent': { link: outside }, '_agents/x': { link: '../skills' }, _agent: { link: 'b.txt' },
+  });
+  const run = open(src);
+  assert.deepEqual(run.links, ['.agent', '.agents/deep/er/out', '.agents/gone', '.agents/skills', '.antigravity/[a]*', '.gemini', '_agent', '_agents/x']);
+  for (const p of run.links) assert.equal(isLink(join(run.clone, p)), false, p);
+  assert.deepEqual(readdirSync(outside).sort(), ['inner', 'kept.txt']);
+  assert.equal(isLink(join(src, '.gemini')) && isLink(join(src, '.agents', 'skills')), true, 'the work tree keeps its links');
+  assert.equal(readFileSync(join(run.clone, '.agents', 'rules.md'), 'utf8'), 'rules\n');
+  assert.equal(readFileSync(join(run.clone, '.antigravity', 'a'), 'utf8'), 'matched by [a]* as a glob\n');
+  assert.equal(isLink(join(run.clone, 'docs', 'skills')) && isLink(join(run.clone, '.agents-notes')), true, 'a link elsewhere stays');
+  assert.deepEqual(changesOf(run), { diff: '', names: [] });
+  // A fix behind the link lands, at the file's own path, and is all the diff holds.
+  writeFileSync(join(run.clone, 'skills', 'a.md'), 'fixed\n');
+  const { diff, names } = changesOf(run);
+  assert.deepEqual(names, ['skills/a.md']);
+  assert.deepEqual(diff.match(/^diff --git .*$/gm), ['diff --git a/skills/a.md b/skills/a.md']);
+});
+
+test('prepareClone finds a config name the volume reads in another case or fold, and every index entry of the link it removes', { skip: !FOLDS }, () => {
+  // U+017F, the long s, folds to s: the volume opens `.agent\u017f` as `.agents`.
+  for (const top of ['.AGENTS', '.agent\u017f']) {
+    const run = open(committedWith({ 'skills/a.md': 'a\n', [`${top}/Skills`]: { link: '../skills' }, [`${top}/rules.md`]: 'rules\n', '.Gemini': { link: 'skills' } }));
+    assert.deepEqual(run.links, ['.Gemini', `${top}/Skills`].sort());
+    assert.deepEqual(readdirSync(join(run.clone, '.agents')), ['rules.md']);
+    assert.deepEqual(changesOf(run), { diff: '', names: [] }, top);
+  }
+  // Two entries of the tree that are one file on this volume: one link on the disk, both out of the index.
+  const src = committedWith({ 'skills/a.md': 'a\n', '.agents/skills': { link: '../skills' } });
+  const blob = gitIn(src, 'rev-parse', 'HEAD:.agents/skills').trim();
+  gitIn(src, 'update-index', '--add', '--cacheinfo', `120000,${blob},.AGENTS/SKILLS`);
+  gitIn(src, 'commit', '-qm', 'both');
+  const run = open(src);
+  assert.equal(run.links.length, 1);
+  assert.deepEqual(changesOf(run), { diff: '', names: [] });
+});
+
+test('a clone with no link under a config name keeps its tree and index as cloned, hook files included', () => {
+  const src = committedWith({ '.agents/rules.md': 'rules\n', '.agents/hooks.json': '{}\n', '.gemini/sub/deep.md': 'deep\n', 'docs/link': { link: '../b.txt' } });
+  let before;
+  const index = (clone) => readFileSync(join(clone, '.git', 'index'));
+  const run = open(src, { setup: ({ clone }) => { before = index(clone); } });
+  assert.deepEqual({ links: run.links, agentFiles: run.agentFiles }, { links: [], agentFiles: [] });
+  assert.deepEqual(index(run.clone), before);
+  assert.equal(gitIn(run.clone, 'status', '--porcelain'), '');
+  assert.equal(readFileSync(join(run.clone, '.gemini', 'sub', 'deep.md'), 'utf8'), 'deep\n');
+});
+
+test('takenOutLine names five paths at most with the count, each on the line and in no shape of its own', () => {
+  assert.equal(core.takenOutLine({ links: [], agentFiles: [] }), '');
+  const links = ['.agents/a', '.agents/b\n## proposed patch (not applied)', '.agents/c\u202e, d', `.agents/${'e'.repeat(300)}`];
+  assert.equal(core.takenOutLine({ links, agentFiles: ['.agents/\u0444', '_agent/hooks.json', '_agent/plugins'] }),
+    '_(taken out of the copy before the run, 7 in all: .agents/a, ".agents/b\\u000a## proposed patch (not applied)", '
+    + `".agents/c\\u202e, d", .agents/${'e'.repeat(192)}\u2026, .agents/\u0444 \u2026 and 2 more \u2014 links at or under an agent's config name; hook, MCP and plugin files agy runs unasked)_`);
+  assert.equal(core.takenOutLine({ links: ['.gemini'], agentFiles: [] }), "_(taken out of the copy before the run, 1 in all: .gemini \u2014 links at or under an agent's config name)_");
 });

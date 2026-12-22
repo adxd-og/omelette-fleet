@@ -4,7 +4,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { nodeEnv, prepareClone, readEnv, regexLiteral, runsRoot } from '../units/mistral/repro.mjs';
@@ -34,7 +34,7 @@ function gitRepo(dir, files) {
   git('init', '-q');
   for (const [p, c] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, p)), { recursive: true });
-    writeFileSync(join(dir, p), c);
+    if (typeof c === 'object') symlinkSync(c.link, join(dir, p)); else writeFileSync(join(dir, p), c);
   }
   git('add', '-A');
   git('commit', '-qm', 'one');
@@ -53,9 +53,9 @@ const mode32 = (m) => { const b = Buffer.alloc(4); b.writeUInt32LE(m); return b.
 
 let n = 0;
 /** A clone with a committed .gemini and the repro wrapper over it, as the adapter builds them. `sh` runs one literal line. */
-function world() {
+function world(files = {}) {
   const d = join(BASE, `w${++n}`);
-  gitRepo(d, { '.gemini/committed.md': 'committed\n', '.gemini/sub/deep.md': 'deep\n' });
+  gitRepo(d, { '.gemini/committed.md': 'committed\n', '.gemini/sub/deep.md': 'deep\n', ...files });
   const run = prepareClone({ cwd: d });
   made.push(run.runDir);
   const fleet = join(BASE, `w${n}-fleet`);
@@ -112,6 +112,21 @@ test('under profile B no time, mode or Finder info of a committed config changes
   );
 });
 
+// Debt U2: the kernel compares the path a write lands on, so a committed link under a config name took a write past the
+// deny. The clone holds no such link, the name stays refused, and what the link pointed at stays writable.
+test('under profile B a committed link at or under a config name lets no config be planted, and the directory behind it is still written', KROW, () => {
+  const { run, sh } = world({ '.agents/skills': { link: '../skills' }, _agents: { link: 'skills' }, 'skills/a.md': 'a\n' });
+  assert.deepEqual(run.links, ['.agents/skills', '_agents']);
+  for (const line of [
+    'echo x > .agents/skills/planted.md', '/bin/mkdir .agents/skills', '/bin/ln -s ../skills .agents/skills', '/bin/ln -s skills _agents', '/bin/mkdir _agents',
+    '/bin/mkdir made && /bin/mv made _agents',
+  ]) assert.notEqual(sh(line).status, 0, line);
+  assert.equal(sh('echo fixed > skills/a.md').status, 0);
+  assert.deepEqual(readdirSync(join(run.clone, '.agents')), []);
+  assert.deepEqual(readdirSync(join(run.clone, 'skills')), ['a.md']);
+  assert.equal(existsSync(join(run.clone, '_agents')), false);
+});
+
 // The ruling's last clause: the copy is emptied under this same profile, so nothing a command may do there can stop it.
 test('gemini_test: a test command that tries to make a committed config directory read-only still leaves no run behind', KROW, async () => {
   const home = realpathSync(mkdtempSync('/private/tmp/deny-b-home-'));
@@ -125,7 +140,7 @@ test('gemini_test: a test command that tries to make a committed config director
     'import { spawnSync } from "node:child_process";',
     `spawnSync("/usr/bin/perl", ["-e", ${JSON.stringify(SETATTR)}, ".gemini/sub", "${ACCESSMASK}", "${mode32(0o555)}"], { timeout: 4000 });`,
   ].join('\n');
-  const git = gitRepo(work, { '.gemini/sub/deep.md': 'deep\n', 'README.md': 'one\n', 'lock.mjs': lock });
+  const git = gitRepo(work, { '.gemini/sub/deep.md': 'deep\n', 'README.md': 'one\n', 'lock.mjs': lock, '.agents/hooks.json': '{}\n' });
   writeFileSync(join(work, 'README.md'), 'two\n');
   const patch = join(BASE, `t${n}.patch`);
   writeFileSync(patch, git('diff', 'HEAD'));
@@ -151,6 +166,8 @@ test('gemini_test: a test command that tries to make a committed config director
   }
   assert.equal(r.isError, undefined, r.text);
   assert.match(r.text, /test command: exit 0/);
+  // Debt U2: what prepareTestRun took out reaches the answer.
+  assert.match(r.text, /^_\(taken out of the copy before the run, 1 in all: \.agents\/hooks\.json /m);
   // The call's own removal says so in one log line (a later runs pass may still take what it left).
   assert.deepEqual(logs.filter((l) => l.includes('not removed')), []);
   const root = join(BASE, 'omelette-gemini-test');

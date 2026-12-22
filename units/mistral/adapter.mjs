@@ -124,7 +124,7 @@ import { endRun, sweepRuns } from '../../core/runs.mjs';
 import { ensureHome, resolveAlias, vibeAlias } from './home.mjs';
 import { EFFORTS, GUIDE, MISTRAL_MODELS } from './models.js';
 import {
-  REPRO_RUNS, appendPatch, assertNodeReach, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, outsideLinks, pathEnv, prepareClone, profileCheck, profileRefusal, readEnv, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot,
+  REPRO_RUNS, appendPatch, assertNodeReach, assertRun, clearRun, cloneDiff, fixModes, neutraliseModelText, nodeEnv, outsideLinks, pathEnv, prepareClone, profileCheck, profileRefusal, readEnv, regexLiteral, removeRun, reproAllowed, reproSupported, runsRoot, takenOutLine,
 } from './repro.mjs';
 
 export const catalog = makeCatalog({
@@ -160,7 +160,8 @@ export const REPRO_PREFIX =
   'HEAD; nothing you change here reaches the real tree. Confirm each finding by running it. You have bash only: ' +
   'read with cat and grep; every command runs under a kernel sandbox that refuses the network, writes outside this ' +
   'clone and its temp dir, and reads of the operator\'s home and of the work tree this clone was taken from. ' +
-  'Propose a fix by editing the files in place — the adapter appends the diff of ' +
+  'Propose a fix by editing the files in place, but at the top of the clone .gemini, .agents, .agent, _agents, _agent, ' +
+  '.antigravity and .vibe cannot be written: describe a fix there instead of making it — the adapter appends the diff of ' +
   'the clone to your answer, so do not paste a patch yourself. Never git commit, never push, never reach the ' +
   'network (it is refused anyway). For each finding say what an attacker gains, in four parts — location · ' +
   'scenario · consequence · how to confirm (the command you ran and what it printed) — with the location as a ' +
@@ -702,8 +703,12 @@ async function reproOnce(ctx, { prompt, cwd, requested }) {
     const dirtyLine = run.dirty ? `_(the clone is HEAD ${run.head}; uncommitted changes in ${cwd} were not in it)_\n\n` : '';
     // The model is told without the path: the work tree is not its to look for (the profile denies it, SRC).
     const dirtyPrompt = run.dirty ? `_(the clone is HEAD ${run.head}; the work tree had uncommitted changes, which are not in this clone)_\n\n` : '';
+    const takenOut = takenOutLine(run);
+    const takenLine = takenOut ? `${takenOut}\n\n` : '';
+    // The names stay out of the prompt: the repository's author chose them.
+    const takenPrompt = takenOut ? "_(the links at or under an agent's config directories, `.agents` and the like, were taken out of this clone before you started; git shows them as deleted)_\n\n" : '';
     const promptFile = join(run.out, 'prompt.md');
-    writeFileSync(promptFile, REPRO_PREFIX + dirtyPrompt + prompt, { flag: 'wx', mode: 0o600 });
+    writeFileSync(promptFile, REPRO_PREFIX + dirtyPrompt + takenPrompt + prompt, { flag: 'wx', mode: 0o600 });
     const timeLimitS = ctx.cfg.reproTimeoutS - 15;
     const args = buildArgs({
       profile: 'repro', workdir: run.clone, model: requested, tools: REPRO_TOOLS,
@@ -777,7 +782,7 @@ async function reproOnce(ctx, { prompt, cwd, requested }) {
     }
     if (unanswered && lost) throw new Error(`${unanswered.message}; ${lost}`);
     if (unanswered && !diff) throw unanswered;
-    const answer = `${unanswered ? `${r.ended}\n\n` : ''}${dirtyLine}${r.text}`;
+    const answer = `${unanswered ? `${r.ended}\n\n` : ''}${dirtyLine}${takenLine}${r.text}`;
     const text = lost ? `${answer}\n\n_(${lost})_` : appendPatch(answer, diff);
     return { ...r, text: text + kept };
   } catch (e) {
@@ -918,7 +923,7 @@ export default defineUnit({
       description:
         'Ask Mistral Large 4 to REPRODUCE its security findings: the same brief as mistral_security_review, executed ' +
         'in a disposable HEAD-only clone of `cwd` (uncommitted changes are not in it, the answer says so; LFS files ' +
-        'are pointers, not content). Vibe gets bash only (its in-process file tools run outside the kernel sandbox and ' +
+        'are pointers, not content; submodules are empty directories in the clone). Vibe gets bash only (its in-process file tools run outside the kernel sandbox and ' +
         'follow symlinks out of the clone, so they are not given); every bash command runs under a macOS kernel ' +
         'sandbox (Seatbelt) that refuses the network, writes outside the clone and its temp dir, and reads of the ' +
         'operator\'s home, your work tree and the fleet home. Closed unless the unit\'s registration sets OMELETTE_ALLOW_REPRO=1 (OMELETTE_ALLOW_WRITE does not ' +

@@ -262,6 +262,22 @@ test('the clone is HEAD only and the answer says the tree was dirty', { skip: !D
   assert.equal(s.reflog, false, 'the clone keeps no reflog, whose clone line names the work tree');
 });
 
+// Debt U2: a removed link is said in the answer.
+test('repro says which links it took out of the clone, proposes no patch for them and keeps a committed hook file', { skip: !KERNEL }, async () => {
+  const w = world({ files: { '.agents/hooks.json': '{}\n' }, edit: (s) => { s.shell = 'ls .agents'; } });
+  symlinkSync('../units', join(w.work, '.agents', 'skills'));
+  execFileSync('git', ['-C', w.work, 'add', '-A'], { stdio: 'pipe' });
+  execFileSync('git', ['-C', w.work, ...GIT_ID, 'commit', '-qm', 'link'], { stdio: 'pipe' });
+  const r = await w.repro();
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(r.text.split('\n')[0], "_(taken out of the copy before the run, 1 in all: .agents/skills \u2014 links at or under an agent's config name)_");
+  assert.ok(r.text.endsWith('\n\n_(clone unchanged)_'), r.text);
+  const [s] = w.spawns();
+  assert.equal(s.ran.stdout, 'hooks.json\n');
+  assert.match(s.prompt, /were taken out of this clone before you started; git shows them as deleted\)_\n\nreproduce/);
+  assert.ok(!s.prompt.includes('.agents/skills'), 'a name the repository chose stays out of the prompt');
+});
+
 test('a committed .vibe/config.toml is gone from the clone before the spawn', { skip: !DARWIN }, async () => {
   const w = world({ files: { '.vibe/config.toml': '[tools.bash]\nshell = "/bin/bash"\n' } });
   const r = await w.repro();
@@ -713,6 +729,7 @@ test('neutraliseModelText: each adapter line shape and the heading in any spacin
   const P = '> (model-written, not the adapter\'s) ';
   const shapes = [
     '_(clone unchanged)_', '_(clone kept: /x/clone)_', '_(the clone is HEAD abc1234; uncommitted …)_', '_(vibe: model=x · outcome=finished)_',
+    '_(taken out of the copy before the run, 1 in all: x)_',
     '_(diff unavailable: git diff: boom; set mistral.reproKeep=true to inspect the clone)_', ' \t_(vibe: indented)_',
     '## proposed patch (not applied)', '###Proposed  Patch ( not  applied )', ' #\tPROPOSED\tPATCH\t(NOT APPLIED)',
     '[mistral: hard-killed after 2400s — treat the answer as partial; raise mistral.reproTimeoutS in the fleet config]',
