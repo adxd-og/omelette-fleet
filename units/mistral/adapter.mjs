@@ -842,7 +842,7 @@ export default defineUnit({
   builtin: { model: 'mistral-large-4-0-3', effort: 'high', timeoutS: 1500, maxTurns: 150, outputCap: 400000 },
   extraSchema: {
     reproTimeoutS: { type: 'posint', default: 2400 },
-    // Dollars, Vibe's estimate: a stop for a runaway run on a priced row, not a bill (GLM-5.3's replay was est. $2.84).
+    // Dollars, Vibe's estimate: a stop for a runaway run on a priced row, not a bill (GLM-5.3's replay was est. $2.84 at the catalog's rates of its day, $1.88 at the ones rendered now).
     maxPrice: { type: 'posint', default: 10 },
     reproMaxPrice: { type: 'posint', default: 10 },
     reproKeep: { type: 'boolean', default: false },

@@ -31,7 +31,10 @@
  * names, thinking levels (low | high | max), temperature 1.0 and
  * `auto_compact_threshold` 400000 are that catalog's. It carries no prices any
  * more, so their prices are the list's (docs.mistral.ai, inference pricing,
- * read 2026-12-18), and so is GLM-5.3's cached rate.
+ * read 2026-12-18), and so is GLM-5.3's cached rate ($0.14, read again 2026-12-22 at
+ * docs.mistral.ai/inference/pricing; the catalog cache still carries no price). The
+ * replay's "Vibe est. $2.84" (0.40 M fresh, 8.00 M cached, 45 k out) was priced by the
+ * catalog of its day, about $0.26 per 1M cached; at the rates rendered now it is $1.88.
  *
  * WHAT THE CAP MEASURES — `priceCached` is rendered as `cached_input_price` on
  * every priced row that has one (Vibe 3.2.1's ModelConfig reads the key; unset,
