@@ -793,7 +793,7 @@ describe('an agent that ends without a SubagentStop', () => {
     const { world, clock, tool } = await spawned($, on, SPAWN, [LISTED])
 
     tool.answer = new Promise(() => undefined)
-    void $.tool.call({ tool: 'mcp__orion-grok__grok_code_review', prompt: 'review', cwd: '/home/op/work', agentId: SPAWNED.agentId } as never)
+    void $.tool.call({ tool: 'mcp__orion-grok__grok_code_review', prompt: 'review', cwd: '/home/op/work', agentId: SPAWNED.agentId } as never).catch(() => undefined)
     await clock.settle()
     expect(world.statuses.at(-1)).toBe('fleet: coder-medium, grok 0:00')
     world.agents = []
@@ -912,7 +912,7 @@ describe('an agent that ends without a SubagentStop', () => {
     await step($ as never, undefined, 'xhigh')
     expect(nodeOf(world, SPAWNED.agentId)?.status, 'just back from it').toBe('running')
     tool.answer = new Promise(() => undefined)
-    void call()
+    void call().catch(() => undefined)
     await clock.settle()
     await clock.advance(120 * MIN + 1)
     await step($ as never, undefined, 'high')
