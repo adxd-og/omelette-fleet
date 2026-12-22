@@ -93,13 +93,16 @@
  *   interpreter throw, an empty or cut-open answer — is answered by the newest
  *   image in the run's OWN temp directory (newestImage), partial.
  *
- * QUOTA — Antigravity exhaustion is detected ONLY on failed turns (non-zero
- * exit / empty output / hard-kill), and read ONLY from stderr and the envelope's
- * own error fields (ERROR_FIELDS), never from the answer: an answer, whole or
- * cut short, can legitimately DISCUSS quotas and must never be misread as an
- * empty bucket — that exact false positive happened once. A run whose quota ran
- * out with text already produced keeps the text, partial, the empty bucket named
- * under it; only a run with no text throws. Two callers have no use for such a
+ * QUOTA — Antigravity exhaustion is read from the envelope's own error fields
+ * (ERROR_FIELDS) on every turn, one agy calls a success included, and from
+ * stderr on failed turns only (non-zero exit / empty output / hard-kill). It is
+ * never read from the answer: an answer, whole or cut short, can legitimately
+ * DISCUSS quotas and must never be misread as an empty bucket — that exact false
+ * positive happened once. One stdout is not an answer: what a run that exited
+ * non-zero printed with no envelope, in ERROR_TEXT_MAX bytes at most, is its
+ * error message, and is read too. A run whose quota ran out with text already
+ * produced keeps the text, partial, the empty bucket named under it; a run with
+ * no text, or with that message alone, throws. Two callers have no use for such a
  * text and answer the quota error anyway: gemini_image with no file on disk, and
  * a deep-research decomposition, whose every later stage would meet the same
  * empty bucket.
@@ -267,12 +270,15 @@ const promptTooLong = (size, why) =>
  */
 const ERROR_FIELDS = ['status', 'error', 'finished_reason'];
 
-/** Does a failed run say its quota is empty? Read from stderr and the envelope's error fields, never from an answer. */
-function saysExhausted(stderr, parsed) {
-  const fields = parsed ? ERROR_FIELDS.map((k) => parsed[k]).filter(Boolean) : [];
-  const said = [stderr, ...fields.map((v) => (typeof v === 'string' ? v : JSON.stringify(v)))].join('\n');
-  return EXHAUSTED_PATTERNS.some((re) => re.test(said));
-}
+/** What the envelope's error fields say, a line each; '' with no envelope. */
+const errorFieldsOf = (parsed) => (parsed ? ERROR_FIELDS.map((k) => parsed[k]).filter(Boolean) : [])
+  .map((v) => (typeof v === 'string' ? v : JSON.stringify(v))).join('\n');
+
+/** The most bytes of a stdout with no envelope that are an error message: one is short, an answer that was paid for is not. */
+const ERROR_TEXT_MAX = 2048;
+
+/** Does this text say the quota is empty? For what a run says of itself — never for an answer (QUOTA above). */
+const saysExhausted = (text) => EXHAUSTED_PATTERNS.some((re) => re.test(text));
 
 /**
  * The kind of every tool call agy refused, one per entry of `denied_actions`: an entry that is a string, or the first
@@ -312,7 +318,7 @@ const withDenied = (r) => (r.denied.length ? `${r.text || EMPTY_RESPONSE}\n\n${d
  *   spawned under and is quoted in the messages, because raising it is the fix.
  * @returns {{text:string, structured:*, usage:*, status:string, denied:string[], partial?:boolean, exhausted?:string}}
  *   denied: the kinds of the tool calls agy refused (deniedKinds); the text does not mention them.
- *   exhausted: the quota error a run with no text throws, on a run that kept its text; absent on every other.
+ *   exhausted: the quota error a run with no text throws, on a run that kept its text (always partial); absent on every other.
  */
 export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = OUTPUT_CAP, claude = false }) {
   const { stdout: out, stderr: errBuf, code, killed } = res;
@@ -337,21 +343,26 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
   // cut open and `answer` is the raw fail-open fragment — never an answer.
   const fragmentOnly = !!capped && !parsed;
   // Success path first: exit 0 + a non-empty answer + not hard-killed + agy
-  // itself reporting success — a SUCCESSFUL answer is never scanned for
-  // exhaustion (answers ABOUT quotas must not be misread as an empty bucket).
-  if (code === 0 && answer && !killed && !fragmentOnly && (!status || status === 'SUCCESS')) {
+  // itself reporting success, in its error fields too — the answer is never
+  // scanned for exhaustion (answers ABOUT quotas must not be misread as an empty
+  // bucket), and neither is the stderr of a turn that succeeded.
+  const emptyBucket = saysExhausted(errorFieldsOf(parsed));
+  if (code === 0 && answer && !killed && !fragmentOnly && !emptyBucket && (!status || status === 'SUCCESS')) {
     return cap(result);
   }
+  // A short stdout with no envelope, from a run that exited non-zero, is agy's
+  // error message. A capped one may be the end of an answer.
+  const quotaMessage = !!code && !parsed && !capped && Buffer.byteLength(out, 'utf8') <= ERROR_TEXT_MAX && saysExhausted(out);
   // Failed turn — now the exhaustion patterns disambiguate the CAUSE. With text
   // in hand the empty bucket is a line under it, above the markers every path
-  // below adds; with none it is the error.
-  if (saysExhausted(errBuf, parsed)) {
+  // below adds; with none, or with the message alone, it is the error.
+  if (emptyBucket || quotaMessage || saysExhausted(errBuf)) {
     // A Claude run draws on Antigravity's separate Claude bucket, not Gemini's.
     // Both messages keep "quota exhausted" so isDeterministic skips the retry.
     const exhausted = claude
       ? 'Claude quota exhausted — Antigravity\'s Claude bucket is empty (separate from Gemini\'s, and small); try after it resets.'
       : 'Gemini quota exhausted — the Antigravity bucket is empty; try after the window resets.';
-    if (!answer || fragmentOnly) throw new Error(exhausted);
+    if (!answer || fragmentOnly || quotaMessage) throw new Error(exhausted);
     result.text = `${answer}\n\n_(${exhausted})_`;
     result.exhausted = exhausted;
   }
@@ -388,6 +399,9 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
     r = withPartial(r, partialMark('gemini', 'status', { status }));
   }
   if (code !== 0 && answer) r = withPartial(r, partialMark('gemini', 'exited', { code }));
+  // Exit 0 and SUCCESS, with the empty bucket in an error field: neither marker
+  // above says the text is partial, so this one does, by the reason.
+  if (r === result && result.exhausted) r = withPartial(r, partialMark('gemini', 'status', { status: 'quota exhausted' }));
   if (r !== result) return cap(r);
   // Exit 0 with NO output but a talkative stderr: agy "succeeded" without
   // producing anything, and the cause (typically a headless permission

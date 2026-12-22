@@ -130,12 +130,13 @@ test('deep research: a gather empty after its retry is listed with the failed ga
 
 test('interpretAgy: a cut-short answer ABOUT quotas is a partial answer, not an empty bucket', () => {
   const answer = 'The Gemini API quota limit is 60 rpm; RESOURCE_EXHAUSTED is what a caller past it reads.';
-  for (const [name, run, marker] of [
-    ['hard-killed', { killed: true, code: null }, /hard-killed after 360s/],
-    ['exit 3', { code: 3 }, /CLI exited 3/],
-    ['cancelled', { killed: true, cancelled: true, code: null }, /cancelled by the client/],
+  const long = `${answer} ${'And so on. '.repeat(200)}`;
+  for (const [name, run, marker, plain] of [
+    ['hard-killed', { killed: true, code: null }, /hard-killed after 360s/, answer],
+    ['exit 3', { code: 3 }, /CLI exited 3/, long],   // a short one is an error message: the next test
+    ['cancelled', { killed: true, cancelled: true, code: null }, /cancelled by the client/, answer],
   ]) {
-    for (const stdout of [said(answer).stdout, answer]) {
+    for (const stdout of [said(answer).stdout, plain]) {
       const r = interpretAgy(res({ stdout, ...run }), { timeoutS: 300 });
       assert.ok(r.text.startsWith(answer), `${name}: ${r.text}`);
       assert.match(r.text, marker);
@@ -147,6 +148,37 @@ test('interpretAgy: a cut-short answer ABOUT quotas is a partial answer, not an 
   assert.match(early.text, /^The Gemini API quota limit[\s\S]*status=TIMEOUT/);
   // A cap that cut the envelope open leaves a fragment of the answer: the cap is the cause, not the quota.
   assert.throws(() => interpretAgy(res({ stdout: `${answer}"}`, capped: true }), { timeoutS: 300, outputCap: 90 }), /exceeded the 90 char cap/);
+});
+
+test('interpretAgy: a short plain text on the stdout of a run that exited non-zero is its error message, read for the empty quota', () => {
+  const run = (stdout, over = {}) => interpretAgy(res({ stdout, code: 1, ...over }), { timeoutS: 300, outputCap: 90 });
+  const isQuota = (e) => e.message === EXHAUSTED;
+  const message = 'Error: RESOURCE_EXHAUSTED: Individual quota reached.';
+  assert.throws(() => run(`${message}\n`), isQuota);
+  assert.throws(() => run('{"error": "RESOURCE_EXHAUSTED"'), isQuota, 'a broken envelope is plain text');
+
+  // 2048 bytes, not characters, is the longest message; past it the text is an answer, kept.
+  const padded = (bytes) => `${message}é${'x'.repeat(bytes - message.length - 2)}`;
+  assert.throws(() => run(padded(2048)), isQuota);
+  const kept = run(padded(2049));
+  assert.deepEqual([kept.text, kept.partial, kept.exhausted], [`${padded(2049)}\n\n[gemini: CLI exited 1 — treat the answer as partial]`, true, undefined]);
+
+  // Never of a run that ended well, nor of the piece of an answer a cap left, nor a message about something else.
+  assert.equal(run(message, { code: 0 }).text, message);
+  assert.throws(() => run(`${message}"}`, { capped: true }), /exceeded the 90 char cap/);
+  assert.match(run('could not reach the server').text, /^could not reach the server\n\n\[gemini: CLI exited 1/);
+});
+
+test('interpretAgy: an error field that names the empty quota makes an answer partial whatever the status says, exit 0 and SUCCESS included', () => {
+  for (const fields of [{ error: 'RESOURCE_EXHAUSTED' }, { error: { code: 429, message: 'You have exhausted your quota' } }, { finished_reason: 'RESOURCE_EXHAUSTED' }, { status: undefined, error: 'RESOURCE_EXHAUSTED' }]) {
+    const r = interpretAgy(said('half an answer', fields), { timeoutS: 300 });
+    assert.ok(r.text.startsWith(`half an answer\n\n_(${EXHAUSTED})_\n\n[gemini: `), `${JSON.stringify(fields)}: ${r.text}`);
+    assert.match(r.text, PARTIAL_MARK_RE);
+    assert.deepEqual([r.partial, r.exhausted], [true, EXHAUSTED]);
+    assert.throws(() => interpretAgy(said('', fields), { timeoutS: 300 }), (e) => e.message === EXHAUSTED, JSON.stringify(fields));
+  }
+  const whole = interpretAgy(said('about RESOURCE_EXHAUSTED', { error: null, finished_reason: 'STOP' }), { timeoutS: 300 });
+  assert.deepEqual([whole.text, whole.partial, whole.exhausted], ['about RESOURCE_EXHAUSTED', undefined, undefined]);
 });
 
 test('interpretAgy: a run with no text whose envelope names the empty quota in an error field is exhausted', () => {
@@ -290,9 +322,17 @@ test('deep research: a synthesis that completed stands alone, whatever another s
   assert.equal(out.text, '[gemini: 1 of 4 stages returned partial answers]\n\n## Summary\nTHE REPORT');
 });
 
+/** The forms an empty quota takes beside `text`: a failed run, one agy calls a success, and an error message with no envelope. */
+const outOfQuota = (text, over = {}) => [
+  said(text, { status: 'ERROR', error: 'RESOURCE_EXHAUSTED', ...over }, { code: 3 }),
+  said(text, { error: 'RESOURCE_EXHAUSTED', ...over }),
+  res({ stdout: 'Error: RESOURCE_EXHAUSTED: Individual quota reached.\n', code: 1 }),
+];
+
 test('deep research: a decomposition that ran out of quota ends the call with the quota error, text or no text', async () => {
-  for (const text of ['{"subquestions":["alpha","beta"]}', '']) {
-    const r = deepRig({ decompose: said(text, { status: 'ERROR', error: 'RESOURCE_EXHAUSTED', structured_output: { subquestions: ['alpha', 'beta'] } }, { code: 3 }) });
+  const structured = { structured_output: { subquestions: ['alpha', 'beta'] } };
+  for (const decompose of [...outOfQuota('{"subquestions":["alpha","beta"]}', structured), ...outOfQuota('', structured)]) {
+    const r = deepRig({ decompose });
     const out = await deep(r);
     assert.deepEqual([out.isError, out.text], [true, `Gemini error: ${EXHAUSTED}`]);
     assert.deepEqual([r.spawns.length, r.attempts], [1, 1], 'nothing is spawned against the empty bucket');
@@ -300,8 +340,8 @@ test('deep research: a decomposition that ran out of quota ends the call with th
 });
 
 test('gemini_image: out of quota with no image saved is the quota error, whatever text came with it; a saved image is still the answer', async () => {
-  for (const text of ['I am about to draw', '']) {
-    const r = rig(() => said(text, { status: 'ERROR', error: 'RESOURCE_EXHAUSTED' }, { code: 3 }));
+  for (const answer of [...outOfQuota('I am about to draw'), ...outOfQuota('')]) {
+    const r = rig(() => answer);
     const out = await r.call('gemini_image', { prompt: 'a cat' });
     assert.deepEqual([out.isError, out.text], [true, `Gemini error: ${EXHAUSTED}`]);
     assert.equal(r.spawns.length, 1);
