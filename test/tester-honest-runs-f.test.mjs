@@ -23,14 +23,19 @@ after(() => rmSync(BASE, { recursive: true, force: true }));
 
 // ---- C: the PATH rule, rulings 1 -------------------------------------------------------------------------------------
 
+/** `dir` spelled in no denied place: by /var or /tmp on macOS, where every directory a test makes lies in one; by a link beside it elsewhere. */
+function respelled(dir, name) {
+  if (dir.startsWith('/private/')) return dir.slice('/private'.length);
+  symlinkSync(dir, join(BASE, name));
+  return join(BASE, name);
+}
+
 test('a PATH entry spelled outside every denied place that resolves into the home is kept, though the home lies under a denied place', () => {
   const T = join(BASE, 'c1-T');
   const home = join(T, 'home'); // the home itself lies under the denied T
   mkdirSync(join(home, '.nvm', 'bin'), { recursive: true });
-  const outside = join(BASE, 'c1-outside'); // BASE is no denied place for this T
-  mkdirSync(outside);
-  symlinkSync(join(home, '.nvm'), join(outside, 'nvm'));
-  assert.equal(pathWithoutDenied([join(outside, 'nvm', 'bin'), '/usr/sbin'].join(':'), { tmproot: T, home }), [join(outside, 'nvm', 'bin'), '/usr/sbin'].join(':'));
+  const entry = join(respelled(join(home, '.nvm'), 'c1-nvm'), 'bin');
+  assert.equal(pathWithoutDenied([entry, '/usr/sbin'].join(':'), { tmproot: T, home }), [entry, '/usr/sbin'].join(':'));
 });
 
 test('a home named by a link: an entry spelled under the link and resolving into the real home is kept; one resolving out of it, or into a sibling that shares the prefix, goes', () => {
@@ -38,8 +43,7 @@ test('a home named by a link: an entry spelled under the link and resolving into
   const realHome = join(T, 'home');
   const sibling = join(T, 'home-extra'); // shares the home's name as a prefix, is not inside it
   for (const d of [join(realHome, '.nvm', 'bin'), join(sibling, 'bin'), join(T, 'elsewhere', 'bin')]) mkdirSync(d, { recursive: true });
-  const link = join(BASE, 'c2-home-link');
-  symlinkSync(realHome, link);
+  const link = respelled(realHome, 'c2-home-link');
   symlinkSync(sibling, join(realHome, 'sib')); // inside the home, out of it
   symlinkSync(join(T, 'elsewhere'), join(link, 'out')); // spelled under the home link, resolves to a denied place outside it
   const inherited = [join(link, '.nvm', 'bin'), join(link, 'sib', 'bin'), join(link, 'out', 'bin'), join(sibling, 'bin'), '/usr/sbin'].join(':');

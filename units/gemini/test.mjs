@@ -85,7 +85,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, closeSync, existsSync, openSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { appendDiff, assertRun, longestRun, neutraliseModelText, removeRun } from '../../core/clone.mjs';
 import { reproAllowed } from '../../core/config.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
@@ -694,6 +694,11 @@ async function testCall(args, ctx) {
     const word = argv[0];
     const program = resolveProgram({ word, programs, deps, run, env });
     const needs = programNeeds({ word, program, env });
+    if (needs.interpreter === null) {
+      // An interpreter only such a place holds is one to refuse by its path (toolchainReach), not one that was not found.
+      const { interpreter } = programNeeds({ word: program, program });
+      if (interpreter !== null) Object.assign(needs, { interpreter, dirs: [...needs.dirs, dirname(interpreter)] });
+    }
     const top = realpathSync(run.top);
     for (const p of [needs.interpreter, ...needs.dirs]) {
       if (p && within(p, top)) throw new Error(`gemini: ${JSON.stringify(word)} needs ${JSON.stringify(p)}, which is in the work tree — the test command cannot read the work tree`);

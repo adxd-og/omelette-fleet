@@ -42,6 +42,13 @@ test('toolchainReach refuses one under /private/tmp, naming /private/tmp', { ski
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+// Debt U1: BASE lies in this user's per-user temp area, which the temp root of the row does not cover.
+test('toolchainReach refuses a program in another per-user temp area, naming it and the area', { skip: !/^\/private\/var\/folders\//.test(BASE) }, () => {
+  const prog = file('area/run');
+  const area = BASE.split('/').slice(0, 6).join('/');
+  assert.throws(() => toolchainReach({ home: HOME, binaries: ['/usr/bin/true', prog], base: FLEET_NODE, tmproot: '/nonexistent-temp-root' }), { message: needs(prog, area) });
+});
+
 test('toolchainReach passes what the profile re-allows after its deny: a program in this run\'s copy, and one in the server\'s own node prefix', () => {
   const copy = join(BASE, 'run-x', 'clone');
   const runner = file('run-x/clone/node_modules/.bin/runner');

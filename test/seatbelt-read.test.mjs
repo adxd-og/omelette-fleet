@@ -4,11 +4,30 @@
 // reading, and RUNUP, the directories that stay stat-able on the way down to the run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assertNodeReach, nodeReach, readDenied, readEnv, runUp } from '../core/seatbelt.mjs';
+import { assertNodeReach, deniedPlace, nodeReach, readDenied, readEnv, runUp } from '../core/seatbelt.mjs';
 
 // Moved from gemini_test's renderProfileB row (Task 2): the places TMPREAD and repro.sb's fixed subpaths name, in order.
 test('readDenied: the per-user temp root by its parent, then /private/tmp, /private/var/tmp, /Volumes, /Users/Shared', () => {
   assert.deepEqual(readDenied('/private/var/folders/ab/cd0/T'), ['/private/var/folders/ab/cd0', '/private/tmp', '/private/var/tmp', '/Volumes', '/Users/Shared']);
+});
+
+// Debt U1: the one rule for a PATH entry, a toolchain and runUp's chain — readDenied's places and every per-user temp area.
+test('deniedPlace: the place that holds a path, another per-user temp area included; null for a lookalike, an ancestor and a system directory', () => {
+  const T = '/private/var/folders/ab/cd0/T';
+  for (const [path, tmproot, place] of [
+    [`${T}/x`, T, '/private/var/folders/ab/cd0'],
+    ['/private/var/folders/zz/yy/T/tools/bin', T, '/private/var/folders/zz/yy'],
+    ['/private/var/folders/zz/yy', '/t', '/private/var/folders/zz/yy'],
+    ['/t', '/t', '/t'],
+    ['/private/tmp/x', T, '/private/tmp'],
+    ['/private/var/tmp', T, '/private/var/tmp'],
+    ['/Volumes/Ext/bin', T, '/Volumes'],
+    ['/Users/Shared/bin', T, '/Users/Shared'],
+    ['/private/var/folders/zz', '/t', null],
+    ['/private/var/foldersx/zz/yy', '/t', null],
+    ['/tx', '/t', null],
+    ['/usr/bin', T, null],
+  ]) assert.equal(deniedPlace(path, tmproot), place, `${path} (tmproot ${tmproot})`);
 });
 
 test('runUp: every directory from the outermost denied place down to the run, anchored, literal', () => {

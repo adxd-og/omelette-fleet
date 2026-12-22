@@ -80,7 +80,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix } from 'node:path';
 import { CLONE_CONFIG, NO_TRANSPORT, changedPaths, cloneDiff, cloneGitEnv, gitBaseEnv, gitRun, ignoreRules, ignoredPast, prepareClone, removeRun, runsRootAt, untrackedPast } from '../../core/clone.mjs';
 import { INVISIBLE_CHARS } from '../../core/log.mjs';
-import { NODEUP_NONE, SANDBOX_EXEC, SHARED_DENIED, nodeEnv, nodeUp, readDenied, readEnv, regexLiteral, tempReadRoot } from '../../core/seatbelt.mjs';
+import { NODEUP_NONE, SANDBOX_EXEC, SHARED_DENIED, USER_TEMP_AREA, deniedPlace, nodeEnv, nodeUp, readDenied, readEnv, regexLiteral, sandboxPath, tempReadRoot } from '../../core/seatbelt.mjs';
 import { locateBin } from '../../core/unit.mjs';
 import { REPRO_PROFILE } from '../mistral/profile.mjs';
 
@@ -608,8 +608,8 @@ export function profileBArgs(run, { home, fleet, reach }) {
 
 /**
  * An inherited PATH without its entries under a place the test profile denies
- * reading (readDenied(`tmproot`): the temp read root, `/private/tmp`,
- * `/private/var/tmp`, `/Volumes`, `/Users/Shared`), by spelling or by real path
+ * reading (core's deniedPlace: the temp read root, `/private/tmp`,
+ * `/private/var/tmp`, `/Volumes`, `/Users/Shared`, any per-user temp area), by spelling or by real path
  * — under repro.sb a same-named file there shadows the one after it and fails
  * `Operation not permitted`, and a spelling through a link there ends node's
  * search with EPERM (spec C). The lookup of a bare program name uses it, so the
@@ -622,8 +622,7 @@ export function profileBArgs(run, { home, fleet, reach }) {
  * @returns {string}
  */
 export function pathWithoutDenied(inherited, { tmproot = realpathSync(tmpdir()), home = null } = {}) {
-  const places = readDenied(tmproot);
-  const under = (p) => places.some((d) => within(p, d));
+  const under = (p) => deniedPlace(p, tmproot) !== null;
   // An entry in the home is the reach's business (nvm's npm), also where the home itself lies under a denied place.
   let realHome = home;
   try { if (home !== null) realHome = realpathSync(home); } catch { /* the spelling alone */ }
@@ -638,40 +637,18 @@ export function pathWithoutDenied(inherited, { tmproot = realpathSync(tmpdir()),
 }
 
 /**
- * The test command's PATH (the session's ruling on T7's probe, 2026-11-25):
- * under repro.sb a stat through a symlink inside the home is EPERM, not ENOENT,
- * and a PATH search stops at it — npm's spawn of `sh` failed with the
- * operator's own PATH. In order, duplicates dropped (the first wins): the
- * program's own directory; each of `extra` as given — programDirs' resolved
- * directories the program needs (node's `bin` for nvm's npm), taken even under
- * the home: the reach re-allows them; each entry of `inherited` that is
- * absolute and resolves, kept only when neither its spelling nor its real path
- * is the home or under it (the home as given and resolved), nor under a place
- * readDenied(`tmproot`) lists (pathWithoutDenied's rule); then `/usr/bin` and
- * `/bin`. Nothing else under the home is searched.
+ * The test command's PATH (the session's ruling on T7's probe, 2026-11-25),
+ * by core's sandboxPath: the program's own directory; each of `extra` as given
+ * — programDirs' resolved directories the program needs (node's `bin` for
+ * nvm's npm), taken even under the home: the reach re-allows them; the entries
+ * of `inherited` that lie neither under the home nor in a place the test
+ * profile denies reading; then `/usr/bin` and `/bin`. Nothing else under the
+ * home is searched.
  * @param {{program: string, home: string, inherited?: string, extra?: string[], tmproot?: string}} o `program` the absolute path the runner executes
  * @returns {string}
  */
-export function testPath({ program, home, inherited = process.env.PATH || '', extra = [], tmproot = realpathSync(tmpdir()) }) {
-  const homes = [home];
-  try { homes.push(realpathSync(home)); } catch { /* the spelling alone */ }
-  const under = (p) => homes.some((h) => p === h || p.startsWith(h.endsWith('/') ? h : `${h}/`));
-  const places = readDenied(tmproot);
-  const denied = (p) => places.some((d) => within(p, d));
-  const path = [];
-  const add = (d) => { if (!path.includes(d)) path.push(d); };
-  add(dirname(program));
-  for (const d of extra) add(d);
-  for (const entry of String(inherited).split(':')) {
-    if (!entry || !isAbsolute(entry)) continue;
-    let real;
-    try { real = realpathSync(entry); } catch { continue; }
-    if (under(entry) || under(real) || denied(entry) || denied(real)) continue;
-    add(entry);
-  }
-  add('/usr/bin');
-  add('/bin');
-  return path.join(':');
+export function testPath({ program, home, inherited, extra = [], tmproot }) {
+  return sandboxPath({ dirs: [dirname(program), ...extra], home, inherited, tmproot });
 }
 
 const INVISIBLE_ALL = new RegExp(INVISIBLE_CHARS.source, 'gu');
@@ -1054,8 +1031,8 @@ function alternation(re, close) {
  * A binary that does not resolve, or resolves outside the home, adds nothing;
  * one that resolves under `/Volumes` or `/Users/Shared`, which profile B denies
  * reading, is refused — the one place every binary of the test command passes —
- * and so is one outside the home under any other place readDenied(`tmproot`)
- * lists (the temp read root, `/private/tmp`, `/private/var/tmp`), but for one in
+ * and so is one outside the home in any other place core's deniedPlace names
+ * (the temp read root, `/private/tmp`, `/private/var/tmp`, any per-user temp area), but for one in
  * `copy` (this run's copy, which the profile re-allows after its deny: a runner
  * named through `deps`) and one the base NODE regex matches (the server's own
  * node prefix, re-allowed by NODE) (spec C).
@@ -1073,7 +1050,6 @@ export function toolchainReach({ home, binaries, base = nodeEnv({ home }), copy 
   const realHome = realpathSync(home);
   const realCopy = copy === null ? null : realpathSync(copy);
   const baseNode = new RegExp(base.OMELETTE_REPRO_NODE);
-  const denied = readDenied(tmproot);
   const nodeParts = [alternation(base.OMELETTE_REPRO_NODE, ')(/|$)')];
   const upParts = [alternation(base.OMELETTE_REPRO_NODEUP, ')$')].filter((p) => p !== null);
   const allowed = [];
@@ -1092,8 +1068,8 @@ export function toolchainReach({ home, binaries, base = nodeEnv({ home }), copy 
     }
     if (real === realHome) continue;
     if (!within(real, realHome)) {
-      const place = denied.find((d) => within(real, d));
-      if (place !== undefined && !(realCopy !== null && within(real, realCopy)) && !baseNode.test(real)) {
+      const place = deniedPlace(real, tmproot);
+      if (place !== null && !(realCopy !== null && within(real, realCopy)) && !baseNode.test(real)) {
         throw new Error(`gemini: the test command needs ${JSON.stringify(real)}, which lives under ${place} — the test profile does not read it; install the toolchain elsewhere`);
       }
       continue;

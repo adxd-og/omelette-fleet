@@ -285,26 +285,28 @@ test('safeOutput: CR and CRLF become LF, ANSI CSI and OSC sequences and invisibl
 
 test('testPath puts the program\'s directory first, drops entries under the home by spelling or by real path and entries that do not resolve, keeps the rest in order without duplicates, and ends with /usr/bin and /bin', () => {
   const root = realpathSync(mkdtempSync(join(BASE, 'path-')));
-  const home = join(root, 'home');
-  const homeLink = join(root, 'home-link');
-  for (const d of ['home/bin', 'home/real', 'sys/a', 'sys/b', 'prog/bin']) mkdirSync(join(root, d), { recursive: true });
-  symlinkSync(home, homeLink);
-  symlinkSync(join(home, 'real'), join(root, 'sys', 'into-home'));
+  // On macOS every directory a test can make lies in a denied place, so the system's own stand in: /etc is a link to /private/etc.
+  const home = DARWIN ? '/private/etc' : join(root, 'home');
+  const homeLink = DARWIN ? '/etc' : join(root, 'home-link');
+  if (!DARWIN) {
+    mkdirSync(join(home, 'ssl'), { recursive: true });
+    symlinkSync(home, homeLink);
+  }
   const program = join(root, 'prog', 'bin', 'tool');
   const inherited = [
-    join(root, 'sys', 'a'),
-    join(home, 'bin'), // under the home by spelling
-    join(root, 'sys', 'into-home'), // outside by spelling, under the home by real path
+    '/usr/sbin',
+    join(home, 'ssl'), // under the home by spelling
+    join(homeLink, 'ssl'), // outside by spelling, under the home by real path
     'relative/bin',
-    join(root, 'missing'),
-    join(root, 'sys', 'b'),
-    join(root, 'sys', 'a'),
+    '/usr/no-such-directory',
+    '/usr/share',
+    '/usr/sbin',
     '',
     '/bin',
   ].join(':');
-  assert.equal(testPath({ program, home, inherited, tmproot: '/nonexistent-temp-root' }), [join(root, 'prog', 'bin'), join(root, 'sys', 'a'), join(root, 'sys', 'b'), '/bin', '/usr/bin'].join(':'));
+  assert.equal(testPath({ program, home, inherited, tmproot: '/nonexistent-temp-root' }), [join(root, 'prog', 'bin'), '/usr/sbin', '/usr/share', '/bin', '/usr/bin'].join(':'));
   // The home given through a link: its resolved form counts as well.
-  assert.equal(testPath({ program, home: homeLink, inherited: `${join(home, 'bin')}:${join(homeLink, 'bin')}:${join(root, 'sys', 'a')}`, tmproot: '/nonexistent-temp-root' }), [join(root, 'prog', 'bin'), join(root, 'sys', 'a'), '/usr/bin', '/bin'].join(':'));
+  assert.equal(testPath({ program, home: homeLink, inherited: `${join(home, 'ssl')}:${join(homeLink, 'ssl')}:/usr/sbin`, tmproot: '/nonexistent-temp-root' }), [join(root, 'prog', 'bin'), '/usr/sbin', '/usr/bin', '/bin'].join(':'));
   // The program's own directory is kept even under the home, once.
   assert.equal(testPath({ program: join(home, 'bin', 'node'), home, inherited: join(home, 'bin') }), [join(home, 'bin'), '/usr/bin', '/bin'].join(':'));
 });

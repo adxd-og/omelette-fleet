@@ -556,24 +556,30 @@ test('safeOutput: no escape, carriage return, C1 or bidi character survives what
 
 test('testPath: the home itself and a spelling that merely starts like it are told apart, a link in the home that leaves it is dropped by its spelling, a home with a trailing slash counts, and the default inherited PATH is the process\'s', () => {
   const root = realpathSync(mkdtempSync(join(BASE, 'path-')));
-  const home = join(root, 'home');
-  for (const d of ['home/real', 'home-other/bin', 'sys/out', 'prog']) mkdirSync(join(root, d), { recursive: true });
-  symlinkSync(join(root, 'sys', 'out'), join(home, 'leaves'));
+  // On macOS every directory a test can make lies in a denied place, so the system's own stand in: /usr/lib/cron is a link to /private/var/at.
+  const mac = process.platform === 'darwin';
+  const [home, leaves, real, other, out] = mac
+    ? ['/usr/lib', '/usr/lib/cron', '/usr/lib/system', '/usr/libexec', '/usr/sbin']
+    : ['home', 'home/leaves', 'home/real', 'home-other', 'sys/out'].map((d) => join(root, d));
+  if (!mac) {
+    for (const d of [real, other, out]) mkdirSync(d, { recursive: true });
+    symlinkSync(out, leaves);
+  }
   const program = join(root, 'prog', 'tool');
-  const inherited = [home, join(home, 'leaves'), join(root, 'home-other', 'bin'), join(root, 'sys', 'out')].join(':');
-  assert.equal(testPath({ program, home, inherited, tmproot: '/nonexistent-temp-root' }), [join(root, 'prog'), join(root, 'home-other', 'bin'), join(root, 'sys', 'out'), '/usr/bin', '/bin'].join(':'));
-  assert.equal(testPath({ program, home: `${home}/`, inherited, tmproot: '/nonexistent-temp-root' }), [join(root, 'prog'), join(root, 'home-other', 'bin'), join(root, 'sys', 'out'), '/usr/bin', '/bin'].join(':'));
+  const inherited = [home, leaves, other, out].join(':');
+  assert.equal(testPath({ program, home, inherited, tmproot: '/nonexistent-temp-root' }), [join(root, 'prog'), other, out, '/usr/bin', '/bin'].join(':'));
+  assert.equal(testPath({ program, home: `${home}/`, inherited, tmproot: '/nonexistent-temp-root' }), [join(root, 'prog'), other, out, '/usr/bin', '/bin'].join(':'));
   const saved = process.env.PATH;
-  process.env.PATH = [join(root, 'sys', 'out'), join(home, 'real')].join(':');
-  try { assert.equal(testPath({ program, home, tmproot: '/nonexistent-temp-root' }), [join(root, 'prog'), join(root, 'sys', 'out'), '/usr/bin', '/bin'].join(':')); } finally { process.env.PATH = saved; }
+  process.env.PATH = [out, real].join(':');
+  try { assert.equal(testPath({ program, home, tmproot: '/nonexistent-temp-root' }), [join(root, 'prog'), out, '/usr/bin', '/bin'].join(':')); } finally { process.env.PATH = saved; }
   // A relative entry that exists in the working directory is still not a PATH entry the command gets.
   const cwdDir = realpathSync(mkdtempSync(join(BASE, 'cwd-')));
   mkdirSync(join(cwdDir, 'rel'));
   const savedCwd = process.cwd();
   process.chdir(cwdDir);
-  try { assert.equal(testPath({ program, home, inherited: `rel:./rel:${join(root, 'sys', 'out')}`, tmproot: '/nonexistent-temp-root' }), [join(root, 'prog'), join(root, 'sys', 'out'), '/usr/bin', '/bin'].join(':')); } finally { process.chdir(savedCwd); }
+  try { assert.equal(testPath({ program, home, inherited: `rel:./rel:${out}`, tmproot: '/nonexistent-temp-root' }), [join(root, 'prog'), out, '/usr/bin', '/bin'].join(':')); } finally { process.chdir(savedCwd); }
   assert.equal(testPath({ program, home, inherited: '' }), [join(root, 'prog'), '/usr/bin', '/bin'].join(':'));
-  assert.equal(testPath({ program, home, inherited, extra: [join(root, 'sys', 'out'), join(root, 'prog')], tmproot: '/nonexistent-temp-root' }), [join(root, 'prog'), join(root, 'sys', 'out'), join(root, 'home-other', 'bin'), '/usr/bin', '/bin'].join(':'), 'extra entries are not repeated');
+  assert.equal(testPath({ program, home, inherited, extra: [out, join(root, 'prog')], tmproot: '/nonexistent-temp-root' }), [join(root, 'prog'), out, other, '/usr/bin', '/bin'].join(':'), 'extra entries are not repeated');
 });
 
 // ─── resolveProgram, checkTestCommand, parsePrograms, shebangOf ───────────────────────────────────────────

@@ -8,9 +8,10 @@
  * home is or holds a denied place), and the temp and shared places a profile
  * denies reading — the per-user temp areas among them — with the directories
  * that stay stat-able on the way down to a run and to the node's
- * lib/node_modules. And whether a profile loaded — sandbox-exec's exit 65 with
- * its own first line (profileNotLoaded) — with the refusal a tool gives when
- * it did not (profileRefusal).
+ * lib/node_modules. The one rule for what of an inherited PATH a sandboxed
+ * command can search (deniedPlace, sandboxPath). And whether a profile
+ * loaded — sandbox-exec's exit 65 with its own first line (profileNotLoaded) —
+ * with the refusal a tool gives when it did not (profileRefusal).
  *
  * Used by Mistral's repro (units/mistral/repro.mjs re-exports it; the profile
  * is units/mistral/repro.sb as the server read it at start — profile.mjs's
@@ -23,6 +24,7 @@
  * Zero deps.
  */
 import { accessSync, constants, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, sep } from 'node:path';
 
 /** The Seatbelt front end a unit runs a command under a profile with. */
@@ -141,10 +143,65 @@ export const readDenied = (tmproot) => [tempReadRoot(tmproot), '/private/tmp', '
 
 /**
  * A path at or under a per-user temp area, `/private/var/folders/<a>/<b>`, where every launchd-started program keeps
- * its temp files (`T`) and caches (`C`): repro.sb denies reading every one of them by this same pattern, a static rule,
- * whatever the temp root — a server started with another TMPDIR leaves TMPREAD elsewhere.
+ * its temp files (`T`) and caches (`C`), as a regex both JavaScript and Seatbelt read: repro.sb denies reading every one
+ * of them by this same pattern, a static rule, and gemini_test's profile A by this one, whatever the temp root — a
+ * server started with another TMPDIR leaves TMPREAD elsewhere.
  */
-const USER_TEMP_AREA = /^\/private\/var\/folders\/[^/]+\/[^/]+(\/|$)/;
+export const USER_TEMP_AREA = '^/private/var/folders/[^/]+/[^/]+(/|$)';
+const userTempArea = new RegExp(USER_TEMP_AREA);
+
+/** `p` is `dir` or under it. */
+const within = (p, dir) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
+
+/**
+ * The place that holds `path` and that repro.sb — both units' test side — denies reading, for the OS temp root `tmproot`
+ * (resolved): one of readDenied's, else the per-user temp area `/private/var/folders/<a>/<b>` it lies in; null when
+ * none does. `path` is read as it is spelled: a caller that has a link asks about its real path too. What the profile
+ * re-allows after its deny (node's own directories, a run's clone and tmp) is the caller's to spare.
+ * @returns {string|null}
+ */
+export function deniedPlace(path, tmproot) {
+  const place = readDenied(tmproot).find((d) => within(path, d));
+  if (place !== undefined) return place;
+  return userTempArea.test(path) ? path.split(sep).slice(0, 6).join(sep) : null;
+}
+
+/**
+ * The PATH a command gets under repro.sb, where a search that meets a link inside the home ends with EPERM, not ENOENT
+ * (npm's spawn of `sh` failed with the operator's own PATH), and a same-named file in a denied place shadows the one
+ * after it. In order, duplicates dropped (the first wins): each of `dirs` as given, even under the home — what the
+ * profile re-allows there is the caller's to know; each entry of `inherited` that is absolute and resolves, kept as
+ * spelled only when neither its spelling nor its real path is the home (as given and resolved) or under it, nor in a
+ * denied place (deniedPlace); then `/usr/bin` and `/bin`. A convenience, never a permission: the profile alone decides
+ * what is read.
+ * @param {{dirs: string[], home: string, inherited?: string, tmproot?: string}} o
+ * @returns {string}
+ */
+export function sandboxPath({ dirs, home, inherited = process.env.PATH || '', tmproot = realpathSync(tmpdir()) }) {
+  const homes = [home];
+  try { homes.push(realpathSync(home)); } catch { /* the spelling alone */ }
+  const unread = (p) => homes.some((h) => within(p, h)) || deniedPlace(p, tmproot) !== null;
+  const path = [];
+  const add = (d) => { if (!path.includes(d)) path.push(d); };
+  for (const d of dirs) add(d);
+  for (const entry of String(inherited).split(':')) {
+    if (!entry || !isAbsolute(entry)) continue;
+    let real;
+    try { real = realpathSync(entry); } catch { continue; }
+    if (!unread(entry) && !unread(real)) add(entry);
+  }
+  add('/usr/bin');
+  add('/bin');
+  return path.join(':');
+}
+
+/**
+ * The wrapper's OMELETTE_REPRO_PATH: sandboxPath with the real directory of the server's node first (by default the node
+ * this process runs on, as nodeEnv's), which NODE re-allows wherever it lies.
+ */
+export function pathEnv({ home, tmproot, inherited, binary = realpathSync(process.execPath) }) {
+  return { OMELETTE_REPRO_PATH: sandboxPath({ dirs: [dirname(binary)], home, inherited, tmproot }) };
+}
 
 /**
  * A path that is a per-user temp area or holds them from `/private/var/folders` down: `/private/var/folders`,
@@ -185,7 +242,7 @@ export function assertNodeReach({ home, prefix = realpathSync(dirname(dirname(pr
 export const RUNUP_NONE = '^$';
 
 /**
- * The directories from the outermost of readDenied(`tmproot`) or per-user temp area (USER_TEMP_AREA, from its
+ * The directories from the outermost of readDenied(`tmproot`) or per-user temp area (deniedPlace, from its
  * `/private/var/folders/<a>/<b>`) that holds `run` down to `run` itself, and for each path of `also` the same chain
  * down to that path, as the one anchored regex the repro profile allows metadata on (RUNUP): node and git lstat every
  * component on their way to the clone, and node every component of its script's path, and the profile denies reading
@@ -197,13 +254,11 @@ export function runUp({ tmproot, run, also = [] }) {
   for (const [name, path] of [['tmproot', tmproot], ['run', run], ...also.map((p, i) => [`also[${i}]`, p])]) {
     if (typeof path !== 'string' || !isAbsolute(path)) throw new Error(`seatbelt: runUp needs an absolute ${name} (got ${JSON.stringify(path)})`);
   }
-  const denied = readDenied(tmproot);
-  const under = (dir) => USER_TEMP_AREA.test(dir) || denied.some((place) => dir === place || dir.startsWith(place.endsWith(sep) ? place : place + sep));
   const chain = [];
   for (const end of [run, ...also]) {
     const down = [];
     for (let dir = end; ; dir = dirname(dir)) {
-      if (under(dir)) down.unshift(dir);
+      if (deniedPlace(dir, tmproot) !== null) down.unshift(dir);
       if (dir === dirname(dir)) break;
     }
     for (const dir of down) if (!chain.includes(dir)) chain.push(dir);

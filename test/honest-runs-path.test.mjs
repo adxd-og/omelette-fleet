@@ -51,3 +51,18 @@ test('testPath leaves an inherited entry under a denied place off the test comma
   assert.equal(testPath({ program: join(T, 'prog', 'run'), home, inherited, extra: [join(T, 'needs')], tmproot: T }),
     [join(T, 'prog'), join(T, 'needs'), '/usr/sbin', '/usr/bin', '/bin'].join(':'));
 });
+
+// Debt U1: the profile denies every per-user temp area, not the server's own alone.
+test('an entry in another per-user temp area is left off both PATHs, by its spelling and by its real path', () => {
+  const T = join(BASE, 'a-T');
+  const home = join(BASE, 'a-home');
+  assert.equal(pathWithoutDenied(['/private/var/folders/zz/yy/T/bin', '/private/var/folders/zz', '/usr/sbin'].join(':'), { tmproot: T, home }), '/private/var/folders/zz:/usr/sbin');
+  if (process.platform !== 'darwin') return;
+  // BASE lies in this user's own area, which is another one for a server whose temp root is a-T: /var is /private/var.
+  const tools = join(BASE, 'a-tools');
+  mkdirSync(tools);
+  const viaVar = tools.replace(/^\/private/, '');
+  const inherited = [tools, viaVar, '/usr/sbin'].join(':');
+  assert.equal(pathWithoutDenied(inherited, { tmproot: T, home }), '/usr/sbin');
+  assert.equal(testPath({ program: '/usr/bin/true', home, inherited, tmproot: T }), '/usr/bin:/usr/sbin:/bin');
+});

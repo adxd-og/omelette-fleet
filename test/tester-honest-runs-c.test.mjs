@@ -45,7 +45,7 @@ const HOME = join(BASE, 'home');
 mkdirSync(HOME);
 const FAKE_TMP = join(BASE, 'T'); // a temp root of its own, for the rows that need an "allowed" place beside the denied one
 mkdirSync(FAKE_TMP);
-const ALLOW = join(BASE, 'ok'); // outside every place a row's tmproot denies
+const ALLOW = join(BASE, 'ok'); // outside the row's temp root; on macOS still in the user's temp area, which the rule denies whatever the root
 mkdirSync(ALLOW);
 const fleetNode = nodeEnv({ home: HOME, prefix: '/opt/fleet-node', binary: '/opt/fleet-node/bin/node' });
 const SAME = { node: fleetNode.OMELETTE_REPRO_NODE, up: fleetNode.OMELETTE_REPRO_NODEUP };
@@ -149,49 +149,46 @@ test('pathWithoutDenied keeps the order of what stays, drops every denied place 
   const sharedDir = fresh('/Users/Shared', 'p2');
   const varTmp = fresh('/private/var/tmp', 'p3');
   const cacheDir = fresh(CACHE, 'p4');
-  const okA = join(ALLOW, 'a');
-  const okB = join(ALLOW, 'b');
-  mkdirSync(okA, { recursive: true });
-  mkdirSync(okB, { recursive: true });
-  const realOnly = join(ALLOW, 'link-to-denied'); // an allowed spelling, a denied real path
-  symlinkSync(tmpDir, realOnly);
+  // A directory the profile reads is the system's own: every one a test can make lies in a denied place.
+  const okA = '/usr/libexec';
+  const okB = '/usr/sbin';
+  const realOnly = varTmp.slice('/private'.length); // an allowed spelling, a denied real path: /var is /private/var
   const spellingOnly = join(FAKE_TMP, 'link-to-allowed'); // a denied spelling, an allowed real path
   symlinkSync(okA, spellingOnly);
   const slashTmp = `/tmp/${tmpDir.split('/').pop()}`; // /tmp is /private/tmp
   const inherited = [okB, tmpDir, '', realOnly, 'relative/bin', sharedDir, okA, spellingOnly, varTmp, join(FAKE_TMP, 'missing'), slashTmp, cacheDir, '/Volumes/nothing/bin', '/usr/bin'];
-  // The temp root of this file's kind (not the per-user layout): the cache dir is no denied place of it.
-  assert.equal(pathWithoutDenied(inherited.join(':'), { tmproot: FAKE_TMP }), [okB, '', 'relative/bin', okA, cacheDir, '/usr/bin'].join(':'));
-  // On the per-user layout the denied place is T's parent: the cache dir, and this file's own directories, are under it.
-  assert.equal(pathWithoutDenied(inherited.join(':'), { tmproot: PER_USER_T }), ['', 'relative/bin', '/usr/bin'].join(':'));
+  // The cache dir lies in the user's temp area: denied under a temp root of this file's kind as on the per-user layout.
+  for (const tmproot of [FAKE_TMP, PER_USER_T]) {
+    assert.equal(pathWithoutDenied(inherited.join(':'), { tmproot }), [okB, '', 'relative/bin', okA, '/usr/bin'].join(':'), tmproot);
+  }
   assert.equal(pathWithoutDenied('', { tmproot: FAKE_TMP }), '');
   assert.equal(pathWithoutDenied(undefined, { tmproot: FAKE_TMP }), '');
 });
 
 test('pathWithoutDenied: a spelling that only starts like a denied place is no denied place', () => {
-  const lookalike = ['/private/tmpx/bin', '/private/var/tmpx/bin', '/Users/Sharedx/bin', '/Volumesx/bin', `${FAKE_TMP}x/bin`].join(':');
-  assert.equal(pathWithoutDenied(lookalike, { tmproot: FAKE_TMP }), lookalike);
+  const lookalike = ['/private/tmpx/bin', '/private/var/tmpx/bin', '/Users/Sharedx/bin', '/Volumesx/bin', '/private/var/foldersx/zz/yy/bin', '/nonexistent-temp-rootx/bin'].join(':');
+  assert.equal(pathWithoutDenied(lookalike, { tmproot: '/nonexistent-temp-root' }), lookalike);
 });
 
 test('the program is found on the filtered PATH, and so is the one the test command\'s own PATH gives: a same-named file in a denied entry ahead of a working one does not shadow it', ROW, () => {
   const shadowDir = fresh('/private/tmp', 'sh');
   const viaLink = join(ALLOW, 'shadow-link');
   symlinkSync(shadowDir, viaLink);
-  const workDir = join(ALLOW, 'work');
-  put(join(shadowDir, 'prog'));
-  const working = put(join(workDir, 'prog'));
+  const workDir = '/usr/bin';
+  put(join(shadowDir, 'true'));
+  const working = '/usr/bin/true';
   const inherited = [shadowDir, viaLink, workDir].join(':');
-  assert.equal(locateBin('prog', { PATH: pathWithoutDenied(inherited, { tmproot: FAKE_TMP }) }), working);
+  assert.equal(locateBin('true', { PATH: pathWithoutDenied(inherited, { tmproot: FAKE_TMP }) }), working);
   const path = testPath({ program: working, home: HOME, inherited, tmproot: FAKE_TMP });
-  assert.equal(path, [workDir, '/usr/bin', '/bin'].join(':'));
+  assert.equal(path, [workDir, '/bin'].join(':'));
   // Kept in the order given, after the program's own directory.
-  const second = join(ALLOW, 'second');
-  mkdirSync(second);
-  assert.equal(testPath({ program: working, home: HOME, inherited: [second, shadowDir, workDir, viaLink, '/usr/sbin'].join(':'), tmproot: FAKE_TMP }), [workDir, second, '/usr/sbin', '/usr/bin', '/bin'].join(':'));
+  const second = '/usr/libexec';
+  assert.equal(testPath({ program: working, home: HOME, inherited: [second, shadowDir, workDir, viaLink, '/usr/sbin'].join(':'), tmproot: FAKE_TMP }), [workDir, second, '/usr/sbin', '/bin'].join(':'));
   // A denied spelling whose real path is allowed (a link under the denied root to a directory outside it): the spelling
   // alone gives EPERM under the profile, so the entry is left off — and a link spelled elsewhere to a denied place too.
   const spelled = join(FAKE_TMP, 'spelled-link');
   symlinkSync(second, spelled);
-  assert.equal(testPath({ program: working, home: HOME, inherited: [spelled, second, '/usr/sbin'].join(':'), tmproot: FAKE_TMP }), [workDir, second, '/usr/sbin', '/usr/bin', '/bin'].join(':'));
+  assert.equal(testPath({ program: working, home: HOME, inherited: [spelled, second, '/usr/sbin'].join(':'), tmproot: FAKE_TMP }), [workDir, second, '/usr/sbin', '/bin'].join(':'));
 });
 
 // ── assertNodeReach, through the real process.execPath ────────────────────────────────────────────────────────────────────
@@ -376,8 +373,9 @@ const testRun = (w) => w.spawns.filter((o) => !isAgy(o));
 
 test('through gemini_test: a venv whose python leads under a denied place, a deps runner whose shebang names one, and a deps runner linked out of the copy are refused before agy is spawned and leave no run behind', ROW, async () => {
   const before = runs();
-  for (const place of ['/private/tmp', '/private/var/tmp']) {
-    const dir = fresh(place, 'tool');
+  // The cache dir lies in a per-user temp area this file's TMPDIR does not cover (debt U1).
+  for (const [parent, place] of [['/private/tmp', '/private/tmp'], ['/private/var/tmp', '/private/var/tmp'], [CACHE, dirname(CACHE)]]) {
+    const dir = fresh(parent, 'tool');
     const py = put(join(dir, 'python3'), '#!/bin/sh\n');
     const interp = put(join(dir, 'interp'), '#!/bin/sh\n');
     const venv = tool({ ignored: ['.venv'], untracked: { '.venv/pyvenv.cfg': 'home = x\n', '.venv/bin/pytest': '#!/bin/sh\nexit 0\n' } });
