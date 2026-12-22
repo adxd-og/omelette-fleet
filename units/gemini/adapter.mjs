@@ -124,7 +124,12 @@
  * directly, no terminal commands", because `command` is auto-denied headless.
  *
  * TIMEOUTS — `--print-timeout <timeoutS>s` is handed to agy; the process-group
- * hard kill sits 60 s above it so agy gets to report its own timeout first.
+ * hard kill sits 60 s above it so agy gets to report its own timeout first
+ * (endedAtPrintTimeout: the forms it takes, from agy's changelog). The same run
+ * would take as long again, so it is never retried: with text it is a partial
+ * answer whose one marker names the time limit, with none an error naming
+ * gemini.timeoutS. An empty quota, which can end a run with the same exit 3, is
+ * answered first (QUOTA).
  *
  * BILLING — the OAuth subscription is the only billing path this unit accepts;
  * every env var that could flip agy to metered billing is deleted from the
@@ -274,6 +279,14 @@ const ERROR_FIELDS = ['status', 'error', 'finished_reason'];
 const errorFieldsOf = (parsed) => (parsed ? ERROR_FIELDS.map((k) => parsed[k]).filter(Boolean) : [])
   .map((v) => (typeof v === 'string' ? v : JSON.stringify(v))).join('\n');
 
+/**
+ * Did agy end this run itself, at the `--print-timeout` it was handed? By its changelog that is exit 3 with
+ * `[agy] print timeout` on stderr (1.5.0) or an envelope with `finished_reason: print_timeout` (1.4.11); an older agy
+ * said `status: TIMEOUT`. Exit 3 alone is not one: an empty quota shares it.
+ */
+const endedAtPrintTimeout = (parsed, { code, stderr }) => (code === 3 && /\[agy\] print timeout/.test(stderr))
+  || (!!parsed && (parsed.finished_reason === 'print_timeout' || parsed.status === 'TIMEOUT'));
+
 /** The most bytes of a stdout with no envelope that are an error message: one is short, an answer that was paid for is not. */
 const ERROR_TEXT_MAX = 2048;
 
@@ -347,7 +360,8 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
   // scanned for exhaustion (answers ABOUT quotas must not be misread as an empty
   // bucket), and neither is the stderr of a turn that succeeded.
   const emptyBucket = saysExhausted(errorFieldsOf(parsed));
-  if (code === 0 && answer && !killed && !fragmentOnly && !emptyBucket && (!status || status === 'SUCCESS')) {
+  const timedOut = endedAtPrintTimeout(parsed, res);
+  if (code === 0 && answer && !killed && !fragmentOnly && !emptyBucket && !timedOut && (!status || status === 'SUCCESS')) {
     return cap(result);
   }
   // A short stdout with no envelope, from a run that exited non-zero, is agy's
@@ -384,6 +398,12 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
     if (capped) throw new Error(`agy hard-killed after ${after}s and output exceeded the ${outputCap} char cap — raise gemini.timeoutS or gemini.outputCap in the fleet config`);
     throw new Error(`agy hard-killed after ${after}s (raise gemini.timeoutS in the fleet config)`);
   }
+  // agy ended the run at its own bound: one cause, one marker — its status and its exit code only say it again.
+  if (timedOut) {
+    if (fragmentOnly) throw new Error(`agy reached its own print timeout of ${timeoutS}s and output exceeded the ${outputCap} char cap — raise gemini.timeoutS or gemini.outputCap in the fleet config`);
+    if (!answer) throw new Error(`agy run ended with no answer at its own print timeout of ${timeoutS}s (raise gemini.timeoutS in the fleet config)`);
+    return cap(withPartial(result, partialMark('gemini', 'deadline', { limit: timeoutS })));
+  }
   if (fragmentOnly) {
     throw new Error(`agy output exceeded the ${outputCap} char cap and the answer envelope was lost — raise gemini.outputCap or narrow the task`);
   }
@@ -391,7 +411,7 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
   // agy says the run did not finish cleanly (status) and/or the CLI exited
   // non-zero with text. Partial text is often the useful part, so keep it —
   // but never let the caller read it as a whole answer. Both are markers with
-  // a flag; the status note gets its own kind so an exit-0 TIMEOUT is never
+  // a flag; the status note gets its own kind so an exit-0 ERROR is never
   // labelled "CLI exited 0". The cap marker goes last, as it always has.
   let r = result;
   if (status && status !== 'SUCCESS') {
@@ -417,10 +437,11 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
 
 /**
  * Deterministic failures a retry cannot fix — including the cap (the same run
- * hits the same cap), a prompt refused for its size, and a run the client
+ * hits the same cap), a run agy ended at its own print timeout (it is as long
+ * the second time), a prompt refused for its size, and a run the client
  * cancelled (nobody is waiting for it).
  */
-const isDeterministic = (e) => /quota exhausted|permission|hard-killed|not found in PATH|output exceeded|prompt is too long|cancelled by the client/i.test((e && e.message) || '');
+const isDeterministic = (e) => /quota exhausted|permission|hard-killed|own print timeout|not found in PATH|output exceeded|prompt is too long|cancelled by the client/i.test((e && e.message) || '');
 
 /**
  * One agy one-shot through the runtime. The error of a run that ended with no

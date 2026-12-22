@@ -412,8 +412,8 @@ export function isDone(text) {
  * `usage`. A cancel first; then a failed sign-in, named whatever the envelope
  * says; a kill keeps what the envelope held; with no envelope, the quota
  * patterns, then a stdout the output cap cut (`capped`: CAPPED_FAILED), else
- * the exit and stderr's last 200 characters; an envelope with
- * no response checks the quota first.
+ * the exit and stderr's last non-empty line, normally the error itself, cut to
+ * 200 characters; an envelope with no response checks the quota first.
  * @param {{stdout?: string, stderr?: string, code?: number|null, killed?: boolean, cancelled?: boolean}} res
  */
 export function readRound(res) {
@@ -430,7 +430,8 @@ export function readRound(res) {
     if (res.killed) return { ...none, end: 'hard-killed' };
     if (quota()) return { ...none, end: 'quota exhausted' };
     if (res.capped) return { ...none, end: CAPPED_FAILED };
-    return { ...none, end: `failed — agy exited ${res.code}: ${cliSafe(stderr).trim().slice(-200)}` };
+    const last = cliSafe(stderr).trim().split('\n').pop();
+    return { ...none, end: `failed — agy exited ${res.code}: ${safeLine(last, 200)}` };
   }
   const id = typeof parsed.conversation_id === 'string' && CONVERSATION_ID.test(parsed.conversation_id) ? parsed.conversation_id : null;
   const got = { ...none, text: String(parsed.response ?? '').trim(), conversationId: id, denied: deniedNames(parsed.denied_actions) };

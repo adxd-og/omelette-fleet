@@ -15,9 +15,9 @@ test('interpretAgy: clean JSON turn → text + usage; envelope status drives the
   const r = interpretAgy(ok({ stdout: envelope({}) }), { timeoutS: 300 });
   assert.equal(r.text, 'answer');
   assert.deepEqual(r.usage, { input: 10, output: 3 });
-  const early = interpretAgy(ok({ stdout: envelope({ status: 'TIMEOUT' }) }), { timeoutS: 300 });
-  assert.match(early.text, /run ended early — status=TIMEOUT/);
-  assert.throws(() => interpretAgy(ok({ stdout: envelope({ status: 'TIMEOUT', response: '' }) }), { timeoutS: 300 }), /no answer \(status=TIMEOUT\)/);
+  const early = interpretAgy(ok({ stdout: envelope({ status: 'ERROR' }) }), { timeoutS: 300 });
+  assert.match(early.text, /run ended early — status=ERROR/);
+  assert.throws(() => interpretAgy(ok({ stdout: envelope({ status: 'ERROR', response: '' }) }), { timeoutS: 300 }), /no answer \(status=ERROR\)/);
 });
 
 test('interpretAgy: a successful answer ABOUT quotas is never misread as exhaustion', () => {
@@ -51,8 +51,8 @@ test('interpretAgy: a non-zero exit WITH text keeps the text under a partial mar
   assert.match(r.text, /^answer/);
   assert.match(r.text, /\[gemini: CLI exited 1 — treat the answer as partial\]/);
   // Both annotations land when the turn also reported a non-SUCCESS status.
-  const both = interpretAgy(ok({ stdout: envelope({ status: 'TIMEOUT' }), code: 1 }), { timeoutS: 300 });
-  assert.match(both.text, /run ended early — status=TIMEOUT/);
+  const both = interpretAgy(ok({ stdout: envelope({ status: 'ERROR' }), code: 1 }), { timeoutS: 300 });
+  assert.match(both.text, /run ended early — status=ERROR/);
   assert.match(both.text, /CLI exited 1/);
 });
 

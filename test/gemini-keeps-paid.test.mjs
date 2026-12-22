@@ -145,7 +145,7 @@ test('interpretAgy: a cut-short answer ABOUT quotas is a partial answer, not an 
     }
   }
   const early = interpretAgy(said(answer, { status: 'TIMEOUT' }), { timeoutS: 300 });
-  assert.match(early.text, /^The Gemini API quota limit[\s\S]*status=TIMEOUT/);
+  assert.match(early.text, /^The Gemini API quota limit[\s\S]*stopped at the 300s time limit/);
   // A cap that cut the envelope open leaves a fragment of the answer: the cap is the cause, not the quota.
   assert.throws(() => interpretAgy(res({ stdout: `${answer}"}`, capped: true }), { timeoutS: 300, outputCap: 90 }), /exceeded the 90 char cap/);
 });
@@ -298,7 +298,7 @@ test('deep research: gathers too long to hand to one synthesis come back, with t
 for (const [name, synth, why] of [
   ['hard-killed', said('HALF A REPORT', {}, { code: null, killed: true }), '[gemini: hard-killed after 90s'],
   ['out of quota', said('HALF A REPORT', { status: 'ERROR', error: 'RESOURCE_EXHAUSTED' }, { code: 3 }), `_(${EXHAUSTED})_`],
-  ['stopped by agy', said('HALF A REPORT', { status: 'TIMEOUT' }), '[gemini: run ended early — status=TIMEOUT]'],
+  ['stopped by agy', said('HALF A REPORT', { status: 'TIMEOUT' }), '[gemini: stopped at the 30s time limit'],
   ['a non-zero exit', said('HALF A REPORT', {}, { code: 1 }), '[gemini: CLI exited 1'],
 ]) {
   test(`deep research: a synthesis cut short with text in hand (${name}) — the fragment, why it ended, and the gathers under it`, async () => {

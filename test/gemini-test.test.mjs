@@ -800,7 +800,7 @@ test('a failed sign-in is named and its URL is not in the answer', STUB_ROW, asy
 test('readRound: an agy that printed no envelope, a denied list of odd shapes, a usage pair', () => {
   // Pure, through the stub-free reader the loop uses.
   return import('../units/gemini/test.mjs').then(({ readRound }) => {
-    assert.equal(readRound({ stdout: 'plain', stderr: 'x'.repeat(300) + '\u001b[31m!', code: 3, killed: false }).end, `failed — agy exited 3: ${'x'.repeat(199)}!`);
+    assert.equal(readRound({ stdout: 'plain', stderr: 'x'.repeat(300) + '\u001b[31m!', code: 3, killed: false }).end, `failed — agy exited 3: ${'x'.repeat(200)}`);
     const d = readRound({ stdout: JSON.stringify({ status: 'SUCCESS', response: '', denied_actions: ['a', { name: 'b' }, { action: 'c' }, { other: 1 }, 'e', 'f'] }), stderr: '', code: 0, killed: false });
     assert.equal(d.end, 'no output (denied: a, b, c, {"other":1}, e)');
     assert.deepEqual(readRound({ stdout: JSON.stringify({ response: 'r', usage: { input_tokens: 3, output_tokens: 4 }, conversation_id: 'ok.1:2-3_x' }), stderr: '', code: 0, killed: false }), { end: 'answered', text: 'r', conversationId: 'ok.1:2-3_x', denied: [], usage: { input: 3, output: 4 } });
