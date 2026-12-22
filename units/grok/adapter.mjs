@@ -922,9 +922,9 @@ export default defineUnit({
         'subagents, no MCP (enforced at spawn). Put everything the review needs ' +
         'under `cwd`: the run passes `--sandbox strict`, which refuses files ' +
         'outside it but leaves temp directories, system paths and `~/.grok` ' +
-        '(Grok\'s own sign-in) readable. If the sandbox cannot be applied, grok ' +
-        'refuses to start on macOS; its guide says a Linux kernel before 5.13 ' +
-        'goes on without one. No `~/.claude` instructions are loaded: write any ' +
+        '(Grok\'s own sign-in) readable. Inside another sandbox grok refuses to ' +
+        'start on macOS; its guide says a Linux kernel before 5.13 goes on ' +
+        'without one. No `~/.claude` instructions are loaded: write any ' +
         'rule the review must apply into the prompt. Good at cheap ' +
         'mechanical analysis; architecture calls and long-horizon engineering ' +
         'judgment belong elsewhere. Roughly one factual answer in three is ' +
