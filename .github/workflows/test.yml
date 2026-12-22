@@ -5,7 +5,10 @@
 # two supported platforms. Native Windows is not supported (WSL is); a Windows
 # harness is planned after 1.0, and until then no Windows job runs here. Every
 # test must pass without any vendor CLI and without `claude` — the suite fakes
-# those.
+# those. The one exception is the job `kit`: the mod's own rows run inside
+# `claude plugin test`, so that job installs Claude Code from npm at a pinned
+# version, with no account and no secret. The pin moves at a release, never by
+# itself.
 name: test
 
 on:
@@ -30,3 +33,21 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm test
+
+  kit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    name: mod kit · claude plugin test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --global @anthropic-ai/claude-code@2.1.356
+      - run: claude plugin test mods/omelette-fleet
+        env:
+          DISABLE_AUTOUPDATER: '1'
