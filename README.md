@@ -119,7 +119,7 @@ New here? Read [INSTALL](docs/INSTALL.md), then [ORCHESTRATION](docs/ORCHESTRATI
 | What this project has decided and still holds to | [docs/DECISIONS.md](docs/DECISIONS.md) |
 | How strong each unit's read-only enforcement actually is | [docs/SECURITY.md](docs/SECURITY.md) |
 | What the guard hook blocks | [SECURITY, The guard hook](docs/SECURITY.md#the-guard-hook) |
-| Letting Gemini read local files | [SECURITY, Recommended agy allow-rules](docs/SECURITY.md#recommended-agy-allow-rules) |
+| Letting Gemini read local files (`gemini.allowRead`), and what it costs | [SECURITY, Recommended agy allow-rules](docs/SECURITY.md#recommended-agy-allow-rules) |
 | What the fleet sends over the network | [SECURITY, Network](docs/SECURITY.md#network) |
 | What the fleet writes to disk | [SECURITY, What the fleet writes down locally](docs/SECURITY.md#what-the-fleet-writes-down-locally) |
 | What the status feed looks like and how to read it | [docs/STATUS-FEED.md](docs/STATUS-FEED.md) |

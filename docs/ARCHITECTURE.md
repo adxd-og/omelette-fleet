@@ -83,7 +83,7 @@ defineUnit({
   auth: { detect: (stderr) => bool, help: 'run `codex login`' },           // checked on empty-stdout runs only
   pairedEffort: true,                  // codex only: an omitted effort takes the model's catalog pairing unless the operator configured an effort (core/unit.mjs, EFFORT)
   measured: '0.166.0',                 // the vendor CLI version this release was live-gated on: doctor notes a newer one
-  floor: { version: '1.5.7', need: '…' },   // optional (gemini's): the oldest CLI whose flags the unit passes; doctor faults an older one
+  floor: { version: '1.5.14', need: '…' },   // optional (gemini's): the oldest CLI whose flags the unit passes; doctor faults an older one
   catalog: makeCatalog({ models, efforts, guide, title }),
   tools: [{ name, description, inputSchema, kind, mutateGate?, run(args, ctx) }],
 })

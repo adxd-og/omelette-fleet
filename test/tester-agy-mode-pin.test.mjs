@@ -32,7 +32,7 @@ function rt({ config = {}, env = {}, answer } = {}) {
 function assertPinned(argv) {
   const at = argv.indexOf('--settings');
   assert.ok(at >= 0, `no --settings in ${JSON.stringify(argv)}`);
-  assert.deepEqual(JSON.parse(argv[at + 1]), { agentMode: '' });
+  assert.deepEqual(JSON.parse(argv[at + 1]), { agentMode: '', toolPermission: 'request-review', allowNonWorkspaceAccess: false, permissions: { allow: [] } });
   assert.ok(!argv.includes('--mode'), `--mode in ${JSON.stringify(argv)}`);
 }
 

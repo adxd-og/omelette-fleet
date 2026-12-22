@@ -475,7 +475,7 @@ Booleans accept JSON booleans and the strings `1/true/on/yes` and `0/false/off/n
 
 | Unit | Extra key | Built-in defaults |
 |---|---|---|
-| gemini | `testModel` (string, `Gemini 4 Neon (High)`), `testKeep` (boolean, `false`), `testRunTimeoutS` (positive int, `300`), `testTimeoutS` (positive int, `1500`), `testPrograms` (string, `node,npm,npx,pnpm,yarn,python3`): all for `gemini_test`, [its section](#the-gemini-unit-gemini_test-keys-and-the-call) | `timeoutS: 300` |
+| gemini | `allowRead` (boolean, `false`): `true` lets `gemini_research` and `gemini_deep_research` read local files outside the run's directory, any your user can ([what it costs](SECURITY.md#recommended-agy-allow-rules)). `testModel` (string, `Gemini 4 Neon (High)`), `testKeep` (boolean, `false`), `testRunTimeoutS` (positive int, `300`), `testTimeoutS` (positive int, `1500`), `testPrograms` (string, `node,npm,npx,pnpm,yarn,python3`): all for `gemini_test`, [its section](#the-gemini-unit-gemini_test-keys-and-the-call) | `timeoutS: 300` |
 | grok | `imageMaxTurns` (positive int, default `8`) — turn cap for image runs only | `timeoutS: 300`, `maxTurns: 30`, `outputCap: 10000000` |
 | codex | — | `timeoutS: 600`, `effort: "xhigh"`, `webSearch: true`, `outputCap: 4000000` |
 | mistral | `reproTimeoutS` (positive int, `2400`), `maxPrice` (positive int, dollars, `10`), `reproMaxPrice` (positive int, `10`), `reproKeep` (boolean, `false`). All flat `mistral.<key>`, as is the rest: [the Mistral section](#the-mistral-unit-keys-and-homes) | `timeoutS: 1500`, `model: "mistral-large-4-0-3"`, `effort: "high"`, `maxTurns: 150`, `outputCap: 400000` |
@@ -493,6 +493,7 @@ Booleans accept JSON booleans and the strings `1/true/on/yes` and `0/false/off/n
 | `webSearch` | — | research: `web_search,web_fetch`, or refused when `false`; review: never web | research: the CLI's own web mode, or `-c web_search="disabled"` when `false`; review: always `"disabled"` | — (no web tool is ever given) |
 | `cancel` | yes — the runtime honours it for every unit | yes | yes | yes |
 | `imageMaxTurns` | — | image runs only | — | — |
+| `allowRead` | research and deep research: `read_file(*)` in the unit's own agy allow list; not read by a `gemini_research` run in `workspace-write` with a `cwd`, which is under your own agy rules | — | — | — |
 
 Keys that a unit ignores are still valid config — they are simply never read. An unknown key *name* warns and is ignored, in `defaults` as well as in `units.<unit>`; so do, once each, an unknown unit under `units`, a unit entry that is not an object (`units.<name>: false`) and an unknown top-level block. One consequence of `defaults` being checked per unit: a key that is valid for one unit only (`imageMaxTurns`) warns for the units that do not know it, so put unit-specific extras under `units.<unit>`.
 
@@ -532,7 +533,7 @@ There is no `reproTools` key: a repro run gives Vibe `bash` only, because Vibe's
 
 ### The Gemini unit: `gemini_test` keys and the call
 
-`gemini_test` (1.13.0) is the one Gemini tool with keys of its own. All five are flat `gemini.<key>` and, like every key, read fresh on each call. What the tool does and holds: [SECURITY](SECURITY.md#gemini--gemini_test-agy-under-a-kernel-the-tests-under-another).
+`gemini_test` (1.13.0) is the one Gemini tool with keys of its own (`allowRead` is the research tools': [above](#unit-specific-extras-and-built-in-overrides)). All five are flat `gemini.<key>` and, like every key, read fresh on each call. What the tool does and holds: [SECURITY](SECURITY.md#gemini--gemini_test-agy-under-a-kernel-the-tests-under-another).
 
 | Key | Default | What it bounds |
 |---|---|---|

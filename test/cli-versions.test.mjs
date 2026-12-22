@@ -76,7 +76,7 @@ function doctorWith(version) {
   return { code: r.status, out, gemini: out.slice(out.indexOf('── gemini ('), out.indexOf('── grok (')) };
 }
 
-test('doctor: a newer agy is a note on its version line; one below 1.5.7 is a FAULT of a registered gemini; an unparsable one changes nothing', { timeout: 90_000 }, () => {
+test('doctor: a newer agy is a note on its version line; one below the floor is a FAULT of a registered gemini; an unparsable one changes nothing', { timeout: 90_000 }, () => {
   const [a, b, c] = gemini.measured.split('.').map(Number);
   const newer = `${a}.${b}.${c + 1}`;
   const dot = (v) => v.replace(/\./g, '\\.');
@@ -84,10 +84,10 @@ test('doctor: a newer agy is a note on its version line; one below 1.5.7 is a FA
   assert.equal(r.code, 0, r.out);
   assert.match(r.gemini, new RegExp(`^ {2}version {5}agy ${dot(newer)} · newer than measured ${dot(gemini.measured)}: read its changelog for changed defaults$`, 'm'));
   assert.doesNotMatch(r.gemini, /FAULT/);
-  r = doctorWith('agy 1.5.6');
+  r = doctorWith('agy 1.5.13');
   assert.equal(r.code, 1, r.out);
-  assert.match(r.gemini, /^ {2}version {5}agy 1\.5\.6$/m);
-  assert.match(r.gemini, /^ {2}FAULT {7}enabled and registered, but: agy older than 1\.5\.7: the Default-mode pin \(--settings\) every research spawn passes$/m);
+  assert.match(r.gemini, /^ {2}version {5}agy 1\.5\.13$/m);
+  assert.match(r.gemini, /^ {2}FAULT {7}enabled and registered, but: agy older than 1\.5\.14: the session settings \(--settings\) every research spawn passes$/m);
   r = doctorWith('agy nightly');
   assert.equal(r.code, 0, r.out);
   assert.match(r.gemini, /^ {2}version {5}agy nightly$/m);

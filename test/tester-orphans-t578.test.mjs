@@ -38,7 +38,7 @@ test('real descriptors: equal to measured is silent, above it is the exact note,
     assert.equal(cliVersionMarks(say(bump(u.measured, 2, -1)), o).note, '', `${cli} patch below`);
   }
   assert.deepEqual([grok.floor, codex.floor, mistral.floor], [null, null, null]);
-  assert.deepEqual(gemini.floor.version, '1.5.7');
+  assert.deepEqual(gemini.floor.version, '1.5.14');
 });
 
 test('cliVersionMarks compares numbers, not strings, and reads the first x.y.z of the line', () => {
@@ -88,12 +88,12 @@ function doctor(bins, register = ['gemini'], pkg = ROOT) {
 }
 
 test('doctor: equal to the floor is no problem; below it is a FAULT only when the unit is registered', { timeout: 30_000 }, () => {
-  let r = doctor({ AGY: { stdout: 'agy 1.5.7\n' } });
+  let r = doctor({ AGY: { stdout: 'agy 1.5.14\n' } });
   assert.equal(r.code, 0, r.out);
   assert.doesNotMatch(r.gemini, /FAULT/);
-  r = doctor({ AGY: { stdout: 'agy 1.5.6\n' } }, []);
+  r = doctor({ AGY: { stdout: 'agy 1.5.13\n' } }, []);
   assert.equal(r.code, 0, r.out);
-  assert.match(r.gemini, /^ {2}version {5}agy 1\.5\.6$/m);
+  assert.match(r.gemini, /^ {2}version {5}agy 1\.5\.13$/m);
   assert.doesNotMatch(r.gemini, /FAULT/);
 });
 
@@ -108,9 +108,9 @@ test('doctor: only the first line is read, stderr answers when stdout is empty',
   let r = doctor({ AGY: { stdout: 'agy nightly\nbuild 1.5.1\n' } });
   assert.equal(r.code, 0, r.out);
   assert.match(r.gemini, /^ {2}version {5}agy nightly$/m);
-  r = doctor({ AGY: { stdout: '\n', stderr: 'agy 1.5.6\n' } });
+  r = doctor({ AGY: { stdout: '\n', stderr: 'agy 1.5.13\n' } });
   assert.equal(r.code, 1, r.out);
-  assert.match(r.gemini, /^ {2}FAULT {7}enabled and registered, but: agy older than 1\.5\.7: /m);
+  assert.match(r.gemini, /^ {2}FAULT {7}enabled and registered, but: agy older than 1\.5\.14: /m);
 });
 
 test('doctor: grok, codex and vibe above their measured version get the note and never a fault', { timeout: 30_000 }, () => {
@@ -136,7 +136,7 @@ test('doctor: a version line carrying control characters is printed escaped', { 
 });
 
 test("doctor: a login probe's answer carrying control characters is printed escaped", { timeout: 30_000 }, () => {
-  const r = doctor({ AGY: { stdout: 'agy 1.5.7\n', other: { stderr: '\u001b[31mquota\u0007 exceeded\n', code: 2 } } });
+  const r = doctor({ AGY: { stdout: 'agy 1.5.14\n', other: { stderr: '\u001b[31mquota\u0007 exceeded\n', code: 2 } } });
   assert.equal(r.code, 0, r.out);
   assert.doesNotMatch(r.out, /[\u0000-\u0008\u000b-\u001f\u007f]/, 'no raw control character on the screen');
   assert.match(r.gemini, /^ {2}login {7}unknown \(exit 2\) — \\u001b\[31mquota\\u0007 exceeded$/m);
@@ -172,8 +172,8 @@ test('doctor: two stragglers are two rows, label once, and a faulty doctor still
     const own = scanStragglers({ root: ROOT });
     assert.equal(own.ok, true, own.why);
     assert.ok(!own.found.some((s) => s.pid === a.pid || s.pid === b.pid), `a scan of this checkout lists a fixture: ${JSON.stringify(own.found)}`);
-    assert.equal(doctor({ AGY: { stdout: 'agy 1.5.7\n' } }, ['gemini'], pkg).code, 0, 'many stragglers, no fault: exit 0');
-    const r = doctor({ AGY: { stdout: 'agy 1.5.6\n' } }, ['gemini'], pkg);
+    assert.equal(doctor({ AGY: { stdout: 'agy 1.5.14\n' } }, ['gemini'], pkg).code, 0, 'many stragglers, no fault: exit 0');
+    const r = doctor({ AGY: { stdout: 'agy 1.5.13\n' } }, ['gemini'], pkg);
     assert.equal(r.code, 1, 'a floor fault keeps its exit code with stragglers listed');
     const lines = r.out.split('\n');
     const rows = lines.filter((l) => /^(stragglers {4}| {14})\d+ \S+ unit server with no parent /.test(l));
