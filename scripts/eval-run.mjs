@@ -87,9 +87,9 @@ export const DEFAULT_DIR = join(ROOT, '.omelette', 'evals');
 export const UNITS = { gemini: geminiUnit, grok: grokUnit, codex: codexUnit, mistral: mistralUnit };
 export const SUITES = ['R', 'V', 'P', 'I'];
 
-/** The tool each suite calls on each unit: the research tool for R; the review tool for V, Gemini having none; P and I on Gemini alone. */
+/** The tool each suite calls on each unit: the research tool for R, Mistral having none; the review tool for V, Gemini having none; P and I on Gemini alone. */
 export const TOOL_FOR = {
-  R: { gemini: 'gemini_research', grok: 'grok_research', codex: 'codex_research', mistral: 'mistral_security_review' },
+  R: { gemini: 'gemini_research', grok: 'grok_research', codex: 'codex_research' },
   V: { gemini: 'gemini_research', grok: 'grok_code_review', codex: 'codex_code_review', mistral: 'mistral_security_review' },
   P: { gemini: 'gemini_research' },
   I: { gemini: 'gemini_research' },
@@ -97,12 +97,14 @@ export const TOOL_FOR = {
 
 /** The tool `suite` calls on `unit`; throws when the unit has none for that suite. */
 function toolFor(suite, unit) {
+  if (suite === 'R' && unit === 'mistral') {
+    throw new Error('suite R does not run on mistral: the unit has no research tool, and its review tool would read the repository the runner stands in, the answer key included');
+  }
   const tool = TOOL_FOR[suite] && TOOL_FOR[suite][unit];
   if (!tool) throw new Error(`no tool for suite "${suite}" on unit "${unit}"`);
   return tool;
 }
 
-/** What a P brief asks for after the bug report: the fix as a diff, given as text. */
 // What a review call through the Gemini unit opens with, since 2026-11-21: the native reviewer's brief already forbade
 // the web, and without these words 41 of 54 unit-arm review runs searched for the project under review (its repository,
 // its tracker, the fix itself).

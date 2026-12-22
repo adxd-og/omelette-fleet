@@ -223,14 +223,23 @@ test('V: Codex and Grok review the snapshot as cwd; Gemini gets the file\'s text
   assert.ok(g.args.prompt.includes(task.file));
 });
 
-test('the mistral arm dispatches to mistral_security_review in both suites, the snapshot as cwd for V', () => {
+test('the mistral arm dispatches to mistral_security_review for V, the snapshot as cwd; suite R refuses it before any call', () => {
   const task = { id: 'v1', commit: 'abc1234', file: 'a.js', prompt: 'Invented brief.', snapshot: '/abs/snap', fileText: 'x' };
   const arm = parseArm('mistral:mistral-large-4-0-3:low');
   assert.deepEqual(planCalls({ suite: 'V', arm, tasks: [task] }),
     [{ taskIds: ['v1'], tool: 'mistral_security_review', args: { prompt: task.prompt, model: 'mistral-large-4-0-3', effort: 'low', cwd: '/abs/snap' } }]);
-  const [r] = planCalls({ suite: 'R', arm, tasks: R_TASKS });
-  assert.equal(r.tool, 'mistral_security_review');
-  assert.ok(UNITS.mistral);
+  // With no cwd to give it, the unit would review the directory eval-run was started in: the repository, answer key included.
+  assert.throws(() => planCalls({ suite: 'R', arm, tasks: R_TASKS }), /suite R[^]*mistral[^]*answer key/);
+  const home = tmp('omelette-evals-home-');
+  const dir = evalsDir({ R: R_TASKS });
+  for (const extra of [[], ['--dry-run']]) {
+    const r = spawnSync(process.execPath, [SCRIPT, '--suite', 'R', '--arm', 'codex:gpt-6.1-sol', '--arm', 'mistral:mistral-large-4-0-3:low', '--dir', dir, ...extra], {
+      encoding: 'utf8', cwd: home, timeout: 5000, env: baseEnv(home, { CODEX_BIN: fakeCodex(home), VIBE_BIN: join(home, 'no-such-vibe') }),
+    });
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /^eval-run: suite R[^]*answer key/);
+    assert.equal(existsSync(join(dir, 'runs')), false, 'no arm ran');
+  }
 });
 
 test('V has no batch form', () => {
