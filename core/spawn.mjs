@@ -151,20 +151,19 @@ export function takeWorkDir(prefix) {
 }
 
 /**
- * The call is done with `dir`: no longer listed, and removed (recursive, force) — or, with `keep`, left to the caller.
+ * The call is done with `dir`: no longer listed, and removed (recursive, force).
  * With `ifEmpty`, one rmdir: a directory holding anything (an image run's artifact) is left to the caller, never thrown
  * over. Only a directory takeWorkDir listed is removed: one it never listed (a caller's `cwd` passed by mistake) and a
  * second release of the same one are left alone. Never throws: every caller releases in a `finally`, where a throw
  * would replace the run's answer or its own error. A recursive removal that fails is one `log` line, the path and the
  * error's code, and what still stands is left there.
  */
-export function releaseWorkDir(dir, { keep = false, ifEmpty = false, log = makeLog('omelette-fleet') } = {}) {
+export function releaseWorkDir(dir, { ifEmpty = false, log = makeLog('omelette-fleet') } = {}) {
   if (!WORK_DIRS.delete(dir)) return;
   if (ifEmpty) {
     try { rmdirSync(dir); } catch { /* holds something, or cannot be removed: left to the caller */ }
     return;
   }
-  if (keep) return;
   try { rmSync(dir, { recursive: true, force: true }); } catch (e) { log(`work dir not removed: ${dir} — ${(e && e.code) || e}`); }
 }
 
