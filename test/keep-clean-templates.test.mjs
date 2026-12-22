@@ -20,6 +20,8 @@ const R1 = "Should a run of yours leave a scratch file or directory anyway — a
 const R2 = "then the verdict line, then the report's last line: `left behind: none`, or `left behind:` with what your run left and why.";
 const R3 = "5. Close with one verdict line: `ship`, `do not ship` or `needs-check` — with `needs-check`, name what must be checked. The verdict ends the review; the report's last line, `left behind:`, follows it.";
 const R4 = 'so never use either to create, change, move or delete anything else, save removing what your own run created outside the report.';
+// Debt D3, 2026-12-23: the probe rules, after each template's own opening words.
+const PROBES = "probe in a real shell runs no loop of any kind, gives every child a timeout of 5 seconds at most and kills its whole process group at the end; read `ps` before you report, and name anything of yours that still runs. Never run `sudo`, `su`, `doas` or anything else that asks for authentication: a probe that hands generated commands to a shell has a directory of your own first on its PATH, with `sudo`, `su` and `doas` stubs in it that exit 1, and no generator names them. Scratch goes to a directory of your own under the temp directory, never the operator's home.";
 
 /** One Markdown section: its heading line up to the next heading of the same or a higher level. */
 function section(md, heading) {
@@ -43,6 +45,12 @@ for (const merge of ['session', 'pr']) {
     assert.deepEqual(own.slice(closes + 1, closes + 3), [L3, L2]);
   });
 }
+
+test('all five definitions carry the probe rules, in the same words', () => {
+  for (const name of ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md', 'omelette-tester.md', 'omelette-reviewer.md']) {
+    assert.ok(renderAgentFile(name, '1.2.0').includes(PROBES), name);
+  }
+});
 
 test('the three coders, the tester and the reviewer clear their own scratch and end each report with a `left behind:` line', () => {
   for (const name of ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md']) {
