@@ -1749,10 +1749,17 @@ function writeConfigFromExample(plan) {
  * throwing here took the whole `--rules` phase down with it, leaving an
  * operator who asked for both halves with neither.
  *
- * @returns {number} 0, or 1 when the file was meant to be created and was not.
+ * @returns {number} 0, or 1 when the file was meant to be created and was not,
+ *   or under `dry` would not be: a config that is broken and not absent.
  */
-function createConfig(plan) {
+function createConfig(plan, { dry = false } = {}) {
   if (plan.exists) { out(`config  ${plan.target} already exists — left alone`); return 0; }
+  if (dry) {
+    const refusal = configRefusal();
+    out(refusal ? `config  would FAIL to write ${plan.target}` : `config  would write ${plan.target} (0600, copied from ${plan.source})`);
+    if (refusal) out(`        ${visible(refusal)}`);
+    return refusal ? 1 : 0;
+  }
   try { writeConfigFromExample(plan); }
   catch (e) {
     out(`config  FAILED to write ${plan.target}: ${(e && e.message) || e}`);
@@ -1848,8 +1855,7 @@ async function cmdInstall(argv) {
   // Only the registrations stop here: the files below have nothing to do with them.
   if (claude.unreadable) {
     err(`omelette-fleet install: ${claudeUnreadable(claude)}; no registration ${dry ? 'would be' : 'was'} removed or added, install goes on to the fleet config${flags.rules ? ' and the project files' : ''}`);
-    if (dry && !cfgPlan.exists) out(`config  would write ${cfgPlan.target} (0600, copied from ${cfgPlan.source})`);
-    else createConfig(cfgPlan);
+    createConfig(cfgPlan, { dry });
     return andRules(1);
   }
 
@@ -1937,9 +1943,7 @@ async function cmdInstall(argv) {
   await betweenSteps();
 
   out();
-  let cfgFailed = 0;
-  if (dry && !cfgPlan.exists) out(`config  would write ${cfgPlan.target} (0600, copied from ${cfgPlan.source})`);
-  else cfgFailed = createConfig(cfgPlan);
+  const cfgFailed = createConfig(cfgPlan, { dry });
 
   out();
   const list = registered.map((n) => `${prefix}-${n}`).join(', ') || '(none)';

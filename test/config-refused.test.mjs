@@ -102,14 +102,21 @@ test('install --rules on an unparsable config is refused before any registration
   assert.equal(readFileSync(ran, 'utf8'), 'mcp remove\nmcp add\n');
 });
 
-test('install over a config path that is there and cannot be created says no unit server will start, never that the defaults apply', { skip: !posix && 'POSIX links' }, () => {
+test('install over a config path that is there and cannot be created says no unit server will start, never that the defaults apply; a dry run says it too', { skip: !posix && 'POSIX links' }, () => {
   const p = setup();
   symlinkSync(join(p.dir, 'gone.json'), p.file);
-  const r = cli(p, ['install', '--units', 'codex', '--force']);
-  assert.equal(r.code, 1, r.out);
-  assert.match(r.out, /^config {2}FAILED to write /m);
-  assert.doesNotMatch(r.out, /falls back/);
-  assert.equal(count(r.out, refusalOf(p)), 1, r.out);
+  const home = join(p.dir, 'home');
+  symlinkSync(join(p.dir, 'gone'), home);
+  for (const [o, target] of [[{}, p.file], [{ env: { OMELETTE_HOME: home } }, join(home, 'fleet.config.json')]]) {
+    for (const [extra, said] of [[[], 'FAILED to write'], [['--dry-run'], 'would FAIL to write']]) {
+      const r = cli(p, ['install', '--units', 'codex', '--force', ...extra], o);
+      assert.equal(r.code, 1, r.out);
+      assert.ok(r.out.includes(`\nconfig  ${said} ${target}`), r.out);
+      assert.doesNotMatch(r.out, /falls back|would write/);
+      assert.equal(count(r.out, refusalOf(p, o)), 1, r.out);
+    }
+  }
+  assert.equal(existsSync(join(p.dir, 'gone')), false, 'nothing is made at the end of the link');
 });
 
 for (const [what, config, reason] of [
@@ -211,13 +218,15 @@ for (const [what, skip, plant, reason] of [
   ['a dangling link at the config path', !posix, (p) => symlinkSync(join(p.dir, 'gone.json'), p.file), (p) => `a symbolic link to ${join(p.dir, 'gone.json')}, which does not exist`],
   ['a link there to a dangling link', !posix, (p) => { symlinkSync('second.json', p.file); symlinkSync('gone.json', join(p.dir, 'second.json')); }, (p) => `a symbolic link to ${join(p.dir, 'gone.json')}, which does not exist`],
   ['a link loop there', !posix, (p) => { symlinkSync('second.json', p.file); symlinkSync('fleet.config.json', join(p.dir, 'second.json')); }, () => 'ELOOP'],
+  ['a fleet home that is a dangling link', !posix, (p) => { p.home = join(p.dir, 'home'); symlinkSync(join(p.dir, 'gone'), p.home); }, (p) => `: ${p.home} is a symbolic link to ${join(p.dir, 'gone')}, which does not exist`],
+  ['a dangling link above the fleet home, through a second one', !posix, (p) => { p.home = join(p.dir, 'up', 'not', 'made'); symlinkSync('second', join(p.dir, 'up')); symlinkSync('gone', join(p.dir, 'second')); }, (p) => `: ${join(p.dir, 'up')} is a symbolic link to ${join(p.dir, 'gone')}, which does not exist`],
   ['a fleet home that is a file', !posix, (p) => { p.home = join(p.dir, 'home'); writeFileSync(p.home, ''); }, () => 'ENOTDIR'],
   ['a fleet home nobody may enter', !bitsBind, (p) => { p.home = join(p.dir, 'home'); mkdirSync(p.home); chmodSync(p.home, 0); }, () => 'EACCES'],
 ]) {
   test(`${what} is a broken config, not an absent one: rules, a server and doctor refuse with the path and the reason, and show names both`, { skip: skip && 'POSIX links and mode bits' }, (t) => {
     const p = setup();
     plant(p);
-    if (p.home) t.after(() => chmodSync(p.home, 0o700));
+    if (p.home && existsSync(p.home)) t.after(() => chmodSync(p.home, 0o700));
     const env = p.home ? { OMELETTE_HOME: p.home } : {};
     const sentence = refusalOf(p, { env });
     assert.ok(sentence.includes(p.home ? join(p.home, 'fleet.config.json') : p.file) && sentence.includes(reason(p)), sentence);
@@ -235,12 +244,19 @@ for (const [what, skip, plant, reason] of [
   });
 }
 
-test('a fleet home that does not exist is an absent config: rules renders and a server starts', () => {
-  const p = setup();
-  const env = { OMELETTE_HOME: join(p.dir, 'not', 'made', 'yet') };
-  assert.match(cli(p, ['show', 'codex'], { env }).out, /absent — built-in defaults in force/);
-  assert.equal(cli(p, ['rules'], { env }).code, 0);
-  assert.equal(serve(p, 'codex', { env }).code, 0);
+test('a fleet home that does not exist is an absent config, below a link that resolves too: rules renders, a server starts and install creates it', { skip: !posix && 'POSIX links' }, () => {
+  for (const at of [['not', 'made', 'yet'], ['link'], ['link', 'not', 'made']]) {
+    const p = setup();
+    mkdirSync(join(p.dir, 'real'));
+    symlinkSync('real', join(p.dir, 'link'));
+    const env = { OMELETTE_HOME: join(p.dir, ...at) };
+    assert.match(cli(p, ['show', 'codex'], { env }).out, /absent — built-in defaults in force/);
+    assert.equal(cli(p, ['rules'], { env }).code, 0);
+    assert.equal(serve(p, 'codex', { env }).code, 0);
+    assert.match(cli(p, ['install', '--units', 'codex', '--force', '--dry-run'], { env }).out, /^config {2}would write /m);
+    assert.equal(cli(p, ['install', '--units', 'codex', '--force'], { env }).code, 0);
+    assert.ok(existsSync(join(env.OMELETTE_HOME, 'fleet.config.json')));
+  }
 });
 
 // ── a config that breaks under a running server that never read one ───────────

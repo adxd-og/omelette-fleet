@@ -29,7 +29,8 @@
  * parse to keep — a server's start, a call that would run the unit, `rules`,
  * `doctor` — a file that cannot be read is refused (configRefusal): nobody knows
  * what it says, and the built-in defaults would switch a disabled unit back on.
- * Only a path with nothing at it is an absent file, and runs on the defaults.
+ * Only a path with nothing at it, and no dangling link on the way to it, is an
+ * absent file, and runs on the defaults.
  *
  * THE CEILING — the one rule that keeps a config file from being a foot-gun:
  * the config can only NARROW what a unit may do. Any `mode` wider than
@@ -40,7 +41,7 @@
  * not implement a mode (supportedModes[mode] falsy) refuses it explicitly.
  * ORION_ALLOW_GEMINI_MUTATE=1 is honoured as a legacy alias for `gemini`.
  */
-import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { INVISIBLE_CHARS } from './log.mjs';
@@ -83,9 +84,10 @@ export const KEY_SCHEMA = {
   cancel: { type: 'enum', values: ['finish', 'kill'], default: 'finish' },
 };
 
+/** The fleet home, without the slash it may be written with: `mkdir` and `lstat` follow a link named `home/`, and would make the end of a dangling one. */
 export function fleetHome(env = process.env) {
   const h = String(env.OMELETTE_HOME || '').trim();
-  return h || join(homedir(), '.omelette');
+  return h ? h.replace(/(?:\/\.?)+$/, '') || '/' : join(homedir(), '.omelette');
 }
 
 export function configPath(env = process.env) {
@@ -168,17 +170,38 @@ export function hasFormatChar(value) {
 
 let cache = { path: null, mtimeMs: -1, data: null, error: null, broken: false };
 
-/** Is nothing at `path` — no file, and no link either? Any other failure to look is not absence. */
-function isAbsent(path) {
-  try { lstatSync(path); return false; } catch (e) { return !!e && e.code === 'ENOENT'; }
+/** Is anything at `path`, a dangling link included? A failure to look other than ENOENT is not absence. */
+function isThere(path) {
+  try { lstatSync(path); return true; } catch (e) { return !e || e.code !== 'ENOENT'; }
 }
 
-/** Why the config at `path`, which is not absent, did not read: a dangling link says where it ends, the rest is `e`'s own message. */
+/**
+ * The dangling link that keeps `path` from being reached: `path` itself, or its
+ * nearest ancestor that is there. Null when that one resolves.
+ */
+function danglingLink(path) {
+  let at = path;
+  while (!isThere(at)) {
+    if (dirname(at) === at) return null;
+    at = dirname(at);
+  }
+  return existsSync(at) ? null : at;
+}
+
+/**
+ * Is nothing at `path`, and is it only not made yet? A fleet home that is a
+ * dangling link, or lies below one, is a home that went away — a moved dotfiles
+ * checkout, a link into an unmounted volume — and what its config says is not known.
+ */
+const isAbsent = (path) => !isThere(path) && danglingLink(path) === null;
+
+/** Why the config at `path`, which is not absent, did not read: a dangling link is named with where it ends, the rest is `e`'s own message. */
 function readFailure(path, e) {
   if (e && e.code === 'ENOENT') {
     try {
-      const end = linkEnd(path);
-      if (end !== path) return `a symbolic link to ${end}, which does not exist`;
+      const link = danglingLink(path);
+      const end = link && linkEnd(link);
+      if (end !== link) return `${link === path ? '' : `${link} is `}a symbolic link to ${end}, which does not exist`;
     } catch { /* the link changed meanwhile */ }
   }
   return (e && e.message) || e;
@@ -187,9 +210,10 @@ function readFailure(path, e) {
 /**
  * Read the fleet config (cached by mtime). Never throws. `broken` is true when
  * something is at the path and could not be read as a JSON object — a link that
- * leads nowhere and a directory that cannot be entered included; a newer
- * `version` is an `error` to report and not a broken file. A broken file is read
- * again every time: what mends it (a chmod, a link's target) may leave the mtime.
+ * leads nowhere, there or above it, and a directory that cannot be entered
+ * included; a newer `version` is an `error` to report and not a broken file. A
+ * broken file is read again every time: what mends it (a chmod, a link's target)
+ * may leave the mtime.
  */
 export function loadFleetConfig(env = process.env) {
   const path = configPath(env);
