@@ -416,8 +416,8 @@ test('codex_image: prose with no file on disk is an error, not a success', async
   const rt = wrapCodex({ ...process.env, OMELETTE_HOME: dir, CODEX_BIN: process.execPath }, fake);
   const r = await rt.callTool('codex_image', { prompt: 'x' });
   assert.equal(r.isError, true);
-  assert.match(r.text, /without a saved image on disk/);
-  assert.match(r.text, /unable to generate the image/); // the raw tail is kept
+  // No directory is named: the call's own is removed when it is empty. The raw tail is kept.
+  assert.match(r.text, /codex_image finished without a saved image on disk\. Raw output: I was unable to generate the image/);
   const noPrompt = await rt.callTool('codex_image', { prompt: '  ' });
   assert.equal(noPrompt.isError, true);
 });
@@ -583,18 +583,22 @@ test('codex_research: an absolute `cwd` is passed as -C and is where the run hap
  * reasoning ahead of its answer (so a small `outputCap` bites), answers with
  * `answer` (`<CWD>` substituted), and optionally hangs afterwards so the
  * unit's own timeout hard-kills it. `silent` prints nothing at all — the run
- * that saved a file and was killed before it said anything.
+ * that saved a file and was killed before it said anything. `saveAs` names the
+ * files it writes, in order, each dated later than the one before it.
  */
-function fakeImageRun({ dir, name, argvLog, writeImage, answer = '', narration = 0, hangMs = 0, silent = false }) {
+function fakeImageRun({ dir, name, argvLog, writeImage, saveAs = ['image.png'], answer = '', narration = 0, hangMs = 0, silent = false }) {
   const fake = join(dir, name);
   writeFileSync(fake, [
-    'import { writeFileSync } from "node:fs";',
+    'import { utimesSync, writeFileSync } from "node:fs";',
     'import { join } from "node:path";',
     'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{',
     '  const args=process.argv.slice(2);',
     `  writeFileSync(${JSON.stringify(argvLog)}, JSON.stringify(args));`,
     '  const cwd=args[args.indexOf("-C")+1];',
-    `  if (${writeImage ? 'true' : 'false'}) writeFileSync(join(cwd, "image.png"), "PNG");`,
+    `  ${JSON.stringify(writeImage ? saveAs : [])}.forEach((f, i) => {`,
+    '    writeFileSync(join(cwd, f), "PNG");',
+    '    const at = Date.now() / 1000 + i * 10; utimesSync(join(cwd, f), at, at);',
+    '  });',
     '  const line=(o)=>process.stdout.write(JSON.stringify(o)+"\\n");',
     `  if (!${silent ? 'true' : 'false'}) {`,
     `    if (${narration}) line({type:"item.completed",item:{type:"reasoning",text:"n".repeat(${narration})}});`,
@@ -630,7 +634,7 @@ test('codex_image: a capped run with no file on disk is an error naming codex.ou
   const env = { ...process.env, OMELETTE_HOME: dir, CODEX_BIN: process.execPath };
   const r = await wrapCodex(env, fake).callTool('codex_image', { prompt: 'a red circle' });
   assert.equal(r.isError, true);
-  assert.match(r.text, /codex_image finished without a saved image on disk \(temp dir \S+; the run's output exceeded the 300 char cap — raise codex\.outputCap or narrow the task\)/);
+  assert.match(r.text, /codex_image finished without a saved image on disk \(the run's output exceeded the 300 char cap — raise codex\.outputCap or narrow the task\)/);
   assert.match(r.text, /Raw output: /);
 });
 
@@ -663,6 +667,27 @@ test('codex_image: a hard-killed run answers with the file it had already saved 
   const snap2 = JSON.parse(readFileSync(join(mute, `status-codex-${process.pid}.json`), 'utf8'));
   assert.equal(snap2.lastEvent.status, 'ok');
   assert.equal(snap2.lastEvent.partial, true);
+});
+
+test('codex_image: an image saved under another name is the artifact, and image.png wins over a newer one (U7)', async () => {
+  const rows = [
+    { saveAs: ['red-circle.png'], silent: true, hangMs: 30000, timeoutS: 1, want: 'red-circle.png', partial: true },
+    { saveAs: ['red-circle.png'], answer: 'Done, the picture is ready.', timeoutS: 30, want: 'red-circle.png' },
+    { saveAs: ['image.png', 'draft.png'], answer: 'Done, the picture is ready.', timeoutS: 30, want: 'image.png' },
+  ];
+  for (const { timeoutS, want, partial, ...run } of rows) {
+    const dir = mkdtempSync(join(tmpdir(), 'omelette-codex-img-name-'));
+    const argvLog = join(dir, 'argv.json');
+    const fake = fakeImageRun({ dir, name: 'fake-img-name.mjs', argvLog, writeImage: true, ...run });
+    writeFileSync(join(dir, 'fleet.config.json'), JSON.stringify({ units: { codex: { timeoutS } } }));
+    const r = await wrapCodex({ ...process.env, OMELETTE_HOME: dir, CODEX_BIN: process.execPath }, fake)
+      .callTool('codex_image', { prompt: 'a red circle' });
+    assert.equal(r.isError, undefined, r.text);
+    const argv = JSON.parse(readFileSync(argvLog, 'utf8'));
+    assert.equal(r.text, join(argv[argv.indexOf('-C') + 1], want));
+    const snap = JSON.parse(readFileSync(join(dir, `status-codex-${process.pid}.json`), 'utf8'));
+    assert.equal(snap.lastEvent.partial, partial);
+  }
 });
 
 test('codex_image: its sandbox is the run\'s own directory — /tmp and $TMPDIR are excluded from the writable roots (S2)', async () => {

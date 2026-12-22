@@ -128,7 +128,7 @@
  *   and an image tool that cannot produce a file is not a tool. Same posture as
  *   `gemini_image`'s temp cwd; the operator copies the file out by hand.
  *   ONE DIRECTORY MEANS ONE: workspace-write's default writable roots also
- *   include /tmp and $TMPDIR, so image runs pass
+ *   include /tmp and $TMPDIR, so image and write-mode review runs pass
  *   `-c sandbox_workspace_write.exclude_slash_tmp=true` and
  *   `-c sandbox_workspace_write.exclude_tmpdir_env_var=true`; the `-C`
  *   directory stays writable as the workspace root although it sits under
@@ -136,7 +136,8 @@
  *   `web_search="disabled"` on image runs (nothing to search), no `effort`
  *   (the reasoning budget does not reach the image model), and NO retry — a
  *   re-issued generation bills image quota twice. The result is preferred from
- *   disk (`<tmpdir>/image.png`) and only then from the final message, via
+ *   disk (`<tmpdir>/image.png`, else the newest image the run left in that
+ *   directory) and only then from the final message, via
  *   core/artifact.mjs's shared `extractImagePath`: a path the model asserts but
  *   never wrote is not an artifact.
  *   THE ANSWER IS THE BARE PATH: a run that was capped, hard-killed or
@@ -156,7 +157,7 @@ import { join } from 'node:path';
 import { defineUnit } from '../../core/unit.mjs';
 import { releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
 import { makeCatalog } from '../../core/catalog.mjs';
-import { artifactMiss, extractImagePath, unfinishedRun } from '../../core/artifact.mjs';
+import { artifactMiss, extractImagePath, newestImage, unfinishedRun } from '../../core/artifact.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { CODEX_MODELS, EFFORTS, GUIDE } from './models.js';
@@ -543,7 +544,7 @@ export default defineUnit({
       description:
         'Generate an image from a text description with OpenAI Codex (local ' +
         'codex CLI) via its built-in gpt-image-2 tool. Returns the ABSOLUTE ' +
-        'PATH of the saved PNG as plain text. The file lands under the OS temp ' +
+        'PATH of the saved image (a PNG as a rule) as plain text. The file lands under the OS temp ' +
         'directory, OUTSIDE every project — copy it where you need it, and do ' +
         'not treat it as durable storage (temp dirs may be cleaned by the OS). ' +
         'The answer is the bare path and nothing else: a run that was capped, ' +
@@ -570,11 +571,15 @@ export default defineUnit({
         // merely named, never one it saved (core/artifact.mjs).
         const since = Date.now();
         ctx.log(`codex_image · temp cwd=${cwd}`);
-        // Disk first, by the fixed name the prompt asked for: the only claim
-        // that needs no parsing, and the only one that survives a run ending
-        // badly after it had already saved the file.
+        // The fixed name the prompt asked for, then the path the model names,
+        // then the newest image in the run's own directory: that one may be a
+        // reference the model copied there, but it needs no parsing, and it
+        // survives a run ending badly after it had already saved the file.
         const wanted = join(cwd, 'image.png');
-        const onDisk = () => { try { return statSync(wanted).isFile() ? wanted : ''; } catch { return ''; } };
+        const saved = (said = '') => {
+          try { if (statSync(wanted).isFile()) return wanted; } catch { /* another name, or none */ }
+          return extractImagePath(said, '', since) || newestImage(cwd, since);
+        };
         let out;
         let res;
         try {
@@ -593,22 +598,21 @@ export default defineUnit({
           // REFUSAL: an artifact already on disk is what this tool promises,
           // and it does not stop being one because the run that made it ended
           // badly. Partial, because the run did not finish.
-          const saved = onDisk();
-          if (!saved) throw e;
-          ctx.log(`codex_image · artifact=${saved} (the run itself failed: ${(e && e.message) || e})`);
-          return { text: saved, partial: true };
+          const artifact = saved();
+          if (!artifact) throw e;
+          ctx.log(`codex_image · artifact=${artifact} (the run itself failed: ${(e && e.message) || e})`);
+          return { text: artifact, partial: true };
         } finally {
           // A directory that holds anything — the artifact, or a file the model saved under another name — is the
           // caller's from here on: released by one rmdir, which leaves it (core/spawn.mjs). An empty one holds nothing
           // to return and is removed. A server stopped while the run ran removed it with the run.
           releaseWorkDir(cwd, { ifEmpty: true });
         }
-        // Then the model's own answer, still stat-ed.
-        const artifact = onDisk() || extractImagePath(out.text, '', since);
+        const artifact = saved(out.text);
         if (!artifact) {
           const miss = artifactMiss('codex', res, { outputCap: ctx.cfg.outputCap, timeoutS: ctx.cfg.timeoutS });
           return {
-            text: `Error: codex_image finished without a saved image on disk (temp dir ${cwd}${miss ? `; ${miss}` : ''}). Raw output: `
+            text: `Error: codex_image finished without a saved image on disk${miss ? ` (${miss})` : ''}. Raw output: `
               + ((out.text || '(empty)').slice(-1000)),
             isError: true,
           };
