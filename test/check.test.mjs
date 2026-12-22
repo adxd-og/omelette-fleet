@@ -17,7 +17,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
-import { dirname, join, relative, sep } from 'node:path';
+import { delimiter, dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   MAX_CACHE_BYTES, MAX_POINTERS, MAX_TARGET_BYTES, TARGET_OPEN_FLAGS,
@@ -480,6 +480,19 @@ test('changedSince: git missing from PATH is a reason, not a crash', () => {
   process.env.PATH = join(tmp(), 'no-binaries-here');
   try {
     assert.deepEqual(changedSince({ hash: 'abcdef1', root: ROOT }), { reason: 'git not found' });
+  } finally {
+    process.env.PATH = saved;
+  }
+});
+
+test('changedSince: more names than the buffer holds is said as too large, not as a timeout', () => {
+  const bin = tmp('omelette-check-bin-');
+  // 2 MiB of names at once, over execFileSync's 1 MiB default.
+  writeFileSync(join(bin, 'git'), '#!/bin/sh\nexec head -c 2097152 /dev/zero\n', { mode: 0o755 });
+  const saved = process.env.PATH;
+  process.env.PATH = [bin, '/usr/bin', '/bin'].join(delimiter);
+  try {
+    assert.deepEqual(changedSince({ hash: 'abcdef1', root: ROOT }), { reason: 'git output too large' });
   } finally {
     process.env.PATH = saved;
   }

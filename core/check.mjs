@@ -251,6 +251,8 @@ export function changedSince({ hash, root }) {
 /** Why git could not answer, in the fewest words that still say what to do. */
 function gitReason(e, hash) {
   if (e && e.code === 'ENOENT') return 'git not found';
+  // Before the signal: an overflow kills the child too, and that is not a timeout.
+  if (e && e.code === 'ENOBUFS') return 'git output too large';
   if (e && (e.killed || e.signal === 'SIGKILL' || e.signal === 'SIGTERM')) return 'git timed out';
   const stderr = String((e && e.stderr) || '');
   if (/not a git repository/i.test(stderr)) return 'not a git repository';
