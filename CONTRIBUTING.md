@@ -23,7 +23,7 @@ To exercise a real unit by hand, use the CLI rather than a client: `./bin/omelet
 - **Header comments explain WHY.** Every non-obvious block in this codebase says what it is defending against, not what it does — the code already says what it does. If a reviewer has to ask "why is this here", the comment is missing.
 - **Every behaviour change ships a test that runs without any vendor CLI.** Use the fake-binary pattern: point the unit's binary at `process.execPath` and let a throwaway script play the CLI, so the test can assert on the exact argv the adapter built and on what did *not* reach the child environment. That is how the read-only posture stays tested rather than asserted. The pattern, with a working example: [docs/ADAPTERS.md](docs/ADAPTERS.md#4-testunittestmjs--the-fake-binary-pattern).
 - **The adapter's job is the vendor, the runtime's job is everything else.** An adapter that touches `process.stdout`, reads the config itself, or calls `child_process` directly is doing the runtime's work. The split is tabulated at the top of [docs/ADAPTERS.md](docs/ADAPTERS.md).
-- **Never widen a unit by default.** New config keys narrow; the write ceiling stays two independent keys. If a change could let a unit do more than read, say so explicitly in the PR.
+- **Never widen a unit by default.** New config keys narrow (the one that does not, `gemini.allowRead`, is about reading, is off by default and is named in SECURITY); the write ceiling stays two independent keys. If a change could let a unit do more than read, say so explicitly in the PR.
 
 ## Adding a unit
 
