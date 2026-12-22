@@ -51,11 +51,12 @@
  * honoured NOWHERE else: server paths, the shipped example config and doctor
  * all still come from the real ROOT below.
  */
+import { createHash } from 'node:crypto';
 import { accessSync, chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, resolve as resolvePath } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { STDERR_CAP, absolutePathEntries, killLiveGroups, runProcess } from '../core/spawn.mjs';
+import { absolutePathEntries, killLiveGroups, runProcess } from '../core/spawn.mjs';
 import { describeStraggler, scanStragglers, stragglerNote } from '../core/stragglers.mjs';
 import { makeFleetHome, readRegularFile } from '../core/status.mjs';
 import { visible } from '../core/log.mjs';
@@ -160,7 +161,7 @@ const COMMANDS = {
       'skill and the guard script, followed by the settings.json snippet',
       'and the `merge policy` and `push policy` the rules file was written with.',
       '--dry-run prints every command and every write, and runs nothing;',
-      'the values of a kept `env` are masked in it.',
+      'what an entry keeps is named in it, and no value is printed.',
     ],
   },
   uninstall: {
@@ -1610,25 +1611,35 @@ const runClaude = (bin, argv) => runProcess({ bin, args: argv.slice(1), inheritE
  */
 const printed = (argv) => argv.map((word) => shellWord(word)).join(' ');
 
-/**
- * JSON in ASCII, the rest as its own \uXXXX: a printed line may hold it, and a
- * value a character that rewrites the terminal. `…` stays: it is the mask a dry
- * run prints for a value.
- */
-const asciiJson = (v) => JSON.stringify(v).replace(/[\u007f-\u2025\u2027-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+/** JSON in ASCII, the rest as its own \uXXXX: a printed line may hold it, and a path a character that rewrites the terminal. */
+const asciiJson = (v) => JSON.stringify(v).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 /** `claude mcp add-json`: the form that takes a whole entry — `mcp add` has no option for a `timeout`. */
 const addJson = (name, entry) => ['claude', 'mcp', 'add-json', '-s', 'user', name, asciiJson(entry)];
 
 /**
+ * ONE RULE FOR VALUES. A field of an entry is bare when it is no more than what
+ * registers a server: `type` stdio, `command`, one absolute path in `args`, an
+ * empty `env`. An entry with any other field, a token or not, is not bare, and
+ * then no value of it is printed: not on a line, not in a command, and not in
+ * what `claude` says, which may repeat it cut anywhere (claudeSaid). Fields are
+ * named, never shown. What is not an object is not bare either.
+ */
+const bareField = (key, v) => (
+  key === 'type' ? v === 'stdio'
+    : key === 'command' ? typeof v === 'string'
+      : key === 'args' ? Array.isArray(v) && v.length === 1 && typeof v[0] === 'string' && isAbsolute(v[0])
+        : key === 'env' && !!isObj(v) && !Object.keys(v).length);
+const isBare = (entry) => !!isObj(entry) && Object.entries(entry).every(([key, v]) => bareField(key, v));
+
+/**
  * What a re-run of `install` takes over from the entry it replaces, or from the
  * copy of one that is gone: the two fields the docs send an operator there for.
  * A value `claude` refuses in an entry would fail the `add` after the `remove`
- * — it is left out, and named.
+ * — it is left out, and named, and so is every other field that is not bare.
  * @returns {{fields:{env?:object, timeout?:number}, kept:string, dropped:string}}
- *   `kept` and `dropped` are the words of the two lines, '' for none. A
- *   variable is named without its value, which may be a secret; an `env` that
- *   is no object holds none to name, and is named itself.
+ *   `kept` and `dropped` are the words of the two lines, '' for none, and hold
+ *   names only. An `env` that is no object holds none, and is named itself.
  */
 function carriedOver(old) {
   const all = Object.entries(old && isObj(old.env) ? old.env : {});
@@ -1636,32 +1647,64 @@ function carriedOver(old) {
   const bad = all.filter((pair) => !good.includes(pair));
   const raw = old ? old.timeout : undefined;
   const timeout = raw === undefined ? null : msValue(raw, { min: MIN_SERVER_TIMEOUT_MS });
-  const words = (vars, time) => visible([...(vars.length ? [`env ${vars.map(([k]) => k).join(', ')}`] : []), ...time].join(' · '));
+  const others = Object.entries(old || {}).filter(([key, v]) => key !== 'env' && key !== 'timeout' && !bareField(key, v)).map(([key]) => key);
+  const words = (vars, more) => [...(vars.length ? [`env ${vars.map(([k]) => k).join(', ')}`] : []), ...more].join(' · ');
+  const refused = words(bad, [
+    ...(old && old.env !== undefined && !isObj(old.env) ? ['env'] : []),
+    ...(raw === undefined || timeout !== null ? [] : ['timeout']),
+  ]);
   return {
     fields: {
       ...(good.length ? { env: Object.fromEntries(good.map(([k, v]) => [k, String(v)])) } : {}),
       ...(timeout === null ? {} : { timeout }),
     },
-    kept: words(good, timeout === null ? [] : [`timeout ${timeout} ms`]),
-    dropped: words(bad, [
-      ...(old && old.env !== undefined && !isObj(old.env) ? ['env'] : []),
-      ...(raw === undefined || timeout !== null ? [] : [`timeout ${JSON.stringify(raw)}`]),
-    ]),
+    kept: visible(words(good, timeout === null ? [] : ['timeout'])),
+    dropped: visible([
+      ...(refused ? [`not valid in an entry: ${refused}`] : []),
+      ...(others.length ? [`install does not carry over: ${others.join(', ')}`] : []),
+    ].join('; ')),
   };
 }
 
-/** Whether an entry holds what a bare registration does not: a `timeout`, or an `env` other than the `{}` `claude mcp add` writes. */
-const holdsMore = (old) => old.timeout !== undefined || (old.env !== undefined && !(isObj(old.env) && !Object.keys(old.env).length));
+/** CLAUDE_CONFIG_DIR as this process got it, '' for none. */
+const profileDir = () => String(process.env.CLAUDE_CONFIG_DIR || '').trim();
+/** A printed `claude` command that names the registry of this run: pasted into a shell without the variable, it would write to the default one. */
+const inProfile = (command) => (profileDir() ? `CLAUDE_CONFIG_DIR=${shellWord(resolvePath(profileDir()))} ${command}` : command);
 
-/** Where the copy of the entry `id` is while `install` replaces it, and after a run that did not get to the end. */
-const copyPath = (id) => join(fleetHome(), 'install-restore', `${id}.json`);
+/**
+ * The registry `claude … -s user` acts on, {} for none. Under CLAUDE_CONFIG_DIR
+ * it never touches ~/.claude.json, where readClaudeConfig falls back to.
+ */
+const claudeRegistry = (claude) => (claude.config && !(claude.source === 'home' && profileDir()) ? claude.config : {});
+/** The entries of its user scope: what `claude mcp remove -s user` takes away. */
+const userEntries = (claude) => { const { mcpServers } = claudeRegistry(claude); return isObj(mcpServers) ? mcpServers : {}; };
+
+/**
+ * Where the copy of the entry `id` is while `install` replaces it, and after a
+ * run that did not get to the end. One per registry: under CLAUDE_CONFIG_DIR the
+ * name carries a hash of the real path of the `.claude.json` there, so that no
+ * profile registers from, or deletes, the copy of another.
+ */
+function copyPath(id) {
+  const profile = profileDir();
+  let key = '';
+  if (profile) {
+    let registry = join(resolvePath(profile), '.claude.json');
+    try { registry = realpathSync(registry); } catch { // no such file yet
+      try { registry = join(realpathSync(dirname(registry)), '.claude.json'); } catch { /* nor its directory: it holds no entry, and has no copy */ }
+    }
+    key = `.${createHash('sha256').update(registry).digest('hex').slice(0, 12)}`;
+  }
+  return join(fleetHome(), 'install-restore', `${id}${key}.json`);
+}
 
 /**
  * That copy: 0600 in a directory of its own, 0700, since an `env` can hold a
  * token. Neither is reached through a link: one at the directory's name is
- * refused, one at the file's is replaced by the rename. THROWS.
+ * refused, one at the file's is replaced by the rename. A copy that is there may
+ * be the only record of another token: it is named before it goes. THROWS.
  */
-function writeCopy(id, entry) {
+function writeCopy(id, entry, indent = '        ') {
   const path = copyPath(id);
   const dir = dirname(path);
   mkdirSync(dirname(dir), { recursive: true });
@@ -1672,6 +1715,7 @@ function writeCopy(id, entry) {
   const fd = openSync(tmp, 'wx', 0o600); // O_EXCL: a name that is taken, by a link too, fails the open
   try {
     try { writeFileSync(fd, `${JSON.stringify(entry)}\n`); } finally { closeSync(fd); }
+    if (readCopy(id)) sayWrittenOver(id, 'is', indent);
     renameSync(tmp, path);
   } catch (e) {
     try { unlinkSync(tmp); } catch { /* already gone */ }
@@ -1684,13 +1728,18 @@ function writeCopy(id, entry) {
  * it holds, or `why` it is none. As in writeCopy, no link is followed, at the
  * file's name or at the directory's; the file is read through one fd that does
  * not wait on a FIFO. `why` holds no byte of it: a JSON error quotes them.
- * @returns {null|{path:string, entry:object}|{path:string, why:string}}
+ * `unseen` is the code of a place that cannot be looked at: nobody knows then
+ * whether a copy is there.
+ * @returns {null|{path:string, entry:object}|{path:string, why:string, blocked?:true}|{path:string, unseen:string}}
+ *   blocked: what stands at the directory's name is none, and no copy is written there.
  */
 function readCopy(id) {
   const path = copyPath(id);
+  let st;
+  try { st = lstatSync(path); }
+  catch (e) { return e.code === 'ENOENT' || e.code === 'ENOTDIR' ? null : { path, unseen: e.code || 'read error' }; }
   try {
-    const st = lstatSync(path);
-    if (!lstatSync(dirname(path)).isDirectory()) return { path, why: `${dirname(path)} is not a directory` };
+    if (!lstatSync(dirname(path)).isDirectory()) return { path, why: `${dirname(path)} is not a directory`, blocked: true };
     if (st.isSymbolicLink()) return { path, why: 'a symbolic link' };
     const text = st.isFile() ? readRegularFile(path) : null;
     if (text === null) return { path, why: 'not a regular file' };
@@ -1702,10 +1751,15 @@ function readCopy(id) {
   }
 }
 
-/** The one line about what readCopy found for `id` and this command leaves where it is; none when it found nothing. */
+/** The one line about what readCopy found for `id` and this command leaves where it is, or about a place it could not look at; none when it found nothing. */
 function sayCopyLeft(id, copy, indent = '') {
-  if (copy) out(`${indent}left alone: ${copy.path}${copy.why ? ` (${copy.why})` : ''}, where install keeps a copy of ${id} — it can hold tokens, delete it if you do not need it`);
+  if (!copy) return;
+  if (copy.unseen) out(`${indent}${dirname(copy.path)} cannot be looked at (${copy.unseen}) — whether install left a copy of ${id} there is not known`);
+  else out(`${indent}left alone: ${copy.path}${copy.why ? ` (${copy.why})` : ''}, where install keeps a copy of ${id} — it can hold tokens, delete it if you do not need it`);
 }
+
+/** The one line about a copy this run puts its own in the place of, or `would be` in a dry run. */
+const sayWrittenOver = (id, verb, indent) => out(`${indent}an older copy is there and ${verb} written over: ${copyPath(id)} — it can hold tokens that are nowhere else`);
 
 /** The copy is not needed any more. One that stays all the same is said, by its path. */
 function dropCopy(id) {
@@ -1716,22 +1770,18 @@ function dropCopy(id) {
 /** The printed `add-json` of an entry whose values are not printed: the shell reads them from the copy. */
 const addFromCopy = (id) => `claude mcp add-json -s user ${id} "$(cat '${copyPath(id).replaceAll("'", "'\\''")}')"`;
 
+/** The entry in what readCopy found, for claudeSaid: none in an empty place, null, which is not bare, for a copy that is no entry. */
+const entryInCopy = (copy) => (!copy || copy.unseen ? [] : [copy.entry || null]);
+
 /**
- * What `claude` said went wrong, one line. Its message may repeat the JSON it
- * was given, so each value of `env` in it is `…`: written plain, or with the
- * escapes of a JSON string. A short value is one only where it stands alone.
- * Of a longer message, on either stream, runProcess keeps the end, and that
- * may open in the middle of a value: with values to hide, none of it is shown.
+ * What `claude` said went wrong, one line — or, unless each of the `entries` it
+ * was given, read or could have left a copy of is bare, not a byte of it: the
+ * message may repeat a value, whole, escaped or cut. The caller then prints the
+ * command that shows it.
  */
-function claudeSaid(r, env = {}) {
-  const forms = Object.values(env).filter(Boolean)
-    .flatMap((v) => [v, JSON.stringify(v).slice(1, -1), asciiJson(v).slice(1, -1)])
-    .sort((a, b) => b.length - a.length)
-    // Only a short value goes into a pattern: one of 40,000 characters is refused as too large, in an error that prints it.
-    .map((v) => (v.length < 8 ? new RegExp(`(?<![A-Za-z0-9])${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9])`, 'g') : v));
-  if (forms.length && (r.capped || String(r.stderr || '').length >= STDERR_CAP)) return `a message of ${STDERR_CAP} characters or more, not shown: it may hold part of a value`;
-  const line = (s) => firstLine(forms.reduce((said, form) => said.replaceAll(form, '…'), String(s || '')));
-  return line(r.stderr) || line(r.stdout) || 'no output';
+function claudeSaid(r, entries) {
+  if (!entries.every(isBare)) return "claude's message is not shown, the entry or its copy holds values — the command printed below shows it";
+  return firstLine(r.stderr) || firstLine(r.stdout) || 'no output';
 }
 
 /** How long an interrupted `install` lets the `claude` it is running finish before it kills it. A second signal kills it at once. */
@@ -1860,13 +1910,6 @@ async function cmdInstall(argv) {
   const claudePath = whichBin('claude');
   const cfgPlan = planConfig();
   const claude = readClaudeConfig();
-  // The entries `claude mcp remove -s user` will take away. Under
-  // CLAUDE_CONFIG_DIR it never touches ~/.claude.json, where readClaudeConfig
-  // falls back to: an entry there is not the one being replaced.
-  const userEntries = (registry) => {
-    const elsewhere = registry.source === 'home' && !!String(process.env.CLAUDE_CONFIG_DIR || '').trim();
-    return !elsewhere && registry.config && isObj(registry.config.mcpServers) ? registry.config.mcpServers : {};
-  };
   const oldEntries = userEntries(claude);
   const plans = names.map((name) => {
     const bin = resolveBin(UNITS[name]);
@@ -1884,26 +1927,25 @@ async function cmdInstall(argv) {
     const { fields, kept, dropped } = carriedOver(restored ? copy.entry : old);
     const entry = { type: 'stdio', command: 'node', args: [server], ...fields };
     const add = kept ? addJson(id, entry) : ['claude', 'mcp', 'add', '-s', 'user', id, '--', 'node', server];
-    const masked = Object.keys(fields.env || {});
     return {
-      name, id, bin, binPath, server, present, old, copy, restored, entry, kept, dropped, masked,
-      copied: !!old && holdsMore(old),
+      name, id, bin, binPath, server, present, old, copy, restored, entry, kept, dropped,
+      copied: !!old && !isBare(old),
+      // Every entry whose values `claude` may repeat when it fails.
+      involved: [entry, ...(present ? [oldEntries[id]] : []), ...entryInCopy(found)],
       skip: binPath || flags.force ? null : `${bin} not found in PATH`,
       remove: ['claude', 'mcp', 'remove', '-s', 'user', id],
       add,
-      // A dry run is read, pasted into an issue, logged: it shows no value of a variable, which may be a secret.
-      dryAdd: masked.length ? addJson(id, { ...entry, env: Object.fromEntries(masked.map((k) => [k, '…'])) }) : add,
     };
   });
   /** What becomes of the fields of the old entry, or of its copy, under the line that registered the new one or would. */
   const sayCarried = (p, verb, indent = '        ') => {
     if (p.kept) out(`${indent}${verb} from ${p.restored ? `the copy ${p.copy.path}` : 'the old entry'}: ${p.kept}`);
-    if (p.dropped) out(`${indent}NOT kept, not valid in an entry: ${p.dropped}`);
+    if (p.dropped) out(`${indent}NOT kept, ${p.dropped}`);
   };
   /** The one line about a copy this run neither registers from nor writes over. */
   const sayCopy = (p, indent = '        ') => {
     if (!p.copy) return;
-    if (p.present || p.restored) sayCopyLeft(p.id, p.copy, indent);
+    if (p.present || p.restored || p.copy.unseen) sayCopyLeft(p.id, p.copy, indent);
     else out(`${indent}NOT used, left as it is: the copy ${p.copy.path} (${p.copy.why})`);
   };
 
@@ -1934,7 +1976,7 @@ async function cmdInstall(argv) {
       }
       if (p.kept) {
         // The entry to register, not the old one: that can be another checkout's, or hold what `claude` refuses.
-        try { writeCopy(p.id, p.entry); }
+        try { writeCopy(p.id, p.entry, note); }
         catch (e) {
           failed = 1;
           out(`${note}FAILED: no command, it would lose the ${p.restored ? "copy's" : "old entry's"} ${p.kept}: ${copyPath(p.id)} cannot be written (${e.message})`);
@@ -1943,9 +1985,9 @@ async function cmdInstall(argv) {
         }
       } else sayCopy(p, note);
       sayCarried(p, 'keeps', note);
-      if (p.kept) out(`${note}the entry with its values is in ${copyPath(p.id)}, where the second command reads it; the file stays until you delete it`);
-      out(`  ${printed(p.remove)}`);
-      out(`  ${p.kept ? addFromCopy(p.id) : printed(p.add)}`);
+      if (p.kept) out(`${note}the entry with its values is in ${copyPath(p.id)}, where the second command reads it; the next install that registers the unit removes the file`);
+      out(`  ${inProfile(printed(p.remove))}`);
+      out(`  ${inProfile(p.kept ? addFromCopy(p.id) : printed(p.add))}`);
     }
     out();
     const cfgFailed = createConfig(cfgPlan);
@@ -1969,9 +2011,14 @@ async function cmdInstall(argv) {
     out(`${pad(p.name, 7)} ${p.bin} → ${p.binPath || '(not found, --force)'}`);
     if (!p.copied && !p.restored) sayCopy(p);
     if (dry) {
+      if (p.copied && p.copy) {
+        if (p.copy.unseen || p.copy.blocked) sayCopy(p);
+        else sayWrittenOver(p.id, 'would be', '        ');
+      }
       out(`        would run: ${printed(p.remove)}`);
-      out(`        would run: ${printed(p.dryAdd)}`);
-      if (p.masked.length) out(`        values masked here, passed by the real run: ${visible(p.masked.map((k) => `${k}=…`).join(', '))}`);
+      // A dry run is read, pasted into an issue, logged: an entry that carries something over is described, never printed.
+      out(`        would run: ${p.kept ? `claude mcp add-json -s user ${p.id} <entry>` : printed(p.add)}`);
+      if (p.kept) out(`        <entry> is node ${p.server} and what is kept, whose values are not printed`);
       sayCarried(p, 'would keep');
       registered.push(p.name);
       continue;
@@ -1980,7 +2027,7 @@ async function cmdInstall(argv) {
     try { step = await replaceEntry(claudePath, p); }
     catch (e) {
       failed.push(p.name);
-      out(`        FAILED: the old entry's env and timeout cannot be copied to ${copyPath(p.id)} (${e.message}) — nothing was removed`);
+      out(`        FAILED: the old entry cannot be copied to ${copyPath(p.id)} (${e.message}) — nothing was removed`);
       sayCopy(p);
       continue;
     }
@@ -1994,19 +2041,30 @@ async function cmdInstall(argv) {
       continue;
     }
     failed.push(p.name);
-    const said = [added ? `        FAILED (exit ${added.code}): ${claudeSaid(added, p.entry.env)}` : `        ${p.id} was not registered`];
+    const said = [added ? `        FAILED (exit ${added.code}): ${claudeSaid(added, p.involved)}` : `        ${p.id} was not registered`];
     const unknown = `        the old entry is gone, and ${claude.path} does not say what it held`;
+    const command = (words) => said.push(`          ${inProfile(words)}`);
+    const copyKept = () => said.push(`        the entry with its values is in ${copyPath(p.id)}; ${p.kept ? '' : 'once the entry is back, '}the next install that registers the unit removes the file`);
     if (p.restored) {
       if (removed.code === 0) said.push(unknown);
       said.push(`        the copy ${p.copy.path} stays as it was — a re-run of install reads it again`);
+      said.push('        or register the entry it holds, whole, with:');
+      command(addFromCopy(p.id));
     // A `remove` that did not say it worked can have been killed after it did: the registry knows.
     } else if (removed.code === 0 || (p.old && !isObj(userEntries(readClaudeConfig())[p.id]))) {
       said.push(p.old
         ? '        the old entry is gone — restore it with:'
         : `${unknown} — register again with:`);
-      said.push(`          ${p.copied ? addFromCopy(p.id) : printed(p.old ? addJson(p.id, p.old) : p.add)}`);
-      if (p.copied) said.push(`        the entry with its values is in ${copyPath(p.id)}; the file stays until you delete it`);
-    } else if (p.copied) dropCopy(p.id);
+      command(p.copied ? addFromCopy(p.id) : printed(p.old ? addJson(p.id, p.old) : p.add));
+      if (p.copied) copyKept();
+    } else if (p.copied && !added) {
+      dropCopy(p.id);
+    } else if (added && !p.involved.every(isBare)) {
+      // `claude` refuses an `add` over an entry that is there: the command takes nothing away. The copy stays, since it reads it.
+      said.push(`        ${p.present ? 'the old entry is still registered' : 'nothing was registered'} — to see what claude says, run:`);
+      command(p.copied ? addFromCopy(p.id) : printed(p.add));
+      if (p.copied) copyKept();
+    }
     said.forEach((line) => out(line));
     // Nothing else says how to put the entry back: when nobody read it on stdout, it goes to stderr.
     if (await stdoutGone()) said.forEach((line) => err(line));
@@ -2053,7 +2111,7 @@ async function cmdUninstall(argv) {
   if (!claudePath && !dry) {
     out('claude not found in PATH — NOTHING WAS CHANGED. Run these yourself:');
     out();
-    for (const n of names) out(`  claude mcp remove -s user ${prefix}-${n}`);
+    for (const n of names) out(`  ${inProfile(`claude mcp remove -s user ${prefix}-${n}`)}`);
     out();
     sayCopies();
     out('The fleet config and the status files were not touched.');

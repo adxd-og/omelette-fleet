@@ -11,18 +11,18 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const BIN = join(ROOT, 'bin', 'omelette-fleet.mjs');
 const posix = process.platform !== 'win32';
 
-/** `install --units codex` over an entry whose env holds TOKEN, with a `claude` whose add-json fails saying `stderr(json)`. */
+/** `install --units codex` over an entry whose env holds TOKEN, or a bare one for null, with a `claude` whose add fails saying `stderr(json)`. */
 function failedAdd(token, stderrOf) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-tester-a3j-')));
   mkdirSync(join(dir, 'bin'));
   writeFileSync(join(dir, 'bin', 'claude'), [
     `#!${process.execPath}`,
-    'if (process.argv[3] !== "add-json") process.exit(0);',
+    'if (process.argv[3] === "remove") process.exit(0);',
     `process.stderr.write((${stderrOf})(process.argv[7]));`,
     'process.exitCode = 1;',
   ].join('\n'));
   chmodSync(join(dir, 'bin', 'claude'), 0o755);
-  writeFileSync(join(dir, '.claude.json'), JSON.stringify({ mcpServers: { 'omelette-codex': { type: 'stdio', command: 'node', args: ['/elsewhere/codex.mjs'], env: { TOKEN: token } } } }));
+  writeFileSync(join(dir, '.claude.json'), JSON.stringify({ mcpServers: { 'omelette-codex': { type: 'stdio', command: 'node', args: ['/elsewhere/codex.mjs'], env: token === null ? {} : { TOKEN: token } } } }));
   const r = spawnSync(process.execPath, [BIN, 'install', '--units', 'codex', '--force'], {
     cwd: dir, encoding: 'utf8', timeout: 5000, maxBuffer: 16 * 1024 * 1024,
     env: { PATH: join(dir, 'bin'), HOME: dir, OMELETTE_HOME: join(dir, 'fleet'), OMELETTE_UPDATE_CHECK: '0' },
@@ -58,15 +58,15 @@ test('a claude that fails on stdout alone, past the output cap, does not print t
   assert.equal(out.includes(TOKEN.slice(-32)), false, out.split('\n').find((l) => l.includes('FAILED'))?.slice(0, 300));
 });
 
-test('with no env value to hide, a claude message past either cap is shown as before', { skip: !posix && 'a shebang' }, () => {
-  // An empty value is nothing to hide. Past the stderr cap, then past the output cap on stdout alone.
-  assert.match(failedAdd('', `() => 'E'.repeat(9000) + ' the end'`), /FAILED \(exit 1\): E+ the end$/m);
-  assert.match(failedAdd('', `() => { process.stdout.write('z\\n'.repeat(210000)); return ''; }`), /FAILED \(exit 1\): z$/m);
+test('over a bare entry a claude message past either cap is shown as before', { skip: !posix && 'a shebang' }, () => {
+  // Past the stderr cap, then past the output cap on stdout alone.
+  assert.match(failedAdd(null, `() => 'E'.repeat(9000) + ' the end'`), /FAILED \(exit 1\): E+ the end$/m);
+  assert.match(failedAdd(null, `() => { process.stdout.write('z\\n'.repeat(210000)); return ''; }`), /FAILED \(exit 1\): z$/m);
 });
 
-// ─── what `claude` says, masked ──────────────────────────────────────────────
+// ─── what `claude` says over an entry with values ────────────────────────────
 
-test('values with regex characters, one inside another, and non-ASCII with quotes are all masked in a re-serialised echo', { skip: !posix && 'a shebang' }, () => {
+test('a re-serialised echo of values with regex characters, one inside another, and non-ASCII with quotes is not shown', { skip: !posix && 'a shebang' }, () => {
   const env = {
     SHORT: 'p+w$(', // short, and no regular expression as it stands
     INNER: 'hunter2secret', // listed before the longer value that holds it
@@ -89,8 +89,8 @@ test('values with regex characters, one inside another, and non-ASCII with quote
     env: { PATH: join(dir, 'bin'), HOME: dir, OMELETTE_HOME: join(dir, 'fleet'), OMELETTE_UPDATE_CHECK: '0' },
   });
   const line = (r.stdout + r.stderr).split('\n').find((l) => l.includes('FAILED'));
-  assert.match(line ?? '', /refused .* end of message$/, r.stdout + r.stderr);
-  for (const part of ['p+w$(', 'hunter2secret', 'and-more', 'ключ', 'дома']) assert.equal(line.includes(part), false, `${part}: ${line}`);
+  assert.match(line ?? '', /FAILED \(exit 1\): claude's message is not shown/, r.stdout + r.stderr);
+  for (const part of ['refused', 'end of message', 'p+w$(', 'hunter2secret', 'and-more', 'ключ', 'дома']) assert.equal((r.stdout + r.stderr).includes(part), false, `${part}: ${line}`);
 });
 
 // ─── the fleet home's spelling ───────────────────────────────────────────────

@@ -1,8 +1,8 @@
 /**
  * omelette-fleet :: test/tester-release-1175.test.mjs
  * 1.17.5's fix round, what its own tests leave open: the printed restore command
- * over a fleet home that needs quoting, the values taken out of `claude`'s own
- * message, a `claude` that outlives a signal, and a killed Grok run that had
+ * over a fleet home that needs quoting, `claude`'s own message that holds
+ * values, a `claude` that outlives a signal, and a killed Grok run that had
  * already said end_turn.
  *
  * HOME, OMELETTE_HOME and the `claude` on PATH are the test's own.
@@ -96,7 +96,7 @@ test('a `remove` that took the entry away and still exited 1 is a remove: the fa
   assert.deepEqual(JSON.parse(readFileSync(join(s.home, 'install-restore', 'omelette-codex.json'), 'utf8')), was);
 });
 
-test('no value `claude` repeats survives in the shown message: one with regex characters, one that begins another, one of several lines', POSIX, () => {
+test('no value `claude` repeats is printed: one with regex characters, one that begins another, one of several lines', POSIX, () => {
   const env = {
     ODD: 'tok.en+(x[', // unescaped in a pattern, this one is no pattern at all
     HALF: 'abcdefgh',
@@ -106,9 +106,9 @@ test('no value `claude` repeats survives in the shown message: one with regex ch
   const s = sandbox(entry({ env }));
   const r = cli(s, { CLAUDE_FAILS: 'add-json', CLAUDE_ECHOES: '1' });
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stdout, /FAILED \(exit 1\): claude refused: … \/ … \/ … \/ …\n/);
+  assert.match(r.stdout, /FAILED \(exit 1\): claude's message is not shown/);
   assert.match(r.stdout, /restore it with:/);
-  assert.doesNotMatch(r.stdout + r.stderr, /tok\.en|abcdefgh|TAIL|BEGINKEY|MIIsecret/);
+  assert.doesNotMatch(r.stdout + r.stderr, /claude refused|tok\.en|abcdefgh|TAIL|BEGINKEY|MIIsecret/);
 });
 
 test('a `claude` still running 3 s after a signal is killed: the command that restores the entry is printed, the exit code is the signal\'s', POSIX, async () => {

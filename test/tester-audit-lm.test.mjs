@@ -24,7 +24,7 @@ function cli(dir, args, env) {
 }
 
 test('a failed add never prints a long value, from the copy or from the entry, and still says how the entry is kept', { skip: !posix && 'a shebang' }, () => {
-  // Longer than what one regular expression holds: the value is masked out of what `claude` said.
+  // Longer than what one regular expression holds.
   const value = 'Zq9x'.repeat(10_000);
   for (const from of ['copy', 'entry']) {
     const dir = setup();
