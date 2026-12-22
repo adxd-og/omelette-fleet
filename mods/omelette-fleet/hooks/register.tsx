@@ -109,7 +109,8 @@ const spawnedFrom = new Map<string, RoleDefinition>()
 /**
  * The main conversation's turn, by its `turn.start` and `turn.complete`: the
  * id of the one that runs, `null` between turns, undefined while this module
- * has heard neither (a reload drops it).
+ * has heard neither (a reload drops it). A turn whose start was refused, and
+ * one still open when a session starts, get no `turn.complete`: both are over.
  */
 let mainTurn: string | null | undefined
 /** The runs on another model than the definition's said since this module loaded, a role and a model each. */
@@ -411,8 +412,8 @@ const noteStep = async ($: EngineInterface, agentId: string, model: string, effo
     const events: ModelEvent[] = [...(node?.loopCalls || node?.activity !== undefined ? [{ type: 'settle', agentId }] : []), ...(isStepped ? [] : [{ type: 'step', agentId, model, effort }])]
 
     // With no pane ticking, the status line still names the running agents: the orchestrator's own model
-    // requests refresh the engine's list (at most every 5 s), so an agent that never stops does not linger.
-    if (agentId === MAIN && state && !state.isOpen && state.nodes.some(one => one.kind === 'agent' && one.status === 'running')) {
+    // requests refresh the engine's list (at most every 5 s), so an agent that never stops does not linger, a waiting one included.
+    if (agentId === MAIN && state && !state.isOpen && state.nodes.some(one => one.kind === 'agent' && (one.status === 'running' || one.status === 'waiting'))) {
       const at = await $.clock.now()
 
       if (at - agentsReadAt >= AGENTS_MS) {
@@ -739,6 +740,11 @@ const tzOffsetAt = (at: number): number => {
 
 export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
+    // Not when no turn was heard: this may be a reload's start in mid-turn, and the engine is asked then.
+    if (mainTurn !== undefined) {
+      mainTurn = null
+    }
+
     startedIn = e.cwd
     lastRead.clear()
     // Not awaited: a step waits for the definitions, the session's start does not.
@@ -803,12 +809,23 @@ export const register: Register = (on, options) => {
     return result
   }).catch(($, e, next) => next(e))
 
-  on('turn.start', ($, e, next) => {
-    if (e.agentId === undefined) {
-      mainTurn = e.turnId
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId !== undefined) {
+      return next(e)
     }
 
-    return next(e)
+    mainTurn = e.turnId
+
+    try {
+      return await next(e)
+    } catch (error) {
+      // Refused beneath: the turn never runs, so no `turn.complete` ends it.
+      if (mainTurn === e.turnId) {
+        mainTurn = null
+      }
+
+      throw error
+    }
   })
 
   on('turn.complete', async ($, e, next) => {

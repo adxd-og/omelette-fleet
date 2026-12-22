@@ -803,6 +803,28 @@ describe('an agent that ends without a SubagentStop', () => {
     expect(nodeOf(world, 'unit:grok')?.status).toBe('idle')
   })
 
+  test('with the pane closed, waiting and then gone from the engine\'s list: it leaves the model, and the unit call it left open the status line', CLOSED, async ($, on) => {
+    const { world, clock, tool } = await spawned($, on, SPAWN, [{ ...LISTED, status: 'waiting' }])
+
+    let release: (result: unknown) => void = () => undefined
+
+    tool.answer = new Promise(resolve => (release = resolve))
+
+    const call = $.tool.call({ tool: 'mcp__orion-grok__grok_code_review', prompt: 'review', cwd: '/home/op/work', agentId: SPAWNED.agentId } as never)
+    await clock.settle()
+    await clock.advance(5_000)
+    await step($ as never, undefined, 'high')
+    expect(nodeOf(world, SPAWNED.agentId)?.status, 'listed').toBe('waiting')
+    expect(world.statuses.at(-1)).toContain('grok')
+    world.agents = []
+    await clock.advance(5_000)
+    await step($ as never, undefined, 'high')
+    expect(nodeOf(world, SPAWNED.agentId), 'no longer listed').toBeUndefined()
+    expect(world.statuses.at(-1)).toBeUndefined()
+    release(BASH_RESULT)
+    await call
+  })
+
   test('an agent that reported and is then dropped from the engine\'s list keeps its row: it leaves ten minutes after its report, as any other', CLOSED, async ($, on) => {
     const { world, clock } = await spawned($, on, SPAWN, [LISTED])
 
@@ -3000,6 +3022,48 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     await $.turn.start(begun('t2'))
     await $.turn.complete(over('t1'))
     expect(await $.session.compact(compact('auto'))).toEqual({ skip: SKIP })
+  })
+
+  // `turn.start` has no `{ deny }` of its own: an answer without a `turnId` is a wrong shape. A refusal beneath is a rejection.
+  test('a turn whose start is refused beneath never runs: the compaction after it is between turns, let through and nothing told; the next turn that starts is one again', GATE, async ($, on) => {
+    mock.clock(on, { now: NOON })
+    const session = mock.session(on)
+    let isRefused = true
+
+    engine(on, { ledgers: { 'ledger-x.md': STALE_LEDGER } })
+    on('turn.start', ($, e) => {
+      if (isRefused) {
+        throw new Error('not now')
+      }
+
+      return { turnId: e.turnId }
+    })
+    on('session.info', () => ({ value: { state: { status: 'busy' } } }) as never)
+
+    await $.turn.start(begun('t1')).catch(() => undefined)
+    expect(await $.session.compact(compact('auto'))).toEqual(COMPACTED)
+    expect(told(session)).toEqual([])
+    isRefused = false
+    await $.turn.start(begun('t2'))
+    isRefused = true
+    await $.turn.start(begun('a1', 'agent-c1')).catch(() => undefined)
+    expect(await $.session.compact(compact('auto')), 'a sub-agent\'s refused turn ends nothing of the main one').toEqual({ skip: SKIP })
+  })
+
+  test('a session that starts after a turn with no end is between turns; a reload in mid-turn, which heard no turn, still asks the engine', GATE, async ($, on) => {
+    mock.clock(on, { now: NOON })
+    const session = mock.session(on)
+
+    engine(on, { ledgers: { 'ledger-x.md': STALE_LEDGER } })
+    turnsOf(on)
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+
+    await $.session.start(SESSION)
+    expect(await $.session.compact(compact('auto')), 'no turn heard, the engine busy').toEqual({ skip: SKIP })
+    await $.turn.start(begun('t1'))
+    await $.session.start(SESSION)
+    expect(await $.session.compact(compact('auto')), 'the turn never completed').toEqual(COMPACTED)
+    expect(told(session)).toEqual([`user: ${TELL}`])
   })
 })
 
