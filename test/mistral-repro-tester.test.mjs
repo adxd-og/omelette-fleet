@@ -471,7 +471,7 @@ test('the profile read-denies ~/.ssh, ~/.aws, ~/.config, ~/.vibe and the fleet h
   });
   for (const d of ['.aws', '.config', '.vibe']) mkdirSync(join(w.home, d));
   for (const f of ['.aws/c', '.config/c', '.vibe/c']) writeFileSync(join(w.home, f), `secret-in-${f}\n`);
-  writeFileSync(join(w.fleet, 'fleet.config.json'), 'secret-in-fleet\n');
+  writeFileSync(join(w.fleet, 'fleet.config.json'), '{ "note": "secret-in-fleet" }\n');
   execFileSync('git', ['init', '--bare', '-q', join(w.home, 'remote.git')]);
   execFileSync('git', ['-C', join(w.home, 'remote.git'), 'config', 'receive.shallowUpdate', 'true']);
   const r = await w.repro();
