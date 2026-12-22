@@ -789,9 +789,9 @@ function imageAnswer(ctx, out, res, artifact) {
 
 // `output exceeded`: an answer that outgrew the cap once will outgrow it again,
 // so the retry is a second full paid run that cannot end differently. Same for
-// a run the client cancelled — nobody is waiting for the second one — and a
-// prompt refused for its size.
-const isDeterministic = (e) => /not authenticated|hard-killed|CLI error|not found in PATH|output exceeded|prompt is too long|cancelled by the client/i.test((e && e.message) || '');
+// a run the client cancelled — nobody is waiting for the second one — a prompt
+// refused for its size, and a sandbox grok cannot apply where this server runs.
+const isDeterministic = (e) => /not authenticated|hard-killed|CLI error|not found in PATH|output exceeded|prompt is too long|cancelled by the client|could not apply the '[^'\n]*' sandbox/i.test((e && e.message) || '');
 const researchTools = (ctx) => (ctx.cfg.webSearch ? RESEARCH_TOOLS : NO_TOOLS);
 
 const MODEL_PROP = {

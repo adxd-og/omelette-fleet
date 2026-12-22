@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createUnitRuntime } from '../core/unit.mjs';
@@ -23,12 +23,14 @@ function fakeGrok({ env = {}, stderr = '', refuses = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-grok-sandbox-'));
   const fake = join(dir, 'fake-grok.mjs');
   const seen = join(dir, 'seen.json');
+  const runs = join(dir, 'runs');
   const image = join(dir, 'out.png');
   const line = { type: 'result', subtype: 'success', is_error: false, result: 'the answer', stop_reason: 'end_turn' };
   writeFileSync(fake, [
-    'import { writeFileSync } from "node:fs";',
+    'import { appendFileSync, writeFileSync } from "node:fs";',
     'const argv = process.argv.slice(2);',
     `writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ argv, env: process.env }));`,
+    `appendFileSync(${JSON.stringify(runs)}, '.');`,
     `process.stderr.write(${JSON.stringify(stderr)});`,
     ...(refuses ? ['process.exit(1);'] : []),
     'if (argv.includes("streaming-messages-json")) {',
@@ -53,6 +55,7 @@ function fakeGrok({ env = {}, stderr = '', refuses = false } = {}) {
   };
   return {
     call: (tool) => rt.callTool(tool, args[tool]),
+    runs: () => (existsSync(runs) ? readFileSync(runs, 'utf8').length : 0),
     spawned: async (tool) => {
       const r = await rt.callTool(tool, args[tool]);
       assert.equal(r.isError, undefined, `${tool}: ${r.text}`);
@@ -85,10 +88,12 @@ test('research and review switch the operator\'s Claude agents, rules and skills
   assert.deepEqual(CLAUDE_SWITCHES.filter((n) => n in image), [], 'an image run\'s env is as it was');
 });
 
-test('a review whose sandbox grok could not apply is an error that says so, not an answer', async () => {
+test('a review whose sandbox grok could not apply is an error that says so, not an answer, and is not run again', async () => {
   // grok 1.0.62 on macOS, 2026-12-22: exit 1, nothing on stdout, these two lines on stderr.
   const refusal = "error: could not apply the 'strict' sandbox profile; see the warning above for the cause. Refusing to start with its protections missing.";
-  const r = await fakeGrok({ stderr: `sandbox initialization failed: Operation not permitted\n${refusal}\n`, refuses: true }).call('grok_code_review');
+  const grok = fakeGrok({ stderr: `sandbox initialization failed: Operation not permitted\n${refusal}\n`, refuses: true });
+  const r = await grok.call('grok_code_review');
   assert.equal(r.isError, true);
   assert.ok(r.text.includes(refusal), r.text);
+  assert.equal(grok.runs(), 1);
 });
