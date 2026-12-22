@@ -412,7 +412,7 @@ export function handoffSettings(env = process.env) {
     else warnings.push(`fleet config: handoff.${key} = ${JSON.stringify(block[key])} is invalid — ignored`);
   }
   for (const key of Object.keys(block)) {
-    if (!(key in HANDOFF_SCHEMA)) warnings.push(`fleet config: handoff.${key} is not a known key — ignored`);
+    if (!Object.hasOwn(HANDOFF_SCHEMA, key)) warnings.push(`fleet config: handoff.${key} is not a known key — ignored`);
   }
   return { ...values, sources, warnings, configPath: path };
 }
@@ -466,7 +466,7 @@ export function workflowSettings(env = process.env) {
     else warnings.push(`fleet config: workflow.${key} = ${JSON.stringify(block[key])} is invalid — ignored`);
   }
   for (const key of Object.keys(block)) {
-    if (!(key in WORKFLOW_SCHEMA)) warnings.push(`fleet config: workflow.${key} is not a known key — ignored`);
+    if (!Object.hasOwn(WORKFLOW_SCHEMA, key)) warnings.push(`fleet config: workflow.${key} is not a known key — ignored`);
   }
   return { ...values, sources, warnings, configPath: path };
 }
@@ -620,14 +620,14 @@ export function unitConfig({ unit, envMap = {}, builtin = {}, extraSchema = {}, 
   // disappoints harder: the operator expects it to apply to the WHOLE fleet.
   // (extraSchema is per unit, so a key valid for another unit warns here.)
   for (const key of Object.keys(fileDefaults)) {
-    if (!(key in schema)) warnings.push(`fleet config: defaults.${key} is not a known key — ignored`);
+    if (!Object.hasOwn(schema, key)) warnings.push(`fleet config: defaults.${key} is not a known key — ignored`);
   }
   for (const key of Object.keys(fileUnit)) {
-    if (!(key in schema)) warnings.push(`fleet config: units.${unit}.${key} is not a known key — ignored`);
+    if (!Object.hasOwn(schema, key)) warnings.push(`fleet config: units.${unit}.${key} is not a known key — ignored`);
   }
 
   for (const [key, spec] of Object.entries(schema)) {
-    values[key] = key in builtin ? builtin[key] : spec.default;
+    values[key] = Object.hasOwn(builtin, key) ? builtin[key] : spec.default;
     sources[key] = 'default';
     for (const [layer, obj] of [['file:defaults', fileDefaults], ['file', fileUnit]]) {
       if (obj[key] === undefined) continue;
