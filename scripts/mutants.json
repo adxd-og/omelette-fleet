@@ -380,7 +380,7 @@
   {
     "id": "gemini-no-git-prefix",
     "file": "units/gemini/adapter.mjs",
-    "find": "const a = { prompt: NO_GIT_PREFIX + prompt, model: ctx.model, acceptEdits, cwd };",
+    "find": "const a = { prompt: (acceptEdits ? EDIT_PREFIX : NO_GIT_PREFIX) + prompt, model: ctx.model, acceptEdits, cwd };",
     "replace": "const a = { prompt, model: ctx.model, acceptEdits, cwd };",
     "breaks": "gemini_research's prompt loses the read-only, no-terminal prefix"
   },
@@ -1122,8 +1122,8 @@
   {
     "id": "guard-fence-bash-realpath-off",
     "file": "hooks/omelette-guard.mjs",
-    "find": "try { const real = realpathSync.native(root); if (real !== root) roots.push(real); } catch { /* a root that is gone: its path as given alone */ }",
-    "replace": "void 0;",
+    "find": "fenced.flatMap((root) => [root, realOrNull(root) ?? root])",
+    "replace": "fenced",
     "breaks": "a reviewer in a linked cwd writes into the project by its real path"
   },
   {
