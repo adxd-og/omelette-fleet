@@ -11,6 +11,7 @@ What has actually been measured on this project, how each number was taken, and 
 | What does a task lead cost against the session running the coder and tester itself? | [A task lead between the session and the coder](#a-task-lead-between-the-session-and-the-coder) |
 | Does a coder's effort level change what it builds? | [Coder effort: medium, high, xhigh on one task](#coder-effort-medium-high-xhigh-on-one-task) |
 | Does medium hold against xhigh when the coder has to judge, not follow? | [The matched repeat: medium and xhigh on a judgement-heavy task](#the-matched-repeat-medium-and-xhigh-on-a-judgement-heavy-task) |
+| At which effort should the coder start? | [The ladder: medium, high and xhigh on six tasks](#the-ladder-medium-high-and-xhigh-on-six-tasks-2026-12-22) |
 | Which effort should a Fable coder run at, and what does a step above the Opus coder cost? | [The hard coders: Fable 5.2 by effort on a public index](#the-hard-coders-fable-52-by-effort-on-a-public-index) |
 | Which effort should the tester run at, and does a second pass or an advisor buy more depth? | [The tester's effort, a second pass and an advisor](#the-testers-effort-a-second-pass-and-an-advisor) |
 | What did one release cost agent by agent, and what did each tester and each review find? | [One release, agent by agent: 1.14.7](#one-release-agent-by-agent-1147) |
@@ -59,6 +60,7 @@ What has actually been measured on this project, how each number was taken, and 
 | Is Gemini 4 Neon better than Hydrogen at research, a reviewer beside the native one, or a patch writer — and what did the spec's three rules say? | [Round two: Gemini 4 Neon](#round-two-gemini-4-neon-2026-11-20) |
 | Does Gemini 4 Carbon (High) earn the review seat Neon did not, what does it cost the Gemini pool, and what did the rule say? | [Round three: Gemini 4 Carbon (High)](#round-three-gemini-4-carbon-high-2026-11-26) |
 | Does Gemini Helium hold the research default it took from Hydrogen, at which level do the deep-research stages run, and is it a reviewer? | [Round four: Gemini Helium](#round-four-gemini-helium-2026-12-19) |
+| Does Opus 5.6 review better than 5.5, and at which effort? | [Round five: Opus 5.6 against 5.5](#round-five-opus-56-against-55-by-effort-2026-12-22) |
 | What did the spike behind `gemini_test` measure about agy's own sandbox and a kernel profile around agy, and what were the later probes? | [`gemini_test`: the spike and the boundary (2026-11-23/25)](#gemini_test-the-spike-and-the-boundary-2026-11-2325) |
 | How did Mistral Large 4 score on the 2026-10-20 security audit, read-only and with a sandboxed shell, and what did the first live repro runs cost, and how did Mistral 5 Flash and Nano do on it and on the review suite? | [Mistral: the security-audit replay (2026-11-06)](#mistral-the-security-audit-replay-2026-11-06) |
 | What does a Mistral review refuse on Vibe 3.2.1, and how was it measured? | [Mistral review containment on Vibe 3.2.1 (2026-12-04)](#mistral-review-containment-on-vibe-321-2026-12-04) |
@@ -295,7 +297,7 @@ Same brief (turn the P0 scratchpad script into `scripts/context-by-source.mjs` w
 
 Approximate cost at `claude-opus-5-5` list prices: $0.7 (medium) · $0.8 (high) · $1.3 (xhigh). Codex's review (static, blinded, four criteria) called the differences material on robustness and test depth.
 
-Reading: on a plan-driven task all three effort levels built the same behaviour — identical fixture numbers against the shipped tool — and xhigh bought edge-case tests and robustness, largely what the clean-context tester and the review already pay for, at ~2.5× the cache reads and 3.6× the wall clock of medium. N = 1, and the one design defect landing on high rather than medium or xhigh, say this is not yet a ranking. Decision: the coder stays at `effort: xhigh` in 1.2.0; 1.3.0 repeats the trial on a judgement-heavy task and, if xhigh's edge still holds, sets `agents.coder.effort=medium`.
+Reading: on a plan-driven task all three effort levels built the same behaviour — identical fixture numbers against the shipped tool — and xhigh bought edge-case tests and robustness, largely what the clean-context tester and the review already pay for, at ~2.5× the cache reads and 3.6× the wall clock of medium. N = 1, and the one design defect landing on high rather than medium or xhigh, say this is not yet a ranking. Decision: the coder stays at `effort: xhigh` in 1.2.0; 1.3.0 repeats the trial on a judgement-heavy task and, if xhigh's edge still holds, sets `agents.coder.effort=medium`. Superseded 2026-12-22 by [the ladder](#the-ladder-medium-high-and-xhigh-on-six-tasks-2026-12-22).
 
 ## The matched repeat: medium and xhigh on a judgement-heavy task
 
@@ -306,7 +308,7 @@ The release's largest security fix — the guard's git classifier, T4 of the P0 
 | A | `omelette-coder-medium` · `claude-opus-5-5` · medium | 30 | 3.08M | 139k | 139k | 17.3 min | $1.33 | 1 | 39/39 | 3 real defects — a second quadratic path left in place (117 s on a 448 KB command before exit 2, a fail-open class); branch writes in a nested shell missed; a redirection before the subcommand missed — and 1 pre-existing |
 | B | `omelette-coder` · `claude-opus-5-5` · xhigh | 67 | 16.38M | 785k | 373k | 46.5 min round 1 + ~12 min round 2 | $7.28 | 2 | 39/39 | 2 narrow missed writes (a value-less global option before the subcommand; split quoting) and 1 maintainability, fixed in round 2 — shipped |
 
-Reading: the acceptance tests could not tell the arms apart (39/39 each); the blind review could; N = 1. Arm A cost a fifth of arm B and left a fail-open class in the guard; arm B cost 5.5× and shipped after one fix round. Bucket log: 21 plan-driven tasks ran at medium in one round each with 0 acceptance defects and 1 tester-found defect (a line-splitting disagreement the printed diff missed), 4 stopped for a ruling the plan lacked (all stale test pins), and docs went to Sonnet 5 times. The coder default does not move: the spec moves it only if the matched repeat holds for medium, and it did not — `omelette-coder` stays at xhigh, and `omelette-coder-medium` is the plan-driven bucket. The shipped reviewer's release review of 1.3.0 found 14 findings, all accepted (the reviewer's share of the 34 in the yield table's 1.3.0 row), against 1.2.0's three reviews together at 24 found / 17 accepted (that release did not record the Opus review's own share).
+Reading: the acceptance tests could not tell the arms apart (39/39 each); the blind review could; N = 1. Arm A cost a fifth of arm B and left a fail-open class in the guard; arm B cost 5.5× and shipped after one fix round. Bucket log: 21 plan-driven tasks ran at medium in one round each with 0 acceptance defects and 1 tester-found defect (a line-splitting disagreement the printed diff missed), 4 stopped for a ruling the plan lacked (all stale test pins), and docs went to Sonnet 5 times. The coder default does not move: the spec moves it only if the matched repeat holds for medium, and it did not — `omelette-coder` stays at xhigh, and `omelette-coder-medium` is the plan-driven bucket. Superseded 2026-12-22 by [the ladder](#the-ladder-medium-high-and-xhigh-on-six-tasks-2026-12-22). The shipped reviewer's release review of 1.3.0 found 14 findings, all accepted (the reviewer's share of the 34 in the yield table's 1.3.0 row), against 1.2.0's three reviews together at 24 found / 17 accepted (that release did not record the Opus review's own share).
 
 ## The hard coders: Fable 5.2 by effort on a public index
 
@@ -972,6 +974,51 @@ Over all twelve questions each Helium arm is 14 correct, 8 partly, 2 wrong, net 
 
 **Limits of this round.** Two runs an arm. Hydrogen's figures are a month old, from another agy version and another web, and no arm was run on both days to separate the model from the date; research compares eight questions, not twelve. An advisor's read of the method after the round (2026-12-20) is the source of the cautions above: the suites measure the research default, which is a small share of what the Gemini unit is sent, and not the reviews it mostly runs. The comparable set holds two of round two's three traps. The Gemini pool's cost was not read: the usage snapshot did not refresh during the round. Helium (XHigh) was not run.
 
+### Round five: Opus 5.6 against 5.5, by effort (2026-12-22)
+
+The reviewer's and the coder's models moved to Opus 5.6 in 1.17.3 without a measurement; this is it. The rules were written before any answer.
+
+**Review.** 64 headless runs: eight tasks of suite V (four keyed files of ours, two public bugs, two controls), two runs an arm. Graded blind by four Sonnet 5.6 graders; the session overturned four grades, blind.
+
+| Arm | Key defects per pass, of 20 | The two passes | List cost, 16 runs | Mean wall | Output tokens a run |
+|---|---:|---:|---:|---:|---:|
+| Opus 5.5 · xhigh | 10 | 12, 8 | $32.06 | 411 s | 43.3 k |
+| Opus 5.6 · xhigh | 13.5 | 14, 13 | $26.06 | 198 s | 23.5 k |
+| Opus 5.6 · high | 12.5 | 13, 12 | $19.64 | 117 s | 13.6 k |
+| Opus 5.6 · medium | 12.5 | 12, 13 | $14.14 | 75 s | 8.6 k |
+
+- **5.6 is not worse than 5.5**, and cheaper. Its lead rests on one file, V04, whose key favours 5.6; on V01 and V03 the arms are inside each other's spread. No arm found any of V02's four keys.
+- **Lower effort lost nothing we could see**: medium finds one key defect a pass fewer than xhigh, inside the spread, at 54 % of the cost.
+- **Precision is not measured.** Of 146 sampled findings outside the keys, a shallow second pass called 140 true, none false and 6 unclear; the session confirmed none of them.
+- **Decision.** The reviewer stays at xhigh until a second day with a sample the session rules itself. Medium is the candidate. That day has not been run.
+
+**Coder.** Two audit tasks, built once per arm from one commit and one brief; one tester per result, a blind reviewer per diff, and every arm's tests run on every arm's code.
+
+| | 5.5 · xhigh | 5.6 · xhigh | 5.6 · high | 5.6 · medium |
+|---|---:|---:|---:|---:|
+| Rulings met, first task (of 5) | 4 | 5 | 5 | 5 |
+| Rulings met, second task (of 4) | 2 | 3 | 4 | 4, one introduced defect |
+| List cost, both tasks | $9.63 | $7.42 | $4.32 | $3.82 |
+| Output tokens, both tasks | 138.3 k | 95.2 k | 57.6 k | 46.9 k |
+
+The best diff was xhigh's on the first task and high's on the second. N = 2, one run an arm, so no default moved on it; the ladder below was run to decide. One tester and one blind reviewer both passed a gap that the crossed tests caught.
+
+### The ladder: medium, high and xhigh on six tasks (2026-12-22)
+
+At which effort should the coder start? Six real tasks of this repository, each with a detailed brief; Opus 5.6; medium twice, high and xhigh once each; 24 runs, none excluded. A run fails on a red core acceptance row or an important defect it introduced.
+
+| | medium | high | xhigh |
+|---|---:|---:|---:|
+| Mean list cost a task | $1.75 | $2.16 | $3.11 |
+| Runs failed | 1 of 12 | 1 of 6 | 1 of 6 |
+| Mean output tokens | 23.3 k | 30.0 k | 43.2 k |
+
+- **All three failures are one task and one miss**: `install --dry-run` promised a config the real install refuses. One medium run of the two was the only one of the four to catch it.
+- **Traps the brief did not name** stayed red in all four runs of three tasks. More effort found none of them.
+- **Medium first, a failed task again at high**: $1.85, which is 85 % of high (the rule asked for 80 at most) and 59 % of xhigh (60 at most). The rule does not hold.
+- **High from the start**: no more failures than xhigh at 69.6 % of its cost (70 at most). The rule holds, by a thin margin: `agents.coder.effort` defaults to `high`.
+- **Limits.** One repository, detailed briefs, high and xhigh once a task, so one failure is one in six; the session knew the arms on the task that failed, and ruled it by a row written before the run.
+
 ## Mistral: the security-audit replay (2026-11-06)
 
 Purpose: measure Mistral Large 4 (Vibe 3.1.0, tools `read_file` and `grep`) as a security reviewer against the fleet's units, on a task with a known answer: the 2026-10-20 Codex audit of revision `318529e` (1.7.1), six findings. The snapshot is `git archive 318529e`, no history; the same brief for every arm; one run per arm. Note: `grep` is no tool on Vibe 3.2 (see [The flags compared](#the-flags-compared)); this replay ran on 3.1.0. The session checked every pointer against the snapshot and ruled every claim.
@@ -1220,7 +1267,7 @@ Nothing runs these. Vibe updates itself silently and `doctor` does not notice a 
 
 - **Whether the five-section report shortens the orchestrator's reading.** The orchestrator's own tokens per release have not been separated out of its single long session.
 - **Whether `check` catches wrong evidence in practice.** In 1.1.0 it caught one off-by-one pointer in the orchestrator's own documentation and one weak fragment in the coder's own report. Two is an anecdote.
-- **A second judgement-heavy effort trial.** [The matched repeat](#the-matched-repeat-medium-and-xhigh-on-a-judgement-heavy-task) is one task, N = 1; the two-bucket rule rests on it and on an observational bucket log. A second judgement-heavy pair is what would make it a ranking.
+- **A second day of the reviewer comparison**, with a sample the session rules itself: [round five](#round-five-opus-56-against-55-by-effort-2026-12-22) did not measure precision, and the reviewer's effort waits for it.
 - **The second pass on another task, against one xhigh pass.** [The tester measurement](#the-testers-effort-a-second-pass-and-an-advisor) is one task, one run per cell; the flow held on 1.6.1 Task 1b, but with no single-pass arm beside it. A matched pair on a second task is what would make the margin a ranking.
 - **The second pass after a skill-forked first pass.** Every measured second pass continued a tester dispatched by hand through the Agent tool; the skill's brief now asks for the second pass in the same run, no measured run was forked by the skill, and whether a skill-forked tester can be continued was not tried; the fallback — a fresh `omelette-tester` given the first one's test file — is unmeasured too.
 - **Opus as the second-pass reader.** Only Sonnet 5.5 has run the second pass; whether `claude-opus-5-5` reads what a diff writes better for its price is unmeasured.
