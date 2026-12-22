@@ -73,6 +73,11 @@
  * passed): a saved `always-proceed` ran a command, a saved
  * `allowNonWorkspaceAccess` wrote outside the cwd; with neither, both were
  * refused.
+ *   A WORKSPACE'S OWN HOOKS, MCP SERVERS AND PLUGINS are no setting: agy runs
+ * their commands unasked, before the prompt, from four directory names in the
+ * `cwd` and every directory up to the git top (measured 2026-12-23, agy 1.6.2),
+ * and no flag ignores them. A run whose directory is within reach of one is
+ * refused before the spawn (agyRunsUnasked), the unit's own temp directory too.
  *   DOCUMENTED LIMITATION: this posture is agy's PERMISSION POLICY, not a
  *   kernel. The permission-shaped flags agy accepts are `--mode accept-edits|plan`,
  *   `--dangerously-skip-permissions` (never passed) and
@@ -206,8 +211,9 @@
  * tester's brief and patch hold git words legitimately, and Neon runs no
  * command at all, so it can run no git. Never retried.
  */
+import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { OUTPUT_CAP, releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
 // agy has no cwd flag of its own, so a caller's `cwd` reaches the run as the
 // SPAWN cwd alone — validated the way every other tool in the fleet does it.
@@ -298,6 +304,69 @@ const sessionSettings = (allow) => JSON.stringify({ agentMode: '', toolPermissio
  */
 const EDIT_SETTINGS = JSON.stringify({ toolPermission: 'request-review', allowNonWorkspaceAccess: false, permissions: { allow: [] } });
 
+/** The directory names agy takes for a workspace's own agent config (measured 2026-12-23, agy 1.6.2). */
+const AGENT_DIRS = ['.agents', '.agent', '_agents', '_agent'];
+
+/** Is there an entry at `p`, a link wherever it points included? What cannot be looked at counts: only "no such entry" is an absence. */
+function entryAt(p) {
+  try { lstatSync(p); return true; } catch (e) { return e.code !== 'ENOENT' && e.code !== 'ENOTDIR'; }
+}
+
+/** Does the `plugins` entry at `p` hold a plugin, which is a directory? A link, or a directory that cannot be read, counts; a manifest or a `.DS_Store` does not. */
+function holdsPlugins(p) {
+  if (!entryAt(p)) return false;
+  try { return lstatSync(p).isSymbolicLink() || readdirSync(p, { withFileTypes: true }).some((e) => !e.isFile()); } catch (e) { return e.code !== 'ENOTDIR'; }
+}
+
+/**
+ * Does agy stop at this `.git` on its way up? It stopped at a file, whatever was in it, and at a repository; it went
+ * past an empty directory and a link to nowhere (measured 2026-12-23, agy 1.6.2), as git itself does.
+ */
+function isGitTop(git) {
+  try {
+    if (statSync(git).isFile()) return true;
+    if (!statSync(join(git, 'objects')).isDirectory() || !statSync(join(git, 'refs')).isDirectory()) return false;
+    const head = join(git, 'HEAD');
+    // A named pipe there would hold the whole server in the read.
+    return statSync(head).isFile() && /^(ref:\s*refs\/|[0-9a-f]{40})/.test(readFileSync(head, 'utf8'));
+  } catch { return false; }
+}
+
+/**
+ * The directories agy reads its agent config from in a run started in `cwd`: up to the git top, or `cwd` alone. With no
+ * git top, up to the highest `.git` that is not clearly one: agy may know better.
+ */
+function agyReach(cwd) {
+  const dirs = [];
+  let reach = 1;
+  // By real path, the run's parents are those of the directory a link points at; the native call, because the other
+  // takes `link/..` for the directory the link is in and the kernel for the one above its target.
+  for (let dir = realpathSync.native(cwd); ; dir = dirname(dir)) {
+    dirs.push(dir);
+    const git = join(dir, '.git');
+    if (entryAt(git)) {
+      if (isGitTop(git)) return dirs;
+      reach = dirs.length;
+    }
+    if (dirname(dir) === dir) return dirs.slice(0, reach);
+  }
+}
+
+/**
+ * The first entry agy would run commands from unasked, before the prompt, in a run started in `cwd`, or '' when there
+ * is none: a hooks file, an MCP file or a plugin (docs/SECURITY.md, Threat model).
+ */
+function agyRunsUnasked(cwd) {
+  for (const dir of agyReach(cwd)) {
+    for (const name of AGENT_DIRS) {
+      const at = (entry) => join(dir, name, entry);
+      const found = ['hooks.json', 'mcp_config.json'].map(at).find(entryAt) || [at('plugins')].find(holdsPlugins);
+      if (found) return found;
+    }
+  }
+  return '';
+}
+
 // parseAgyResult, EXHAUSTED_PATTERNS and HARD_KILL_GRACE_MS live in agy.mjs, shared with gemini_test (test.mjs).
 export { parseAgyResult };
 
@@ -308,6 +377,10 @@ export { parseAgyResult };
  * 1 MB), so what fits is not known before the spawn and the system's own E2BIG is the answer there.
  */
 const LINUX_ARG_MAX = 32 * 4096 - 1;
+
+/** A start directory agy would run a project's commands from. isDeterministic knows it by "would run it unasked". */
+const unaskedAt = (at) =>
+  new Error(`${at} is within reach of the directory this run starts in: agy would run it unasked, before the prompt and with no sandbox. Nothing was started — remove it, or start elsewhere ("cwd", or TMPDIR for a run without one)`);
 
 /** A prompt no process can be started with. isDeterministic knows it by its first words. */
 const promptTooLong = (size, why) =>
@@ -504,7 +577,7 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
  * the second time), a prompt refused for its size, and a run the client
  * cancelled (nobody is waiting for it).
  */
-const isDeterministic = (e) => /quota exhausted|permission|hard-killed|own print timeout|not found in PATH|output exceeded|prompt is too long|cancelled by the client/i.test((e && e.message) || '');
+const isDeterministic = (e) => /quota exhausted|permission|hard-killed|own print timeout|not found in PATH|output exceeded|prompt is too long|would run it unasked|cancelled by the client/i.test((e && e.message) || '');
 
 /**
  * One agy one-shot through the runtime. The error of a run that ended with no
@@ -517,6 +590,10 @@ async function runAgyRaw(ctx, { prompt, model, acceptEdits = false, schema, cwd 
   if (process.platform === 'linux' && size > LINUX_ARG_MAX) {
     throw promptTooLong(size, `Linux takes at most ${LINUX_ARG_MAX} in one argument`);
   }
+  // Every start directory, a fresh one under the temp directory too: a shared /tmp takes a `.git` and a hooks file from
+  // any user of the machine.
+  const unasked = agyRunsUnasked(cwd || process.cwd());
+  if (unasked) throw unaskedAt(unasked);
   const args = [
     '-p', prompt, '--output-format', 'json', '--print-timeout', `${timeoutS}s`,
     // No headless run needs slash-command / skill expansion of prompt text,

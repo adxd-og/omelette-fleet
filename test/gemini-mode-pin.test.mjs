@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import unit from '../units/gemini/adapter.mjs';
 import { createUnitRuntime } from '../core/unit.mjs';
 
@@ -92,4 +92,114 @@ test('a research run is told what its mode lets it do: read-only, or edits insid
     await rt.callTool('gemini_research', { prompt: 'the question', cwd });
     assert.equal(spawns[0][spawns[0].indexOf('-p') + 1], `${preamble}\n\nthe question`);
   }
+});
+
+// What agy 1.6.2 runs unasked, before the prompt, and from where (2026-12-23: docs/SECURITY.md, Threat model). `at` is
+// the path the refusal names, from the top of a fresh directory; `cwd` is where under it the run was asked to start;
+// `prepare` puts beside it what agy went past on its way up.
+const file = (p) => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, '{}'); };
+const link = (p) => { mkdirSync(dirname(p), { recursive: true }); symlinkSync('/nonexistent/target', p); };
+const repo = (p, head = 'ref: refs/heads/main\n') => { for (const d of ['objects', 'refs']) mkdirSync(join(p, d), { recursive: true }); writeFileSync(join(p, 'HEAD'), head); };
+const REFUSED = [
+  ['a hooks file', { at: '.agents/hooks.json' }],
+  ['a hooks file under .agent', { at: '.agent/hooks.json' }],
+  ['a hooks file under _agents', { at: '_agents/hooks.json' }],
+  ['a hooks file under _agent', { at: '_agent/hooks.json' }],
+  ['an MCP file', { at: '.agents/mcp_config.json' }],
+  ['a plugin', { at: '.agents/plugins', plant: (p) => file(join(p, 'p', 'hooks.json')) }],
+  ['a hooks file that is a link to nowhere', { at: '.agents/hooks.json', plant: link }],
+  ['a plugins directory that is a link', { at: '.agents/plugins', plant: link }],
+  ['an MCP file no one can read', { at: '.agents/mcp_config.json', plant: (p) => { file(p); chmodSync(p, 0); } }],
+  ['a hooks file at the git top above it', { at: '.agents/hooks.json', cwd: 'a/b', git: '.git/HEAD' }],
+  ['a hooks file between it and the git top, .git a file as in a worktree', { at: 'a/_agents/hooks.json', cwd: 'a/b', git: '.git' }],
+  ['a hooks file above an empty .git directory', { at: '.agents/hooks.json', cwd: 'a', git: '.git', prepare: (top) => mkdirSync(join(top, 'a', '.git')) }],
+  ['a hooks file above a .git that links to nowhere', { at: '.agents/hooks.json', cwd: 'a', git: '.git', prepare: (top) => link(join(top, 'a', '.git')) }],
+  ['a hooks file above a .git whose HEAD is no HEAD', { at: '.agents/hooks.json', cwd: 'a', git: '.git', prepare: (top) => repo(join(top, 'a', '.git'), 'x') }],
+];
+for (const [what, { at, cwd = '.', git, plant = file, prepare = () => {} }] of REFUSED) {
+  test(`gemini_research starts nothing in a cwd with ${what}, in either mode, and names it`, async () => {
+    const top = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-gemini-hooked-')));
+    mkdirSync(join(top, cwd), { recursive: true });
+    if (git) file(join(top, git));
+    prepare(top);
+    plant(join(top, at));
+    for (const write of [false, true]) {
+      const { rt, spawns } = recordingRuntime({ mode: 'workspace-write' }, { write });
+      const r = await rt.callTool('gemini_research', { prompt: 'q', cwd: join(top, cwd) });
+      assert.equal(r.isError, true, r.text);
+      assert.ok(r.text.includes(`${join(top, at)} `), r.text);
+      assert.match(r.text, /agy would run it unasked/);
+      assert.equal(spawns.length, 0);
+    }
+  });
+}
+
+test('a cwd that is a link is looked at where it points: the git top is above the target', async () => {
+  const top = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-gemini-hooked-')));
+  mkdirSync(join(top, 'repo', 'sub'), { recursive: true });
+  file(join(top, 'repo', '.git'));
+  file(join(top, 'repo', '.agents', 'hooks.json'));
+  symlinkSync(join(top, 'repo', 'sub'), join(top, 'link'));
+  const { rt, spawns } = recordingRuntime();
+  const r = await rt.callTool('gemini_research', { prompt: 'q', cwd: join(top, 'link') });
+  assert.ok(r.isError && r.text.includes(join(top, 'repo', '.agents', 'hooks.json')), r.text);
+  assert.equal(spawns.length, 0);
+});
+
+test('a directory of those names, or a plugins directory, that cannot be looked into is refused', { skip: process.getuid && process.getuid() === 0 ? 'root looks into every directory' : false }, async () => {
+  for (const shut of ['.agents', '.agents/plugins']) {
+    const cwd = mkdtempSync(join(tmpdir(), 'omelette-gemini-hooked-'));
+    mkdirSync(join(cwd, shut), { recursive: true });
+    chmodSync(join(cwd, shut), 0);
+    try {
+      const { rt, spawns } = recordingRuntime();
+      const r = await rt.callTool('gemini_research', { prompt: 'q', cwd });
+      assert.equal(r.isError, true, r.text);
+      assert.match(r.text, /agy would run it unasked/);
+      assert.equal(spawns.length, 0);
+    } finally {
+      chmodSync(join(cwd, shut), 0o700);
+    }
+  }
+});
+
+test('gemini_research starts where agy runs nothing unasked', async () => {
+  for (const [cwd, ...files] of [
+    ['.', '.agents/skills/s/SKILL.md', '.gemini/hooks.json', '.mcp.json'],
+    ['.', '.agents'],
+    ['.', '.agents/plugins/marketplace.json', '.agents/plugins/.DS_Store'],
+    ['a', '.agents/hooks.json', 'a/f'],
+    ['a', '.agents/hooks.json', 'a/.git'],
+    ['r', '.agents/hooks.json'],
+  ]) {
+    const top = mkdtempSync(join(tmpdir(), 'omelette-gemini-hooked-'));
+    for (const f of files) file(join(top, f));
+    if (cwd === 'a') mkdirSync(join(top, 'a', '_agent', 'plugins'), { recursive: true });
+    if (cwd === 'r') { file(join(top, '.git')); repo(join(top, 'r', '.git')); }
+    const { rt, spawns } = recordingRuntime();
+    const r = await rt.callTool('gemini_research', { prompt: 'q', cwd: join(top, cwd) });
+    assert.ok(!r.isError, `${files}: ${r.text}`);
+    assert.equal(spawns.length, 1);
+  }
+});
+
+// A shared /tmp takes a `.git` and a hooks file from any user of the machine, and the unit's own directories are made there.
+test('a run in the unit\'s own temp directory starts nothing when the directory above it holds a git top and a hooks file, and asks once', async () => {
+  const top = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-gemini-hooked-')));
+  const before = process.env.TMPDIR;
+  const { rt, spawns } = recordingRuntime();
+  file(join(top, '.git'));
+  file(join(top, '.agents', 'hooks.json'));
+  process.env.TMPDIR = top;
+  try {
+    for (const [tool, args] of [['gemini_research', { prompt: 'q' }], ['gemini_image', { prompt: 'q' }], ['gemini_deep_research', { question: 'q' }]]) {
+      const r = await rt.callTool(tool, args);
+      assert.equal(r.isError, true, `${tool}: ${r.text}`);
+      assert.ok(r.text.includes(`${join(top, '.agents', 'hooks.json')} `), r.text);
+    }
+  } finally {
+    if (before === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = before;
+  }
+  assert.equal(spawns.length, 0);
+  assert.deepEqual(readdirSync(top).sort(), ['.agents', '.git'], 'no directory left');
 });
