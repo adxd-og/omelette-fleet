@@ -23,6 +23,30 @@ function cli(dir, args, env) {
   return { code: r.status, text: r.stdout + r.stderr };
 }
 
+test('a failed add never prints a long value, from the copy or from the entry, and still says how the entry is kept', { skip: !posix && 'a shebang' }, () => {
+  // Longer than what one regular expression holds: the value is masked out of what `claude` said.
+  const value = 'Zq9x'.repeat(10_000);
+  for (const from of ['copy', 'entry']) {
+    const dir = setup();
+    mkdirSync(join(dir, 'bin'));
+    writeFileSync(join(dir, 'bin', 'claude'), `#!${process.execPath}\nif (process.argv[3] === 'add-json') { console.error('claude cannot add-json'); process.exit(1); }\n`);
+    chmodSync(join(dir, 'bin', 'claude'), 0o755);
+    const home = join(dir, 'fleet');
+    const copy = join(home, 'install-restore', 'omelette-codex.json');
+    const entry = { type: 'stdio', command: 'node', args: ['/elsewhere/codex.mjs'], env: { TOKEN: value } };
+    writeFileSync(join(dir, '.claude.json'), JSON.stringify({ mcpServers: from === 'entry' ? { 'omelette-codex': entry } : {} }));
+    if (from === 'copy') {
+      mkdirSync(dirname(copy), { recursive: true });
+      writeFileSync(copy, JSON.stringify(entry), { mode: 0o600 });
+    }
+    const r = cli(dir, ['install', '--units', 'codex', '--force'], { OMELETTE_HOME: home });
+    assert.equal(r.text.includes(value.slice(0, 200)), false, `${from}: the value is printed (${r.text.length} bytes of output)`);
+    assert.equal(r.code, 1, from);
+    assert.match(r.text, /stays as it was|restore it with:/, from);
+    assert.equal(JSON.parse(readFileSync(copy, 'utf8')).env.TOKEN, value, from);
+  }
+});
+
 for (const registered of [true, false]) test(`install with no claude names the copy of a unit it skips, its entry ${registered ? 'there' : 'gone'}, and leaves it as it is`, () => {
   const dir = setup();
   const home = join(dir, 'fleet');

@@ -1722,9 +1722,9 @@ function claudeSaid(r, env = {}) {
   const forms = Object.values(env).filter(Boolean)
     .flatMap((v) => [v, JSON.stringify(v).slice(1, -1), asciiJson(v).slice(1, -1)])
     .sort((a, b) => b.length - a.length)
-    .map((v) => [v.length, v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')])
-    .map(([length, re]) => (length < 8 ? `(?<![A-Za-z0-9])${re}(?![A-Za-z0-9])` : re));
-  const line = (s) => firstLine(forms.length ? String(s || '').replace(new RegExp(forms.join('|'), 'g'), '…') : s);
+    // Only a short value goes into a pattern: one of 40,000 characters is refused as too large, in an error that prints it.
+    .map((v) => (v.length < 8 ? new RegExp(`(?<![A-Za-z0-9])${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9])`, 'g') : v));
+  const line = (s) => firstLine(forms.reduce((said, form) => said.replaceAll(form, '…'), String(s || '')));
   return line(r.stderr) || line(r.stdout) || 'no output';
 }
 
