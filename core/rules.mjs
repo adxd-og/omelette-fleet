@@ -20,8 +20,9 @@
  * things no amount of prose in .claude/rules can do. A sub-agent's EFFORT is
  * one: the Agent call carries `model` and nothing about effort, and effort
  * resolves as CLAUDE_CODE_EFFORT_LEVEL (beats every definition; never exported
- * in a fleet session) → the definition's `effort:` key → the session's own
- * level, inherited. Set it explicitly when it matters, which means a definition.
+ * in a fleet session) → the definition's `effort:` key. A definition without the
+ * key does not simply inherit the session's level (docs/ORCHESTRATION.md,
+ * "Spawning sub-agents: model and effort"), so every definition here sets it.
  * The other is `disallowedTools: Agent`: the harness applies it before `tools`
  * resolves, so no shipped role can spawn anything — "the orchestrator spawns
  * the tester, never the coder" stops being advice. So the roles the operating
@@ -705,9 +706,10 @@ export function parseSkillMarker(text) {
 export const skillsTarget = scopeDir('skills');
 
 /**
- * THE GUARD. One script serves all three hook events (`rules --hooks` writes it, and
- * PRINTS the settings.json snippet that calls it — Claude Code's settings.json
- * is read by this package and written only by the operator). Its marker is a
+ * THE GUARD. One script serves all four hook events, HOOK_EVENTS below (`rules
+ * --hooks` writes it, and PRINTS the settings.json snippet that calls it —
+ * Claude Code's settings.json is read by this package and written only by the
+ * operator). Its marker is a
  * `//` comment on LINE 1: the file is JavaScript, so there is no frontmatter to
  * make room for, and line 1 is where a reader looks.
  */
