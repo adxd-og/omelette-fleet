@@ -428,6 +428,10 @@ test('unit contract: five tools, efforts from the catalog, workspace-write decla
   assert.deepEqual(unit.tools.map((t) => t.name), ['grok_research', 'grok_code_review', 'grok_image', 'grok_image_edit', 'grok_models']);
   assert.deepEqual(unit.supportedModes, { 'read-only': true, 'workspace-write': null });
   assert.ok(catalog.effortEnum().includes('high'));
+  // What the caller is told: the effort as the catalog has it, and what a research prompt's `@` becomes.
+  const research = unit.tools.find((t) => t.name === 'grok_research');
+  assert.match(research.inputSchema.properties.effort.description, /medium=everyday analysis/);
+  assert.match(research.description, /`@` .*reaches the model as `＠`/);
   assert.deepEqual(unit.riskEnv, [
     'XAI_API_KEY', 'GROK_CODE_XAI_API_KEY', 'GROK_WEB_FETCH_ALLOW_LOCAL', 'GROK_MEMORY', 'GROK_FOLDER_TRUST',
     'GROK_AUTH_PROVIDER_COMMAND', 'GROK_WEB_FETCH_PROXY', 'GROK_TRACE_UPLOAD_URL',

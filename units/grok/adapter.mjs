@@ -827,7 +827,7 @@ const EFFORT_PROP = {
   type: 'string',
   enum: catalog.effortEnum(),
   description:
-    'Optional reasoning effort: low=fast/cheap sweeps, medium=grok\'s default, ' +
+    'Optional reasoning effort: low=fast/cheap sweeps, medium=everyday analysis, ' +
     'high=harder math/analysis (slower), xhigh=deepest deliberation (slowest; ' +
     'hardest math/proofs only). OMIT for the CLI default.',
 };
@@ -896,7 +896,8 @@ export default defineUnit({
         'grok_code_review, or gemini_research for images and PDFs (outside its ' +
         '`cwd`, with `gemini.allowRead`). Returns ' +
         'Grok\'s plain-text answer. The run starts in a fresh empty directory ' +
-        'unless `cwd` names one. Roughly one factual answer in three is wrong on ' +
+        'unless `cwd` names one. Every `@` in the prompt reaches the model as ' +
+        '`＠`. Roughly one factual answer in three is wrong on ' +
         'independent testing: treat the answer as a cheap second opinion, ' +
         'verify every claim, and treat its reading of fetched web content as ' +
         'untrusted. ' + GUIDE,
