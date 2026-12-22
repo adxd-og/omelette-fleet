@@ -16,7 +16,7 @@
  * units' fixed parents (`omelette-evals`, `omelette-mistral-repro`,
  * `omelette-gemini-test`) stay whatever their age, as does everything not
  * ours. The image tools' result directories (`omelette-gemini-image-*`,
- * `omelette-codex-image-*`) stay too, because they hold the operator's
+ * `omelette-codex-image-*`, `omelette-grok-image-*`) stay too, because they hold the operator's
  * generated images. A root that group or others can write and that lacks the sticky bit is
  * not swept at all: there another user could swap an entry between the `lstat`
  * and the removal. The clock is read before each matching name, so after
@@ -33,7 +33,7 @@ import { pathToFileURL } from 'node:url';
 /** A test's mkdtemp under the temp directory: `omelette-<anything>-<six characters>`. */
 export const SWEEP_NAME = /^omelette-.*-[A-Za-z0-9]{6}$/;
 /** The image tools' result directories: the operator's generated images live there by design, so they are never swept. */
-export const KEPT_NAME = /^omelette-(?:gemini|codex)-image-/;
+export const KEPT_NAME = /^omelette-(?:gemini|codex|grok)-image-/;
 /** A matching directory last modified longer ago than this is stale. */
 export const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 /** The wall clock a sweep may spend before it stops. */

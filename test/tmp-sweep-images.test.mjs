@@ -15,15 +15,16 @@ after(() => rmSync(B, { recursive: true, force: true }));
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Math.floor(Date.now() / 1000) * 1000;
 
-test('the exception is the two image prefixes, at any age, and nothing else of those vendors', () => {
+test('the exception is the three image prefixes, at any age, and nothing else of those vendors', () => {
   const root = mkdtempSync(join(B, 'root-'));
   const kept = [
     'omelette-gemini-image-Ab12Cd',
     'omelette-codex-image-Ab12Cd',
+    'omelette-grok-image-Ab12Cd',
     'omelette-gemini-image-more-Ab12Cd',
     'omelette-codex-image-more-Ab12Cd',
   ];
-  const gone = ['omelette-codex-research-Ab12Cd', 'omelette-gemini-research-Ab12Cd'];
+  const gone = ['omelette-codex-research-Ab12Cd', 'omelette-gemini-research-Ab12Cd', 'omelette-grok-research-Ab12Cd'];
   for (const name of [...kept, ...gone]) {
     const p = join(root, name);
     mkdirSync(p);
