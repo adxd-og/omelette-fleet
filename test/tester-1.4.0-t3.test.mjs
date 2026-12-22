@@ -140,9 +140,9 @@ test('a JSON-parse-error message from .claude.json is escaped exactly like the .
   // "the message of a JSON parse error" without carving out which file.
   writeFileSync(join(s.dir, '.claude.json'), '\u001b bad json');
   const r = doctor(s);
-  assert.equal(r.code, 0, r.out);
-  const claudeLine = r.out.split('\n').find((l) => l.startsWith('claude config'));
-  assert.ok(claudeLine, r.out);
+  assert.equal(r.code, 1, r.out); // a registry that cannot be read is doctor's fault, and the fault row carries the message
+  const claudeLine = r.out.split('\n').find((l) => l.startsWith('FAULT') && l.includes('.claude.json'));
+  assert.ok(claudeLine && claudeLine.includes('\\u001b'), r.out);
   assert.ok(!claudeLine.includes('\u001b'), `raw ESC on the claude config line: ${JSON.stringify(claudeLine)}`);
   assertNoRawControlBytes(r.out, 'claude config parse-error line');
 });

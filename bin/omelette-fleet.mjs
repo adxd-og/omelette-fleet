@@ -14,7 +14,9 @@
  *
  * INSTALL IS IDEMPOTENT: `claude mcp add` refuses a name that already exists,
  * so every unit gets a `remove` first. A failed remove is the NORMAL case on a
- * first install and is ignored — only the `add` decides success.
+ * first install and is ignored — only the `add` decides success. What an
+ * operator put on the entry it replaces, its `env` and `timeout`, is read
+ * before the remove and registered again (carriedOver).
  *
  * --dry-run IS THE TESTED PATH. Everything that would change the machine
  * (claude commands, the config file) prints instead of running, so the whole
@@ -25,8 +27,9 @@
  * non-zero exit with nothing to read is exactly that. Only the combination
  * enabled-in-config AND registered AND broken (no binary, signed out, or a
  * registration pointing at a file that is gone) sets exit 1 — that, a
- * BREACHED sandbox probe under `--probe-sandbox`, and a fleet config that
- * cannot be read: a unit you deliberately never wired up is not a fault.
+ * BREACHED sandbox probe under `--probe-sandbox`, and a fleet config or a
+ * .claude.json that cannot be read: a unit you deliberately never wired up is
+ * not a fault.
  *
  * READ-ONLY ABOUT THE MACHINE: Claude Code's config — $CLAUDE_CONFIG_DIR/
  * .claude.json if that is set, else ~/.claude.json — is parsed, never written,
@@ -80,7 +83,34 @@ const DEFAULT_PREFIX = 'omelette';
 const EXAMPLE_CONFIG = join(ROOT, 'examples', 'fleet.config.json');
 
 const pad = (s, n) => String(s).padEnd(n);
-const out = (s = '') => process.stdout.write(s + '\n');
+/**
+ * NOBODY READS STDOUT ANY MORE — `install | head -3`, a pager that was quit.
+ * The first failed write reports it, nothing is printed after that, and the
+ * command ends at its next `betweenSteps`: never inside a step, where `install`
+ * would leave a unit removed and not added. A command that does its work in one
+ * step finishes it and keeps its own exit code. `2>&1 | head` closes stderr with
+ * it, and a server's log line there must not end the `call` that relays it.
+ * ECONNRESET is the same news from a socket, which is what a Node parent's
+ * `pipe` is; any other error is thrown, as with no listener here.
+ */
+let stdoutClosed = false;
+const readerLeft = (e) => { if (e.code !== 'EPIPE' && e.code !== 'ECONNRESET') throw e; };
+process.stdout.on('error', (e) => { readerLeft(e); stdoutClosed = true; });
+process.stderr.on('error', readerLeft);
+/** What a shell reports for a writer whose reader left: 128 + SIGPIPE, as SIGNAL_EXITS has it for the signals. */
+const STDOUT_CLOSED_EXIT = 141;
+class StdoutClosed extends Error {}
+/** Whether anybody still reads stdout. A write that just failed is reported on the next turn, hence the wait. */
+async function stdoutGone() {
+  await new Promise((resolve) => { setImmediate(resolve); });
+  return stdoutClosed;
+}
+/** Awaited between two steps of a command: the place where a closed stdout ends it. */
+async function betweenSteps() {
+  if (await stdoutGone()) throw new StdoutClosed();
+}
+
+const out = (s = '') => { if (!stdoutClosed) process.stdout.write(s + '\n'); };
 const err = (s = '') => process.stderr.write(s + '\n');
 const serverPathFor = (name) => join(ROOT, 'servers', `${name}.mjs`);
 const isObj = (o) => o && typeof o === 'object' && !Array.isArray(o);
@@ -114,11 +144,15 @@ const COMMANDS = {
       'as <prefix>-<unit>, and create <home>/fleet.config.json from the',
       'shipped example if it does not exist yet (never overwritten).',
       'A unit whose vendor CLI is not in PATH is skipped unless --force.',
+      'Over an entry that is already there it keeps that entry\'s `env` and',
+      '`timeout` and names what it kept. With a .claude.json that cannot be',
+      'read it registers nothing, exit 1.',
       '--rules then does `rules --agents --hooks` in the current directory:',
       'the operating rules, the five sub-agent definitions, the /omelette-test',
       'skill and the guard script, followed by the settings.json snippet',
       'and the `merge policy` and `push policy` the rules file was written with.',
-      '--dry-run prints every command and every write, and runs nothing.',
+      '--dry-run prints every command and every write, and runs nothing;',
+      'the values of a kept `env` are masked in it.',
     ],
   },
   uninstall: {
@@ -127,7 +161,8 @@ const COMMANDS = {
       'Remove those servers again (`claude mcp remove -s user`). The',
       'fleet config and the status files are never touched. Removing a',
       'server that is not registered is a no-op; a removal that FAILS for',
-      'one that IS registered exits 1.',
+      'one that IS registered exits 1. So does a .claude.json that cannot be',
+      'read, and then nothing is removed.',
     ],
   },
   update: {
@@ -229,7 +264,9 @@ const COMMANDS = {
       'registered against a server file that no longer exists, or came',
       'back BREACHED from --probe-sandbox. A fleet.config.json that cannot be read',
       'is one FAULT at the top and exit 1: no unit server starts on it, no',
-      'probe runs, and what only the config says is left out.',
+      'probe runs, and what only the config says is left out. A .claude.json',
+      'that cannot be read is a FAULT and exit 1 too: which units are',
+      'registered is then not known, and none is reported as missing.',
       '--probe-models spends real Codex calls to test every catalog id.',
       '--probe-sandbox spends ONE real call per unit that is enabled,',
       'registered as OURS and has a binary: each is asked to write a file',
@@ -275,6 +312,12 @@ const COMMANDS = {
       "Drive a unit's MCP server over real stdio (initialize →",
       'tools/list → tools/call) and print the result. Exit 2 = the tool',
       'answered with an error, 1 = the server never answered.',
+      '--timeout is how long to wait for the answer. Without it, the bound',
+      'the tool has in the fleet config plus 60 s: timeoutS for most tools',
+      '(gemini: and 60 s for its hard kill), 6 such gemini runs for',
+      'gemini_deep_research, gemini.testTimeoutS and 300 s for gemini_test,',
+      'mistral.reproTimeoutS for mistral_security_repro. A call that runs',
+      'out of it is cancelled, and its answer is lost.',
     ],
   },
   results: {
@@ -653,6 +696,10 @@ async function probeCodexBundled(unit, binPath) {
  * it is `claude`. CLAUDE_CONFIG_DIR relocates the whole config, so look there
  * FIRST and fall back to ~/.claude.json; doctor prints which file it read,
  * because "not registered" against the wrong file is a lie. Absence is normal.
+ *
+ * `unreadable` is a file that is THERE and gave no registry: a read error other
+ * than no-such-file, bytes that are not JSON, a top level that is not an object.
+ * What is registered is then not known, which is not "nothing".
  */
 function readClaudeConfig(env = process.env) {
   const dir = String(env.CLAUDE_CONFIG_DIR || '').trim();
@@ -665,19 +712,22 @@ function readClaudeConfig(env = process.env) {
     try { raw = readFileSync(c.path, 'utf8'); }
     catch (e) {
       if (e && e.code === 'ENOENT') continue; // try the next candidate
-      return { ...c, config: null, error: (e && e.message) || String(e) };
+      return { ...c, config: null, error: (e && e.message) || String(e), unreadable: true };
     }
     try {
       const parsed = JSON.parse(raw);
       return isObj(parsed)
-        ? { ...c, config: parsed, error: null }
-        : { ...c, config: null, error: 'top-level is not an object' };
+        ? { ...c, config: parsed, error: null, unreadable: false }
+        : { ...c, config: null, error: 'top-level is not an object', unreadable: true };
     } catch (e) {
-      return { ...c, config: null, error: (e && e.message) || String(e) };
+      return { ...c, config: null, error: (e && e.message) || String(e), unreadable: true };
     }
   }
-  return { ...candidates[0], config: null, error: 'absent' };
+  return { ...candidates[0], config: null, error: 'absent', unreadable: false };
 }
+
+/** The one sentence about an `unreadable` registry; each command adds what it did not do. */
+const claudeUnreadable = (claude) => `${visible(claude.path)} cannot be read (${visible(claude.error)}) — which units are registered is not known`;
 
 /**
  * Find <prefix>-<unit> in the user scope, then in any project scope — and say
@@ -912,6 +962,22 @@ const DEEP_ATTEMPTS = 2;
 const TEST_TAIL_S = 300;
 
 /**
+ * How long one call of `tool` may take by the unit's own config, in seconds —
+ * what doctor compares the client's walls with and `call` waits for. The second
+ * run a unit makes after an EMPTY answer (core/unit.mjs, boundedRetry) is
+ * counted for deep research alone.
+ * @param {string|null} tool null: a tool that is one run of the vendor CLI.
+ * @param {{timeoutS:number, testTimeoutS?:number, reproTimeoutS?:number}} values
+ */
+function toolBoundS(unit, tool, values) {
+  const run = values.timeoutS + (unit === 'gemini' ? GEMINI_HARD_KILL_S : 0);
+  if (tool === 'gemini_deep_research') return DEEP_STAGES * DEEP_ATTEMPTS * run;
+  if (tool === 'gemini_test') return values.testTimeoutS + TEST_TAIL_S;
+  if (tool === 'mistral_security_repro') return values.reproTimeoutS;
+  return run;
+}
+
+/**
  * The settings files a read tripped over, each named ONCE. Two readers open
  * the same four files for different blocks — `readClientEnv` for `env`,
  * `hookWiringAt` for `hooks` — and an operator with one broken file wants one
@@ -1118,7 +1184,7 @@ function timeoutWalls({ units = [], registration = {}, cwd = process.cwd(), env 
   // limits nothing can reach.
   if (!enabled.length) return { wall: null, idle: null, deep: null, test: null, lines: [], next: null, snippet: null, unreadable: [] };
 
-  const needFor = (u) => (u.timeoutS + (u.unit === 'gemini' ? GEMINI_HARD_KILL_S : 0)) * 1000;
+  const needFor = (u) => toolBoundS(u.unit, null, u) * 1000;
   const because = (u) => (u.unit === 'gemini'
     ? `gemini.timeoutS=${u.timeoutS} s + ${GEMINI_HARD_KILL_S} s hard kill`
     : `${u.unit}.timeoutS=${u.timeoutS} s`);
@@ -1164,7 +1230,7 @@ function timeoutWalls({ units = [], registration = {}, cwd = process.cwd(), env 
   let deep = null;
   let test = null;
   if (gemini) {
-    const seconds = DEEP_STAGES * DEEP_ATTEMPTS * (gemini.timeoutS + GEMINI_HARD_KILL_S);
+    const seconds = toolBoundS('gemini', 'gemini_deep_research', gemini);
     const own = servers.find((s) => s.unit === 'gemini' && s.ms !== null);
     const wall = own ? own.ms : effective;
     const fits = wall === null || seconds * 1000 <= wall;
@@ -1172,7 +1238,7 @@ function timeoutWalls({ units = [], registration = {}, cwd = process.cwd(), env 
     lines.push(`deep research: gemini_deep_research worst case: ${DEEP_STAGES} stages × ${DEEP_ATTEMPTS} attempts × (${gemini.timeoutS} + ${GEMINI_HARD_KILL_S} s) = ${seconds} s${fits ? ' · within the wall-clock limit' : ` · ABOVE the wall-clock limit (${wall} ms) — run it deliberately`}`);
     // gemini_test: one budget for the whole call, then the diff and the cleanup.
     // Against the same wall as deep research, and like it not part of `needed`.
-    const testSeconds = gemini.testTimeoutS + TEST_TAIL_S;
+    const testSeconds = toolBoundS('gemini', 'gemini_test', gemini);
     const testFits = wall === null || testSeconds * 1000 <= wall;
     test = { seconds: testSeconds, ok: testFits };
     lines.push(`gemini_test: worst case gemini.testTimeoutS = ${gemini.testTimeoutS} s + ${TEST_TAIL_S} s for the diff and the cleanup = ${testSeconds} s${testFits ? ' · within the wall-clock limit' : ` · ABOVE the wall-clock limit (${wall} ms) — lower gemini.testTimeoutS or raise ${WALL_ENV}`}`);
@@ -1527,6 +1593,40 @@ const runClaude = (bin, argv) => runProcess({ bin, args: argv.slice(1), inheritE
  */
 const printed = (argv) => argv.map((word) => shellWord(word)).join(' ');
 
+/**
+ * `claude mcp add-json`: the form that takes a whole entry — `mcp add` has no
+ * option for a `timeout`. ASCII only, the rest as JSON's own \uXXXX: the line is
+ * printed too, and a value may hold a character that rewrites the terminal.
+ * `…` stays: it is the mask a dry run prints for a value.
+ */
+const addJson = (name, entry) => ['claude', 'mcp', 'add-json', '-s', 'user', name,
+  JSON.stringify(entry).replace(/[\u007f-\u2025\u2027-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)];
+
+/**
+ * What a re-run of `install` takes over from the entry it replaces: the two
+ * fields the docs send an operator there for. A value `claude` refuses in an
+ * entry would fail the `add` after the `remove` — it is left out, and named.
+ * @returns {{fields:{env?:object, timeout?:number}, kept:string, dropped:string}}
+ *   `kept` and `dropped` are the words of the two lines, '' for none. A
+ *   variable is named without its value, which may be a secret.
+ */
+function carriedOver(old) {
+  const all = Object.entries(old && isObj(old.env) ? old.env : {});
+  const good = all.filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v));
+  const bad = all.filter((pair) => !good.includes(pair));
+  const raw = old ? old.timeout : undefined;
+  const timeout = raw === undefined ? null : msValue(raw, { min: MIN_SERVER_TIMEOUT_MS });
+  const words = (vars, time) => visible([...(vars.length ? [`env ${vars.map(([k]) => k).join(', ')}`] : []), ...time].join(' · '));
+  return {
+    fields: {
+      ...(good.length ? { env: Object.fromEntries(good.map(([k, v]) => [k, String(v)])) } : {}),
+      ...(timeout === null ? {} : { timeout }),
+    },
+    kept: words(good, timeout === null ? [] : [`timeout ${timeout} ms`]),
+    dropped: words(bad, raw === undefined || timeout !== null ? [] : [`timeout ${JSON.stringify(raw)}`]),
+  };
+}
+
 /** What `install` would do to <home>/fleet.config.json — an existing file is never touched. */
 function planConfig(env = process.env) {
   const target = configPath(env);
@@ -1579,6 +1679,7 @@ async function cmdInstall(argv) {
    */
   const andRules = async (code) => {
     if (!flags.rules) return code;
+    await betweenSteps();
     out();
     out(`── project files in ${process.cwd()} (rules --agents --hooks) ${'─'.repeat(8)}`);
     const rulesCode = await cmdRules([...(dry ? ['--dry-run'] : []), '--agents', '--hooks']);
@@ -1595,20 +1696,49 @@ async function cmdInstall(argv) {
   };
   const claudePath = whichBin('claude');
   const cfgPlan = planConfig();
+  const claude = readClaudeConfig();
+  // The entries `claude mcp remove -s user` will take away. Under
+  // CLAUDE_CONFIG_DIR it never touches ~/.claude.json, where readClaudeConfig
+  // falls back to: an entry there is not the one being replaced.
+  const elsewhere = claude.source === 'home' && !!String(process.env.CLAUDE_CONFIG_DIR || '').trim();
+  const oldEntries = !elsewhere && claude.config && isObj(claude.config.mcpServers) ? claude.config.mcpServers : {};
   const plans = names.map((name) => {
     const bin = resolveBin(UNITS[name]);
     const binPath = whichBin(bin);
     const server = serverPathFor(name);
+    const id = `${prefix}-${name}`;
+    const old = isObj(oldEntries[id]) ? oldEntries[id] : null;
+    const { fields, kept, dropped } = carriedOver(old);
+    const entry = { type: 'stdio', command: 'node', args: [server], ...fields };
+    const add = kept ? addJson(id, entry) : ['claude', 'mcp', 'add', '-s', 'user', id, '--', 'node', server];
+    const masked = Object.keys(fields.env || {});
     return {
-      name, bin, binPath, server,
+      name, bin, binPath, server, kept, dropped, masked,
       skip: binPath || flags.force ? null : `${bin} not found in PATH`,
-      remove: ['claude', 'mcp', 'remove', '-s', 'user', `${prefix}-${name}`],
-      add: ['claude', 'mcp', 'add', '-s', 'user', `${prefix}-${name}`, '--', 'node', server],
+      remove: ['claude', 'mcp', 'remove', '-s', 'user', id],
+      add,
+      // A dry run is read, pasted into an issue, logged: it shows no value of a variable, which may be a secret.
+      dryAdd: masked.length ? addJson(id, { ...entry, env: Object.fromEntries(masked.map((k) => [k, '…'])) }) : add,
+      restore: old ? addJson(id, old) : null,
     };
   });
+  /** What becomes of the old entry's fields, under the line that registered the new one or would. */
+  const sayCarried = (p, verb, indent = '        ') => {
+    if (p.kept) out(`${indent}${verb} from the old entry: ${p.kept}`);
+    if (p.dropped) out(`${indent}NOT kept, not valid in an entry: ${p.dropped}`);
+  };
 
   out(`FLEET INSTALL · prefix "${prefix}" · servers from ${join(ROOT, 'servers')}`);
   out();
+
+  // Replacing an entry nobody can read would lose what it holds without a word.
+  // Only the registrations stop here: the files below have nothing to do with them.
+  if (claude.unreadable) {
+    err(`omelette-fleet install: ${claudeUnreadable(claude)}; no registration ${dry ? 'would be' : 'was'} removed or added, install goes on to the fleet config${flags.rules ? ' and the project files' : ''}`);
+    if (dry && !cfgPlan.exists) out(`config  would write ${cfgPlan.target} (0600, copied from ${cfgPlan.source})`);
+    else createConfig(cfgPlan);
+    return andRules(1);
+  }
 
   // `claude` missing is not a failure: print the exact commands and let the
   // operator run them after installing Claude Code.
@@ -1618,6 +1748,7 @@ async function cmdInstall(argv) {
     out();
     for (const p of plans) {
       if (p.skip) { out(`  # ${p.name}: ${p.skip} — skipped (re-run with --force to register anyway)`); continue; }
+      sayCarried(p, 'keeps', `  # ${p.name}: `);
       out(`  ${printed(p.remove)}`);
       out(`  ${printed(p.add)}`);
     }
@@ -1632,6 +1763,7 @@ async function cmdInstall(argv) {
   const skipped = [];
   const failed = [];
   for (const p of plans) {
+    await betweenSteps();
     if (p.skip) {
       skipped.push(p.name);
       const hint = UNITS[p.name].bin.env ? ` (install it, or point ${UNITS[p.name].bin.env} at it)` : '';
@@ -1641,16 +1773,35 @@ async function cmdInstall(argv) {
     out(`${pad(p.name, 7)} ${p.bin} → ${p.binPath || '(not found, --force)'}`);
     if (dry) {
       out(`        would run: ${printed(p.remove)}`);
-      out(`        would run: ${printed(p.add)}`);
+      out(`        would run: ${printed(p.dryAdd)}`);
+      if (p.masked.length) out(`        values masked here, passed by the real run: ${visible(p.masked.map((k) => `${k}=…`).join(', '))}`);
+      sayCarried(p, 'would keep');
       registered.push(p.name);
       continue;
     }
     // A first install has nothing to remove — that failure is expected and ignored.
-    await runClaude(claudePath, p.remove);
+    // With one, the two are ONE step: nothing may end the command between them.
+    const removed = await runClaude(claudePath, p.remove);
     const res = await runClaude(claudePath, p.add);
-    if (res.code === 0) { registered.push(p.name); out(`        registered ${prefix}-${p.name} → node ${p.server}`); }
-    else { failed.push(p.name); out(`        FAILED (exit ${res.code}): ${firstLine(res.stderr) || firstLine(res.stdout) || 'no output'}`); }
+    if (res.code === 0) {
+      registered.push(p.name);
+      out(`        registered ${prefix}-${p.name} → node ${p.server}`);
+      sayCarried(p, 'kept');
+      continue;
+    }
+    failed.push(p.name);
+    const said = [`        FAILED (exit ${res.code}): ${firstLine(res.stderr) || firstLine(res.stdout) || 'no output'}`];
+    if (removed.code === 0) {
+      said.push(p.restore
+        ? '        the old entry is gone — restore it with:'
+        : `        the old entry is gone, and ${claude.path} does not say what it held — register again with:`);
+      said.push(`          ${printed(p.restore || p.add)}`);
+    }
+    said.forEach((line) => out(line));
+    // The command is the only copy left of what the entry held: when nobody read it on stdout, it goes to stderr.
+    if (await stdoutGone()) said.forEach((line) => err(line));
   }
+  await betweenSteps();
 
   out();
   let cfgFailed = 0;
@@ -1684,6 +1835,7 @@ async function cmdUninstall(argv) {
   // never there is idempotence working, removing one that IS there and failing
   // is a real failure the operator has to hear about.
   const claude = readClaudeConfig();
+  if (claude.unreadable) { err(`omelette-fleet uninstall: ${claudeUnreadable(claude)}; nothing was removed`); return 1; }
   const registered = (n) => !!findRegistration(claude.config, `${prefix}-${n}`, serverPathFor(n));
 
   out(`FLEET UNINSTALL · prefix "${prefix}"`);
@@ -1698,6 +1850,7 @@ async function cmdUninstall(argv) {
   }
   const failed = [];
   for (const n of names) {
+    await betweenSteps();
     const cmd = ['claude', 'mcp', 'remove', '-s', 'user', `${prefix}-${n}`];
     const was = registered(n);
     if (dry) { out(`${pad(n, 7)} would run: ${cmd.join(' ')}${was ? '' : '   (not registered — a no-op)'}`); continue; }
@@ -1844,6 +1997,7 @@ async function cmdUpdate(argv) {
     return 1;
   }
 
+  await betweenSteps();
   const branch = await originBranch(gitBin, root);
   const fetched = await runGit(gitBin, root, ['fetch', '--quiet', 'origin']);
   if (fetched.code !== 0) {
@@ -1867,6 +2021,7 @@ async function cmdUpdate(argv) {
     return 3;
   }
 
+  await betweenSteps();
   const pull = await runGit(gitBin, root, ['pull', '--ff-only', 'origin', branch]);
   if (pull.code !== 0) {
     err(`omelette-fleet update: git pull --ff-only origin ${branch} failed (exit ${pull.code}): ${lastLine(pull) || 'no output'}`);
@@ -3332,6 +3487,8 @@ async function cmdDoctor(argv) {
   // bound that would be the built-in default, or runs a unit it may switch off.
   const refusal = configRefusal();
   if (refusal) out(`FAULT         ${visible(refusal)}`);
+  // The registry nobody can read, likewise: "not registered" about any unit would be a guess.
+  if (claude.unreadable) out(`FAULT         ${claudeUnreadable(claude)}`);
   const advisory = nodeAdvisory(process.version);
   if (advisory) out(`node          ${advisory}`);
   // Fail-soft, and cached for a day: doctor is a diagnosis of THIS machine, and
@@ -3343,7 +3500,7 @@ async function cmdDoctor(argv) {
   const wholeFile = fileWarnings();
   if (!refusal) for (const w of wholeFile) out(`              warning: ${visible(w)}`);
   out(`claude CLI    ${claudePath || 'not found in PATH'}`);
-  out(`claude config ${claude.path}${claude.error ? ` (${visible(claude.error)})` : ''}${claude.source === 'CLAUDE_CONFIG_DIR' ? '   [via CLAUDE_CONFIG_DIR]' : ''}`);
+  out(`claude config ${claude.path}${claude.unreadable ? ' (cannot be read — see the FAULT above)' : claude.error ? ` (${visible(claude.error)})` : ''}${claude.source === 'CLAUDE_CONFIG_DIR' ? '   [via CLAUDE_CONFIG_DIR]' : ''}`);
   // Named because it is READ: "not registered" against a file doctor never
   // opened is exactly the lie the claude config line exists to prevent.
   if (mcpJson.exists) out(`mcp.json      ${mcpJson.path}${mcpJson.error ? ` (${visible(mcpJson.error)})` : ''}`);
@@ -3439,13 +3596,17 @@ async function cmdDoctor(argv) {
   // done: "raise MCP_TOOL_TIMEOUT" is tuning advice for a machine that works,
   // and it would be noise to somebody who has not registered a server yet.
   // A config that cannot be read comes before all of them: `rules` refuses on it.
-  const next = refusal ? `fix or remove ${configPath()}, then run doctor again` : nextStep(effective, registeredHere) || walls.next;
+  // So does a registry that cannot be read: `install` refuses on that one.
+  const next = refusal ? `fix or remove ${configPath()}, then run doctor again`
+    : claude.unreadable ? `fix ${visible(claude.path)}, then run doctor again`
+      : nextStep(effective, registeredHere) || walls.next;
   if (next) out(`next          ${next}`);
   out();
 
   let faults = 0;
   let breaches = 0;
   for (const name of UNIT_ORDER) {
+    await betweenSteps();
     const unit = UNITS[name];
     const bin = resolveBin(unit);
     const binPath = whichBin(bin);
@@ -3524,7 +3685,7 @@ async function cmdDoctor(argv) {
     // A registration whose server file is gone cannot start at all — that is a
     // fault in its own right, however healthy the vendor CLI looks.
     if (reg && !reg.exists) problems.push(`the registered server file is missing (${visible(reg.target || 'no args')})`);
-    out(`  mcp         ${mcpLine(name, effective, reg, server)}`);
+    out(`  mcp         ${!reg && claude.unreadable ? `${visible(`${effective}-${name}`)} not known — ${visible(claude.path)} cannot be read` : mcpLine(name, effective, reg, server)}`);
     out(`  status feed ${cfg.values.status ? '' : '(disabled in config) '}${home.writable ? `${home.dir} is writable` : `${home.dir} is NOT writable — ${home.error}`}`);
     if (!refusal) out(`  results     ${cfg.values.results
       ? `${join(cfg.home, 'results', name)} · keep ${cfg.values.resultsKeep} · max ${fmtBytes(cfg.values.resultsMaxBytes)}`
@@ -3544,12 +3705,13 @@ async function cmdDoctor(argv) {
     // block above has already reported — said again here, because a `sandbox`
     // line missing from one unit's block would read as a probe that hung.
     if (flags.probeSandbox) {
+      await betweenSteps(); // no vendor call for a report nobody reads
       // OURS, not merely present: a server registered under our name but
       // pointing at another clone runs that clone, and a call spent on it
       // would measure an install this doctor is not reporting on.
       const why = refusal ? 'the fleet config cannot be read'
         : !cfg.values.enabled ? 'disabled'
-          : !reg ? 'not registered'
+          : !reg ? (claude.unreadable ? 'registration not known' : 'not registered')
             : !reg.ours ? 'registered elsewhere'
               : !binPath ? 'binary not found' : null;
       const probe = why
@@ -3570,20 +3732,22 @@ async function cmdDoctor(argv) {
   if (flags.probeModels) {
     const binPath = whichBin(resolveBin(codexUnit));
     out('── codex model probe (real billed calls) ─────────────────────');
+    await betweenSteps();
     if (refusal) out('  skipped — the fleet config cannot be read.');
     else if (!binPath) out('  skipped — the codex binary was not found.');
     else for (const line of await probeCodexModels(binPath)) out(`  ${line}`);
     out();
   }
 
-  out(refusal ? 'The fleet config cannot be read — see the FAULT at the top.'
-    : faults ? `${faults} unit(s) enabled AND registered are broken — see the FAULT lines above.`
-      : 'No faults in units that are both enabled and registered.');
+  if (refusal) out('The fleet config cannot be read — see the FAULT at the top.');
+  if (claude.unreadable) out('The registrations cannot be read — see the FAULT at the top.');
+  if (faults || !(refusal || claude.unreadable)) out(faults ? `${faults} unit(s) enabled AND registered are broken — see the FAULT lines above.`
+    : 'No faults in units that are both enabled and registered.');
   // The one sandbox condition doctor treats as broken: a unit that wrote into
   // a directory it was only asked about. `held` and `skipped` change nothing,
   // and neither does a probe nobody asked for.
   if (breaches) out(`${breaches} unit(s) BREACHED the sandbox probe — see the sandbox lines above.`);
-  const code = refusal || faults || breaches ? 1 : 0;
+  const code = refusal || claude.unreadable || faults || breaches ? 1 : 0;
   // DOCTOR ENDS ITSELF. A probe's vendor process can leave a detached
   // grandchild holding the stdout pipe it inherited, and that pipe is a handle
   // this process cannot close: the call it belongs to never settles, the probe
@@ -3984,6 +4148,8 @@ function cmdSet(argv) {
  * (core/jsonrpc.mjs); one that is still there is stuck, and nobody reads it.
  */
 const SERVER_STOP_MS = 3000;
+/** What `call` waits past the tool's own bound: the server's start, and the answer after a hard kill at that bound. */
+const CALL_MARGIN_S = 60;
 
 async function cmdCall(argv) {
   const { flags, positional, errors } = parseArgv(argv, { options: ['timeout'] });
@@ -3991,8 +4157,7 @@ async function cmdCall(argv) {
   if (!name || !tool) errors.push('usage: omelette-fleet call <unit> <tool> [json-args] [--timeout S]');
   else if (!UNITS[name]) errors.push(`unknown unit "${name}" — known units: ${UNIT_ORDER.join(', ')}`);
   if (positional.length > 3) errors.push(`unexpected argument: ${positional[3]}`);
-  const timeoutS = flags.timeout === undefined ? 900 : Number(flags.timeout);
-  if (!Number.isFinite(timeoutS) || timeoutS <= 0) errors.push(`--timeout must be a positive number of seconds (got ${JSON.stringify(flags.timeout)})`);
+  if (flags.timeout !== undefined && !(Number.isFinite(Number(flags.timeout)) && Number(flags.timeout) > 0)) errors.push(`--timeout must be a positive number of seconds (got ${JSON.stringify(flags.timeout)})`);
   let args = {};
   let parsed = false;
   try { args = JSON.parse(argsJson); parsed = true; } catch (e) { errors.push(`bad json args: ${(e && e.message) || e}`); }
@@ -4000,6 +4165,10 @@ async function cmdCall(argv) {
   // as-is and rejected by the server with a far less useful message.
   if (parsed && !isObj(args)) errors.push(`json args must be a JSON object like '{"prompt":"…"}' — got ${jsonKind(args)}`);
   if (errors.length) { errors.forEach((e) => err(`omelette-fleet call: ${e}`)); return 1; }
+  // A shorter wait would cancel a paid run that is still inside its own limit.
+  const timeoutS = flags.timeout === undefined
+    ? toolBoundS(name, tool, cfgFor(name).values) + CALL_MARGIN_S
+    : Number(flags.timeout);
 
   // THE SERVER IS TOLD, AND THIS PROCESS ENDS AFTER IT: only the server can end
   // the vendor group, the work directory and its snapshot. A closed stdin is
@@ -4031,7 +4200,8 @@ async function cmdCall(argv) {
     return interrupted || (res.isError ? 2 : 0);
   } catch (e) {
     if (interrupted) return interrupted;
-    err(`omelette-fleet call: ${(e && e.message) || e}`);
+    const why = (e && e.message) || String(e);
+    err(`omelette-fleet call: ${why}${why.startsWith('no answer after ') ? '; --timeout <seconds> sets how long to wait' : ''}`);
     return 1;
   }
 }
@@ -4389,5 +4559,10 @@ async function main(argv) {
 
 main(process.argv.slice(2)).then(
   (code) => { process.exitCode = code || 0; },
-  (e) => { err(`omelette-fleet: ${(e && e.stack) || e}`); process.exitCode = 1; },
+  (e) => {
+    // Exits rather than drains: under doctor a vendor's orphan can hold a pipe of ours open (see its last lines).
+    if (e instanceof StdoutClosed) process.exit(STDOUT_CLOSED_EXIT);
+    err(`omelette-fleet: ${(e && e.stack) || e}`);
+    process.exitCode = 1;
+  },
 );
