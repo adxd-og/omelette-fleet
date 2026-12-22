@@ -425,6 +425,8 @@ Nothing is printed when `hygiene.laneMaxKB` is 0, when the entry is not a regula
 - ``- <path>:<line> · `<fragment>` · <date> · <plan> · Ruling(binding): …`` when the ruling carries a pointer — at the end of the line, or right before the marker (`… path:line · `fragment` · Ruling(binding): …`), moved to the front so `omelette-fleet check <register>` verifies it; a trailing one wins when both exist;
 - `- <date> · <plan> · Ruling(binding): …` without one.
 
+A line of the register, or of any file given to `omelette-fleet check`, is read as a pointer in the first form only. The same `path:line · ` behind bold marks, a table bar, a checkbox or a short label (`F1 ·`, `… Ruling(binding):`), with a range of lines (`a.js:3-9`) or with a space in its path is `malformed`: `check` prints the line and exits 1, and `doctor` counts it among the stale pointers. A label in backticks, or one over 48 characters, is not seen.
+
 The date is the ledger line's own leading date, else the sweep's. A line that no longer binds gets `superseded by …` appended; nothing deletes one. A line counts as struck when it contains `superseded by` anywhere in it, case-insensitive, not only at the end; `doctor`'s `struck` count uses the same rule.
 
 **Moving the register.** No key in `fleet.config.json` moves it: that file is yours, global to every project. The register's **first line** may: `register: docs/DECISIONS.md` sends the sweep, the print and `doctor` to that file instead. A refusal is one line, `register: <value> refused (<reason>)`, and the sweep writes nothing. What is refused:

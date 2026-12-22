@@ -316,7 +316,7 @@ Delegation multiplies reading: four planners re-read the same modules, and a rep
 - `core/unit.mjs:559` · `const finish = (text, isError` · finish() closes the status entry and spools the record
 ```
 
-`path:line` — relative to the project root, never absolute, one line and not a range · a **verbatim fragment** of that line in backticks — at least 8 characters and a run of three letters or digits, no backtick inside it · the claim, which is not optional. Quote, never paraphrase: paraphrase is where mistakes enter. A line that opens like a pointer and does not parse is `malformed`, and a fragment too short or without a run of three alphanumerics proves nothing and is `weak` — both fail, because evidence that silently stops counting is the failure this shape exists to prevent. Everything else is prose and is ignored.
+`path:line` — relative to the project root, never absolute, one line and not a range · a **verbatim fragment** of that line in backticks — at least 8 characters and a run of three letters or digits, no backtick inside it · the claim, which is not optional. Quote, never paraphrase: paraphrase is where mistakes enter. A line that opens like a pointer and does not parse is `malformed`, and so is a pointer behind bold marks, a table bar, a checkbox or a short label, and a fragment too short or without a run of three alphanumerics proves nothing and is `weak` — both fail, because evidence that silently stops counting is the failure this shape exists to prevent. Everything else is prose and is ignored.
 
 | Piece | What it is |
 |---|---|

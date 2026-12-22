@@ -17,9 +17,13 @@
  *
  * A NEAR-MISS IS NOT PROSE. A line that opens like a pointer and does not
  * parse is `malformed` and is reported, because evidence that silently fails
- * to count is the failure this release exists to prevent. A fragment too short
- * or too featureless to prove anything (under 8 normalised characters, or
- * without an alphanumeric run of 3) is `weak` and is not looked up at all.
+ * to count is the failure this release exists to prevent. So is a pointer
+ * behind bold marks, a table bar, a checkbox or a short label (`F1 ·`), one
+ * that names a range of lines, and one whose path holds a space. It is a net,
+ * not a proof: a label in backticks, or a long one, still reads as prose. A
+ * fragment too short or too featureless to prove anything (under 8 normalised
+ * characters, or without an alphanumeric run of 3) is `weak` and is not looked
+ * up at all.
  *
  * PURE APART FROM READING THE TARGETS. `checkPointers` takes the text, the
  * root and the set of changed paths, opens files under the root, and returns a
@@ -86,7 +90,26 @@ const POINTER = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`?)([^\s`:]+):(\d+)\1 · `(
  * and `key:1 · value` out, and a `://` (checked at the use site, because the
  * greedy match has already chosen the path) keeps a URL out.
  */
-const OPENER = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?`?([^\s`]*[./][^\s`]*):\d+/;
+const FIRST_TOKEN = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?`?([^\s`]*)/;
+/**
+ * `path:line · ` ANYWHERE in a line, from its colon on: a range or a list of
+ * lines after the number, then the backtick and bold marks that may close it.
+ * What stands before the colon is `decorated`'s to judge.
+ */
+const POINTED = /:\d+(?:[-–—,] ?\d+)*[`*_]{0,4} · /g;
+/** How far back from that colon the path and its label are looked for. */
+const LEAD_MAX = 512;
+/** Longer than this, the words before a path are a sentence, not a label. */
+const LABEL_MAX = 48;
+const TABLE_ROW = /^[ \t]*(?:[-*+][ \t]+)?\|/;
+/** The bullet and the checkbox a line, or a table cell, may open with. */
+const LINE_LEAD = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:\[[ xX]\][ \t]+)?/;
+/** A label that ends as one: `F1 ·`, `Location:`, `R1.`, `nit —`. */
+const LABEL_END = /[·:.–—-]$/;
+/** `<hash>:<path>`, as `git show` takes it (that command may stand before it, inside the backticks): a line of a commit, which no file under the root answers for. */
+const IN_A_COMMIT = /(?:^|\s)[0-9a-f]{7,40}:/i;
+/** The two fields after `path:line · `: a fragment in backticks, then a claim. */
+const FRAGMENT_AND_CLAIM = /^`[^`]+` · \S/;
 /** `commit: <value>` — the whole value, so a trailing note is seen and refused. */
 const COMMIT = /^[ \t]*commit:[ \t]*(.*)$/i;
 
@@ -148,9 +171,42 @@ function parseLine(line, at) {
       return { line: at, path: m[2], lineNo, fragment: m[4] };
     }
   }
-  const opener = OPENER.exec(line);
-  const opens = opener && !opener[1].includes('://') && line.slice(opener[0].length).includes(' · ');
-  return opens ? { line: at, malformed: true, raw: line } : null;
+  // Two steps, each linear: one expression for both took 17 s on a token of 80,000 characters.
+  const first = FIRST_TOKEN.exec(line);
+  const path = /^(.*):\d/.exec(first[1])?.[1] || '';
+  const opens = /[./]/.test(path) && !path.includes('://') && line.slice(first[0].length).includes(' · ');
+  return opens || decorated(line) ? { line: at, malformed: true, raw: line } : null;
+}
+
+/**
+ * Does the line carry a pointer behind something the grammar does not take:
+ * bold marks, a table bar (any cell of the row), a checkbox, a short label, or
+ * a path with a space? The path has to look like one — a `/` or a `.`, a
+ * letter, no `://`, no commit in front — which keeps `F1 · 12:30 · lunch`, an
+ * address with a port, a URL and a `git show` prose. A label that does not END as a label ("DEFECT (minor)
+ * a.js:3") may as well be a sentence that quotes a line, so it counts only when
+ * the fragment and the claim both follow; the first half of an unquoted path
+ * with a space reads as such a label.
+ */
+function decorated(line) {
+  const row = TABLE_ROW.test(line);
+  for (const m of line.matchAll(POINTED)) {
+    if (!row && m.index > LEAD_MAX) return false; // that far in it is a sentence, and so is all that follows
+    let lead = line.slice(Math.max(0, m.index - LEAD_MAX), m.index);
+    if (row) lead = lead.slice(lead.lastIndexOf('|') + 1);
+    lead = lead.replace(LINE_LEAD, '');
+    // An odd backtick is the one that opens the path; without it the path is the last word.
+    const parts = lead.split('`');
+    const path = parts.length % 2 === 0 ? parts.pop() : parts.pop().split(/[\s*]/).pop();
+    if (!/[./]/.test(path) || !/\p{L}/u.test(path) || path.includes('://') || IN_A_COMMIT.test(path)) continue;
+    const before = lead.slice(0, lead.length - path.length).replace(/`$/, '');
+    if (before.includes('`')) continue; // a label quotes nothing
+    const label = before.replace(/[*_]/g, '').trim();
+    if (label.length > LABEL_MAX) continue;
+    if (label === '' || LABEL_END.test(label)) return true;
+    if (FRAGMENT_AND_CLAIM.test(line.slice(m.index + m[0].length))) return true;
+  }
+  return false;
 }
 
 /**

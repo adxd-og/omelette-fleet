@@ -144,6 +144,55 @@ test('parsePointers: ordinary prose that happens to hold a colon and a middle do
   assert.deepEqual(parsePointers(prose.join('\n')), [], `none of these is evidence: ${prose.join(' | ')}`);
 });
 
+test('parsePointers: a pointer behind marks, a table bar, a checkbox or a short label is malformed, as is a range and a path with a space', () => {
+  const near = [
+    '**core/a.mjs:3** · `bold round the pointer` · claim',
+    '- **`core/a.mjs:3`** · `bold and backticks` · claim',
+    '- [ ] `core/a.mjs:3` · `an open checkbox` · claim',
+    '- [x] core/a.mjs:3 · `a ticked checkbox` · claim',
+    '| `core/a.mjs:3` · `the first cell` · claim |',
+    '| F1 | **fix** | `core/a.mjs:3` · `a later cell` | claim |',
+    'F1 · `core/a.mjs:3` · `a label` · claim',
+    '- F1 · core/a.mjs:3 · `a label behind a bullet` · claim',
+    '- F1 · core/a.mjs:3 · a label and no fragment',
+    '- **Location:** `core/a.mjs:3` · `a bold label` · claim',
+    '- **N1, nit.** `core/a.mjs:3` · `a bold label with a full stop` · claim',
+    '1. **nit** — `core/a.mjs:3` · `a label and a dash` · claim',
+    '- DEFECT (minor) `core/a.mjs:3` · `a label with nothing after it` · claim',
+    'core/a.mjs:3-9 · `a range` · claim',
+    '- F1 · `core/a.mjs:3–9` · `a range with an en dash` · claim',
+    '- F1 · core/a.mjs:3,7 · `a list of lines` · claim',
+    '- `my dir/a file.mjs:3` · `a path with a space` · claim',
+    'my dir/a file.mjs:3 · `the same without backticks` · claim',
+  ];
+  const got = parsePointers(near.join('\n'));
+  assert.deepEqual(got.map((p) => p.raw), near);
+  assert.ok(got.every((p) => p.malformed === true && p.path === undefined));
+});
+
+test('parsePointers: prose behind the same marks stays prose', () => {
+  const prose = [
+    '**12:30** · lunch with the team',
+    '| 12:30 · lunch | key:1 · value |',
+    '- [ ] key:1 · value of the first key',
+    'F1 · 12:30 · lunch with the team',
+    '- F1 · http://example.com:80 · details of the endpoint',
+    '| `http://example.com/a.js:80` · an endpoint |',
+    'F1 · 127.0.0.1:8080 · the proxy',
+    '| `core/a.mjs:3` | a cell with no middle dot after the line |',
+    '- the row pinned in `core/a.mjs:3` · `const a = 1` flips to 0',
+    '- git show b9d9b6b:docs/a-design.md:75 · `a line of a commit` · 2026-11-10 · Ruling(binding): claim',
+    'The rule stands as the audit left it, and what it says of core/a.mjs:3 · `const a = 1` · is not a finding.',
+  ];
+  assert.deepEqual(parsePointers(prose.join('\n')), []);
+});
+
+test('parsePointers: a token of 80,000 characters with no line number is prose, and is read in linear time', () => {
+  const started = performance.now();
+  assert.deepEqual(parsePointers(`- ${'a.'.repeat(40_000)} · x`), []);
+  assert.ok(performance.now() - started < 1000, 'one expression for the path and the number took 17 s');
+});
+
 test('parsePointers: an absolute path parses — it is outside, not malformed', () => {
   assert.deepEqual(parsePointers('/abs/path.js:3 · `an absolute path parses` · claim'), [
     { line: 1, path: '/abs/path.js', lineNo: 3, fragment: 'an absolute path parses' },
