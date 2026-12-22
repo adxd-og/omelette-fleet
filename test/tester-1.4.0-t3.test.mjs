@@ -129,20 +129,18 @@ test('the "registered server file is missing" FAULT line escapes a control chara
   assert.doesNotMatch(r.out, /FAULT[^\n]*\u009b/, 'the raw C1 byte must not appear on the FAULT line itself');
 });
 
-test('a JSON-parse-error message from .claude.json is escaped exactly like the .mcp.json one', () => {
+test('a .claude.json that does not parse is named with no byte of the file, raw or escaped', () => {
   const s = sandbox();
   // A JSON.parse error over source text whose first token IS the control
   // character embeds the raw byte in e.message (verified against Node's
   // parser directly): `Unexpected token '\x1b', "\x1b bad json" is not
-  // valid JSON`. The .mcp.json line already goes through visible() for its
-  // error (see the diff's own new test); the claude-config line is a
-  // DIFFERENT call site (bin/omelette-fleet.mjs:2672) and spec P3 promises
-  // "the message of a JSON parse error" without carving out which file.
+  // valid JSON`. The .mcp.json line goes through visible() for its error; the
+  // registry's entries can hold tokens, so since 1.17.5 its line quotes nothing.
   writeFileSync(join(s.dir, '.claude.json'), '\u001b bad json');
   const r = doctor(s);
   assert.equal(r.code, 1, r.out); // a registry that cannot be read is doctor's fault, and the fault row carries the message
   const claudeLine = r.out.split('\n').find((l) => l.startsWith('FAULT') && l.includes('.claude.json'));
-  assert.ok(claudeLine && claudeLine.includes('\\u001b'), r.out);
-  assert.ok(!claudeLine.includes('\u001b'), `raw ESC on the claude config line: ${JSON.stringify(claudeLine)}`);
+  assert.ok(claudeLine && claudeLine.includes('(not valid JSON)'), r.out);
+  assert.doesNotMatch(claudeLine, /\u001b|\\u001b|bad json/);
   assertNoRawControlBytes(r.out, 'claude config parse-error line');
 });

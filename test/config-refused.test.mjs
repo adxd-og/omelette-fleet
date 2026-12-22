@@ -81,13 +81,35 @@ test('rules on an unparsable config writes nothing, prints no rendered text, and
   }
 });
 
-test('install --rules on an unparsable config writes no project file, exits 1 and states no policy the config does not give', () => {
+test('install --rules on an unparsable config is refused before any registration: no `claude` runs, no file is written, the sentence is said once', { skip: !posix && 'a shebang' }, () => {
   const p = setup(BROKEN);
-  const r = cli(p, ['install', '--units', 'codex', '--rules']);
-  assert.equal(r.code, 1);
-  assert.equal(count(r.err, PARSE_ERROR), 1, r.err);
-  assert.doesNotMatch(r.out, /(merge|push) policy/);
-  assert.equal(existsSync(join(p.proj, '.claude')), false);
+  const bin = join(p.dir, 'bin');
+  const ran = join(p.dir, 'claude.ran');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'claude'), `#!${process.execPath}\nrequire('fs').appendFileSync(${JSON.stringify(ran)}, process.argv.slice(2, 4).join(' ') + '\\n');\n`);
+  chmodSync(join(bin, 'claude'), 0o755);
+  const env = { PATH: bin };
+  const before = tree(p.dir);
+  for (const extra of [[], ['--dry-run']]) {
+    const r = cli(p, ['install', '--units', 'codex', '--force', '--rules', ...extra], { env });
+    assert.equal(r.code, 1);
+    assert.equal(count(r.err, refusalOf(p)), 1, r.err);
+    assert.doesNotMatch(r.out, /(merge|push) policy|registered|would run/);
+    assert.deepEqual(tree(p.dir), before);
+  }
+  // Without --rules the registrations go on: the units run nothing until the file is fixed, and nothing is rendered.
+  assert.equal(cli(p, ['install', '--units', 'codex', '--force'], { env }).code, 0);
+  assert.equal(readFileSync(ran, 'utf8'), 'mcp remove\nmcp add\n');
+});
+
+test('install over a config path that is there and cannot be created says no unit server will start, never that the defaults apply', { skip: !posix && 'POSIX links' }, () => {
+  const p = setup();
+  symlinkSync(join(p.dir, 'gone.json'), p.file);
+  const r = cli(p, ['install', '--units', 'codex', '--force']);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^config {2}FAILED to write /m);
+  assert.doesNotMatch(r.out, /falls back/);
+  assert.equal(count(r.out, refusalOf(p)), 1, r.out);
 });
 
 for (const [what, config, reason] of [
