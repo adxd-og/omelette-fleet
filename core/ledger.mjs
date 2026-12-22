@@ -217,6 +217,36 @@ export const BINDING = 'Ruling(binding):';
 export const REGISTER_DEFAULT = '.omelette/decisions.md';
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
+
+/**
+ * Which of `lines` belong to a fenced block, its two delimiters included. A
+ * fence is closed by the same character at least as long; one nothing closes
+ * hides nothing, itself read as text.
+ * @returns {boolean[]}
+ */
+function fencedLines(lines) {
+  const fenced = new Array(lines.length).fill(false);
+  const marks = lines.map((line) => FENCE.exec(line));
+  // The longest run of each character from a line on: an opener nothing below can close is passed without a look at every line.
+  const longest = { '`': [], '~': [] };
+  for (const [mark, runs] of Object.entries(longest)) {
+    runs[lines.length] = 0;
+    for (let i = lines.length - 1; i >= 0; i--) runs[i] = Math.max(runs[i + 1], marks[i]?.[1][0] === mark ? marks[i][1].length : 0);
+  }
+  for (let i = 0; i < lines.length; i++) {
+    if (!marks[i]) continue;
+    const [opening, run] = marks[i];
+    // A backtick after a run of them makes the line an inline span.
+    if (run[0] === '`' && lines[i].includes('`', opening.length)) continue;
+    if (longest[run[0]][i + 1] < run.length) continue;
+    let end = i + 1;
+    while (!(marks[end]?.[1][0] === run[0] && marks[end][1].length >= run.length)) end++;
+    fenced.fill(true, i, end + 1);
+    i = end;
+  }
+  return fenced;
+}
+
 const LINE_DATE = /^[ \t]*(?:[-*+][ \t]+)?(\d{4}-\d{2}-\d{2})\b/;
 const TRAILING_POINTER = /[ \t]+·[ \t]+(`?)([^\s`:]+):(\d+)\1[ \t]+·[ \t]+`([^`]+)`[ \t]*$/;
 /** The same pointer written BEFORE the marker: `<path>:<line> · `<fragment>` · ` right up to it, opening a word. */
@@ -231,15 +261,10 @@ const LEADING_POINTER = /(?<![^ \t])(`?)([^\s`:]+):(\d+)\1[ \t]+·[ \t]+`([^`]+)
  */
 export function harvestBindings(text) {
   const out = [];
-  let fence = '';
-  for (const line of String(text ?? '').split(/\r?\n/)) {
-    const f = FENCE.exec(line);
-    if (f) {
-      if (!fence) fence = f[1];
-      else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = '';
-      continue;
-    }
-    if (fence) continue;
+  const lines = String(text ?? '').split(/\r?\n/);
+  const fenced = fencedLines(lines);
+  for (const [i, line] of lines.entries()) {
+    if (fenced[i]) continue;
     let at = line.indexOf(BINDING);
     while (at > 0 && line[at - 1] === '`') at = line.indexOf(BINDING, at + 1);
     if (at < 0) continue;
@@ -681,28 +706,19 @@ const HANDOFF_BREAK = /\r\n|[\n\r\u2028\u2029]/g;
 /**
  * Where each handoff heading's line starts in `text`, in order — read the way
  * the guard's lastHandoffBlock reads it: the same line breaks, and a heading
- * inside a fenced block (``` or ~~~, closed by the same character at least as
- * long) is text, not a heading.
+ * inside a fenced block (fencedLines) is text, not a heading.
  * @returns {number[]} string offsets
  */
 export function handoffOffsets(text) {
-  const out = [];
-  const re = new RegExp(HANDOFF_BREAK.source, 'g');
-  let fence = '';
-  let start = 0;
-  for (;;) {
-    const m = re.exec(text);
-    const line = text.slice(start, m ? m.index : text.length);
-    const f = FENCE.exec(line);
-    if (f) {
-      if (!fence) fence = f[1];
-      else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = '';
-    } else if (!fence && HANDOFF_HEADING.test(line)) {
-      out.push(start);
-    }
-    if (!m) return out;
-    start = m.index + m[0].length;
+  const starts = [0];
+  const lines = [];
+  for (const m of text.matchAll(HANDOFF_BREAK)) {
+    lines.push(text.slice(starts[starts.length - 1], m.index));
+    starts.push(m.index + m[0].length);
   }
+  lines.push(text.slice(starts[starts.length - 1]));
+  const fenced = fencedLines(lines);
+  return starts.filter((_, i) => !fenced[i] && HANDOFF_HEADING.test(lines[i]));
 }
 
 /** The archived ledgers newerArchivedHandoff reads at most: the newest by modification time (spec E). */
@@ -732,8 +748,17 @@ export function handoffStamp(line) {
   return { date: m[1], time, title };
 }
 
-/** The key two stamps compare by: the date, then HH:MM, `missing` standing in for an absent time. */
-const stampKey = (s, missing) => `${s.date} ${(s.time ?? missing).slice(0, 5)}`;
+/**
+ * The instant a handoffStamp names, in milliseconds, for comparing two of them:
+ * a time with a `Z` is UTC, one without is local; `missing` (`HH:MM`) stands in
+ * for an absent time.
+ */
+export function stampKey(stamp, missing) {
+  const time = stamp.time ?? missing;
+  const [year, month, day] = stamp.date.split('-').map(Number);
+  const at = [year, month - 1, day, Number(time.slice(0, 2)), Number(time.slice(3, 5))];
+  return time.endsWith('Z') ? Date.UTC(...at) : new Date(...at).getTime();
+}
 
 /** The last `max` bytes of a regular file as UTF-8, opening on a whole line (the guard's readTail) — or null. */
 function readTailText(path, max) {
@@ -782,7 +807,7 @@ function laneFragment(dir, name, standing) {
  * handoff. This names the latest last handoff among the archived ledgers — `ledger-*.md` directly in archive/, regular
  * files, the newest ARCHIVE_LEDGERS_READ by modification time, each read from its last MiB, its last heading read as
  * handoffOffsets reads it (a fenced one is text) — when it is later than `shown`, the heading of the handoff the print
- * shows: by date, then HH:MM, a missing time 00:00 for `shown` and 23:59 for the archived one, a tie counting as later.
+ * shows: as instants (stampKey), a missing time 00:00 for `shown` and 23:59 for the archived one, a tie counting as later.
  * `shown` null (the print shows none): the latest archived one; an array, the heading of every handoff the print shows:
  * later than each dated one. A lane cut's fragment (laneFragment) is no candidate and is not counted among the
  * ARCHIVE_LEDGERS_READ: it holds the lines above the handoff its standing ledger kept, older by construction, which a
