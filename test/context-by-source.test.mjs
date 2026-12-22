@@ -211,6 +211,10 @@ test('a .meta.json beside the transcript names the agent over the notification',
     'subagents/agent-a5.meta.json': JSON.stringify({ agentType: 'omelette-coder', description: 'Plan the widget, then build it', model: 'opus' }), // agentType beats the description's "Plan"
     'subagents/agent-a6.jsonl': agent,
     'subagents/agent-a6.meta.json': JSON.stringify({ agentType: 'omelette-coder-medium', description: 'Effort trial', model: 'opus' }), // an effort suffix is still the coder
+    'subagents/agent-a7.jsonl': agent,
+    'subagents/agent-a7.meta.json': JSON.stringify({ agentType: 'omelette-coder-hard', description: 'Review the parser, then plan it', model: 'fable' }), // and so is the hard bucket
+    'subagents/agent-a8.jsonl': agent,
+    'subagents/agent-a8.meta.json': JSON.stringify({ agentType: 'omelette-reviewer', description: 'Implementation of P4, first pass', model: 'opus' }),
   });
   const json = run(join(root, 'session.jsonl'), join(root, 'subagents'), '--json');
   assert.equal(json.status, 0, json.stderr);
@@ -218,6 +222,7 @@ test('a .meta.json beside the transcript names the agent over the notification',
   assert.deepEqual(Object.fromEntries(records.map((r) => [r.id, [r.role, r.description]])), {
     a1: ['tester', '/omelette-test spec.md'], a2: ['planner', 'Plan P2'], a3: ['coder', 'Implement P3'], a4: ['unknown', ''],
     a5: ['coder', 'Plan the widget, then build it'], a6: ['coder', 'Effort trial'],
+    a7: ['coder', 'Review the parser, then plan it'], a8: ['reviewer', 'Implementation of P4, first pass'],
   });
   assert.deepEqual(records.find((r) => r.id === 'a1').files, { '<outside>/notes.md': 1 });
 

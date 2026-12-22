@@ -49,6 +49,8 @@
  * keeps writing into the same files, so a published table names its window.
  * The bounds print as the instants read, never as the text given: a time
  * without a zone is read as local time, a bare date as UTC midnight.
+ * `--since=<time>` is `--since <time>`. A flag given twice or an unknown one is
+ * a usage error: a window read wrong would measure the whole session in silence.
  *
  * AGGREGATES ONLY. It prints no transcript content and no absolute path: file
  * names are repository-relative, a file outside the repository prints as
@@ -60,6 +62,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
 import { parseUsage, roleOf, sanitise } from './agent-usage.mjs';
 
 const CROSSING = 200_000;
@@ -267,10 +270,10 @@ export function renderMarkdown(summary, records, { agents = false, session = nul
 }
 
 /** The role a .meta.json `agentType` names outright (a definition's name), or null to fall back to the description. */
-const ROLE_OF_TYPE = { 'omelette-coder': 'coder', 'omelette-tester': 'tester', 'omelette-lead': 'lead', planner: 'planner', 'test-verifier': 'tester', executor: 'coder' };
+const ROLE_OF_TYPE = { 'omelette-coder': 'coder', 'omelette-tester': 'tester', 'omelette-reviewer': 'reviewer', 'omelette-lead': 'lead', planner: 'planner', 'test-verifier': 'tester', executor: 'coder' };
 function roleOfType(agentType) {
   if (typeof agentType !== 'string') return null;
-  return ROLE_OF_TYPE[agentType] || ROLE_OF_TYPE[agentType.replace(/-(medium|high|xhigh|max|low)$/, '')] || null;
+  return ROLE_OF_TYPE[agentType] || ROLE_OF_TYPE[agentType.replace(/-(medium|high|xhigh|max|low|hard)$/, '')] || null;
 }
 
 /** Who an agent was: its .meta.json when readable (role by agentType, else by roleOf on the description), else its task notification. */
@@ -291,21 +294,31 @@ function metaFor(dir, id, notified) {
 function fail(message) { console.error(`context-by-source: ${message}`); process.exit(2); }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
-  const args = process.argv.slice(2);
   const usageError = () => { console.error('usage: node scripts/context-by-source.mjs <session.jsonl> <subagents dir> [--agents] [--json] [--since <ISO time>] [--before <ISO time>]'); process.exit(2); };
+  const parse = () => {
+    try {
+      return parseArgs({
+        args: process.argv.slice(2), strict: true, allowPositionals: true, tokens: true,
+        options: { agents: { type: 'boolean' }, json: { type: 'boolean' }, since: { type: 'string' }, before: { type: 'string' } },
+      });
+    } catch { return usageError(); }
+  };
+  const { values, positionals, tokens } = parse();
+  // parseArgs keeps the last of a repeated flag and reads a bare `--` as "no flags after this": neither is ours.
+  const flags = tokens.filter((t) => t.kind === 'option').map((t) => t.name);
+  if (new Set(flags).size !== flags.length || tokens.some((t) => t.kind === 'option-terminator')) usageError();
   // --since / --before <ISO time>: the window, as epoch milliseconds. A
   // sub-agent transcript is in it by its first entry, a session request by its
   // first entry's timestamp — a resumed session keeps writing into the same
   // files, so a published table names its window to stay reproducible. A bound
   // with no readable time after it is a usage error.
-  const bound = (flag) => {
-    const at = args.indexOf(flag);
-    if (at === -1) return null;
-    const time = Date.parse(args.splice(at, 2)[1]);
+  const bound = (text) => {
+    if (text === undefined) return null;
+    const time = Date.parse(text);
     return Number.isNaN(time) ? usageError() : time;
   };
-  const since = bound('--since'), before = bound('--before');
-  const [session, dir] = args.filter((a) => !a.startsWith('--'));
+  const since = bound(values.since), before = bound(values.before);
+  const [session, dir] = positionals;
   if (!session || !dir) usageError();
   let sessionText, names;
   try { sessionText = readFileSync(session, 'utf8'); } catch (e) { fail(`cannot read ${basename(session)}: ${e.code || e.message}`); }
@@ -335,5 +348,5 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   });
   const sessionRow = analyseSession(sessionLines, { since, before });
   const mapsAsObjects = (k, v) => v instanceof Map ? Object.fromEntries(v) : v;
-  console.log(args.includes('--json') ? JSON.stringify({ summary, records, session: sessionRow }, mapsAsObjects, 2) : renderMarkdown(summary, records, { agents: args.includes('--agents'), session: sessionRow }));
+  console.log(values.json ? JSON.stringify({ summary, records, session: sessionRow }, mapsAsObjects, 2) : renderMarkdown(summary, records, { agents: values.agents, session: sessionRow }));
 }

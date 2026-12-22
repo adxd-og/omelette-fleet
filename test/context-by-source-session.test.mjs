@@ -166,3 +166,27 @@ test('an unparseable --since or --before is a usage error: exit 2 with the usage
     assert.equal(out.stdout, '');
   }
 });
+
+test('--since=X and --before=X mean what the two-word forms mean', () => {
+  const root = fixture();
+  const [since, before] = ['2026-12-01T09:30:00Z', '2026-12-01T10:30:00Z'];
+  const words = run(root, '--json', '--since', since, '--before', before);
+  const joined = run(root, '--json', `--since=${since}`, `--before=${before}`);
+  assert.equal(joined.status, 0, joined.stderr);
+  assert.equal(JSON.parse(joined.stdout).session.requests, 1, 'the window cuts');
+  assert.equal(joined.stdout, words.stdout);
+});
+
+test('a flag given twice, a word that starts with -- and is no known flag, and a value on a flag that takes none are usage errors', () => {
+  const root = fixture();
+  const time = '2026-12-01T09:30:00Z';
+  for (const args of [
+    ['--since', time, '--since', time], ['--since', time, `--since=${time}`], [`--before=${time}`, `--before=${time}`], ['--agents', '--agents'],
+    ['--sinse', time], [`--until=${time}`], ['--'], ['--agents=yes'], ['--since='],
+  ]) {
+    const out = run(root, ...args);
+    assert.equal(out.status, 2, args.join(' '));
+    assert.match(out.stderr, /^usage: node scripts\/context-by-source\.mjs /, args.join(' '));
+    assert.equal(out.stdout, '', args.join(' '));
+  }
+});
