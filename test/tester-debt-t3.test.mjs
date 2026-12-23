@@ -66,12 +66,13 @@ test('fence: a worktree whose .omelette links to the main checkout writes its re
   ], [0, 0, 0, 2, 2]);
 });
 
-test("fence: from a subdirectory with no .omelette/ of its own, <cwd>/.omelette/reports/ still takes a report", () => {
+// Until the T2 fix round it was accepted there, and the .omelette/ it made moved the fence down to the subdirectory.
+test("fence: from a subdirectory with no .omelette/ of its own, only the project's .omelette/reports/ takes a report", () => {
   const dir = fresh();
   mkdirSync(join(dir, '.omelette', 'reports'), { recursive: true });
   const sub = join(dir, 'sub');
   mkdirSync(sub);
-  assert.deepEqual([write(sub, report(sub)), write(sub, '.omelette/reports/x-review.md'), write(sub, join(sub, 'a.js'))], [0, 0, 2]);
+  assert.deepEqual([write(sub, report(sub)), write(sub, '.omelette/reports/x-review.md'), write(sub, join(sub, 'a.js')), write(sub, report(dir))], [2, 2, 2, 0]);
 });
 
 // A .git that is a link to a real worktree's .git file would name itself back through that link.
