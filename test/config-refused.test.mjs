@@ -241,8 +241,15 @@ test('doctor on an unparsable config asks nobody for the latest release and says
   assert.match(version(), / · latest check skipped — the fleet config cannot be read$/);
   assert.equal(existsSync(asked), false, 'a request was sent');
   writeFileSync(p.file, GOOD);
-  assert.match(version(), / · latest unknown$/);
+  assert.match(version(), / · latest unknown — the check failed: no network$/);
   assert.equal(existsSync(asked), true, 'the preload does see the request');
+  // An answer held from an earlier day is that day's, never the latest.
+  writeFileSync(join(dirname(p.file), 'update-check.json'), JSON.stringify({ checkedAt: Date.UTC(2026, 0, 2, 12), latest: '99.0.0' }));
+  const held = / · latest unknown \(99\.0\.0 on 2026-01-02\) — the check failed: /;
+  assert.match(version(), new RegExp(`${held.source}no network {3}\\[run: omelette-fleet update\\]$`));
+  assert.match(version(), new RegExp(`${held.source}the last update check failed less than an hour ago`));
+  writeFileSync(join(dirname(p.file), 'update-check.json'), JSON.stringify({ checkedAt: 1e300, latest: '99.0.0' }));
+  assert.match(version(), / · latest unknown \(99\.0\.0 on an unknown day\) — /);
 });
 
 test('doctor --probe-models starts nothing for a codex that is switched off, and says so', { skip: !posix && 'a shebang' }, () => {

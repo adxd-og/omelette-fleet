@@ -236,7 +236,8 @@ function writeCache(file, data) {
  * @param {{home?:string, current:string, ttlMs?:number, fetchImpl?:Function,
  *          now?:(()=>number)|number, timeoutMs?:number, userAgent?:string}} o
  * @returns {Promise<{current:string, latest:string|null, behind:boolean, url?:string,
- *                    cached?:boolean, error?:string}>}
+ *                    cached?:boolean, checkedAt?:number, error?:string}>}
+ *   checkedAt: when the held answer came; with `error` beside it, `latest` is that old answer.
  */
 export async function cachedCheck({
   home, current, ttlMs = DEFAULT_TTL_MS, fetchImpl, now, timeoutMs, userAgent,
@@ -257,6 +258,7 @@ export async function cachedCheck({
       behind: held.latest ? compareSemver(current, held.latest) < 0 : false,
       url: held.url,
       cached: true,
+      checkedAt: held.checkedAt,
     });
     if (cached && within(cached.checkedAt, ttl)) return answer(cached);
     if (cached && ttl > 0 && within(cached.failedAt, FAILURE_TTL_MS)) {

@@ -4060,6 +4060,14 @@ function stragglerRows(scan) {
   return [...rows, `              ${stragglerNote(scan.found).replace(': ', ' — ')}`];
 }
 
+/** What the version line says of the latest release: a check that failed is said, with the answer held from before under its day. */
+function latestKnown({ latest, error, checkedAt }) {
+  if (!error) return latest || 'unknown';
+  const at = new Date(checkedAt); // the cache's own number, which may be no date
+  const held = latest ? ` (${latest} on ${Number.isNaN(at.getTime()) ? 'an unknown day' : at.toISOString().slice(0, 10)})` : '';
+  return `unknown${held} — the check failed: ${visible(error.replace(/^update check: /, ''))}`;
+}
+
 async function cmdDoctor(argv) {
   const { flags, positional, errors } = parseArgv(argv, { booleans: ['probe-models', 'probe-sandbox'], options: ['prefix'] });
   if (positional.length) errors.push(`unexpected argument: ${positional[0]}`);
@@ -4134,7 +4142,7 @@ async function cmdDoctor(argv) {
   // A config that cannot be read may hold `updateCheck: false`: no request then.
   const checks = updateCheckEnabled({});
   const upd = checks && !refusal ? await cachedCheck({ home: fleetHome(), current: PKG.version }) : null;
-  out(`version       ${PKG.version} · latest ${upd ? (upd.latest || 'unknown') : checks ? 'check skipped — the fleet config cannot be read' : 'check disabled'}${upd && upd.behind ? '   [run: omelette-fleet update]' : ''}`);
+  out(`version       ${PKG.version} · latest ${upd ? latestKnown(upd) : checks ? 'check skipped — the fleet config cannot be read' : 'check disabled'}${upd && upd.behind ? '   [run: omelette-fleet update]' : ''}`);
   out(`fleet home    ${home.dir}`);
   out(`fleet config  ${configPath()}${refusal ? ' (cannot be read — see the FAULT above)' : existsSync(configPath()) ? '' : ' (absent — built-in defaults in force)'}`);
   const wholeFile = fileWarnings();
