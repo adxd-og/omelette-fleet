@@ -177,7 +177,7 @@ The `agents` block is the other top-level one, and it configures something diffe
 | `agents.reviewer.model` | one printable line | `"claude-opus-5-6"` | The `model:` line of `omelette-reviewer.md` |
 | `agents.reviewer.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | `"xhigh"` | Its `effort:` line — review is judgement, the thing a release pays for |
 
-**Three coders, one text.** `omelette-coder-medium` and `omelette-coder-hard` are `omelette-coder`'s template rendered under other names: the body is the coder's word for word, the `description:` line names each one's route, and each one's `name:` and its block are its own. They ship *beside* the coder, not instead of it: one plan-driven trial suggests a medium bucket and does not license a new default, so `agents.coder.effort` stays `"xhigh"`, and the hard coder runs on Fable 5.2 as a named route from the session's own quota, never as a default. Which one a brief goes to is the rule in [ORCHESTRATION](ORCHESTRATION.md#what-each-agent-is-handed). The package does not check model access: an install without Fable points `agents.coderHard.model` at a model it has, one where Opus 5.6 or Sonnet 5.6 is switched off or refused (an Enterprise plan before its admin's switch, a gateway that does not list them) points the other roles at `claude-opus-5-5` / `claude-sonnet-5-5`, and `doctor` does not probe it. `set` reads the role name without regard to case, so `agents.codermedium.effort` is the same key as `agents.coderMedium.effort`, and `agents.coderhard.effort` as `agents.coderHard.effort`. `agents.coderXhard` went with the `omelette-coder-xhard` definition in 1.15.0: a block left in the file is ignored with one warning at render, and `set agents.coderXhard.<key>=…` is refused by name.
+**Three coders, one text.** `omelette-coder-medium` and `omelette-coder-hard` are `omelette-coder`'s template rendered under other names: the body is the coder's word for word, the `description:` line names each one's route, and each one's `name:` and its block are its own. They ship *beside* the coder, not instead of it: the coder's own default is `"high"` (on six real tasks it failed no more often than xhigh at 70 % of its cost, and medium first did not pay: [MEASUREMENTS](MEASUREMENTS.md#the-ladder-medium-high-and-xhigh-on-six-tasks-2026-12-22)), and the hard coder runs on Fable 5.2 as a named route from the session's own quota, never as a default. Which one a brief goes to is the rule in [ORCHESTRATION](ORCHESTRATION.md#what-each-agent-is-handed). The package does not check model access: an install without Fable points `agents.coderHard.model` at a model it has, one where Opus 5.6 or Sonnet 5.6 is switched off or refused (an Enterprise plan before its admin's switch, a gateway that does not list them) points the other roles at `claude-opus-5-5` / `claude-sonnet-5-5`, and `doctor` does not probe it. `set` reads the role name without regard to case, so `agents.codermedium.effort` is the same key as `agents.coderMedium.effort`, and `agents.coderhard.effort` as `agents.coderHard.effort`. `agents.coderXhard` went with the `omelette-coder-xhard` definition in 1.15.0: a block left in the file is ignored with one warning at render, and `set agents.coderXhard.<key>=…` is refused by name.
 
 **Exact ids, not aliases.** The model defaults are exact ids (`claude-opus-5-6`, `claude-sonnet-5-6`, and `claude-fable-5-2` for the hard coder), not aliases: an alias follows the client's own mapping, which can lag a release. `omelette-fleet set agents.tester.model=sonnet` still renders the alias for an install that prefers it. These are first-party ids: on a provider that names models differently (Bedrock, Vertex, Foundry), set `agents.<role>.model` to that provider's id or back to the alias — not tested here. The measurement behind it and the effort each role runs at: [ORCHESTRATION, Effort by role and model](ORCHESTRATION.md#effort-by-role-and-model) and [Spawning sub-agents](ORCHESTRATION.md#spawning-sub-agents-model-and-effort).
 
@@ -245,7 +245,7 @@ omelette-fleet doctor | grep -E '^(merge|push) policy'  # what the file it wrote
 
 The file is rewritten at the same package version — the marker is the proof of ownership and a changed value simply makes the content differ — so the run reports `written … (v0.3.7, was 0.3.7)` rather than pretending nothing happened.
 
-**The policies are printed where you would look for them.** `doctor` puts `merge policy  session (rules rendered)` in its per-project block with `push policy   operator (rules rendered)` under it, and `install --rules` prints `merge policy: session (rules rendered)` and `push policy: operator (rules rendered)` after the files it wrote. The value is the one in the config; the parenthesis is where the rendered rules file stands beside it, in the same words for both lines: A rules file of ours that spells none of a key's sentences — one another version of the package rendered — reads `(config; rules from another version — run rules)`.
+**The policies are printed where you would look for them.** `doctor` puts `merge policy  session (rules rendered)` in its per-project block with `push policy   operator (rules rendered)` under it, and `install --rules` prints `merge policy: session (rules rendered)` and `push policy: operator (rules rendered)` after the files it wrote. The value is the one in the config; the parenthesis is where the rendered rules file stands beside it, in the same words for both lines:
 
 | Parenthesis | Means |
 |---|---|
@@ -632,7 +632,7 @@ An invalid value does not poison the key — it warns and falls through to the n
 
 ### Editing with `set`
 
-`omelette-fleet set` takes any number of assignments, validates each against the same schema (unknown unit, unknown key or an invalid value is refused and **nothing** is written), and keeps the rest of the file, writing through a symlinked config. The forms mix freely in one command:
+`omelette-fleet set` takes any number of assignments, validates each against the same schema (unknown unit, unknown key or an invalid value is refused and **nothing** is written; a model id is not checked against the catalog: an id it no longer lists is written, and calls ignore it with a warning, which `show <unit>` marks), and keeps the rest of the file, writing through a symlinked config. The forms mix freely in one command:
 
 | Form | Example | Edits | Reaches a session on |
 |---|---|---|---|
@@ -684,12 +684,12 @@ Fleet-wide:
 | `OMELETTE_ENV_PASSTHROUGH` | Comma-separated exact names or `PREFIX_*` patterns added to the child-environment allowlist for **every** unit. The escape hatch for a CLI that needs one more variable; add narrowly, and note the billing scrub still runs after it |
 | `OMELETTE_UPDATE_CHECK` | `0`/`false`/`off`/`no` switches the release check off for every unit and for the CLI. It can only turn the check **off**: it is the machine-local kill switch, so setting it to `1` does not re-enable a config file that says `"updateCheck": false` |
 | `OMELETTE_DEBUG_META` | `1`/`true`/`on`/`yes` makes a unit server log each `tools/call`'s `_meta` to stderr, to see whether a client sends a progress token. A debugging aid; no other effect |
-| `CLAUDE_CONFIG_DIR` | Not a fleet setting, but `doctor` honours it: it looks for `.claude.json` there before `~/`, and prints which file it read |
+| `CLAUDE_CONFIG_DIR` | Not a fleet setting, but `doctor` honours it: it looks for `.claude.json` there before `~/`, and prints which file it read; it also moves where `rules --global` writes, which global rules file counts, the settings files `doctor` reads and the transcripts the guard accepts |
 | `OMELETTE_PKG_ROOT` | A **test hook**, documented as such in the CLI: it makes `update` (and the git-vs-npm install detection it uses) treat that directory as the package root instead of the real checkout, so the whole flow can be exercised against a throwaway fixture repo. Nothing else honours it — server paths, the shipped example config and `doctor` all still come from the real root, and a running MCP server keeps reporting its own version |
 
 Binary location, if a CLI is not on `PATH`: `AGY_BIN`, `GROK_BIN`, `CODEX_BIN`, `VIBE_BIN`.
 
-These are the only variables a vendor CLI sees beyond the fixed allowlist and its own exact names (no unit declares a pattern; only `OMELETTE_ENV_PASSTHROUGH` takes one) — the child environment is built, not inherited. Full list and ordering in [SECURITY.md](SECURITY.md#the-environment-allowlist). If a unit ignores a variable you set, check that it survives the allowlist before assuming the config layer dropped it.
+None of these reaches a vendor CLI: the fleet reads them itself. A vendor child gets the fixed allowlist, its unit's own exact names and what `OMELETTE_ENV_PASSTHROUGH` lists (no unit declares a pattern; only `OMELETTE_ENV_PASSTHROUGH` takes one) — the child environment is built, not inherited. Full list and ordering in [SECURITY.md](SECURITY.md#the-environment-allowlist). If a unit ignores a variable you set, check that it survives the allowlist before assuming the config layer dropped it.
 
 ## Update check
 
@@ -837,7 +837,7 @@ Keeping the *tail* is the right half for every unit here: a finished run's answe
 
 In grok, codex and gemini a hard kill is answered first — the salvaged text under both markers — and only a killed run with nothing to salvage names the cap, in an error naming both bounds. Every one of these cap errors is deterministic: the bounded retry skips it, because a second full run would be paid for and would hit the same cap. And a `gemini_deep_research` report built on any partial stage carries `[gemini: N of M stages returned partial answers]` under its title and `partial: true` with it.
 
-Raise it per unit (`omelette-fleet set codex.outputCap=2000000`) when a legitimately huge review is being truncated; narrowing the task is usually the better answer.
+Raise it per unit (`omelette-fleet set codex.outputCap=8000000`; Codex's built-in is 4 000 000) when a legitimately huge review is being truncated; narrowing the task is usually the better answer.
 
 ## What the result spool keeps
 

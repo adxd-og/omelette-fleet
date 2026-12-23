@@ -70,7 +70,7 @@ Restart Claude Code afterwards. The tools then appear as `mcp__<prefix>-<unit>__
 
 ## Give a project the rules
 
-Run this **from inside the project**. Every file it writes lands under the current directory's `.claude/`:
+Run this **from inside the project**. Every file it writes lands under the current directory's `.claude/`; `--hooks` also records the script's checksum in `guards.json` in the fleet home:
 
 ```bash
 cd /path/to/your/project

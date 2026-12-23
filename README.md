@@ -71,7 +71,7 @@ Then merge the settings snippet that step 4 printed into the project's `.claude/
 | An image, or an edit of one | `gemini_image`, `grok_image`, `codex_image`; `grok_image_edit` edits |
 | The answer to a call your client timed out on | `<unit>_result` on the same unit: every answer is saved before it is sent |
 
-Each unit also has a `<unit>_models` tool: its models, and which tasks belong on each. The full routing table: [ORCHESTRATION, "Routing by task"](docs/ORCHESTRATION.md#routing-by-task). Every unit writes what it is doing to a status feed under `~/.omelette`, which a menu-bar app, a HUD or `tail -f` can read; [Omelette usage-checker](https://github.com/adxd-og/usage-checker), a macOS menu-bar app, is one reader ([STATUS-FEED](docs/STATUS-FEED.md)).
+Each unit also has a `<unit>_models` tool: its models, and which tasks belong on each. The full routing table: [ORCHESTRATION, "Routing by task"](docs/ORCHESTRATION.md#routing-by-task). Every unit writes what it is doing to a status feed under `~/.omelette`, which a menu-bar app, a HUD or `tail -F` can read; [Omelette usage-checker](https://github.com/adxd-og/usage-checker), a macOS menu-bar app, is one reader ([STATUS-FEED](docs/STATUS-FEED.md)).
 
 One call, from Claude Code to the vendor CLI and back:
 

@@ -482,7 +482,7 @@ The cheapest cross-check available: ask two units the same question and compare.
 Delegated calls are slow and silent — a deep-research run can take ten minutes, and a hung CLI looks exactly like a thinking one. The status feed is how a human tells the difference without interrupting the session:
 
 ```bash
-tail -f ~/.omelette/fleet-log.ndjson | jq -r '"\(.ts) \(.unit) \(.event) \(.tool) \(.status // "")"'
+tail -F ~/.omelette/fleet-log.ndjson | jq -r '"\(.ts) \(.unit) \(.event) \(.tool) \(.status // "")"'
 ```
 
 What to watch for: an `active` entry whose `startedAt` is older than that unit's `timeoutS` (something is stuck and will be hard-killed) — that entry is in the per-process snapshot `~/.omelette/status-<unit>-<pid>.json`, not in the log the command above tails, so `cat` the snapshot to see it ([STATUS-FEED](STATUS-FEED.md)); a run of `end` events with `status: "error"` (usually auth, quota, or a CLI that auto-updated under you); `status: "cancelled"`, the client having abandoned the call while the unit's `cancel` is `kill` — nobody is waiting for that answer, and the spool is where it went — unless the server itself was stopped mid-call, which also ends as `cancelled` and spools nothing ([STATUS-FEED](STATUS-FEED.md#what-ok-error-and-cancelled-mean)); and `usage`, which is where the fleet reports what a call actually cost. All four units report it (Grok's image runs report none) — Codex the fullest (`input, cachedInput, output, reasoning`), Mistral `input, output, cachedInput`, Gemini and Grok `{input, output}`.
