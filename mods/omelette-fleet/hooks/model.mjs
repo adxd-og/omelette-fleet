@@ -6,8 +6,9 @@
  * neighbours, so `npm test` runs it without Claude Code.
  *
  * A node's `since` is when what it shows began: a unit's or a loop's current
- * call, an agent's spawn, resume, stop or status change. A tick measures an
- * activity's age from it.
+ * call or the return of a loop's last open one, an agent's spawn, resume, stop
+ * or status change, the start or end of the main conversation's turn. A tick
+ * measures an activity's age from it.
  */
 
 /** @import { FleetSnapshot } from './feed.mjs' */

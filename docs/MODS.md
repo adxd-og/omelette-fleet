@@ -75,7 +75,7 @@ The first that holds:
 |---|---|---|
 | Worried, over the fire | `Refused: coder-medium`, `Failed: tester` | For 30 seconds after the guard refused a call or a sub-agent failed. |
 | Cooking | `Cooking: 2 agents, 1 unit` | A sub-agent or a unit runs. |
-| Happy, on a plate | `Served: reviewer, 0:14 ago` | For a minute after a sub-agent's report. |
+| Happy, on a plate | `Served: reviewer, 0:14 ago` | For a minute after a sub-agent's report, unless it failed or was stopped. |
 | Cooking | `Cooking: orchestrator` | The main conversation's own turn runs. |
 | In the pan, no fire | `Waiting: 2 agents` | Sub-agents wait and nothing runs. |
 | On a plate | `Stove is off` | The work is done. |
@@ -173,7 +173,7 @@ The drawing is computed from the pane's own width, never the terminal's, and re-
 
 ## Desktop, VS Code and mobile
 
-The same kitchen as one SVG: the cook, the meters, the orders with their time bars (twelve rows at most, the last then `… +N more`), the four burners. The history follows as text lines, and the SVG's alt text is the counter form without it.
+The same kitchen as one SVG: the cook, the meters, the orders with their time bars (twelve sub-agents at most; of more, eleven and `… +N more`), the four burners. The history follows as text lines, and the SVG's alt text is the counter form without it.
 
 The cook, the fires and the marks of what runs are moved by CSS inside the SVG. It is off under `prefers-reduced-motion` and when `animate` is `false`.
 
@@ -184,7 +184,7 @@ The cook, the fires and the marks of what runs are moved by CSS inside the SVG. 
 | Agents, their models and efforts, tool calls, hand-backs | The engine's own events (`agent.spawn`, `turn.step`, `tool.call`, the sub-agent stop, `turn.complete` for a workflow agent's end) |
 | Agents it never saw spawn (after a reload or a resume), and each agent's status (a held agent or an idle teammate reads as waiting) | `$.agent.list()`, at each `session.start`, at open and with the status feed, at most every 2 s, and, while the pane is closed and an agent runs or waits, from the orchestrator's own model requests, at most every 5 s; and at a guarded tool call by an agent the pane has no role for, for the guard's `agent_type` alone |
 | Context fill and the rate-limit windows | `$.session.usage()` and the engine's measure event |
-| Whether a turn of the main loop is running, for the gate | `turn.start` and `turn.complete`; `$.session.info()` while neither has been heard since the module loaded |
+| Whether a turn of the main loop is running, for the orchestrator's row, the cook and the gate | `turn.start` and `turn.complete`; `$.session.info()` while neither has been heard since the module loaded |
 | A unit's model, start time, and calls made by other sessions (shown as `← other`) | The units' status snapshots, `status-<unit>-<pid>.json` under `$OMELETTE_HOME` (default `~/.omelette`), schema 2. See [STATUS-FEED](STATUS-FEED.md). |
 | The rendered guard script, to run it, and the record of what this install rendered | `.claude/hooks/omelette-guard.mjs` in the project ([found as here](#the-guard-delivery)), else the user's `$HOME` copy, each read once and hashed; `guards.json` in the fleet home |
 | Each guarded role's `model:` and `effort:` | `.claude/agents/<role>.md` in the project (from the session's root upward to the nearest `.git`), else the user's `$HOME`, read at session start and again at every spawn of the role (the last that parsed is kept while the session's root stays the same), for the pin and the effort flag |

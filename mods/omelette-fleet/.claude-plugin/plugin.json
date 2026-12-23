@@ -14,7 +14,7 @@
     "animate": {
       "type": "boolean",
       "title": "Animate running agents",
-      "description": "A spinner on a running agent or unit and a faster tick while anything runs; on the desktop, moving live lines and a pulsing frame. Off draws the same pane without motion",
+      "description": "A spinner on a running agent or unit and a faster tick while anything runs; the cook, the burners' fires and, on the desktop, the marks of what runs move too. Off draws the same pane without motion",
       "default": true
     },
     "handoffGate": {
