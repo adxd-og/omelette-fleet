@@ -162,17 +162,17 @@ export function plainRows(rows) {
 
 /**
  * What the status line shows while the pane is closed: `fleet: ` and the
- * running agents' roles and running units, a unit with its call's duration,
- * cut to 60 cells; undefined when nothing runs.
+ * running agents' roles and running units, cut to 60 cells; undefined when
+ * nothing runs. Another session's unit is left out: with the pane closed
+ * nothing reads the feed, so nothing would take it off.
  * @param {FleetState} state
- * @param {number} now
  * @returns {string | undefined}
  */
-export function statusLine(state, now) {
+export function statusLine(state) {
   const running = byOrder(state.nodes).filter((n) => n.status === 'running');
   const parts = [
     ...running.filter((n) => n.kind === 'agent').map((n) => shortRole(n.role)),
-    ...running.filter((n) => n.kind === 'unit').map((n) => `${n.role} ${duration(now - n.since)}`),
+    ...running.filter((n) => n.kind === 'unit' && n.callerId !== OTHER).map((n) => n.role),
   ];
   return parts.length ? cut(clean(`fleet: ${parts.join(', ')}`), STATUS_CELLS) : undefined;
 }

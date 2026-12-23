@@ -502,20 +502,26 @@ test('strings from outside are cleaned before they are measured: no ESC, BEL or 
   assert.equal(rows[19], '09:06:00 orchestrator → [2J]0;pwnedx.mjs · Agent');
   assert.equal(rows[20], '09:06:00 [2J]0;pwnedx.mjs → name]8;;x@team · SendMessage');
   assert.equal(plainRows(layout(state, { columns: 50, rows: 40, isAscii: false, tzOffsetAt: UTC })).at(-1), '09:06:00 [2J]0;pwnedx.mjs → name]8;;x@team · Send…', 'cut at 50 cells');
-  assert.equal(statusLine(state, NOW), 'fleet: [2J]0;pwnedx.mjs, reviewer, grok 2:17');
+  assert.equal(statusLine(state), 'fleet: [2J]0;pwnedx.mjs, reviewer, grok');
 });
 
-test('statusLine: running roles and units, a unit with its duration; nothing when nothing runs', () => {
-  assert.equal(statusLine(golden(), NOW), 'fleet: coder-medium, reviewer, grok 2:17');
+test('statusLine: running roles and units, with no time; nothing when nothing runs', () => {
+  assert.equal(statusLine(golden()), 'fleet: coder-medium, reviewer, grok');
   let idle = patch(golden(), 'a-coder', { status: 'reported', activity: undefined });
   idle = patch(idle, 'a-reviewer', { status: 'waiting', activity: undefined });
   idle = patch(idle, 'unit:grok', { status: 'idle', callerId: undefined, activity: undefined, openCalls: undefined });
-  assert.equal(statusLine(idle, NOW), undefined, 'the orchestrator and a waiting agent are not "running" here');
+  assert.equal(statusLine(idle), undefined, 'the orchestrator and a waiting agent are not "running" here');
   const many = withAgents(golden(), 12, 12);
-  const line = statusLine(many, NOW);
+  const line = statusLine(many);
   assert.ok(cells(line) <= 60, line);
   assert.ok(line.startsWith('fleet: role0, role1'), line);
   assert.ok(line.endsWith('…'), line);
+});
+
+test('statusLine: a unit another session is calling is left out; one this session is calling, from the main loop or an agent, is named', () => {
+  assert.equal(statusLine(stateOf([], { codex: { status: 'running', callerId: 'other', activity: 'code_review' } })), undefined);
+  const both = stateOf([agent('a1')], { gemini: running('main'), grok: running('a1'), codex: { status: 'running', callerId: 'other', activity: 'code_review' } });
+  assert.equal(statusLine(both), 'fleet: a1, gemini, grok');
 });
 
 test('cut keeps at most 4 × cells + 1 code points, so a role of zero-width marks cannot make the status line unbounded', () => {
@@ -526,7 +532,7 @@ test('cut keeps at most 4 × cells + 1 code points, so a role of zero-width mark
     assert.ok(out.endsWith('…'), `${width}: a text past the bound is cut`);
   }
   assert.equal(cut('a\u0301\u0301\u0301\u0301', 1), 'a\u0301\u0301\u0301\u0301', 'five code points in one cell are within the bound');
-  const line = statusLine(withAgents(golden(), 1, 1, { role: flood }), NOW);
+  const line = statusLine(withAgents(golden(), 1, 1, { role: flood }));
   assert.ok([...line].length <= 4 * 60 + 1, `${[...line].length} code points`);
   assert.ok(line.startsWith('fleet: a\u0301'), line.slice(0, 12));
 });

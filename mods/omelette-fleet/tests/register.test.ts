@@ -485,7 +485,7 @@ describe('the hooks of the data sources', () => {
     const call = $.tool.call({ tool: 'mcp__orion-grok__grok_code_review', prompt: 'review', cwd: '/home/op/work' } as never)
 
     await clock.settle()
-    expect(world.statuses.at(-1)).toBe('fleet: grok 0:00')
+    expect(world.statuses.at(-1)).toBe('fleet: grok')
 
     release(UNIT_RESULT)
     await call
@@ -569,7 +569,7 @@ describe('the hooks of the data sources', () => {
     expect(world.fleet?.isOpen).toBe(true)
     expect(world.statuses.at(-1), 'the pane shows it, the line stays empty').toBeUndefined()
     await $.command.run(command('close'))
-    expect(world.statuses.at(-1)).toMatch(/^fleet: grok /)
+    expect(world.statuses.at(-1)).toBe('fleet: grok')
     release(UNIT_RESULT)
     await call
   })
@@ -798,7 +798,7 @@ describe('an agent that ends without a SubagentStop', () => {
     tool.answer = new Promise(() => undefined)
     void $.tool.call({ tool: 'mcp__orion-grok__grok_code_review', prompt: 'review', cwd: '/home/op/work', agentId: SPAWNED.agentId } as never).catch(() => undefined)
     await clock.settle()
-    expect(world.statuses.at(-1)).toBe('fleet: coder-medium, grok 0:00')
+    expect(world.statuses.at(-1)).toBe('fleet: coder-medium, grok')
     world.agents = []
     await clock.advance(5_000)
     await step($ as never, undefined, 'high')

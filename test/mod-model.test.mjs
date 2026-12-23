@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FORGET_MS, MAIN, STALE_MS, UNITS, initialState, reduce, unitOfTool } from '../mods/omelette-fleet/hooks/model.mjs';
+import { FORGET_MS, MAIN, STALE_MS, UNITS, initialState, reduce, roleOf, unitOfTool } from '../mods/omelette-fleet/hooks/model.mjs';
 import { parseSnapshot } from '../mods/omelette-fleet/hooks/feed.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -733,6 +733,43 @@ test('tick: an agent reported more than FORGET_MS ago is dropped, its history li
   const links = out.history.filter((l) => l.from === CODER || l.to === CODER);
   assert.deepEqual(links.map((l) => [l.label, l.fromRole, l.toRole]), [['Agent', undefined, 'omelette-coder'], ['report', 'omelette-coder', undefined]]);
   assert.ok(out.history.filter((l) => l.from === TESTER || l.to === TESTER).every((l) => !('toRole' in l) && !('fromRole' in l)));
+});
+
+/** CODER reported at T0 + 1 min, TESTER still running, no tick since (the pane is closed). */
+const reportedCoder = () => run(initialState(T0), spawn(T0, CODER, 'omelette-coder'), spawn(T0, TESTER, 'omelette-tester'), { type: 'stop', at: T0 + MIN, agentId: CODER });
+const LAST_KEPT = T0 + MIN + FORGET_MS;
+
+/** CODER is gone from `state`, its role kept for the history and the guard. */
+function assertCoderForgotten(state) {
+  assert.equal(node(state, CODER), undefined);
+  assert.equal(roleOf(state, CODER), 'omelette-coder', 'the guard is still told its role');
+  const links = state.history.filter((l) => l.from === CODER || l.to === CODER);
+  assert.deepEqual(links.map((l) => l.fromRole ?? l.toRole), ['omelette-coder', 'omelette-coder']);
+}
+
+test('spawn: with no tick, an agent reported more than FORGET_MS before it is dropped; the spawned one runs', () => {
+  assert.ok(node(reduce(reportedCoder(), spawn(LAST_KEPT, HELPER, 'Explore')), CODER), 'not yet past FORGET_MS');
+  const out = reduce(reportedCoder(), spawn(LAST_KEPT + 1, HELPER, 'Explore'));
+  assertCoderForgotten(out);
+  assert.equal(node(out, HELPER).status, 'running');
+  assert.equal(node(reduce(reportedCoder(), spawn(LAST_KEPT + 1, CODER, 'omelette-coder')), CODER).status, 'running', 'spawned again itself: kept');
+});
+
+test('stop: with no tick, an agent reported more than FORGET_MS before it is dropped, also at the stop of an agent the pane never saw', () => {
+  assert.ok(node(reduce(reportedCoder(), { type: 'stop', at: LAST_KEPT, agentId: TESTER }), CODER), 'not yet past FORGET_MS');
+  const out = reduce(reportedCoder(), { type: 'stop', at: LAST_KEPT + 1, agentId: TESTER });
+  assertCoderForgotten(out);
+  assert.equal(node(out, TESTER).status, 'reported');
+  assertCoderForgotten(reduce(reportedCoder(), { type: 'stop', at: LAST_KEPT + 1, agentId: 'never-seen' }));
+});
+
+test('agents: with no tick, an agent reported more than FORGET_MS before the list was asked for is dropped, though the list names it as ended', () => {
+  const list = [{ id: CODER, type: 'omelette-coder', status: 'completed' }, { id: TESTER, type: 'omelette-tester', status: 'running' }];
+  const agents = (askedAt, at) => reduce(reportedCoder(), { type: 'agents', at, askedAt, list });
+  assert.ok(node(agents(LAST_KEPT, LAST_KEPT + SEC), CODER), 'measured from the asking, not from the answer');
+  const out = agents(LAST_KEPT + 1, LAST_KEPT + SEC);
+  assertCoderForgotten(out);
+  assert.equal(node(out, TESTER).status, 'running');
 });
 
 test('agents: a forgotten agent the engine still lists as ended does not come back; listed running again, it does', () => {

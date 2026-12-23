@@ -247,7 +247,7 @@ const ON = {
     const next = known
       ? withNode(state, e.agentId, fields)
       : { ...state, nodes: [...state.nodes, patched({ id: e.agentId, kind: 'agent', ...fields, order: nextOrder(state) }, {})] };
-    return withLink(next, { at: e.at, from: parentId, to: e.agentId, label: 'Agent' });
+    return forget(withLink(next, { at: e.at, from: parentId, to: e.agentId, label: 'Agent' }), e.at);
   },
 
   step(state, e) {
@@ -327,13 +327,13 @@ const ON = {
 
   stop(state, e) {
     const agent = findAgent(state, e.agentId);
-    if (!agent) return state;
+    if (!agent) return forget(state, e.at);
     // The touched record's line when the mod read one; a stop without one leaves none from an earlier stop.
     const touched = typeof e.touched === 'string' && e.touched ? e.touched : undefined;
     let next = withNode(state, agent.id, { ...NO_ACTIVITY, status: 'reported', since: e.at, touched });
     // A unit call of the stopped agent that never returned is over with it.
     next = withUnitCalls(next, (c) => c.callerId !== agent.id);
-    return withLink(next, { at: e.at, from: agent.id, to: agent.parentId || MAIN, label: 'report' });
+    return forget(withLink(next, { at: e.at, from: agent.id, to: agent.parentId || MAIN, label: 'report' }), e.at);
   },
 
   // The end of an agent's turn: a workflow's agent has no other end to see; any other's is its SubagentStop.
@@ -361,11 +361,11 @@ const ON = {
       if (known.status === 'reported' && listed.status === 'idle') continue;
       next = withNode(next, known.id, { ...(status === 'reported' ? NO_ACTIVITY : {}), status, since: e.at });
     }
-    if (!Number.isFinite(e.askedAt)) return next;
+    if (!Number.isFinite(e.askedAt)) return forget(next, e.at);
     const named = new Set(e.list.map((listed) => listed?.id));
     const gone = next.nodes.filter((n) => n.kind === 'agent' && !named.has(n.id) && isGone(n, e.askedAt));
     // A unit call of an agent that is gone is over with it.
-    return withUnitCalls(without(next, gone), (c) => !gone.some((n) => n.id === c.callerId));
+    return forget(withUnitCalls(without(next, gone), (c) => !gone.some((n) => n.id === c.callerId)), e.askedAt);
   },
 
   feed(state, e) {
@@ -427,7 +427,7 @@ const ON = {
   close: (state) => ({ ...state, isOpen: false }),
 };
 
-/** `state` without the agents reported more than FORGET_MS before `at`. */
+/** `state` without the agents reported more than FORGET_MS before `at`: at a tick and, since none runs with the pane closed, at a spawn, a stop and an agent list. */
 function forget(state, at) {
   return without(state, state.nodes.filter((n) => n.kind === 'agent' && n.status === 'reported' && at - n.since > FORGET_MS));
 }

@@ -53,7 +53,7 @@ ctx 31% · 5h 11% · 7d 71%
 | Box, line 2 | Model and effort (`claude-opus-5-6` reads `opus`). A unit shows its tool here. |
 | Box, line 3 | What it is doing now (`Bash: npm test`, `Edit adapter.mjs`), or its state with a time (`reported 3:10`, `idle 12m`). A unit shows its model and the elapsed time. |
 | Lines between boxes | Who called whom. Sub-agents above, the orchestrator in the middle, the units below. A line is bold and in the accent colour while the call is live; every other line is dim. |
-| Sub-agent row | One row, as many boxes as the width holds (one box per 18 columns: four at 71, up to six). Running and waiting ones come first; the rest fold into a last box, `+N more`. A sub-agent leaves the pane 10 minutes after it reported; one the engine's list stopped naming leaves at the next list read, and a workflow's agent (never listed) counts as reported at its own turn's end, or leaves after 30 minutes with no event of its own and no call open. The history keeps its role. Forgetting runs while the pane ticks, so a pane opened again drops at once whatever reported more than 10 minutes before. |
+| Sub-agent row | One row, as many boxes as the width holds (one box per 18 columns: four at 71, up to six). Running and waiting ones come first; the rest fold into a last box, `+N more`. A sub-agent leaves the pane 10 minutes after it reported; one the engine's list stopped naming leaves at the next list read, and a workflow's agent (never listed) counts as reported at its own turn's end, or leaves after 30 minutes with no event of its own and no call open. The history keeps its role. Forgetting runs at each tick of the pane and, open or closed, at each spawn, stop and agent list, so a pane opened again drops at once whatever reported more than 10 minutes before. |
 | History | The newest links first, as many as the pane's height leaves under the graph (on a short terminal pane that can be one; the desktop shows at least three): time, caller, callee, tool. Kept for the session, the last 200. A unit called from a sub-agent is marked `← coder-medium`. |
 
 State glyphs:
@@ -65,7 +65,7 @@ State glyphs:
 | `◌` | Waiting: an agent the engine holds (on its own background work, a plan's approval) or lists as idle without a stop, for example a teammate waiting for a message. |
 | `●` | The orchestrator. |
 
-With `animate` off the running glyph is a still `▶` and the frame keeps its accent colour. With the pane closed, one status-line entry says the same in short while anything runs (`fleet: coder-medium, grok 2:17`) and nothing when all is idle.
+With `animate` off the running glyph is a still `▶` and the frame keeps its accent colour. With the pane closed, one status-line entry says the same in short while anything runs (`fleet: coder-medium, grok`) and nothing when all is idle. It carries no time and leaves out a unit another session is calling: with the pane closed nothing redraws the line during a call or reads the feed.
 
 ### Pins, effort flags and refusals
 

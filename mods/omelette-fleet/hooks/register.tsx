@@ -150,7 +150,7 @@ const apply = async ($: EngineInterface, events: readonly ModelEvent[], gen?: nu
       return events.reduce((acc: FleetState, event) => reduce(acc, { ...event, at }), value ?? initialState(at))
     })
 
-    $.ui.status(state.isOpen ? undefined : statusLine(state, at))
+    $.ui.status(state.isOpen ? undefined : statusLine(state))
 
     return state
   } catch {
