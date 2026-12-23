@@ -7,11 +7,11 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { handoffOffsets, handoffStamp, harvestBindings, isTracked, listLedgers, newerArchivedHandoff, openLedger, readRegisterPath, stampKey, sweepLedgers, trackedNames } from '../core/ledger.mjs';
+import { handoffOffsets, handoffStamp, harvestBindings, isTracked, listLedgers, newerArchivedHandoff, omeletteStats, openLedger, readRegisterPath, registerStats, stampKey, sweepLedgers, trackedNames } from '../core/ledger.mjs';
 import { GIT_SKIP, ledger, project } from './fixtures/ledger-1.7.3.mjs';
 
 const NOW = new Date('2026-12-04T12:00:00.000Z');
@@ -305,3 +305,88 @@ test('the show-ref failed line carries git\'s first stderr line', { skip: GIT_SK
   assert.match(lines[0], /^sweep: git show-ref failed \(fatal: bad [^\n\u001b]*ref\) — nothing swept$/);
   assert.deepEqual(p.snapshot(), before);
 });
+
+// ─── the release review of 1.19.0: a strike, a withdrawal, a tracked register, doctor's counts ───────────────
+
+test('a register line struck with ~~ holds its ruling: whole, with superseded by after or inside, with a leading pointer in or before the strike, over the ruling alone', () => {
+  const pointer = 'core/a.js:3 · `const a = 1`';
+  const line = `2026-11-01 · lane · ${R('old')}`;
+  const struck = [
+    `- ~~${line}~~`,
+    `- ~~${line}.~~ `,
+    `- ~~${line}~~ — superseded by B`,
+    `- ~~${line} — superseded by B~~`,
+    `- ~~${pointer} · ${line}~~`,
+    `- ${pointer} · ~~${line}~~ — superseded by B`,
+    `- 2026-11-01 · lane · ~~${R('old')}~~ (superseded by B)`,
+    `- 2026-11-01 · lane · ${R('old').replace(': ', ': ~~')}~~`,
+    `- 2026-11-01 · lane · ${R('old').replace(': ', ': ~~')}~~ — superseded by B`,
+  ];
+  for (const s of struck) {
+    const p = project({ git: false });
+    p.write('.omelette/ledger-lane.md', ledger('main', `- 2026-12-01 ${R('old')}`));
+    p.write(REGISTER, `${s}\n`);
+    assert.deepEqual(sweep(p).lines, [], s);
+    assert.equal(p.read(REGISTER), `${s}\n`, s);
+  }
+  // doctor counts by the same rule; a `~~` inside the ruling strikes nothing.
+  const live = [R('use ~~this~~ that'), R('~~this~~ that')].map((r) => `- 2026-11-01 · lane · ${r}`);
+  assert.deepEqual(registerStats([...struck, ...live].join('\n')), { entries: struck.length + 2, struck: struck.length, unstruck: live });
+});
+
+test('a ruling whose own words hold ~~ keeps them in its key: held as written, struck or not, and one that differs by them alone is another', () => {
+  const [marked, plain] = ['Ruling(binding): drop ~~a~~', 'Ruling(binding): drop a'];
+  for (const held of [`- 2026-11-01 · lane · ${marked}`, `- 2026-11-01 · lane · ${marked} — superseded by B`, `- ~~2026-11-01 · lane · ${marked}~~`]) {
+    const p = project({ git: false });
+    p.write('.omelette/ledger-lane.md', ledger('main', `- 2026-12-01 ${marked}`, `- 2026-12-01 ${plain}`));
+    p.write(REGISTER, `${held}\n`);
+    sweep(p);
+    assert.equal(p.read(REGISTER), `${held}\n- 2026-12-01 · lane · ${plain}\n`, held);
+  }
+});
+
+test('a register line whose pointer is a line of a commit holds its ruling', () => {
+  const p = project({ git: false });
+  const held = `- git show b9d9b6b:docs/a-design.md:75 · \`The ladder is\` · 2026-11-01 · lane · ${R('old')}\n`;
+  p.write('.omelette/ledger-lane.md', ledger('main', `- 2026-12-01 ${R('old')}`));
+  p.write(REGISTER, held);
+  sweep(p);
+  assert.equal(p.read(REGISTER), held);
+});
+
+test('a ruling whose next line opens with Superseded by: is not harvested', () => {
+  const withdrawn = [
+    ['Superseded by: B'],
+    ['', '  \t', '- 2026-12-02 03:26 Superseded by: B'],
+    ['  * 2026-12-02 superseded BY: B'],
+    ['\t- 09:26 SUPERSEDED BY: B'],
+  ];
+  for (const after of withdrawn) assert.deepEqual(harvestBindings([R('a'), ...after, R('b')].join('\n')).map((b) => b.ruling), [R('b')], after.join('|'));
+  const stands = [
+    ['- 2026-12-02 another line', '- Superseded by: B'],
+    [FENCE, 'Superseded by: B', FENCE],
+    ['- the ruling above is Superseded by: B'],
+    ['- Superseded by B'],
+  ];
+  for (const after of stands) assert.deepEqual(harvestBindings([R('a'), ...after].join('\n')).map((b) => b.ruling), [R('a')], after.join('|'));
+});
+
+test('a closed ledger\'s withdrawn ruling is not taken with the ones that stand', { skip: GIT_SKIP }, () => {
+  const p = project();
+  p.write('.omelette/ledger-gone.md', ledger('feat/gone', `- 2026-12-01 ${R('a')}`, '- 2026-12-02 Superseded by: b', `- 2026-12-02 ${R('b')}`));
+  assert.match(sweep(p).lines[0], / — 1 binding ruling → /);
+  assert.equal(p.read(REGISTER), `- 2026-12-02 · gone · ${R('b')}\n`);
+});
+
+/** A repository on `main` whose register, `rel`, is tracked, with a standing ledger over the lane limit that holds one ruling. */
+function trackedRegister(rel) {
+  const p = project();
+  p.write(REGISTER, `register: ${rel}\n`);
+  p.write(rel, '# D\n');
+  p.git(['add', 'docs']);
+  p.write('.omelette/ledger-lane.md', ledger('main', '## Handoff (2026-12-01 - a)', `- 2026-12-01 ${R('a')}`, 'x'.repeat(70000), '## Handoff (2026-12-03 - b)'));
+  return p;
+}
+const onBranch = (p, ref) => p.git(['symbolic-ref', 'HEAD', `refs/heads/${ref}`]);
+const CUT = 'lane: ledger-lane.md cut at its last handoff — the lines above it → .omelette/archive/ledger-lane-2026-12-03.md';
+

@@ -432,7 +432,12 @@ Nothing is printed when `hygiene.laneMaxKB` is 0, when the entry is not a regula
 
 A line of the register, or of any file given to `omelette-fleet check`, is read as a pointer in the first form only. The same `path:line · ` behind bold marks, a table bar, a checkbox or a short label (`F1 ·`, `… Ruling(binding):`), with a range of lines (`a.js:3-9`) or with a space in its path is `malformed`: `check` prints the line and exits 1, and `doctor` counts it among the stale pointers. A label in backticks, or one over 48 characters, is not seen.
 
-The date is the ledger line's own leading date, else the sweep's local day. A line that no longer binds gets `superseded by …` appended; nothing deletes one. A line counts as struck when it contains `superseded by` anywhere in it, case-insensitive, not only at the end; `doctor`'s `struck` count uses the same rule.
+The date is the ledger line's own leading date, else the sweep's local day. A line that no longer binds gets `superseded by …` appended; nothing deletes one. A line counts as struck when it contains `superseded by` anywhere in it, case-insensitive, not only at the end, or when `~~` strikes it (below); `doctor`'s `struck` count uses the same rule. The strike opens with these words: with another word before them (`— now superseded by B`) the sweep does not find the ruling in front of them and may add it again. A line struck with `~~…~~` — whole, from its date on behind a leading pointer, or over the ruling alone, its marker included or not, with or without `superseded by …` — leaves its ruling held too.
+
+<a id="withdrawn-rulings"></a>**A ruling withdrawn in its ledger.** The sweep leaves out a `Ruling(binding):` line whose next line that is not blank opens with `Superseded by:` (any case; an indent, a `-` or `*`, a date and a time may stand before it; not in a fence). Not seen, and struck in the register by hand:
+
+- a withdrawal further down in the ledger;
+- one written after a sweep had copied the ruling.
 
 **Moving the register.** No key in `fleet.config.json` moves it: that file is yours, global to every project. The register's **first line** may: `register: docs/DECISIONS.md` sends the sweep, the print and `doctor` to that file instead. A refusal is one line, `register: <value> refused (<reason>)`, and the sweep writes nothing. What is refused:
 

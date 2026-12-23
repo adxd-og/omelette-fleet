@@ -340,19 +340,27 @@ const TRAILING_POINTER = /[ \t]+·[ \t]+(`?)([^\s`:]+):(\d+)\1[ \t]+·[ \t]+`([^
 /** The same pointer written BEFORE the marker: `<path>:<line> · `<fragment>` · ` right up to it, opening a word. */
 const LEADING_POINTER = /(?<![^ \t])(`?)([^\s`:]+):(\d+)\1[ \t]+·[ \t]+`([^`]+)`[ \t]+·[ \t]+$/;
 
+/** A line that withdraws the ruling right above it: `Superseded by:` after an indent, a bullet, a date and a time, each optional. */
+const WITHDRAWS = /^[ \t]*(?:[-*][ \t]+)?(?:\d{4}-\d{2}-\d{2}[ \t]+)?(?:\d{2}:\d{2}[ \t]+)?superseded by:/i;
+
 /**
  * The binding rulings of a ledger: every line outside fenced code that holds
  * the marker not quoted inline, from the marker to the end of the line, with
  * the date the line opens with (or null) and, only when the text right before
- * the marker ends in one, the pointer written there.
+ * the marker ends in one, the pointer written there. A ruling whose next line
+ * that is not blank withdraws it (WITHDRAWS, not in a fence) is left out; a
+ * withdrawal further down is not seen.
  * @returns {Array<{ruling:string, date:string|null, pointer?:{path:string, line:string, fragment:string}}>}
  */
 export function harvestBindings(text) {
   const out = [];
   const lines = String(text ?? '').split(/\r?\n/);
   const fenced = fencedLines(lines);
+  // For each line, whether the next one that is not blank withdraws it.
+  const withdrawn = new Array(lines.length).fill(false);
+  for (let i = lines.length - 2; i >= 0; i--) withdrawn[i] = lines[i + 1].trim() ? !fenced[i + 1] && WITHDRAWS.test(lines[i + 1]) : withdrawn[i + 1];
   for (const [i, line] of lines.entries()) {
-    if (fenced[i]) continue;
+    if (fenced[i] || withdrawn[i]) continue;
     let at = line.indexOf(BINDING);
     while (at > 0 && line[at - 1] === '`') at = line.indexOf(BINDING, at + 1);
     if (at < 0) continue;
@@ -378,11 +386,14 @@ export function registerLine({ ruling, date, plan, pointer }) {
   return `- ${date} · ${plan} · ${ruling}`;
 }
 
-/**
- * A register line's date and pointer: the date is the one right before
- * ` · <plan> · `, after the pointer when the line opens with one.
- */
-const DATE_SEGMENT = /^(- (?:[^\s`:]+:\d+ · `[^`]+` · )?)\d{4}-\d{2}-\d{2} · /;
+/** What a register line opens with: its bullet and its pointer, when it has one — to a file, or to a line of a commit (`git show <hash>:<path>:<line>`). */
+const REGISTER_HEAD = '^(- (?:(?:git show [0-9a-f]{7,40}:)?[^\\s`:]+:\\d+ · `[^`]+` · )?)';
+/** A register line's date and pointer: the date is the one right before ` · <plan> · `, after the pointer. */
+const DATE_SEGMENT = new RegExp(`${REGISTER_HEAD}\\d{4}-\\d{2}-\\d{2} · `);
+/** The `~~` that strikes a register line from its pointer or its date on. */
+const STRUCK_LINE = new RegExp(`${REGISTER_HEAD}~~`);
+/** The `~~` that opens a strike over the whole ruling after its marker, with or without a strike's words behind it. */
+const STRUCK_RULING = /(Ruling\(binding\): *)~~(?=[^~]+(?:~[^~]+)*~~(?:\s*$|[\s.,;(—–-]*superseded by))/i;
 const JOINS = /[\s.,;:·•…—–→\-([{~*_|`]/;
 
 /** `text` without its end: a full stop, or what joins a strike to the ruling before it. A sign that says something stays: `C++`, `10%`. */
@@ -392,16 +403,26 @@ function unjoined(text) {
   return text.slice(0, end);
 }
 
+/** A register line without the `~~` that strikes it: the one that opens the line, or the one right before the marker or right after it. The one that closes it stays. */
+function withoutTildes(line) {
+  const text = line.replace(STRUCK_LINE, '$1').replace(STRUCK_RULING, '$1');
+  const at = text.indexOf(BINDING);
+  return at >= 2 && text.startsWith('~~', at - 2) ? text.slice(0, at - 2) + text.slice(at) : text;
+}
+
 /**
  * What two register lines are the same ruling by. `whole` is the line without
  * its date and pointer, so a ruling restated undated (it takes the sweep's
  * day), restated without its pointer in a handoff block, or swept again on
  * another day is held once; the first copy harvested, the dated log line, keeps
  * the pointer. `struck` is what stands before each `superseded by` in it: the
- * ruling, if those words are a strike and not the ruling's own.
+ * ruling, if those words are a strike and not the ruling's own. A `~~` that
+ * opens the line, or stands right before the marker, or right after it over the
+ * whole ruling, strikes the line and is no part of the key (`unjoined` drops
+ * the one that closes it); a `~~` among the ruling's own words is.
  */
 function rulingKeys(line) {
-  const text = line.replace(DATE_SEGMENT, '- ');
+  const text = withoutTildes(line).replace(DATE_SEGMENT, '- ');
   return { whole: unjoined(text), struck: Array.from(text.matchAll(/superseded by/gi), (m) => unjoined(text.slice(0, m.index))) };
 }
 
@@ -1443,11 +1464,12 @@ export function omeletteStats(projectDir, { now = new Date(), env = process.env,
 
 /**
  * What doctor says about a register: `entries` are its `- ` lines, `struck`
- * those that say "superseded by" (any case), `unstruck` the others, in order.
+ * those that say "superseded by" (any case) or are struck with `~~`, `unstruck`
+ * the others, in order.
  * @returns {{entries:number, struck:number, unstruck:string[]}}
  */
 export function registerStats(text) {
   const entries = String(text).split(/\r?\n/).filter((l) => l.startsWith('- '));
-  const unstruck = entries.filter((l) => !/superseded by/i.test(l));
+  const unstruck = entries.filter((l) => !/superseded by/i.test(l) && withoutTildes(l) === l);
   return { entries: entries.length, struck: entries.length - unstruck.length, unstruck };
 }
