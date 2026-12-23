@@ -415,8 +415,8 @@ describe('the definitions a spawn is pinned to', () => {
     const REVIEWER = 'omelette-reviewer'
     const CUT_OFF = '---\nname: omelette-coder\nmodel: claude-op'
     const unread = (role: string, model: string) => `${role}: its definition could not be read for a model, so the last one read is used (${model})`
-    const files: Files = { [agentIn(WORK, CODER)]: definition(CODER, 'claude-opus-5-5'), [agentIn(WORK, REVIEWER)]: definition(REVIEWER, 'claude-opus-5-5') }
-    const seen = engineOf(on, { files, cwd: WORK, runsOn: model => model ?? 'claude-opus-5-5' })
+    const files: Files = { [agentIn(WORK, CODER)]: definition(CODER, 'claude-opus-5-6'), [agentIn(WORK, REVIEWER)]: definition(REVIEWER, 'claude-opus-5-6') }
+    const seen = engineOf(on, { files, cwd: WORK })
     await $.session.start(startIn(WORK))
     files[agentIn(WORK, CODER)] = definition(CODER, 'claude-sonnet-5-6')
     await $.agent.spawn(spawnOf(CODER, { model: 'sonnet' }))
@@ -432,7 +432,7 @@ describe('the definitions a spawn is pinned to', () => {
       unread(CODER, 'claude-sonnet-5-6'),
       'pinned omelette-coder to claude-sonnet-5-6',
       'pinned omelette-coder to claude-sonnet-5-6',
-      unread(REVIEWER, 'claude-opus-5-5'),
+      unread(REVIEWER, 'claude-opus-5-6'),
     ])
 
     files[agentIn(WORK, CODER)] = definition(CODER, 'claude-opus-5-6')
