@@ -13,7 +13,7 @@ const HAS_GIT = spawnSync('git', ['--version'], { encoding: 'utf8' }).status ===
 export const GIT_SKIP = HAS_GIT ? false : 'git is not on PATH — these tests need a real repository';
 const GIT_ID = ['-c', 'user.name=omelette test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false'];
 
-/** The SessionStart print's first line since 1.8.0: the marker the mod strips, counted inside the 12 KB cap. */
+/** The SessionStart print's first line since 1.8.0: the marker the mod strips, counted inside the print's cap. */
 export const PRINT_MARKER = '--- omelette-fleet · read before continuing ---\n';
 
 /**

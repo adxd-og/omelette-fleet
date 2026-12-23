@@ -306,7 +306,8 @@ const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
 /**
  * Which of `lines` belong to a fenced block, its two delimiters included. A
  * fence is closed by the same character at least as long; one nothing closes
- * hides nothing, itself read as text.
+ * hides nothing, itself read as text. hooks/omelette-guard.mjs holds a copy,
+ * one file that imports nothing for its print: the two change together.
  * @returns {boolean[]}
  */
 function fencedLines(lines) {
@@ -856,8 +857,11 @@ function sweepReports(dir, { names, tracked, now, hygiene, dryRun, deadlineMs, c
 
 /** A standing ledger is read for the cut at most this far; a larger one is named and left. */
 const LANE_READ_MAX = 16 * 1024 * 1024;
-/** The handoff heading as the guard's print reads it (`^##[ \t]+handoff\b`, any case), a line at a time. */
-const HANDOFF_HEADING = /^##[ \t]+handoff\b/i;
+/**
+ * A handoff heading, a line at a time: `## Handoff` alone or followed by `(`, `:`, `-` or `—`, any case. Copied in the
+ * guard (HANDOFF_HEADING_SOURCE) and in the mod's handoff.mjs (HANDOFF_HEADING): the three change together.
+ */
+const HANDOFF_HEADING = /^##[ \t]+handoff[ \t]*(?:$|[(:—-])/i;
 /** The date a handoff heading opens its parenthesis with — `(2026-12-04 — …)`, `(2026-12-04 14:05 — …)` — as the mod's STAMP reads it. */
 const HANDOFF_DATE = /^##[ \t]+handoff[ \t]*\([ \t]*(\d{4}-\d{2}-\d{2})(?!\d)/i;
 /** Where a ledger line ends for the handoff headings: the guard's HANDOFF_LINE_BREAK. */
@@ -981,12 +985,12 @@ function laneFragment(dir, name, standing) {
  * ARCHIVE_LEDGERS_READ: it holds the lines above the handoff its standing ledger kept, older by construction, which a
  * same-day heading without a time would read as later. A `shown` with no date (an array with none dated), an archived
  * last heading with no date, `.omelette` or archive/ not a directory by lstat (a link is not followed), the fleet home:
- * nothing.
+ * nothing. An archived ledger `tracked` (trackedNames' answer) holds is the repository's: not read, no candidate.
  * @param {string} projectDir
- * @param {{shown?: string|string[]|null, env?: object}} [o]
+ * @param {{shown?: string|string[]|null, tracked?: object|null, env?: object}} [o]
  * @returns {{name:string, date:string, time:string|null, title:string}|null}
  */
-export function newerArchivedHandoff(projectDir, { shown = null, env = process.env } = {}) {
+export function newerArchivedHandoff(projectDir, { shown = null, tracked = null, env = process.env } = {}) {
   const dir = join(projectDir, '.omelette');
   const archive = join(dir, 'archive');
   for (const d of [dir, archive]) {
@@ -999,7 +1003,7 @@ export function newerArchivedHandoff(projectDir, { shown = null, env = process.e
   let names;
   try { names = readdirSync(archive).filter((n) => LEDGER_FILE.test(n)); } catch { return null; }
   const standing = new Map();
-  names = names.filter((n) => !laneFragment(dir, n, standing));
+  names = names.filter((n) => !isTracked(tracked, `.omelette/archive/${n}`) && !laneFragment(dir, n, standing));
   const files = [];
   for (const name of names) {
     try {
@@ -1078,8 +1082,8 @@ function archiveUsable(archive) {
  * must be the same file with the same bytes; (3) it is rewritten as its header
  * up to the `branch:` line, `earlier lines: archive/<file>` and the last
  * handoff with what follows it, through a new file given the original's atime
- * and mtime (a cut is not an event in the ledger: the guard's print reserves
- * the newest open ledger by mtime), synced and renamed over its name; (4)
+ * and mtime (a cut is not an event in the ledger: the guard's print orders the
+ * open ledgers by mtime where their headings do not decide), synced and renamed over its name; (4)
  * bytes another writer appended to the old file between (2) and (3) are read
  * from the descriptor still open on it and appended to the new one — they are
  * an event, and the append dates the ledger as any append does.

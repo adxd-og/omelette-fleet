@@ -1,7 +1,7 @@
 /**
  * omelette-fleet :: test/tester-orphans-t6.test.mjs
  * orphans D, the guard, what test/hooks-stragglers.test.mjs leaves open: one JSON document in every source and
- * switch combination, the line inside the 12 KB budget in the first slot, a scan that throws or a module that fails
+ * switch combination, the line inside the print's budget in the first slot, a scan that throws or a module that fails
  * to load leaving the print and the PreCompact output exactly as without the module, the scan's arguments, and no
  * scan on PreToolUse, SubagentStop or an unknown event. The scan is a fixture package's stub.
  */
@@ -85,7 +85,7 @@ test('with none found, every source and switch prints what a core without the mo
   }
 });
 
-test('the line is paid for inside the 12 KB: a long line at a full print leaves the newer-handoff line second and the newest handoff whole', () => {
+test('the line is paid for inside the cap: a long line at a full print leaves the newer-handoff line second and the newest handoff whole', () => {
   const p = project({ git: false });
   const block = (tag) => [`## Handoff (2026-11-04 — ${tag})`, ...Array.from({ length: 39 }, (_, i) => `${tag[0].repeat(99)}${i % 10}`)];
   const a = p.write('.omelette/ledger-a.md', ledger('main', ...block('alpha')));
@@ -100,7 +100,7 @@ test('the line is paid for inside the 12 KB: a long line at a full print leaves 
   const r = start(guard(pkgWith(five)), p.dir, 'clear');
   assert.equal(r.status, 0, r.stderr);
   const text = doc(r.stdout).additionalContext;
-  assert.ok(Buffer.byteLength(text, 'utf8') <= 12 * 1024, `${Buffer.byteLength(text, 'utf8')} bytes`);
+  assert.ok(Buffer.byteLength(text, 'utf8') <= 9500, `${Buffer.byteLength(text, 'utf8')} bytes`);
   assert.match(text, new RegExp(`^${PRINT_MARKER.replace(/[.*+?^${}()|[\]\\·]/g, '\\$&')}stragglers: 5 — 1001 8h03m [^\\n]*; … 2 more \\(nothing killed: a server with no parent may still be finishing a call\\)\\nnewer handoff: \\.omelette/archive/ledger-old\\.md \\(2026-11-05 — release out\\)\\n\\n--- ledger-a\\.md · last handoff ---\\n`));
   assert.ok(text.includes(`${block('alpha').join('\n')}\n`), 'the newest handoff is whole');
 });

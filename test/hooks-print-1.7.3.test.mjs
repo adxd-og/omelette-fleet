@@ -2,7 +2,7 @@
  * omelette-fleet :: test/hooks-print-1.7.3.test.mjs
  * 1.7.3 spec, "The print": on compact and clear, after the sweep, the open
  * ledgers' last handoff (then the untracked ones'), the register (6 KB from
- * its tail), the backlog's first table (2 KB), under the 12 KB cap.
+ * its tail), the backlog's first table (2 KB), under the 9,500-byte cap.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -97,15 +97,15 @@ test('the backlog\'s first table is bounded at 2 KB by whole lines; no backlog, 
   assert.equal(fire(g, start('clear'), p.dir).out, '', 'nothing to print is printed as nothing');
 });
 
-test('the 12 KB cap drops a whole handoff section, never half of one, and never the register or the backlog', () => {
+test('the 9,500-byte cap drops a whole handoff section, never half of one, and never the register or the backlog', () => {
   const p = project({ git: false });
-  const big = ['## Handoff', ...Array.from({ length: 39 }, (_, i) => `${'h'.repeat(99)}${i % 10}`)].join('\n');
+  const big = ['## Handoff', ...Array.from({ length: 39 }, (_, i) => `${'h'.repeat(69)}${i % 10}`)].join('\n');
   p.write('.omelette/ledger-a.md', big);
   p.write('.omelette/ledger-b.md', big);
   p.write('.omelette/decisions.md', Array.from({ length: 80 }, (_, i) => `- 2026-11-01 · p · Ruling(binding): ${i} ${'r'.repeat(90)}`).join('\n'));
   p.write('.omelette/backlog.md', '| # | What |\n|---|---|\n| 1 | next |\n');
   const r = fire(guard(), start('compact'), p.dir);
-  assert.ok(Buffer.byteLength(r.out, 'utf8') <= 12 * 1024, `${Buffer.byteLength(r.out, 'utf8')} bytes`);
+  assert.ok(Buffer.byteLength(r.out, 'utf8') <= 9500, `${Buffer.byteLength(r.out, 'utf8')} bytes`);
   assert.ok(r.out.includes(`--- ledger-a.md · last handoff ---\n${big}\n[… truncated]\n\n--- .omelette/decisions.md · decisions register ---\n`), 'ledger-a whole, then the marker');
   assert.equal(r.out.includes('--- ledger-b.md · last handoff ---'), false, 'the handoff past what the register and the backlog leave is dropped whole');
   assert.ok(r.out.endsWith('--- .omelette/backlog.md · first table ---\n| # | What |\n|---|---|\n| 1 | next |\n'));

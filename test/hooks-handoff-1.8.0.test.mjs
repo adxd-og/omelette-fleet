@@ -3,7 +3,7 @@
  * 1.8.0 Task 9, the guard's half: on `compact` and `clear` the SessionStart
  * print is one JSON document, `hookSpecificOutput.additionalContext` the text,
  * led by the marker line the mod strips (its one copy reaches the session as
- * the mod's prompt.context block), the marker counted inside the 12 KB cap.
+ * the mod's prompt.context block), the marker counted inside the 9,500-byte cap.
  * test/hooks-print-1.7.3.test.mjs pins the sections themselves.
  */
 import { test } from 'node:test';
@@ -19,7 +19,7 @@ import { GIT_SKIP, ledger, project } from './fixtures/ledger-1.7.3.mjs';
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const HOME = mkdtempSync(join(tmpdir(), 'omelette-home-180-'));
 const MARKER = '--- omelette-fleet · read before continuing ---';
-const CAP = 12 * 1024;
+const CAP = 9500;
 
 function guard() {
   const path = join(mkdtempSync(join(tmpdir(), 'omelette-guard-180-')), HOOK_FILES[0]);
@@ -52,16 +52,16 @@ test('SessionStart startup prints nothing', () => {
   assert.equal(fire(guard(), 'startup', p.dir).out, '');
 });
 
-test('the cap holds with the marker counted: sections that fill 12 KB exactly print at most 12 KB of text', () => {
+test('the cap holds with the marker counted: sections that fill it exactly print at most 9,500 bytes of text', () => {
   const p = project({ git: false });
   const section = (name, block) => `--- ${name} · last handoff ---\n${block}\n`;
-  // Three handoff blocks near lastHandoffBlock's own bound (40 lines, 4 KB), then a fourth sized so the sections reach 12 KB to the byte.
+  // Two handoff blocks near lastHandoffBlock's own bound (40 lines, 4 KB), then a third sized so the sections reach the cap to the byte.
   const full = ['## Handoff', ...Array.from({ length: 39 }, (_, i) => `${'h'.repeat(99)}${i % 10}`)].join('\n');
-  const used = ['a', 'b', 'c'].reduce((n, x, i) => n + (i ? 1 : 0) + bytes(section(`ledger-${x}.md`, full)), 0);
-  const last = `## Handoff\n${'d'.repeat(CAP - used - 1 - bytes(section('ledger-d.md', '## Handoff\n')))}`;
-  assert.equal(used + 1 + bytes(section('ledger-d.md', last)), CAP, 'the fixture fills the cap exactly');
-  for (const x of ['a', 'b', 'c']) p.write(`.omelette/ledger-${x}.md`, `${full}\n`);
-  p.write('.omelette/ledger-d.md', `${last}\n`);
+  const used = ['a', 'b'].reduce((n, x, i) => n + (i ? 1 : 0) + bytes(section(`ledger-${x}.md`, full)), 0);
+  const last = `## Handoff\n${'d'.repeat(CAP - used - 1 - bytes(section('ledger-c.md', '## Handoff\n')))}`;
+  assert.equal(used + 1 + bytes(section('ledger-c.md', last)), CAP, 'the fixture fills the cap exactly');
+  for (const x of ['a', 'b']) p.write(`.omelette/ledger-${x}.md`, `${full}\n`);
+  p.write('.omelette/ledger-c.md', `${last}\n`);
   const text = JSON.parse(fire(guard(), 'clear', p.dir).out).hookSpecificOutput.additionalContext;
   assert.ok(text.startsWith(`${MARKER}\n--- ledger-a.md · last handoff ---\n`));
   assert.ok(bytes(text) <= CAP, `${bytes(text)} bytes`);
@@ -91,7 +91,7 @@ test('the newest open ledger\'s handoff is reserved first: with a 6 KB register 
   assert.ok(one.endsWith('[… truncated]\n'), 'the backlog\'s table at its own 2 KB');
   assert.ok(bytes(one) > CAP - 200, `the register takes what the handoff and the backlog leave: ${bytes(one)} bytes`);
 
-  // An older open ledger, first by name: the newest by mtime is the one reserved, the other is dropped whole.
+  // An older open ledger, first by name: of two headings with one stamp the newest by mtime is the one reserved, the other is dropped whole.
   p.write('.omelette/ledger-alpha.md', ledger('feat/alpha', block('alpha')));
   const old = new Date(Date.now() - 3600_000);
   utimesSync(join(p.dir, '.omelette', 'ledger-alpha.md'), old, old);
@@ -102,8 +102,8 @@ test('the newest open ledger\'s handoff is reserved first: with a 6 KB register 
 });
 
 // 1.8.0 release fix, round 3: the register-error heading echoed the refused value whole,
-// so a `register:` line of 3 000 control bytes printed 18 KB, over the 12 KB cap.
-test('a refused register: line is named in one bounded heading, its value cut — the print stays under 12 KB', () => {
+// so a `register:` line of 3 000 control bytes printed 18 KB, over the cap.
+test('a refused register: line is named in one bounded heading, its value cut — the print stays under the cap', () => {
   const p = project({ git: false });
   p.write('.omelette/decisions.md', `register: ${'\x01'.repeat(3000)}\n`);
   p.write('.omelette/ledger-x.md', '# x\n## Handoff\nnext: fix the register line\n');

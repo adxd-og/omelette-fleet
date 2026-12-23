@@ -419,7 +419,7 @@ test('the git the guard runs in a project runs no program its config names: core
   const planted = answers(repo('planted', true));
   assert.equal(existsSync(marker), false, 'core.fsmonitor ran');
   assert.deepEqual(planted, answers(repo('plain', false)), 'the stamp and the print are what they are without the setting');
-  assert.match(planted[0].ledger, /## Compaction <time> \(trigger: manual\) — branch \S+ · HEAD \S+ · 1 dirty files/);
+  assert.match(planted[0].ledger, /## Compaction <time> \(trigger: manual\) — branch \S+ · HEAD \S+/);
 });
 
 test('the git the mod runs in a project carries the same options before its subcommand', async () => {

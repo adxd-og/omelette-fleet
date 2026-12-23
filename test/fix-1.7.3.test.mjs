@@ -55,8 +55,8 @@ function fire(path, event, cwd) {
 }
 const compact = { hook_event_name: 'SessionStart', source: 'compact' };
 const headings = (out) => out.split('\n').filter((l) => l.startsWith('--- '));
-/** A handoff block at lastHandoffBlock's caps: 40 lines, 4,067 of its 4,096 bytes. */
-const BIG_HANDOFF = ['## Handoff', ...Array.from({ length: 39 }, (_, i) => `${'h'.repeat(102)}${i % 10}`)].join('\n');
+/** A handoff block of 40 lines, 2,787 bytes: what a full register and a small backlog leave room for under the print's 9,500 bytes. */
+const BIG_HANDOFF = ['## Handoff', ...Array.from({ length: 39 }, (_, i) => `${'h'.repeat(69)}${i % 10}`)].join('\n');
 /** A register past 6 KB in 64-byte lines: it prints as its last 96 lines, 6,144 bytes, under the tail note. */
 const BIG_REGISTER = `${Array.from({ length: 150 }, (_, i) => `- r ${String(i).padStart(3, '0')} ${'r'.repeat(55)}`).join('\n')}\n`;
 const SMALL_TABLE = '| # | What |\n|---|---|\n| 1 | the next plan |\n';
@@ -82,7 +82,7 @@ test('a pointer written before the marker moves to the front as a trailing one d
   assert.deepEqual(parsePointers(lines[0]), [{ line: 1, path: 'hooks/omelette-guard.mjs', lineNo: 881, fragment: "const LEDGER_MODULE = join(String(PACKAGE_ROOT), 'core', 'ledger.mjs')" }]);
 });
 
-test('the print reserves the register and the backlog first: a 4 KB handoff, a 6 KB+ register and a backlog table print all three under 12 KB; past the cap the handoff is what goes', () => {
+test('the print reserves the register and the backlog first: a 2.7 KB handoff, a 6 KB+ register and a backlog table print all three under 9,500 bytes; past the cap the handoff is what goes', () => {
   const g = guard();
   const p = project({ git: false });
   p.write('.omelette/ledger-a.md', BIG_HANDOFF);
@@ -93,7 +93,7 @@ test('the print reserves the register and the backlog first: a 4 KB handoff, a 6
   assert.deepEqual(headings(fits.out), [
     '--- ledger-a.md · last handoff ---', '--- .omelette/decisions.md · decisions register ---', '--- .omelette/backlog.md · first table ---',
   ]);
-  assert.ok(bytes(fits.out) <= 12 * 1024, `${bytes(fits.out)} bytes`);
+  assert.ok(bytes(fits.out) <= 9500, `${bytes(fits.out)} bytes`);
   assert.equal(fits.out.includes(TRUNCATED), false);
 
   // The backlog at its 2 KB cap: the three no longer fit, and the handoff — not the backlog — is dropped.
@@ -101,10 +101,10 @@ test('the print reserves the register and the backlog first: a 4 KB handoff, a 6
   const over = fire(g, compact, p.dir);
   assert.deepEqual(headings(over.out), ['--- .omelette/decisions.md · decisions register ---', '--- .omelette/backlog.md · first table ---']);
   assert.ok(over.out.startsWith(`${TRUNCATED}\n\n--- .omelette/decisions.md · decisions register ---\n`), over.out.slice(0, 120));
-  assert.ok(bytes(over.out) <= 12 * 1024, `${bytes(over.out)} bytes`);
+  assert.ok(bytes(over.out) <= 9500, `${bytes(over.out)} bytes`);
 });
 
-test('five untracked 4 KB handoffs never crowd out the register and the backlog: the handoffs that do not fit are dropped whole, in name order, with one marker', () => {
+test('five untracked 2.7 KB handoffs never crowd out the register and the backlog: the handoffs that do not fit are dropped whole, in name order, with one marker', () => {
   const p = project({ git: false });
   for (const n of ['a', 'b', 'c', 'd', 'e']) p.write(`.omelette/ledger-${n}.md`, BIG_HANDOFF);
   p.write('.omelette/decisions.md', BIG_REGISTER);
@@ -117,7 +117,7 @@ test('five untracked 4 KB handoffs never crowd out the register and the backlog:
   assert.ok(r.out.includes(`${BIG_HANDOFF}\n${TRUNCATED}\n\n--- .omelette/decisions.md · decisions register ---\n`), 'the marker stands where the handoffs stop');
   assert.equal(r.out.split('\n').filter((l) => l === TRUNCATED).length, 1);
   assert.ok(r.out.endsWith(`--- .omelette/backlog.md · first table ---\n${SMALL_TABLE}`));
-  assert.ok(bytes(r.out) <= 12 * 1024, `${bytes(r.out)} bytes`);
+  assert.ok(bytes(r.out) <= 9500, `${bytes(r.out)} bytes`);
 });
 
 test('ledger open refuses a plan whose ledger is already archived — a file or a dangling symlink there — and creates nothing', { skip: GIT_SKIP }, () => {

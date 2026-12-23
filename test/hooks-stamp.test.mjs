@@ -1,10 +1,9 @@
 /**
  * omelette-fleet :: test/hooks-stamp.test.mjs
- * 1.8.0 Task 6 — the PreCompact stamp carries facts (branch, short HEAD, dirty
- * count). test/hooks.test.mjs pins the happy path, `unknown` without git, `über`,
+ * 1.8.0 Task 6 — the PreCompact stamp carries facts (branch, short HEAD). test/hooks.test.mjs pins the happy path, `unknown` without git, `über`,
  * `we ird`, a detached HEAD and a relative PATH entry; this file holds what those
- * rows leave open: the shapes of a repository (untracked only, staged rename, no
- * commit yet, a subdirectory, no repository), the 64/65 name bound, a git that
+ * rows leave open: the shapes of a repository (no commit yet, a subdirectory, no
+ * repository), the 64/65 name bound, a git that
  * hangs, floods or lies, the env git is run in, and the print reading past the
  * stamp. The guard is the rendered script, driven as a child process; git runs
  * from the test runner, never from the guard under test.
@@ -54,8 +53,8 @@ function repo(g, name, branch, { commit = true } = {}) {
 
 const stamp = (proj) => readFileSync(join(proj, '.omelette', 'ledger-x.md'), 'utf8').split('\n').filter((l) => l.startsWith('## Compaction')).pop() || '';
 const pre = (g, proj, spawnCwd = proj, env) => fire(g.path, { hook_event_name: 'PreCompact', trigger: 'manual', cwd: proj }, spawnCwd, env);
-const FACTS = /— branch (\S+) · HEAD (\S+) · (\S+) dirty files —/;
-const factsOf = (proj) => { const m = FACTS.exec(stamp(proj)); assert.ok(m, `no facts in: ${stamp(proj)}`); return { branch: m[1], head: m[2], dirty: m[3] }; };
+const FACTS = /— branch (\S+) · HEAD (\S+) — re-read/;
+const factsOf = (proj) => { const m = FACTS.exec(stamp(proj)); assert.ok(m, `no facts in: ${stamp(proj)}`); return { branch: m[1], head: m[2] }; };
 
 /** A directory holding one `git` script, to be the whole PATH. */
 function fakeGit(body) {
@@ -65,19 +64,12 @@ function fakeGit(body) {
   return d;
 }
 
-test('repository shapes: clean, untracked only, staged rename, subdirectory', { skip: SKIP }, () => {
+test('the repository of the event cwd, a subdirectory included', { skip: SKIP }, () => {
   const g = guard();
   const { proj, git } = repo(g, 'shapes', 'main');
+  const head = git('rev-parse', '--short', 'HEAD').trim();
   assert.equal(pre(g, proj).code, 0);
-  assert.deepEqual(factsOf(proj), { branch: 'main', head: factsOf(proj).head, dirty: '0' });
-
-  writeFileSync(join(proj, 'new.txt'), 'n\n');
-  pre(g, proj);
-  assert.equal(factsOf(proj).dirty, '1', 'an untracked file counts, once');
-
-  git('mv', 'a.txt', 'c.txt');
-  pre(g, proj);
-  assert.equal(factsOf(proj).dirty, '2', 'a staged rename is one line, plus the untracked file');
+  assert.deepEqual(factsOf(proj), { branch: 'main', head });
 
   // the event's cwd is a subdirectory of the repo (with a ledger of its own); the hook's own cwd is elsewhere
   const sub = join(proj, 'sub');
@@ -85,7 +77,7 @@ test('repository shapes: clean, untracked only, staged rename, subdirectory', { 
   writeFileSync(join(sub, '.omelette', 'ledger-x.md'), '# x\n');
   const elsewhere = mkdtempSync(join(tmpdir(), 'omelette-elsewhere-'));
   assert.equal(pre(g, sub, elsewhere).code, 0);
-  assert.deepEqual(factsOf(sub), { branch: 'main', head: factsOf(sub).head, dirty: '2' }, 'the repo of the event cwd, whose hook process stands elsewhere');
+  assert.deepEqual(factsOf(sub), { branch: 'main', head }, 'the repo of the event cwd, whose hook process stands elsewhere');
 });
 
 test('a repository with no commit yet, and a cwd that is no repository', { skip: SKIP }, () => {
@@ -95,13 +87,12 @@ test('a repository with no commit yet, and a cwd that is no repository', { skip:
   const f = factsOf(proj);
   assert.equal(f.head, 'unknown', 'rev-parse --short HEAD fails with no commit');
   assert.equal(f.branch, 'unknown', 'rev-parse --abbrev-ref HEAD fails with no commit');
-  assert.notEqual(f.dirty, 'unknown', 'status works on an unborn branch');
 
   const plain = join(g.dir, 'plain');
   mkdirSync(join(plain, '.omelette'), { recursive: true });
   writeFileSync(join(plain, '.omelette', 'ledger-x.md'), '# x\n');
   assert.equal(pre(g, plain).code, 0);
-  assert.deepEqual(factsOf(plain), { branch: 'unknown', head: 'unknown', dirty: 'unknown' });
+  assert.deepEqual(factsOf(plain), { branch: 'unknown', head: 'unknown' });
 });
 
 test('a branch name of 64 characters is kept, of 65 is `unknown`; `/` and `.` are kept', { skip: SKIP }, () => {
@@ -132,7 +123,7 @@ test('git runs in its own env: no GIT_DIR or foreign variable, optional locks of
   assert.equal(factsOf(p.proj).branch, '0-0-none-none');
 });
 
-test('a git that lies: newline, control characters, empty lines, a 10 MB flood — every fact is `unknown` or counted sanely, never a crash', { skip: SKIP }, () => {
+test('a git that lies: newline, control characters, a 10 MB flood — every fact is `unknown`, never a crash', { skip: SKIP }, () => {
   const g = guard();
   const r = (name, body) => { const x = repo(g, name, 'main'); const res = pre(g, x.proj, x.proj, { PATH: fakeGit(body) }); assert.equal(res.code, 0, res.err); return { ...factsOf(x.proj), res }; };
 
@@ -144,11 +135,8 @@ test('a git that lies: newline, control characters, empty lines, a 10 MB flood �
   const esc = r('esc', 'printf "ok\\033[2Jx\\n"');
   assert.equal(esc.head, 'unknown');
 
-  const empties = r('empties', 'if [ "$1" = status ]; then printf "\\n\\n M a\\n\\n"; else echo abc; fi');
-  assert.equal(empties.dirty, '1', 'only non-empty lines are counted');
-
   const flood = r('flood', '/usr/bin/head -c 10000000 /dev/zero | /usr/bin/tr "\\0" a');
-  assert.deepEqual([flood.branch, flood.head, flood.dirty], ['unknown', 'unknown', 'unknown']);
+  assert.deepEqual([flood.branch, flood.head], ['unknown', 'unknown']);
   assert.match(stamp(join(g.dir, 'flood')), /re-read this ledger before continuing$/);
 });
 
@@ -157,8 +145,8 @@ test('a git that hangs: each fact is `unknown`, the stamp lands, the hook ends i
   const { proj } = repo(g, 'hang', 'main');
   const res = pre(g, proj, proj, { PATH: fakeGit('exec /bin/sleep 20') });
   assert.equal(res.code, 0, res.err);
-  assert.deepEqual(factsOf(proj), { branch: 'unknown', head: 'unknown', dirty: 'unknown' });
-  assert.ok(res.ms < 9000, `three 2 s timeouts, not three hangs: ${res.ms} ms`);
+  assert.deepEqual(factsOf(proj), { branch: 'unknown', head: 'unknown' });
+  assert.ok(res.ms < 9000, `2 s timeouts, not hangs: ${res.ms} ms`);
   console.log(`# hang row: ${res.ms} ms`);
 });
 
@@ -167,19 +155,19 @@ test('the SessionStart print still ends the handoff block at the stamp: the fact
   const { proj } = repo(g, 'print', 'feat/p');
   writeFileSync(join(proj, '.omelette', 'ledger-x.md'), '# x\n\n## Handoff\nwhere the work stands: T6\n');
   assert.equal(pre(g, proj).code, 0);
-  assert.match(stamp(proj), /branch feat\/p · HEAD [0-9a-f]+ · 0 dirty files/);
+  assert.match(stamp(proj), /branch feat\/p · HEAD [0-9a-f]+ — re-read/);
   const start = fire(g.path, { hook_event_name: 'SessionStart', source: 'compact', cwd: proj }, proj);
   assert.equal(start.code, 0, start.err);
   assert.match(start.out, /where the work stands: T6/);
-  assert.doesNotMatch(start.out, /dirty files|Compaction|feat\/p/);
+  assert.doesNotMatch(start.out, /re-read|Compaction|feat\/p/);
 });
 
 test('a git that ignores SIGTERM is still cut at 2 s per call (spec rule 7: "each 2 s")', { skip: SKIP }, () => {
   const g = guard();
   const { proj } = repo(g, 'hang-term', 'main');
-  // 4 s per call: cut at 2 s each the hook takes ~6 s; waited out it takes ~12 s
+  // 4 s per call: cut at 2 s each the hook takes ~4 s for the stamp; waited out it takes ~8 s
   const res = pre(g, proj, proj, { PATH: fakeGit('trap "" TERM\n/bin/sleep 4\necho late') });
   assert.equal(res.code, 0, res.err);
-  assert.deepEqual(factsOf(proj), { branch: 'unknown', head: 'unknown', dirty: 'unknown' });
+  assert.deepEqual(factsOf(proj), { branch: 'unknown', head: 'unknown' });
   assert.ok(res.ms < 9000, `a git that ignores SIGTERM held the hook ${res.ms} ms`);
 });

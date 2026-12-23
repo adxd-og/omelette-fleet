@@ -90,21 +90,21 @@ test('the date-free dedupe still keeps apart another plan and another ruling —
   ].join('\n'));
 });
 
-test('the print never exceeds 12 KB at any register size across the boundary where the marker needs room, and the register always survives', () => {
+test('the print never exceeds its cap at any register size across the boundary where the marker needs room, and the register always survives', () => {
   const g = guard();
   const p = project({ git: false });
   for (const n of ['a', 'b', 'c']) p.write(`.omelette/ledger-${n}.md`, HANDOFF);
   const setRegister = (pad) => p.write('.omelette/decisions.md', `- one ruling\nz${'z'.repeat(pad)}\n`);
   let sawPop = false;
   let sawFull = false;
-  // a and b fit and c does not from pad 267 on; from about pad 4238 the 14-byte marker has no room after b, so b goes too.
+  // a and b fit and c never does; from about pad 1450 the 14-byte marker has no room after b, so b goes too.
   // Since 1.8.0 the print's first line (PRINT_MARKER) is counted inside the cap: every bound moves down by its bytes.
   const lead = bytes(PRINT_MARKER);
-  for (let pad = 4225 - lead; pad <= 4262 - lead; pad += 1) {
+  for (let pad = 1437 - lead; pad <= 1474 - lead; pad += 1) {
     setRegister(pad);
     const out = fire(g, p.dir);
     const hs = headings(out);
-    assert.ok(lead + bytes(out) <= 12288, `pad ${pad}: ${lead + bytes(out)} bytes`);
+    assert.ok(lead + bytes(out) <= 9500, `pad ${pad}: ${lead + bytes(out)} bytes`);
     assert.equal(hs[hs.length - 1], '--- .omelette/decisions.md · decisions register ---', `pad ${pad}: the register is printed`);
     assert.ok(out.endsWith(`z${'z'.repeat(pad)}\n`), `pad ${pad}: the register is whole`);
     const shown = hs.filter((h) => h.endsWith('· last handoff ---')).map((h) => /ledger-(.)\.md/.exec(h)[1]);
@@ -117,12 +117,12 @@ test('the print never exceeds 12 KB at any register size across the boundary whe
   assert.ok(sawFull && sawPop, `the sweep must cross the boundary (two handoffs: ${sawFull}, popped to one: ${sawPop})`);
 });
 
-test('with no register and no backlog the handoffs fill 12 KB, the rest are dropped whole and the marker is the last line', () => {
+test('with no register and no backlog the handoffs fill the print, the rest are dropped whole and the marker is the last line', () => {
   const p = project({ git: false });
   for (const n of ['a', 'b', 'c', 'd']) p.write(`.omelette/ledger-${n}.md`, HANDOFF);
   const out = fire(guard(), p.dir);
-  assert.ok(bytes(out) <= 12288, `${bytes(out)}`);
-  assert.deepEqual(headings(out), ['a', 'b', 'c'].map((n) => `--- ledger-${n}.md · last handoff ---`));
+  assert.ok(bytes(out) <= 9500, `${bytes(out)}`);
+  assert.deepEqual(headings(out), ['a', 'b'].map((n) => `--- ledger-${n}.md · last handoff ---`));
   assert.ok(out.endsWith(`${HANDOFF}\n${TRUNCATED}\n`), out.slice(-60));
   assert.equal(out.split('\n').filter((l) => l === TRUNCATED).length, 1);
 });

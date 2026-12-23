@@ -23,7 +23,7 @@ const REAL_LEDGER = pathToFileURL(join(ROOT, 'core', 'ledger.mjs')).href;
 const HOME = mkdtempSync(join(tmpdir(), 'omelette-home-tester173-'));
 const REFUSAL = 'omelette-coder never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead';
 const HANDOFF_LINE = 'HANDOFF: re-read .omelette/ledger-*.md before continuing.\n';
-const STAMP = /\n## Compaction \S+ \(trigger: auto\) — branch \S+ · HEAD \S+ · \S+ dirty files — re-read this ledger before continuing\n$/;
+const STAMP = /\n## Compaction \S+ \(trigger: auto\) — branch \S+ · HEAD \S+ — re-read this ledger before continuing\n$/;
 const bytes = (s) => Buffer.byteLength(s, 'utf8');
 
 const real = (name) => JSON.stringify(pathToFileURL(join(ROOT, 'core', name)).href);
@@ -257,7 +257,7 @@ test('the backlog table is kept to exactly 2 KB by whole lines: 2048 bytes fit, 
   assert.ok(!fire(g, start('clear'), p.dir).out.includes('later'), 'only the first table');
 });
 
-test('the 12 KB cap is exact: 12288 bytes print whole, one more byte drops the last handoff whole and keeps the register', () => {
+test('the cap is exact: 9500 bytes print whole, one more byte drops the last handoff whole and keeps the register', () => {
   const g = guard();
   const p = project({ git: false });
   const block = ['## Handoff', ...Array.from({ length: 39 }, (_, i) => `${'h'.repeat(99)}${i % 10}`)].join('\n');
@@ -268,16 +268,16 @@ test('the 12 KB cap is exact: 12288 bytes print whole, one more byte drops the l
   const whole = (out) => bytes(PRINT_MARKER) + bytes(out);
   setRegister(100);
   const base = whole(fire(g, start('compact'), p.dir).out);
-  assert.ok(base < 12288, `${base}`);
-  const pad = 100 + (12288 - base);
+  assert.ok(base < 9500, `${base}`);
+  const pad = 100 + (9500 - base);
   setRegister(pad);
   const exact = fire(g, start('compact'), p.dir).out;
-  assert.equal(whole(exact), 12288);
+  assert.equal(whole(exact), 9500);
   assert.ok(exact.includes('decisions register') && !exact.includes('[… truncated]'), 'nothing was dropped');
-  assert.ok(exact.endsWith(`z${'z'.repeat(pad)}\n`), 'the register is whole at 12288');
+  assert.ok(exact.endsWith(`z${'z'.repeat(pad)}\n`), 'the register is whole at 9500');
   setRegister(pad + 1);
   const over = fire(g, start('compact'), p.dir).out;
-  assert.ok(whole(over) <= 12288, `${whole(over)}`);
+  assert.ok(whole(over) <= 9500, `${whole(over)}`);
   assert.ok(!over.includes('--- ledger-b.md · last handoff ---'), 'the handoff that no longer fits is dropped whole');
   assert.ok(over.includes(`${block}\n[… truncated]\n\n--- .omelette/decisions.md · decisions register ---\n`), 'ledger-a whole, then the marker, then the register');
   assert.ok(over.endsWith(`z${'z'.repeat(pad + 1)}\n`), 'the register is whole');

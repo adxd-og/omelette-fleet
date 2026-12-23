@@ -324,14 +324,14 @@ test('PreCompact: every ledger gets the re-read marker and the handoff line goes
     assert.ok(text.startsWith(`# ${l}\n`), 'the ledger is appended to, never rewritten');
     assert.match(
       text.slice(`# ${l}\n`.length),
-      /^\n## Compaction \d{4}-\d{2}-\d{2}T[\d:.]+Z \(trigger: manual\) — branch \S+ · HEAD \S+ · \S+ dirty files — re-read this ledger before continuing\n$/,
+      /^\n## Compaction \d{4}-\d{2}-\d{2}T[\d:.]+Z \(trigger: manual\) — branch \S+ · HEAD \S+ — re-read this ledger before continuing\n$/,
     );
   }
   assert.equal(readFileSync(join(proj, '.omelette', 'notes.md'), 'utf8'), 'untouched\n');
   assert.equal(readFileSync(join(proj, '.omelette', 'ledger-old.txt'), 'utf8'), 'untouched\n');
 });
 
-/* ── 1.8.0 · the stamp carries facts: branch, HEAD and the dirty count ─────── */
+/* ── 1.8.0 · the stamp carries facts: branch and HEAD ───────────────── */
 
 /** Where the real git lives, so a test PATH can hold it and nothing else of the operator's. */
 const GIT_DIR = (() => {
@@ -362,14 +362,12 @@ function stampRepo(g, name, branch) {
 
 const stampOf = (proj) => readFileSync(join(proj, '.omelette', 'ledger-x.md'), 'utf8');
 
-test('PreCompact (1.8.0): the stamp names the branch, the short HEAD and the number of dirty files', { skip: !GIT_DIR && 'git is not installed' }, () => {
+test('PreCompact (1.8.0): the stamp names the branch and the short HEAD', { skip: !GIT_DIR && 'git is not installed' }, () => {
   const g = guard();
   const { proj } = stampRepo(g, 'facts', 'feat/x');
-  writeFileSync(join(proj, 'a.txt'), 'a2\n');
-  writeFileSync(join(proj, 'b.txt'), 'b2\n');
   const r = fire(g.path, { hook_event_name: 'PreCompact', trigger: 'manual', cwd: proj });
   assert.equal(r.code, 0, r.err);
-  assert.match(stampOf(proj), /\n## Compaction \S+ \(trigger: manual\) — branch feat\/x · HEAD [0-9a-f]{7,12} · 2 dirty files — re-read this ledger before continuing\n$/);
+  assert.match(stampOf(proj), /\n## Compaction \S+ \(trigger: manual\) — branch feat\/x · HEAD [0-9a-f]{7,12} — re-read this ledger before continuing\n$/);
 });
 
 test('PreCompact (1.8.0): without git on PATH every fact is `unknown`, and the stamp still lands', () => {
@@ -380,7 +378,7 @@ test('PreCompact (1.8.0): without git on PATH every fact is `unknown`, and the s
   const empty = mkdtempSync(join(tmpdir(), 'omelette-nogit-'));
   const r = fire(g.path, { hook_event_name: 'PreCompact', trigger: 'manual', cwd: proj }, proj, { ...process.env, PATH: empty });
   assert.equal(r.code, 0, r.err);
-  assert.match(stampOf(proj), /— branch unknown · HEAD unknown · unknown dirty files — re-read this ledger before continuing\n$/);
+  assert.match(stampOf(proj), /— branch unknown · HEAD unknown — re-read this ledger before continuing\n$/);
 });
 
 test('PreCompact (1.8.0): a branch name outside ^[\\w./-]{1,64}$ is `unknown`; a detached HEAD is `HEAD`', { skip: !GIT_DIR && 'git is not installed' }, () => {
@@ -388,7 +386,7 @@ test('PreCompact (1.8.0): a branch name outside ^[\\w./-]{1,64}$ is `unknown`; a
   const { proj: uber } = stampRepo(g, 'uber', 'über');
   let r = fire(g.path, { hook_event_name: 'PreCompact', trigger: 'manual', cwd: uber });
   assert.equal(r.code, 0, r.err);
-  assert.match(stampOf(uber), /— branch unknown · HEAD [0-9a-f]{7,12} · 0 dirty files —/);
+  assert.match(stampOf(uber), /— branch unknown · HEAD [0-9a-f]{7,12} —/);
 
   // git itself refuses `we ird` as a branch name, so a git on PATH says it.
   const { proj: weird } = stampRepo(g, 'weird', 'main');
@@ -398,13 +396,13 @@ test('PreCompact (1.8.0): a branch name outside ^[\\w./-]{1,64}$ is `unknown`; a
   chmodSync(join(fake, 'git'), 0o755);
   r = fire(g.path, { hook_event_name: 'PreCompact', trigger: 'manual', cwd: weird }, weird, { ...process.env, PATH: fake });
   assert.equal(r.code, 0, r.err);
-  assert.match(stampOf(weird), /— branch unknown · HEAD abc1234 · 1 dirty files —/);
+  assert.match(stampOf(weird), /— branch unknown · HEAD abc1234 —/);
 
   const { proj: detached, git } = stampRepo(g, 'detached', 'main');
   git('checkout', '-q', '--detach');
   r = fire(g.path, { hook_event_name: 'PreCompact', trigger: 'manual', cwd: detached });
   assert.equal(r.code, 0, r.err);
-  assert.match(stampOf(detached), /— branch HEAD · HEAD [0-9a-f]{7,12} · 0 dirty files —/);
+  assert.match(stampOf(detached), /— branch HEAD · HEAD [0-9a-f]{7,12} —/);
 });
 
 test('PreCompact (1.8.0): a relative PATH entry is dropped — a `bin/git` in the project never answers for git', { skip: (!GIT_DIR || process.platform === 'win32') && 'git and a POSIX shell' }, () => {
@@ -416,7 +414,7 @@ test('PreCompact (1.8.0): a relative PATH entry is dropped — a `bin/git` in th
   const r = fire(g.path, { hook_event_name: 'PreCompact', trigger: 'manual', cwd: proj }, proj, { ...process.env, PATH: ['bin', GIT_DIR, '/usr/bin'].join(delimiter) });
   assert.equal(r.code, 0, r.err);
   const text = stampOf(proj);
-  assert.match(text, /— branch feat\/real · HEAD [0-9a-f]{7,12} · /);
+  assert.match(text, /— branch feat\/real · HEAD [0-9a-f]{7,12} — /);
   assert.doesNotMatch(text, /evil/);
 });
 
@@ -632,13 +630,13 @@ test('SessionStart(compact): the LAST handoff block is printed under the ledger 
   const text = [
     '# ledger 0.3.3',
     '',
-    '## Handoff 2026-09-08T10:00Z',
+    '## Handoff (2026-09-08T10:00Z)',
     'stale: the first block, superseded by the one below',
     '',
     '## Task 2 — done (commit abc1234)',
     'Ruling: keep the cap — a truncated tail beats a flooded context — costs the oldest lines',
     '',
-    '## Handoff 2026-09-08T18:00Z',
+    '## Handoff (2026-09-08T18:00Z)',
     'Where it stands: T2 committed, T3 in review.',
     '',
     // A heading inside a fence is TEXT: a ledger quoting its own vocabulary
@@ -657,7 +655,7 @@ test('SessionStart(compact): the LAST handoff block is printed under the ledger 
   assert.equal(r.err, '');
   assert.equal(r.out, [
     '--- ledger-0.3.3.md · last handoff ---',
-    '## Handoff 2026-09-08T18:00Z',
+    '## Handoff (2026-09-08T18:00Z)',
     'Where it stands: T2 committed, T3 in review.',
     '',
     '```md',
@@ -735,7 +733,7 @@ test('SessionStart(compact): one ledger is capped at 40 lines and at 4 KB, and s
 test('SessionStart(compact): the caps are hard — a handoff line longer than 4 KB leaves only the truncation marker', () => {
   const g = guard();
   const proj = ledgerProject(g, 'huge');
-  writeFileSync(join(proj, '.omelette', 'ledger-huge.md'), `## Handoff ${'x'.repeat(5000)}\nnext action: nothing\n`);
+  writeFileSync(join(proj, '.omelette', 'ledger-huge.md'), `## Handoff (${'x'.repeat(5000)}\nnext action: nothing\n`);
   const r = fire(g.path, sessionStart({ cwd: proj }));
   assert.equal(r.code, 0, r.err);
   assert.equal(r.out, '--- ledger-huge.md · last handoff ---\n[… truncated]\n');
@@ -762,7 +760,7 @@ test('SessionStart(compact): every ledger contributes its own block, in name ord
   ].join('\n'));
 });
 
-test('SessionStart(compact): the whole print is capped at 12 KB across ledgers, and a ledger past it is dropped whole', () => {
+test('SessionStart(compact): the whole print is capped at 9,500 bytes across ledgers, and a ledger past it is dropped whole', () => {
   const g = guard();
   const proj = ledgerProject(g, 'total');
   const big = ['## Handoff', ...Array.from({ length: 39 }, (_, i) => `${'y'.repeat(99)}${i % 10}`)].join('\n');
@@ -772,7 +770,7 @@ test('SessionStart(compact): the whole print is capped at 12 KB across ledgers, 
   const r = fire(g.path, sessionStart({ cwd: proj }));
   assert.equal(r.code, 0, r.err);
   const size = Buffer.byteLength(r.out, 'utf8');
-  assert.ok(size <= 12 * 1024 + 32, `12 KB total, got ${size}`);
+  assert.ok(size <= 9500, `9,500 bytes total, got ${size}`);
   assert.ok(r.out.includes('--- ledger-a.md · last handoff ---'), r.out.slice(0, 200));
   assert.ok(r.out.includes('--- ledger-b.md · last handoff ---'), r.out.slice(0, 200));
   assert.equal(r.out.includes('ledger-d.md'), false, 'a ledger past the cap is dropped whole, never half-printed');
@@ -849,10 +847,10 @@ test('SessionStart(compact): a ledger past 1 MiB is read from its TAIL, and the 
   // sits past the first megabyte — where a head-first read never finds it.
   const filler = Array.from({ length: 12000 }, (_, i) => `Ruling: filler ${i} — ${'x'.repeat(80)}`).join('\n');
   writeFileSync(join(proj, '.omelette', 'ledger-long.md'), [
-    '## Handoff 2026-09-01T00:00Z',
+    '## Handoff (2026-09-01T00:00Z)',
     'STALE: the first handoff, a megabyte of ledger ago',
     filler,
-    '## Handoff 2026-09-08T18:00Z',
+    '## Handoff (2026-09-08T18:00Z)',
     'Where it stands: T4 in review.',
     '',
   ].join('\n'));
@@ -862,7 +860,7 @@ test('SessionStart(compact): a ledger past 1 MiB is read from its TAIL, and the 
   assert.equal(r.out, [
     '--- ledger-long.md · last handoff ---',
     '[… ledger larger than 1 MiB — read from its tail; a fenced block cut by the read may hide or fake a heading]',
-    '## Handoff 2026-09-08T18:00Z',
+    '## Handoff (2026-09-08T18:00Z)',
     'Where it stands: T4 in review.',
     '',
   ].join('\n'));

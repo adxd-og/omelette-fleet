@@ -162,11 +162,11 @@ test('a lane cut the start print makes itself leaves a fragment that is no newer
   assert.ok(p.read(`.omelette/archive/${laneArchiveName('ledger-lane.md', '2026-12-05')}`).includes('— first)'), 'the sweep did cut the lane');
 });
 
-test('a handoff of another open ledger that the print drops for room still counts: the line is no earlier than it', () => {
+test('a handoff of an untracked ledger that the print drops for room still counts: the line is no earlier than it', () => {
   const p = project({ git: false });
   const block = (tag, date) => [`## Handoff (${date} — ${tag})`, ...Array.from({ length: 39 }, (_, i) => `${tag[0].repeat(99)}${i % 10}`)];
   const a = p.write('.omelette/ledger-a.md', ledger('main', ...block('alpha', '2026-11-04')));
-  const b = p.write('.omelette/ledger-b.md', ledger('main', ...block('beta', '2026-11-06')));
+  const b = p.write('.omelette/ledger-b.md', `${['# notes', '', ...block('beta', '2026-11-06')].join('\n')}\n`);
   utimesSync(b, new Date('2026-11-01T00:00:00Z'), new Date('2026-11-01T00:00:00Z'));
   utimesSync(a, new Date('2026-11-02T00:00:00Z'), new Date('2026-11-02T00:00:00Z'));
   p.write('.omelette/decisions.md', `${Array.from({ length: 80 }, (_, i) => `- 2026-11-01 · p · Ruling(binding): ${String(i).padStart(2, '0')} ${'r'.repeat(80)}`).join('\n')}\n`);
@@ -177,7 +177,7 @@ test('a handoff of another open ledger that the print drops for room still count
   assert.ok(!out.includes('newer handoff:'), `the archived 2026-11-05 is earlier than beta's 2026-11-06: ${out.slice(0, 200)}`);
 });
 
-test('a title and a name of nothing but tag characters (nine characters each once escaped) leave the print inside 12 KB, the line first', () => {
+test('a title and a name of nothing but tag characters (nine characters each once escaped) leave the print inside its cap, the line first', () => {
   const p = project({ git: false });
   const block = (tag) => [`## Handoff (2026-11-04 — ${tag})`, ...Array.from({ length: 39 }, (_, i) => `${tag[0].repeat(99)}${i % 10}`)];
   p.write('.omelette/ledger-a.md', ledger('main', ...block('alpha')));
@@ -187,7 +187,7 @@ test('a title and a name of nothing but tag characters (nine characters each onc
   const tags = String.fromCodePoint(...Array.from({ length: 200 }, (_, i) => 0xe0041 + (i % 26)));
   p.write(`.omelette/archive/ledger-${String.fromCodePoint(...Array.from({ length: 50 }, () => 0xe0041))}.md`, GATE(`## Handoff (2026-11-05 — ${tags})`));
   const out = print(guard(), p.dir);
-  assert.ok(Buffer.byteLength(PRINT_MARKER + out, 'utf8') <= 12 * 1024, `${Buffer.byteLength(PRINT_MARKER + out, 'utf8')} bytes`);
+  assert.ok(Buffer.byteLength(PRINT_MARKER + out, 'utf8') <= 9500, `${Buffer.byteLength(PRINT_MARKER + out, 'utf8')} bytes`);
   assert.ok(out.startsWith('newer handoff: .omelette/archive/ledger-\\u{e0041}'), out.slice(0, 120));
   assert.ok(out.split('\n', 1)[0].endsWith('…)'), 'the title is cut to 119 characters and an ellipsis before it is escaped');
   assert.equal([...out.split('\n', 1)[0].matchAll(/\\u\{e00[0-9a-f]{2}\}/g)].length, 50 + 119, 'every tag character shown once, none halved');

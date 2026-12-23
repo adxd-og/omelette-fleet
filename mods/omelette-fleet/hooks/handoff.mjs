@@ -18,8 +18,11 @@ export const HANDOFF_MARKER = '--- omelette-fleet · read before continuing ---'
 /** How far a heading's HH:MM may lie from now, either way, and still be fresh: 30 minutes before; ahead of now (a clock skew), the same bound. */
 export const FRESH_MS = 30 * 60 * 1000;
 
-/** THE HANDOFF HEADING, as the guard's print reads it (`^##[ \t]+handoff\b`, any case), a line at a time. */
-const HANDOFF_HEADING = /^##[ \t]+handoff\b/i;
+/**
+ * THE HANDOFF HEADING, a line at a time: `## Handoff` alone or followed by `(`, `:`, `-` or `—`, any case. A copy of
+ * core/ledger.mjs's HANDOFF_HEADING and the guard's HANDOFF_HEADING_SOURCE: the three change together.
+ */
+const HANDOFF_HEADING = /^##[ \t]+handoff[ \t]*(?:$|[(:—-])/i;
 
 /**
  * The heading's stamp: `## Handoff (2026-11-03 — title)` or a date and a time,
@@ -103,8 +106,8 @@ const GIT_TIMEOUT_MS = 2000;
  * What every git the mod runs in a project carries (1.16.0), against the programs the repository's own config may name
  * for a read: the list points `core.hooksPath` at /dev/null, sets `core.fsmonitor` false, blanks `filter.lfs.smudge`
  * and `filter.lfs.process` and sets `filter.lfs.required` false. It blanks no clean filter: any `filter.<name>.clean`,
- * `filter.lfs.clean` included, given a path by `.gitattributes`, may still run where a git reads the work tree (the
- * guard's stamp, `git status`). The entries of core/clone.mjs's CLONE_CONFIG that apply to a
+ * `filter.lfs.clean` included, given a path by `.gitattributes`, would still run where a git reads the work tree, as
+ * neither the mod's git nor the guard's does. The entries of core/clone.mjs's CLONE_CONFIG that apply to a
  * read, repeated (the mod imports nothing from the package); its twin in the guard: hooks/omelette-guard.mjs's
  * GIT_READ_CONFIG.
  */

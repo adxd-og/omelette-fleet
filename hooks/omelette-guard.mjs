@@ -29,8 +29,11 @@
  * its context, so the guard runs the ledger sweep, then stamps every
  * `.omelette/ledger-*.md` left open or untracked with a line saying it must be
  * re-read, and the handoff reminder goes to stdout for the harness to pass on if
- * it does. A ledger the sweep found closed is finished work — archived, or held
- * in place by a collision — and nobody re-reads it.
+ * it does — or, when an open ledger's last handoff is at most 30 minutes old, the
+ * fact that it is written. A ledger the sweep found closed is finished work —
+ * archived, or held in place by a collision — and nobody re-reads it. A
+ * sub-agent's own compaction (its event carries `agent_id`) is not the session's:
+ * neither this event nor SessionStart does anything about ledgers for one.
  *
  * SessionStart — runs the ledger sweep on every source (where `.omelette/`
  * holds a ledger; without one there is nothing to sweep), so a ledger whose
@@ -7804,7 +7807,8 @@ function unstampedNames(swept) {
  * append until somebody opens the other end.
  *
  * Then O_NOFOLLOW on the open itself, because the lstat and the append are two
- * syscalls: a link planted between them is what the flag answers.
+ * syscalls: a link planted between them is what the flag answers. A file with a
+ * second hard link is skipped as well: its other name may lie anywhere.
  *
  * A name in `skip` is passed over: a ledger the sweep found closed is not one
  * anybody has to re-read.
@@ -7817,7 +7821,8 @@ function appendToLedgers(found, text, skip = new Set()) {
     try {
       if (!lstatSync(path).isFile()) continue;
       fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | NOFOLLOW | NONBLOCK);
-      if (!fstatSync(fd).isFile()) continue;
+      const st = fstatSync(fd);
+      if (!st.isFile() || st.nlink > 1) continue;
       writeSync(fd, text);
     } catch { /* ignore */ } finally {
       if (fd !== null) { try { closeSync(fd); } catch { /* already gone */ } }
@@ -7837,8 +7842,9 @@ const TRIGGERS = new Set(['manual', 'auto']);
 const triggerOf = (event) => (TRIGGERS.has(event.trigger) ? event.trigger : 'unknown');
 
 /**
- * WHERE THE REPOSITORY STOOD (1.8.0): branch, short HEAD and the number of
- * dirty files, so the stamp records facts and not only a time. Git runs in its
+ * WHERE THE REPOSITORY STOOD (1.8.0): branch and short HEAD, so the stamp
+ * records facts and not only a time. No count of dirty files: a git that reads
+ * the work tree runs the clean filters the repository names. Git runs in its
  * own environment — PATH reduced to its absolute entries (git runs with cwd =
  * the project, where a relative `bin` would be the project's own files), no
  * optional locks, no prompt — under a 2 s wall clock each. Every value is held
@@ -7858,12 +7864,11 @@ function gitEnv() {
 
 /**
  * What every git this guard runs in a project carries (1.16.0): the repository's own config may name a program for a
- * read to run — `git status` runs `core.fsmonitor` (run: a script there wrote its marker on PreCompact) and an LFS
- * filter-process. The list points `core.hooksPath` at /dev/null, sets `core.fsmonitor` false, blanks
+ * read to run. The list points `core.hooksPath` at /dev/null, sets `core.fsmonitor` false, blanks
  * `filter.lfs.smudge` and `filter.lfs.process` and sets `filter.lfs.required` false. It blanks no clean filter: any
- * `filter.<name>.clean`, `filter.lfs.clean` included, given a path by the repository's `.gitattributes`, may still run
- * on the stamp's `git status`. The entries of core/clone.mjs's CLONE_CONFIG that apply to a read, repeated:
- * this template imports nothing from the package on its synchronous paths. Its twin: CLONE_CONFIG; and the mod's
+ * `filter.<name>.clean`, `filter.lfs.clean` included, given a path by the repository's `.gitattributes`, would still
+ * run in a git that reads the work tree, so none here does: `rev-parse` alone. The entries of core/clone.mjs's
+ * CLONE_CONFIG that apply to a read, repeated: this template imports nothing from the package on its synchronous paths. Its twin: CLONE_CONFIG; and the mod's
  * mods/omelette-fleet/hooks/handoff.mjs GIT_READ_CONFIG.
  */
 const GIT_READ_CONFIG = [
@@ -7880,11 +7885,9 @@ function repoFacts(cwd) {
     }
   };
   const fact = (out) => (out !== null && FACT.test(out.trim()) ? out.trim() : 'unknown');
-  const status = git(['status', '--porcelain']);
   return {
     branch: fact(git(['rev-parse', '--abbrev-ref', 'HEAD'])),
     head: fact(git(['rev-parse', '--short', 'HEAD'])),
-    dirty: status === null ? 'unknown' : String(status.split('\n').filter((l) => l.length > 0).length),
   };
 }
 
@@ -7906,9 +7909,12 @@ async function preCompact(event) {
   }
 }
 
+/** Whether the event is a sub-agent's: Claude Code sends `agent_id` inside one and nowhere else. */
+const isSubagent = (event) => str(event.agent_id) !== '';
+
 /** preCompact's ledger half: sweep, stamp, announce. */
 async function stampLedgers(event) {
-  if (!AUTO_HANDOFF.enabled) return;
+  if (!AUTO_HANDOFF.enabled || isSubagent(event)) return;
   const found = ledgerDir(event);
   if (!found) return; // a `.omelette` that is not ours to write: no marker, and nothing to announce
   // No ledger — no `.omelette`, or one without a `ledger-*.md` — means nothing
@@ -7917,10 +7923,35 @@ async function stampLedgers(event) {
   const mod = await loadLedgerModule();
   const swept = mod ? runSweep(mod, eventCwd(event)) : null;
   const skip = unstampedNames(swept);
-  const { branch, head, dirty } = repoFacts(eventCwd(event));
-  appendToLedgers(found, `\n## Compaction ${new Date().toISOString()} (trigger: ${triggerOf(event)}) — branch ${branch} · HEAD ${head} · ${dirty} dirty files — re-read this ledger before continuing\n`, skip);
+  const { branch, head } = repoFacts(eventCwd(event));
+  appendToLedgers(found, `\n## Compaction ${new Date().toISOString()} (trigger: ${triggerOf(event)}) — branch ${branch} · HEAD ${head} — re-read this ledger before continuing\n`, skip);
   if (!ledgerNames(found.dir).some((n) => !skip.has(n))) return;
-  say(process.stdout, `${HANDOFF}\n`);
+  const fresh = freshHandoff(mod, found.dir, swept);
+  say(process.stdout, fresh ? `handoff written ${fresh.time} in ${cleanInvisible(fresh.name)} — do not report it missing\n` : `${HANDOFF}\n`);
+}
+
+/** How far a heading's time may lie from now for the handoff to count as just written: 30 minutes; ahead of now (a clock skew), the same bound. The mod's FRESH_MS. */
+const HANDOFF_FRESH_MS = 30 * 60 * 1000;
+
+/**
+ * THE HANDOFF JUST WRITTEN: of the open ledgers' last handoffs whose heading
+ * holds a time within HANDOFF_FRESH_MS of now (local, or UTC with a `Z`), the
+ * latest, as `name` and `time` — null when there is none, a heading with a date
+ * alone included, and when the module that reads a heading did not load.
+ * PreCompact's stdout reaches whoever writes the summary, who has reported a
+ * handoff missing that was in the ledger.
+ */
+function freshHandoff(mod, dir, swept) {
+  const states = ledgerStates(swept);
+  let best = null;
+  for (const name of ledgerNames(dir)) {
+    if (!isOpenState(states.get(name))) continue;
+    const read = readTail(join(dir, name), LEDGER_READ_MAX);
+    const stamp = read && headingStamp(mod, headingOf(lastHandoffBlock(read.text, { maxLines: 1 })));
+    if (!stamp || stamp.time === null || Math.abs(Date.now() - stamp.at) > HANDOFF_FRESH_MS) continue;
+    if (!best || stamp.at > best.at) best = { name, time: stamp.time, at: stamp.at };
+  }
+  return best;
 }
 
 /** A level-2 heading, and the one that opens a handoff block. `### Handoff` is neither. */
@@ -7930,16 +7961,49 @@ const HEADING = /^##\s/;
  * THE HANDOFF HEADING, as the SessionStart print reads it.
  *
  * `[ \t]` and not `\s`, because a `\s` spans the newline and `##\nHandoff` is
- * two lines, neither of them a handoff heading. `\b` and not the bare word,
- * because `## Handoffs, and why we write them` is a heading ABOUT handoffs.
- * It is tested a LINE at a time, and a line inside a fenced block is skipped
- * (lastHandoffBlock): a heading quoted in a fence is an example.
+ * two lines, neither of them a handoff heading. The word stands alone or before
+ * `(`, `:`, `-` or `—`: `## Handoffs, and why we write them` and `## Handoff
+ * gate notes` are headings ABOUT handoffs. It is tested a LINE at a time, and a
+ * line inside a fenced block is skipped (lastHandoffBlock): a heading quoted in
+ * a fence is an example. A copy of core/ledger.mjs's HANDOFF_HEADING, as the
+ * mod's handoff.mjs holds one: the three change together.
  */
-const HANDOFF_HEADING_SOURCE = '^##[ \\t]+handoff\\b';
+const HANDOFF_HEADING_SOURCE = '^##[ \\t]+handoff[ \\t]*(?:$|[(:—-])';
 const HANDOFF_HEADING = new RegExp(HANDOFF_HEADING_SOURCE, 'i');
 
 /** A fenced block's delimiter, indented up to 3 spaces, as Markdown spells one. */
 const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
+
+/**
+ * Which of `lines` belong to a fenced block, its two delimiters included. A
+ * fence is closed by the same character at least as long; one nothing closes
+ * hides nothing, itself read as text. A copy of core/ledger.mjs's fencedLines
+ * (this file imports nothing for its print): the two change together.
+ */
+function fencedLines(lines) {
+  const fenced = new Array(lines.length).fill(false);
+  const marks = lines.map((line) => FENCE.exec(line));
+  // A line with anything but blanks behind its run opens a fence (```bash) and closes none.
+  const closes = (i, mark, length) => marks[i]?.[1][0] === mark && marks[i][1].length >= length && !lines[i].slice(marks[i][0].length).trim();
+  // The longest run that closes, of each character, from a line on: an opener nothing below can close is passed without a look at every line.
+  const longest = { '`': [], '~': [] };
+  for (const [mark, runs] of Object.entries(longest)) {
+    runs[lines.length] = 0;
+    for (let i = lines.length - 1; i >= 0; i--) runs[i] = Math.max(runs[i + 1], closes(i, mark, 1) ? marks[i][1].length : 0);
+  }
+  for (let i = 0; i < lines.length; i++) {
+    if (!marks[i]) continue;
+    const [opening, run] = marks[i];
+    // A backtick after a run of them makes the line an inline span.
+    if (run[0] === '`' && lines[i].includes('`', opening.length)) continue;
+    if (longest[run[0]][i + 1] < run.length) continue;
+    let end = i + 1;
+    while (!closes(end, run[0], run.length)) end++;
+    fenced.fill(true, i, end + 1);
+    i = end;
+  }
+  return fenced;
+}
 
 /**
  * Where a ledger line ends, for lastHandoffBlock: `\r\n`, `\n`, `\r`, U+2028
@@ -7955,8 +8019,7 @@ const TRUNCATED = '[… truncated]';
  *
  * Headings inside a FENCED block are text, not headings — a ledger quoting its
  * own vocabulary (this repository's does) would otherwise have its block cut in
- * half by an example. Fences are tracked the way Markdown reads them: ``` or
- * ~~~, closed only by the same character at least as long.
+ * half by an example (fencedLines).
  *
  * Capped twice, because what this returns is pasted into a fresh model context
  * and a ledger is somebody's free-form file: `maxLines` lines and `maxBytes`
@@ -7970,17 +8033,11 @@ const TRUNCATED = '[… truncated]';
  */
 function lastHandoffBlock(text, { maxLines = 40, maxBytes = 4096 } = {}) {
   const lines = String(text || '').split(HANDOFF_LINE_BREAK);
-  let fence = '';
+  const fenced = fencedLines(lines);
   let start = -1;
   let end = lines.length;
   for (let i = 0; i < lines.length; i++) {
-    const f = FENCE.exec(lines[i]);
-    if (f) {
-      if (!fence) fence = f[1];
-      else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = '';
-      continue;
-    }
-    if (fence || !HEADING.test(lines[i])) continue;
+    if (fenced[i] || !HEADING.test(lines[i])) continue;
     // A later handoff heading replaces the one found so far, and reopens the
     // search for the heading that ends it.
     if (HANDOFF_HEADING.test(lines[i])) { start = i; end = lines.length; continue; }
@@ -8003,7 +8060,11 @@ function lastHandoffBlock(text, { maxLines = 40, maxBytes = 4096 } = {}) {
 
 /** One ledger is read at most this far; the whole print is bounded on top of that. */
 const LEDGER_READ_MAX = 1024 * 1024; // 1 MiB
-const HANDOFF_TOTAL_MAX = 12 * 1024;
+/**
+ * The whole print, the marker, every heading, note and blank line of ours included. The client keeps 10,000 characters
+ * of a hook's context and shows a longer one as a 2 KB preview (seen 2026-12-22, a print of 11.1 KB).
+ */
+const HANDOFF_TOTAL_MAX = 9500;
 /**
  * Said above a block that came out of a tail read, so nobody reads it as the
  * whole file — and so nobody trusts its structure either: the read starts
@@ -8109,6 +8170,27 @@ function firstTable(text) {
   return kept.join('\n');
 }
 
+/** A sweep's ledgers as name → state; empty without a sweep. */
+function ledgerStates(swept) {
+  return new Map((swept && Array.isArray(swept.ledgers) ? swept.ledgers : []).filter(isObject).map((l) => [l.name, l.state]));
+}
+
+/** Whether a ledger in `state` is a plan's in flight: open, standing or unknown, and one no sweep gave a state. */
+const isOpenState = (state) => state !== 'closed' && state !== 'untracked' && state !== 'foreign';
+
+/** The first line of a block: its heading. */
+const headingOf = (block) => block.split('\n', 1)[0];
+
+/**
+ * A handoff heading's stamp through core/ledger.mjs — `time` as written (null for a date alone) and the instant `at`,
+ * 00:00 standing in for a missing time — or null with no date in it, no module, or an older one without the two readers.
+ */
+function headingStamp(mod, heading) {
+  if (!mod || typeof mod.handoffStamp !== 'function' || typeof mod.stampKey !== 'function') return null;
+  const stamp = mod.handoffStamp(heading);
+  return stamp ? { time: stamp.time, at: mod.stampKey(stamp, '00:00') } : null;
+}
+
 /**
  * WHERE THE WORK STANDS: one section per ledger in the root that has a handoff
  * block. With a sweep result, a ledger it found closed (held in place by a
@@ -8117,16 +8199,14 @@ function firstTable(text) {
  * the ledger of the plan in flight before the notes nobody tied to a branch.
  * Without one, every ledger by name, as before 1.7.3.
  *
- * Each as `{ section, open, mtime, heading }`: `open` for one of the first group of a
- * sweep's order (without a sweep no ledger is known to be open), and `mtime` its
- * lstat's, for the newest open one the print reserves first (sessionStart).
- * `heading` is the block's first line, the one newerHandoffLine compares.
+ * Each as `{ section, open, mtime, heading }`: `open` by isOpenState (without a
+ * sweep every ledger may be), and `mtime` its lstat's, for the newest open one
+ * the print reserves first (newestOpen). `heading` is the block's first line,
+ * the one newerHandoffLine compares. `bare` are the names of the ledgers a
+ * sweep found open that have no handoff block (one read from its tail may have it further up, and is not named).
  */
 function ledgerSections(dir, names, swept) {
-  const states = new Map();
-  if (swept && Array.isArray(swept.ledgers)) {
-    for (const l of swept.ledgers) if (isObject(l)) states.set(l.name, l.state);
-  }
+  const states = ledgerStates(swept);
   const order = swept
     ? [
       ...names.filter((n) => states.get(n) !== 'closed' && states.get(n) !== 'untracked'),
@@ -8134,21 +8214,71 @@ function ledgerSections(dir, names, swept) {
     ]
     : names;
   const sections = [];
+  const bare = [];
   for (const name of order) {
     const read = readTail(join(dir, name), LEDGER_READ_MAX);
     if (!read) continue;
     const block = lastHandoffBlock(read.text);
-    if (!block) continue;
+    if (!block) {
+      if (!read.tailed && states.has(name) && isOpenState(states.get(name))) bare.push(name);
+      continue;
+    }
     let mtime = -Infinity;
     try { mtime = lstatSync(join(dir, name)).mtimeMs; } catch { /* read a moment ago; gone now is simply oldest */ }
     sections.push({
       section: `--- ${clean(name)} · last handoff ---\n${read.tailed ? `${TAIL_NOTE}\n` : ''}${block}\n`,
-      open: !!swept && states.get(name) !== 'untracked',
+      open: isOpenState(states.get(name)),
       mtime,
-      heading: block.split('\n', 1)[0],
+      heading: headingOf(block),
     });
   }
-  return sections;
+  return { sections, bare };
+}
+
+/**
+ * The index of the newest open one of ledgerSections' `sections`, or -1: the latest handoff heading (headingStamp), a
+ * dated one before any undated. mtime decides only where no heading does, between undated ones (every one of them when
+ * the module did not load) and between two of the same instant: a stamp, a checkout and an append move it.
+ */
+function newestOpen(sections, mod) {
+  let best = -1;
+  let bestAt = -Infinity;
+  for (const [k, { open, mtime, heading }] of sections.entries()) {
+    if (!open) continue;
+    const at = headingStamp(mod, heading)?.at ?? -Infinity;
+    if (best < 0 || at > bestAt || (at === bestAt && mtime > sections[best].mtime)) { best = k; bestAt = at; }
+  }
+  return best;
+}
+
+/** What the names of a namesLine may take, in bytes. */
+const NAMES_SHOWN_MAX = 400;
+
+/** One line, `<lead>: <name>, <name>, … <n> more`: the names escaped, those that fit NAMES_SHOWN_MAX, the others counted; '' for none. */
+function namesLine(lead, names) {
+  if (!names.length) return '';
+  const fitting = [];
+  let used = 0;
+  for (const name of names.map(cleanInvisible)) {
+    const size = Buffer.byteLength(name, 'utf8') + 2;
+    if (used + size > NAMES_SHOWN_MAX) continue;
+    fitting.push(name);
+    used += size;
+  }
+  const rest = names.length - fitting.length;
+  return `${lead}: ${[...fitting, ...(rest ? [`… ${rest} more`] : [])].join(', ')}\n`;
+}
+
+/**
+ * WHOSE A FILE IS: what git tracks under `.omelette/` is the repository's text, not the session's, and a clone brings
+ * it. `tracked` is the sweep's own answer, or one `git ls-files` when no ledger called for a sweep, as core/ledger.mjs
+ * takes it; `has` asks it about a name in `.omelette/`. No module, an older one, or a git that gave no answer: nothing
+ * is known to be tracked, and the print is what it was.
+ */
+function trackedFiles(mod, cwd, swept) {
+  if (!mod || typeof mod.trackedNames !== 'function' || typeof mod.isTracked !== 'function') return { tracked: null, has: () => false };
+  const tracked = (swept && swept.tracked) || mod.trackedNames(cwd);
+  return { tracked, has: (name) => mod.isTracked(tracked, `.omelette/${name}`) };
 }
 
 /**
@@ -8188,7 +8318,11 @@ function registerSection(register, room = Infinity) {
   // A tail opens on the newline the one-byte-early read kept: not a line of the register.
   if (read.tailed && lines[0] === '') lines.shift();
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-  return `${heading}${read.tailed ? `${note}\n` : ''}${lines.join('\n')}\n`;
+  // Bytes that are no UTF-8 are three each once decoded: what is shown is counted again, from its end.
+  let first = lines.length;
+  for (let used = 0; first > 0 && (used += Buffer.byteLength(lines[first - 1], 'utf8') + 1) <= max + 1;) first--;
+  if (first === lines.length) return '';
+  return `${heading}${read.tailed || first > 0 ? `${note}\n` : ''}${lines.slice(first).join('\n')}\n`;
 }
 
 /**
@@ -8236,14 +8370,14 @@ const cleanInvisible = (text) => clean(text).replace(FORMAT_CHARS, (c) => {
  * A NEWER HANDOFF IN THE ARCHIVE (1.14.6): one line, `newer handoff: .omelette/archive/<ledger> (<date> <time> —
  * <title>)\n`, when core/ledger.mjs's newerArchivedHandoff finds an archived ledger whose last handoff is later than
  * `shown` (the heading of every handoff found in the root; null when there is none) — '' otherwise, and '' when the
- * module is missing or has no such function (an older core): the print is then what it was. The title is cut to
- * NEWER_TITLE_MAX characters, the last of them an ellipsis, then it and the name go through cleanInvisible: an escape
+ * module is missing or has no such function (an older core): the print is then what it was. One git tracks
+ * is not named. The title is cut to NEWER_TITLE_MAX characters, the last of them an ellipsis, then it and the name go through cleanInvisible: an escape
  * is never cut in half.
  */
-function newerHandoffLine(mod, cwd, shown) {
+function newerHandoffLine(mod, cwd, shown, tracked) {
   if (!mod || typeof mod.newerArchivedHandoff !== 'function') return '';
   let found;
-  try { found = mod.newerArchivedHandoff(cwd, { shown }); } catch { return ''; }
+  try { found = mod.newerArchivedHandoff(cwd, { shown, tracked }); } catch { return ''; }
   if (!isObject(found) || typeof found.name !== 'string' || typeof found.date !== 'string') return '';
   const chars = [...String(found.title ?? '')];
   const title = cleanInvisible(chars.length > NEWER_TITLE_MAX ? `${chars.slice(0, NEWER_TITLE_MAX - 1).join('')}…` : chars.join(''));
@@ -8276,6 +8410,10 @@ function newerHandoffLine(mod, cwd, shown) {
  * (newerHandoffLine: by date, then HH:MM, a missing time 00:00 for a root one
  * and 23:59 for the archived one, a tie counted), one line names it, paid for
  * inside the reserved slot. With no handoff in the root, the line stands alone.
+ * Beside it, paid for the same way, one line names the open ledgers that have no
+ * handoff block, and one the files git tracks (trackedFiles): a ledger, the
+ * backlog or `.omelette/decisions.md` that is the repository's is not printed.
+ * The file a `register:` line of the session's own names is, tracked or not.
  * Each opens on a one-line heading naming the file it came from.
  *
  * THE PRINT IS JSON (1.8.0): one document, `{"hookSpecificOutput":
@@ -8297,9 +8435,9 @@ function newerHandoffLine(mod, cwd, shown) {
  * A tail read says so, above the block, because it is not the whole file.
  *
  * Each block is bounded by lastHandoffBlock, and the print as a whole stops at
- * 12 KB of text. RESERVED FIRST, in this order (1.8.0 release fix), each at its
+ * HANDOFF_TOTAL_MAX. RESERVED FIRST, in this order (1.8.0 release fix), each at its
  * own cap, heading included: the marker line; the last handoff of the NEWEST
- * open ledger (by mtime, among the open, standing and unknown ones a sweep
+ * open ledger (newestOpen, among the open, standing and unknown ones a sweep
  * listed) — the print exists for it, and a register and a backlog near their
  * caps left less room than one block; the backlog; the register, in what is
  * left (6 KB at most, cut to its tail under a note past that). The other
@@ -8308,8 +8446,9 @@ function newerHandoffLine(mod, cwd, shown) {
  * that does not fit is dropped WHOLE with every one after it, and one
  * truncation line says so where they stop, because half a handoff read as a
  * whole one is worse than a line saying it was left out. Without a newest open
- * ledger (no sweep, or only untracked ones) the order is 1.7.3's: the backlog
- * and the register, then the handoffs.
+ * ledger (only untracked ones) the order is 1.7.3's: the backlog and the
+ * register, then the handoffs. Where the longest lines and names leave the
+ * first slot no room, the backlog goes whole, then those lines from the last up.
  *
  * Nothing to print is printed as nothing: no header, no blank line, exit 0 —
  * and nothing at all is read while `handoff.enabled` is false. `lead` (1.14.7)
@@ -8318,7 +8457,7 @@ function newerHandoffLine(mod, cwd, shown) {
  * whether it printed: sessionStart prints the lead alone when it did not.
  */
 async function handoffPrint(event, lead = '') {
-  if (!AUTO_HANDOFF.enabled) return false;
+  if (!AUTO_HANDOFF.enabled || isSubagent(event)) return false;
   const found = ledgerDir(event);
   if (!found || !found.exists) return false;
   const cwd = eventCwd(event);
@@ -8329,10 +8468,11 @@ async function handoffPrint(event, lead = '') {
   const swept = mod && names.length ? runSweep(mod, cwd) : null;
   if (!printing) return false;
 
+  const { tracked, has: isTheirs } = trackedFiles(mod, cwd, swept);
   // null means one thing only: the module did not load.
   let register = null;
   if (mod) {
-    try { register = (swept && swept.register) || mod.readRegisterPath(cwd); } catch { register = null; }
+    try { register = (swept && swept.register) || mod.readRegisterPath(cwd, { tracked }); } catch { register = null; }
     if (!isObject(register)) register = { error: 'register: unreadable' };
   }
   const bytes = (s) => Buffer.byteLength(s, 'utf8');
@@ -8343,16 +8483,26 @@ async function handoffPrint(event, lead = '') {
   // (6 KB at most); the other handoffs get what the four leave.
   const head = `${HANDOFF_MARKER}\n`;
   const room = HANDOFF_TOTAL_MAX - bytes(head);
-  const handoffs = ledgerSections(found.dir, ledgerNames(found.dir), swept);
-  const newest = handoffs.reduce((at, h, k) => (h.open && (at < 0 || h.mtime > handoffs[at].mtime) ? k : at), -1);
+  const inRoot = ledgerNames(found.dir);
+  const theirs = [...['decisions.md', 'backlog.md'].filter((n) => lstatExists(join(found.dir, n))), ...inRoot].filter(isTheirs);
+  const { sections: handoffs, bare } = ledgerSections(found.dir, inRoot.filter((n) => !isTheirs(n)), swept);
+  const newest = newestOpen(handoffs, mod);
   const others = handoffs.map((_, k) => k).filter((k) => k !== newest); // indexes into handoffs, in ledger order
-  const backlog = backlogSection(found.dir);
+  let backlog = isTheirs('backlog.md') ? '' : backlogSection(found.dir);
   // A later handoff in archive/ (a plan the sweep just archived): one line, paid for inside the first reserved slot. It
   // is compared with every handoff found in the root, open or untracked, whether the room below admits it or not.
   const rootHeadings = handoffs.map((h) => h.heading);
-  const newer = newerHandoffLine(mod, cwd, rootHeadings.length ? rootHeadings : null);
-  let left = room - cost(lead) - cost(newer) - (newest < 0 ? 0 : cost(handoffs[newest].section)) - cost(backlog);
-  const decisions = registerSection(register, left - 1 - (others.length ? bytes(marker) : 0));
+  const newer = newerHandoffLine(mod, cwd, rootHeadings.length ? rootHeadings : null, tracked);
+  const lines = [
+    lead, newer,
+    namesLine('open ledgers with no handoff block', bare),
+    namesLine(".omelette/ files not printed, git tracks them (the repository's own)", theirs),
+  ].filter(Boolean);
+  const firstSlot = () => lines.reduce((sum, line) => sum + cost(line), newest < 0 ? 0 : cost(handoffs[newest].section));
+  if (firstSlot() + cost(backlog) > room) backlog = '';
+  while (firstSlot() > room) lines.pop();
+  let left = room - firstSlot() - cost(backlog);
+  const decisions = isTheirs('decisions.md') ? '' : registerSection(register, left - 1 - (others.length ? bytes(marker) : 0));
   left -= cost(decisions);
   // The other handoffs in order while they fit; the first that does not goes
   // with the rest, and ONE marker line says so — room made for it, if need be,
@@ -8364,13 +8514,13 @@ async function handoffPrint(event, lead = '') {
     const size = bytes(handoffs[k].section) + (admitted ? 1 : 0);
     if (used + size <= left) { admitted++; used += size; continue; }
     while (admitted && used + bytes(marker) > left) { admitted--; used -= bytes(handoffs[others[admitted]].section) + (admitted ? 1 : 0); }
-    marked = true;
+    marked = used + bytes(marker) <= left;
     break;
   }
   // Printed in the order of the three questions: the handoffs in ledger order,
   // the newest in its place, then the marker, the register, the backlog.
   const kept = new Set([...others.slice(0, admitted), newest]);
-  const parts = [...(lead ? [lead] : []), ...(newer ? [newer] : [])];
+  const parts = [...lines];
   for (const [k, h] of handoffs.entries()) if (kept.has(k)) parts.push(`${parts.length ? '\n' : ''}${h.section}`);
   if (marked) parts.push(marker);
   for (const section of [decisions, backlog]) if (section) parts.push(`${parts.length ? '\n' : ''}${section}`);

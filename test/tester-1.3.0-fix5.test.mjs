@@ -81,26 +81,26 @@ test('SessionStart: a `## Handoff` inside a ~~~md fence is an example — the pr
 test('SessionStart: a real `## Handoff` after a closed fence is restored verbatim', () => {
   const g = guard();
   const p = project(g, 'real-after');
-  appendFileSync(p.ledger(), '\n~~~md\n## Handoff\nexample only\n~~~\n\n## Handoff 2026-09-24T12:05Z\nWhere it stands: T5 in review.\n');
+  appendFileSync(p.ledger(), '\n~~~md\n## Handoff\nexample only\n~~~\n\n## Handoff (2026-09-24T12:05Z)\nWhere it stands: T5 in review.\n');
   const printed = restored(g, p);
   assert.equal(printed, [
     '--- ledger-fix5.md · last handoff ---',
-    '## Handoff 2026-09-24T12:05Z',
+    '## Handoff (2026-09-24T12:05Z)',
     'Where it stands: T5 in review.',
     '',
   ].join('\n'), 'SessionStart must restore the real block, not stay silent');
 });
 
-// ── Case 3: a fence opened with ``` and "closed" by ~~~ never closes ──
+// ── Case 3: a fence opened with ``` and "closed" by ~~~ never closes, and what never closes hides nothing ──
 
-test('SessionStart: a fence opened with ``` is not closed by ~~~ — everything after it stays text, forever', () => {
+test('SessionStart: a fence opened with ``` is not closed by ~~~ — it never closes, so the heading after it counts', () => {
   const g = guard();
   const p = project(g, 'mismatched-open');
-  // The ~~~ line does not close a ``` fence; a real heading placed after it is
-  // still inside the (never-closed) fence and must stay hidden.
-  appendFileSync(p.ledger(), '\n```md\n## Handoff\nexample only\n~~~\n\n## Handoff 2026-09-24T12:07Z\nWhere it stands: still inside.\n');
+  // The ~~~ line does not close a ``` fence, so nothing does: the opener is
+  // text, as core/ledger.mjs reads it, and the last heading is the handoff.
+  appendFileSync(p.ledger(), '\n```md\n## Handoff\nexample only\n~~~\n\n## Handoff (2026-09-24T12:07Z)\nWhere it stands: below it.\n');
   const printed = restored(g, p);
-  assert.equal(printed, '', 'nothing inside an unclosed fence is a handoff, however far it runs');
+  assert.equal(printed, '--- ledger-fix5.md · last handoff ---\n## Handoff (2026-09-24T12:07Z)\nWhere it stands: below it.\n');
 });
 
 // ── Case 4: a fence closed by a longer run of the same character closes ──
@@ -108,11 +108,11 @@ test('SessionStart: a fence opened with ``` is not closed by ~~~ — everything 
 test('SessionStart: a ``` fence closed by a longer run of backticks (````) closes — the heading after it counts', () => {
   const g = guard();
   const p = project(g, 'longer-close');
-  appendFileSync(p.ledger(), '\n```md\n## Handoff\nexample only\n````\n\n## Handoff 2026-09-24T12:06Z\nWhere it stands: after the longer close.\n');
+  appendFileSync(p.ledger(), '\n```md\n## Handoff\nexample only\n````\n\n## Handoff (2026-09-24T12:06Z)\nWhere it stands: after the longer close.\n');
   const printed = restored(g, p);
   assert.equal(printed, [
     '--- ledger-fix5.md · last handoff ---',
-    '## Handoff 2026-09-24T12:06Z',
+    '## Handoff (2026-09-24T12:06Z)',
     'Where it stands: after the longer close.',
     '',
   ].join('\n'));
@@ -131,11 +131,11 @@ test('SessionStart: \\r\\n line breaks — a fenced example still hides, a real 
 
   const realAfter = project(g, 'crlf-real-after');
   appendFileSync(realAfter.ledger(), CRLF + '```md' + CRLF + '## Handoff' + CRLF + 'example only' + CRLF + '```' + CRLF + CRLF
-    + '## Handoff 2026-09-24T12:05Z' + CRLF + 'Where it stands: T5 in review, CRLF.' + '\n');
+    + '## Handoff (2026-09-24T12:05Z)' + CRLF + 'Where it stands: T5 in review, CRLF.' + '\n');
   const printed2 = restored(g, realAfter);
   assert.equal(printed2, [
     '--- ledger-fix5.md · last handoff ---',
-    '## Handoff 2026-09-24T12:05Z',
+    '## Handoff (2026-09-24T12:05Z)',
     'Where it stands: T5 in review, CRLF.',
     '',
   ].join('\n'), '\\r\\n: SessionStart must restore the real block');
@@ -161,7 +161,7 @@ test('SessionStart: U+2028 line breaks — a real heading after the closed fence
   const SEP = ' ';
   const p = project(g, 'u2028-real-after');
   appendFileSync(p.ledger(), SEP + '```md' + SEP + '## Handoff' + SEP + 'example only' + SEP + '```' + SEP + SEP
-    + '## Handoff 2026-09-24T12:05Z' + SEP + 'Where it stands: T5 in review, U+2028.\n');
+    + '## Handoff (2026-09-24T12:05Z)' + SEP + 'Where it stands: T5 in review, U+2028.\n');
   const printed = restored(g, p);
   // The same promise Case 2 and Case 5 check for \n and \r\n.
   assert.notEqual(printed, '', 'U+2028: a real heading past the closed fence must be restored');

@@ -60,18 +60,18 @@ test('the same day without times: the shown counts 00:00 and the archived 23:59,
   assert.equal(print(g, p.dir), `${LINE}\n${lane('## Handoff (2026-12-05 21:03 — lane)')}`);
 });
 
-test('an open ledger without a handoff, and a root with no ledger at all: the line stands alone', () => {
+test('an open ledger without a handoff is named after the line, and with no ledger in the root it stands alone', () => {
   const g = guard();
   const p = project({ git: false });
   p.write('.omelette/ledger-lane.md', ledger('main', '- 2026-12-05 tried: x — failed — y'));
   p.write('.omelette/archive/ledger-gate.md', GATE('## Handoff (2026-12-05 21:03 — gate-tells merged)'));
-  assert.equal(print(g, p.dir), LINE);
+  assert.equal(print(g, p.dir), `${LINE}open ledgers with no handoff block: ledger-lane.md\n`);
   const empty = project({ git: false });
   empty.write('.omelette/archive/ledger-gate.md', GATE('## Handoff (2026-12-05 21:03 — gate-tells merged)'));
   assert.equal(print(g, empty.dir), LINE);
 });
 
-test('the line is paid for inside the reserved slot: a print at its 12 KB keeps it, the newest handoff after it', () => {
+test('the line is paid for inside the reserved slot: a print at its cap keeps it, the newest handoff after it', () => {
   const p = project({ git: false });
   const block = (tag) => [`## Handoff (2026-11-04 — ${tag})`, ...Array.from({ length: 39 }, (_, i) => `${tag[0].repeat(99)}${i % 10}`)];
   const a = p.write('.omelette/ledger-a.md', ledger('main', ...block('alpha')));
@@ -82,7 +82,7 @@ test('the line is paid for inside the reserved slot: a print at its 12 KB keeps 
   p.write('.omelette/backlog.md', ['| # | What |', '|---|---|', ...Array.from({ length: 60 }, (_, i) => `| ${i} | ${'y'.repeat(60)} |`), ''].join('\n'));
   p.write('.omelette/archive/ledger-old.md', GATE('## Handoff (2026-11-05 — release out)'));
   const out = print(guard(), p.dir);
-  assert.ok(Buffer.byteLength(PRINT_MARKER + out, 'utf8') <= 12 * 1024, `${Buffer.byteLength(PRINT_MARKER + out, 'utf8')} bytes`);
+  assert.ok(Buffer.byteLength(PRINT_MARKER + out, 'utf8') <= 9500, `${Buffer.byteLength(PRINT_MARKER + out, 'utf8')} bytes`);
   assert.ok(out.startsWith(`newer handoff: .omelette/archive/ledger-old.md (2026-11-05 — release out)\n\n--- ledger-a.md · last handoff ---\n${block('alpha').join('\n')}\n`), out.slice(0, 300));
 });
 
