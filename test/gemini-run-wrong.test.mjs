@@ -80,6 +80,7 @@ test('parseAgyResult: the envelope is found with lines before it, after it and a
       assert.deepEqual([got && got.status, got && got.response], ['ERROR', 'half'], out);
     }
   }
+  assert.equal(parseAgyResult('A new agy is out\n{"status":"ERROR","error":"RESOURCE_EXHAUSTED"}').error, 'RESOURCE_EXHAUSTED');
   // A run of lines to the end that is no pretty print.
   assert.equal(parseAgyResult('notice\n{"status":"ERROR",\n"response":"x"}').status, 'ERROR');
   // So a failed run is a failed run to both readers.

@@ -27,8 +27,8 @@ function objectIn(text) {
   try { return JSON.parse(text); } catch { return null; }
 }
 
-/** Is this object, found among other lines, agy's own? It has one of agy's words (SUCCESS, ERROR, TIMEOUT) as its `status`, and an answer or a conversation beside it: a reply a plain text quotes (`{"status":"OK"}`) and a log line have not. */
-const isEnvelope = (o) => !!o && typeof o.status === 'string' && /^[A-Z][A-Z_]*$/.test(o.status) && ['response', 'conversation_id'].some((k) => typeof o[k] === 'string');
+/** Is this object, found among other lines, agy's own? It has one of agy's words (SUCCESS, ERROR, TIMEOUT) as its `status`, and an answer, an error or a conversation beside it: a reply a plain text quotes (`{"status":"OK"}`) and a log line have not. */
+const isEnvelope = (o) => !!o && typeof o.status === 'string' && /^[A-Z][A-Z_]*$/.test(o.status) && ['response', 'error', 'conversation_id'].some((k) => typeof o[k] === 'string');
 
 /** The most objects looked at, from the end: each look may read the rest of the output. */
 const OPENERS_MAX = 100;
