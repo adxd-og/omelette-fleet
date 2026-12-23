@@ -584,9 +584,10 @@ test('codex_research: an absolute `cwd` is passed as -C and is where the run hap
  * `answer` (`<CWD>` substituted), and optionally hangs afterwards so the
  * unit's own timeout hard-kills it. `silent` prints nothing at all — the run
  * that saved a file and was killed before it said anything. `saveAs` names the
- * files it writes, in order, each dated later than the one before it.
+ * files it writes, in order, each dated later than the one before it, and
+ * `emptied` the one of them left with no byte.
  */
-function fakeImageRun({ dir, name, argvLog, writeImage, saveAs = ['image.png'], answer = '', narration = 0, hangMs = 0, silent = false }) {
+function fakeImageRun({ dir, name, argvLog, writeImage, saveAs = ['image.png'], answer = '', narration = 0, hangMs = 0, silent = false, emptied = '' }) {
   const fake = join(dir, name);
   writeFileSync(fake, [
     'import { utimesSync, writeFileSync } from "node:fs";',
@@ -596,7 +597,7 @@ function fakeImageRun({ dir, name, argvLog, writeImage, saveAs = ['image.png'], 
     `  writeFileSync(${JSON.stringify(argvLog)}, JSON.stringify(args));`,
     '  const cwd=args[args.indexOf("-C")+1];',
     `  ${JSON.stringify(writeImage ? saveAs : [])}.forEach((f, i) => {`,
-    '    writeFileSync(join(cwd, f), "PNG");',
+    `    writeFileSync(join(cwd, f), f === ${JSON.stringify(emptied)} ? "" : "PNG");`,
     '    const at = Date.now() / 1000 + i * 10; utimesSync(join(cwd, f), at, at);',
     '  });',
     '  const line=(o)=>process.stdout.write(JSON.stringify(o)+"\\n");',
@@ -667,6 +668,21 @@ test('codex_image: a hard-killed run answers with the file it had already saved 
   const snap2 = JSON.parse(readFileSync(join(mute, `status-codex-${process.pid}.json`), 'utf8'));
   assert.equal(snap2.lastEvent.status, 'ok');
   assert.equal(snap2.lastEvent.partial, true);
+});
+
+test('codex_image: an empty image.png is no image: another file answers, and with none the error says it is empty', async () => {
+  for (const [others, want] of [[['cat.png'], 'cat.png'], [[], null]]) {
+    const dir = mkdtempSync(join(tmpdir(), 'omelette-codex-img-empty-'));
+    const argvLog = join(dir, 'argv.json');
+    const fake = fakeImageRun({ dir, name: 'fake-img-empty.mjs', argvLog, writeImage: true, saveAs: ['image.png', ...others], emptied: 'image.png', answer: 'Done.' });
+    writeFileSync(join(dir, 'fleet.config.json'), JSON.stringify({ units: { codex: { timeoutS: 30 } } }));
+    const r = await wrapCodex({ ...process.env, OMELETTE_HOME: dir, CODEX_BIN: process.execPath }, fake)
+      .callTool('codex_image', { prompt: 'a cat' });
+    const argv = JSON.parse(readFileSync(argvLog, 'utf8'));
+    if (want) assert.equal(r.text, join(argv[argv.indexOf('-C') + 1], want));
+    else assert.match(r.text, /without a saved image on disk \(the image file it saved is empty \(0 bytes\)\)/);
+    assert.equal(r.isError, want ? undefined : true);
+  }
 });
 
 test('codex_image: an image saved under another name is the artifact, and image.png wins over a newer one (U7)', async () => {

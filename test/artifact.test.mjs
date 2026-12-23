@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MTIME_SKEW_MS, artifactMiss, extractImagePath, newestImage } from '../core/artifact.mjs';
@@ -39,6 +39,65 @@ test('extractImagePath: the markup around an existing path is dropped, the same 
   writeFileSync(odd, 'PNG');
   assert.equal(extractImagePath(`Saved: **${odd}**`), odd);
   assert.equal(extractImagePath(`Saved: ${odd}`), odd);
+});
+
+test('extractImagePath: a path with a space is found as the whole line, after a label or a list mark, quoted, in backticks or a link, and %20 is decoded', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'omelette-artifact-'));
+  const P = join(dir, 'my new cat.png');
+  writeFileSync(P, 'PNG');
+  const coded = P.replaceAll(' ', '%20');
+  const written = [P, `${P}.`, `**${P}**`, `Saved to "${P}".`, `Saved to '${P}'`, `Saved: \`${P}\``, `file://${P}`, `\`file://${P}\``, `see file://${coded}`, `[i](file://${coded})`, `at ${coded}.`, `[i](${P})`, `- ${P}`, `Path: ${P}`];
+  assert.deepEqual(written.map((w) => [w, extractImagePath(`Done.\n${w}\nEnjoy.`)]), written.map((w) => [w, P]));
+  assert.deepEqual(written.map((w) => extractImagePath(w, P)), written.map(() => ''), "an edit's source, however written");
+  // The last one named still wins, whichever way each is written.
+  const last = join(dir, 'last.png');
+  writeFileSync(last, 'PNG');
+  assert.equal(extractImagePath(`"${P}" then ${last}`), last);
+  assert.equal(extractImagePath(`${last} then "${P}"`), P);
+  // A name that holds a literal %20 is that file.
+  const literal = join(dir, 'a%20b.png');
+  writeFileSync(literal, 'PNG');
+  assert.equal(extractImagePath(`at ${literal}`), literal);
+  // The gates hold for these spellings too: on disk, of this run, an image.
+  assert.equal(extractImagePath(`"${join(dir, 'no such.png')}"`), '');
+  writeFileSync(join(dir, 'my notes.txt'), 'x');
+  assert.equal(extractImagePath(join(dir, 'my notes.txt')), '');
+  utimesSync(P, new Date(Date.now() - 60000), new Date(Date.now() - 60000));
+  assert.equal(extractImagePath(P, '', Date.now()), '');
+});
+
+test("extractImagePath: an edit's source is recognised by its real-path spelling", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-artifact-')));
+  mkdirSync(join(dir, 'real'));
+  symlinkSync(join(dir, 'real'), join(dir, 'alias'), 'dir');
+  writeFileSync(join(dir, 'real', 's.jpg'), 'JPEG');
+  assert.equal(extractImagePath(`Edited ${join(dir, 'real', 's.jpg')}`, join(dir, 'alias', 's.jpg')), '');
+});
+
+test('extractImagePath / newestImage: an empty file and one with a control character in its path are no artifact, and each says why', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'omelette-artifact-'));
+  const good = join(dir, 'good.png');
+  const empty = join(dir, 'empty.png');
+  const odd = join(dir, 'odd\u0007.png');
+  writeFileSync(good, 'PNG');
+  for (const [p, bytes, why] of [[empty, '', /empty \(0 bytes\)$/], [odd, 'PNG', /control character in its path: .*odd\\x07\.png$/]]) {
+    writeFileSync(p, bytes);
+    for (const find of [(faults) => extractImagePath(`Saved ${p}`, '', 0, faults), (faults) => newestImage(dir, 0, faults)]) {
+      const faults = [];
+      assert.notEqual(find(faults), p);
+      assert.equal(faults.length, 1);
+      assert.match(faults[0], why);
+    }
+    // A whole image beside it is still found.
+    assert.equal(newestImage(dir), good);
+    assert.equal(extractImagePath(`Saved ${good}, then ${p}`), good);
+    rmSync(p);
+  }
+  // An edit's source is no fault of the run's.
+  writeFileSync(empty, '');
+  const faults = [];
+  assert.equal(extractImagePath(`Read ${empty}`, empty, 0, faults), '');
+  assert.deepEqual(faults, []);
 });
 
 test('extractImagePath: only an IMAGE file counts, and only one the run itself wrote', () => {

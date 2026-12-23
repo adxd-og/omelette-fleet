@@ -818,12 +818,12 @@ const savedBefore = (res) => (res.killed || res.cancelled || res.capped || res.s
  * explains it when the run had one; a path the model asserted but never wrote
  * is not an artifact, which is what extractImagePath's stat is for.
  */
-function imageAnswer(ctx, out, res, artifact) {
+function imageAnswer(ctx, out, res, artifact, faults) {
   // A non-zero exit is the third way a run does not finish, and interpretGrok
   // carries that one in the TEXT alone — which the bare-path contract drops.
-  const partial = !!(out && typeof out === 'object' && out.partial) || unfinishedRun(res);
+  const partial = !!(out && typeof out === 'object' && out.partial) || faults.length > 0 || unfinishedRun(res);
   if (artifact) return { text: artifact, ...(partial ? { partial: true } : {}) };
-  const miss = artifactMiss('grok', res, { outputCap: ctx.cfg.outputCap, timeoutS: ctx.cfg.timeoutS });
+  const miss = [...faults.slice(0, 1), artifactMiss('grok', res, { outputCap: ctx.cfg.outputCap, timeoutS: ctx.cfg.timeoutS })].filter(Boolean).join('; ');
   throw new Error(
     `image run finished without a saved image path on disk${miss ? ` (${miss})` : ''}${res.killed ? '' : ` — ${exitNote(res)}`}${savedBefore(res)}. Raw output: `
     + printable((runText(out) || '(empty)').slice(-1000)),
@@ -844,19 +844,20 @@ async function runImage(ctx, { prompt, tools, source = '' }) {
   // merely named, never one it saved (core/artifact.mjs).
   const since = Date.now();
   let artifact = '';
+  const faults = [];
   try {
     const { out, res } = await runGrokRaw(ctx, { prompt, cwd, tools, maxTurns: ctx.cfg.imageMaxTurns });
-    artifact = extractImagePath(runText(out), source, since) || newestImage(cwd, since);
-    return imageAnswer(ctx, out, res, artifact);
+    artifact = extractImagePath(runText(out), source, since, faults) || newestImage(cwd, since, faults);
+    return imageAnswer(ctx, out, res, artifact, faults);
   } catch (e) {
     // A run that failed after it had saved the image here: the file is what the call paid for.
-    artifact = newestImage(cwd, since);
+    artifact = newestImage(cwd, since, faults);
     if (!artifact) throw e;
     ctx.log(`grok image · artifact=${artifact} (the run itself failed: ${(e && e.message) || e})`);
     return { text: artifact, partial: true };
   } finally {
-    // One rmdir when an image is in it: the directory stays with its image, and with the path just answered.
-    releaseWorkDir(cwd, { ifEmpty: artifact.includes(`/${basename(cwd)}/`) || newestImage(cwd, since) !== '' });
+    // One rmdir when an image is in it, one no answer can name too: the directory stays with its image, and with the path just answered.
+    releaseWorkDir(cwd, { ifEmpty: artifact.includes(`/${basename(cwd)}/`) || newestImage(cwd, since, faults) !== '' || faults.length > 0 });
   }
 }
 

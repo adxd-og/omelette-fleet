@@ -56,7 +56,19 @@ const MAX_SCAN_DEPTH = 3;
  */
 export const MTIME_SKEW_MS = 5000;
 
-export function newestImage(dir, since = 0) {
+/**
+ * Why an image file on disk is no artifact all the same, or ''. An empty file is
+ * no image; a control character would reach the answer, which is the bare path,
+ * so the error spells it `\x1b` instead.
+ */
+function imageFault(p, st) {
+  if (st.size === 0) return 'the image file it saved is empty (0 bytes)';
+  if (!/\p{Cc}/u.test(p)) return '';
+  const spelled = p.replace(/\p{Cc}/gu, (c) => `\\x${c.codePointAt(0).toString(16).padStart(2, '0')}`);
+  return `the image it saved has a control character in its path: ${spelled}`;
+}
+
+export function newestImage(dir, since = 0, faults = []) {
   let newest = '';
   let newestMs = -1;
   const walk = (d, depth) => {
@@ -69,6 +81,8 @@ export function newestImage(dir, since = 0) {
       if (st.isSymbolicLink()) continue;
       if (st.isDirectory()) { if (depth < MAX_SCAN_DEPTH) walk(p, depth + 1); continue; }
       if (!st.isFile() || !IMAGE_EXT_RE.test(name) || st.mtimeMs < since - MTIME_SKEW_MS) continue;
+      const fault = imageFault(p, st);
+      if (fault) { faults.push(fault); continue; }
       if (st.mtimeMs > newestMs) { newestMs = st.mtimeMs; newest = p; }
     }
   };
@@ -76,9 +90,36 @@ export function newestImage(dir, since = 0) {
   return newest;
 }
 
+/** The longest text taken for a path: past every system's own limit, percent-encoding included. */
+const PATH_TEXT_MAX = 4096;
+
+/**
+ * What a line may name as a path, the last-ending first: the line from its first
+ * path on (all of it, or what follows a label or a list mark), what stands in
+ * quotes, backticks or a Markdown link (all may hold spaces), and every token
+ * without a space. Of two that end together the longer comes first.
+ */
+function pathsNamedIn(line) {
+  const found = [];
+  const add = (at, raw) => { if (raw.length <= PATH_TEXT_MAX) found.push({ at, end: at + raw.length, raw }); };
+  const rest = /(?:^|[\s*_~<>|])((?:file:\/\/)?\/.*)$/.exec(line);
+  if (rest) add(line.length - rest[1].length, rest[1]);
+  for (const m of line.matchAll(/(["'`])((?:file:\/\/)?\/.*?)\1/g)) add(m.index + 1, m[2]);
+  for (const m of line.matchAll(/\]\(((?:file:\/\/)?\/[^()]*)\)/g)) add(m.index + 2, m[1]);
+  for (const m of line.matchAll(/\/[^\s"'`)\]]+/g)) add(m.index, m[0]);
+  return found.sort((a, b) => b.end - a.end || a.at - b.at).map((f) => f.raw);
+}
+
+/** The paths such a text can mean: as written, less the markup after it, and with its `%20`s decoded. */
+function pathSpellings(raw) {
+  const p = raw.replace(/^file:\/\//, '').replace(/[\s.,;:!?*_~<>|]+$/, '').replace(/^\/{2,}/, '/');
+  if (!p.includes('%')) return [p];
+  try { return [p, decodeURIComponent(p)]; } catch { return [p]; }
+}
+
 /**
  * Pull the saved-artifact path out of an image run's output: scan for
- * absolute-path tokens, keep the LAST one that is an IMAGE FILE THIS RUN WROTE
+ * absolute paths (pathsNamedIn), keep the LAST one that is an IMAGE FILE THIS RUN WROTE
  * (the final answer wins over narration), never return `excludePath` (an edit's
  * source image). Returns '' when nothing on disk matches — which is the signal
  * that the run produced no artifact, however confident its prose was.
@@ -93,21 +134,25 @@ export function newestImage(dir, since = 0) {
  * @param {string} text raw stdout / final message from the run
  * @param {string} [excludePath] a path that must never be returned
  * @param {number} [since] epoch ms: a file older than this is not this run's
+ * @param {string[]} [faults] takes the clause of each file passed over as empty or badly named (imageFault)
  * @returns {string} an absolute path to an existing image file, or ''
  */
-export function extractImagePath(text, excludePath = '', since = 0) {
-  const tokens = (text || '').match(/\/[^\s"'`)\]]+/g) || [];
+export function extractImagePath(text, excludePath = '', since = 0, faults = []) {
   // The source is known by its file, not by its spelling: `//x`, `/./x` and another letter case name it too.
   let source = null;
   try { source = excludePath ? statSync(excludePath) : null; } catch { /* gone: its spelling alone tells */ }
-  for (let i = tokens.length - 1; i >= 0; i--) {
-    const p = tokens[i].replace(/[.,;:!?*_~<>|]+$/, '').replace(/^\/{2,}/, '/');
-    if (!p || p === excludePath || !IMAGE_EXT_RE.test(p)) continue;
-    try {
-      const st = statSync(p);
-      if (source && st.dev === source.dev && st.ino === source.ino) continue;
-      if (st.isFile() && st.mtimeMs >= since - MTIME_SKEW_MS) return p;
-    } catch { /* not on disk */ }
+  for (const line of (text || '').split(/\r?\n/).reverse()) {
+    for (const p of pathsNamedIn(line).flatMap(pathSpellings)) {
+      if (!p || p === excludePath || !IMAGE_EXT_RE.test(p)) continue;
+      try {
+        const st = statSync(p);
+        if (source && st.dev === source.dev && st.ino === source.ino) continue;
+        if (!st.isFile() || st.mtimeMs < since - MTIME_SKEW_MS) continue;
+        const fault = imageFault(p, st);
+        if (!fault) return p;
+        if (!faults.includes(fault)) faults.push(fault);
+      } catch { /* not on disk */ }
+    }
   }
   return '';
 }

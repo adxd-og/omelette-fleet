@@ -75,3 +75,13 @@ test('an image the CLI saved in that directory is the answer and stays on disk, 
     assert.equal(realpathSync(r.text), join(grok.seen().cwd, 'made.jpg'));
   }
 });
+
+test('an empty image is no image: the error says so and its directory stays; beside a whole one the answer is partial', async () => {
+  const alone = fakeGrok('writeFileSync("cat.jpg", ""); process.stdout.write("Saved it.");');
+  const r = await alone.call('grok_image');
+  assert.equal(r.isError, true, r.text);
+  assert.match(r.text, /the image file it saved is empty \(0 bytes\)/);
+  assert.ok(existsSync(join(alone.seen().cwd, 'cat.jpg')));
+  const beside = fakeGrok('writeFileSync("cat.jpg", ""); writeFileSync(saved, "JPEG"); process.stdout.write(`Saved ${saved}, then ${process.cwd()}/cat.jpg`);');
+  assert.equal((await beside.call('grok_image')).text, beside.saved);
+});

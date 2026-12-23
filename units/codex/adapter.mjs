@@ -576,9 +576,13 @@ export default defineUnit({
         // reference the model copied there, but it needs no parsing, and it
         // survives a run ending badly after it had already saved the file.
         const wanted = join(cwd, 'image.png');
+        const faults = [];
         const saved = (said = '') => {
-          try { if (statSync(wanted).isFile()) return wanted; } catch { /* another name, or none */ }
-          return extractImagePath(said, '', since) || newestImage(cwd, since);
+          try {
+            const st = statSync(wanted);
+            if (st.isFile() && st.size > 0) return wanted;
+          } catch { /* another name, or none */ }
+          return extractImagePath(said, '', since, faults) || newestImage(cwd, since, faults);
         };
         let out;
         let res;
@@ -610,7 +614,7 @@ export default defineUnit({
         }
         const artifact = saved(out.text);
         if (!artifact) {
-          const miss = artifactMiss('codex', res, { outputCap: ctx.cfg.outputCap, timeoutS: ctx.cfg.timeoutS });
+          const miss = [...faults.slice(0, 1), artifactMiss('codex', res, { outputCap: ctx.cfg.outputCap, timeoutS: ctx.cfg.timeoutS })].filter(Boolean).join('; ');
           return {
             text: `Error: codex_image finished without a saved image on disk${miss ? ` (${miss})` : ''}. Raw output: `
               + ((out.text || '(empty)').slice(-1000)),
@@ -621,7 +625,7 @@ export default defineUnit({
         // THE BARE PATH IS THE CONTRACT: the cap/kill marker extractResult put
         // on the text stops here; `partial` carries the same fact to the feed —
         // for a non-zero exit too, whose marker the contract drops as well.
-        const partial = !!out.partial || unfinishedRun(res);
+        const partial = !!out.partial || faults.length > 0 || unfinishedRun(res);
         return { text: artifact, usage: out.usage, ...(partial ? { partial: true } : {}) };
       },
     },
