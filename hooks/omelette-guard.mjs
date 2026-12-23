@@ -28,8 +28,8 @@
  * PreCompact — the ledger's re-read stamp. A compaction is where a plan loses
  * its context, so the guard runs the ledger sweep, then stamps every
  * `.omelette/ledger-*.md` left open or untracked with a line saying it must be
- * re-read, and the handoff reminder goes to stdout for the harness to pass on if
- * it does — or, when an open ledger's last handoff is at most 30 minutes old, the
+ * re-read, and the handoff reminder goes to stdout, which Claude Code hands to
+ * whoever writes the summary — or, when an open ledger's last handoff is at most 30 minutes old, the
  * fact that it is written. A ledger the sweep found closed is finished work —
  * archived, or held in place by a collision — and nobody re-reads it. A
  * sub-agent's own compaction (its event carries `agent_id`) is not the session's:
@@ -38,10 +38,9 @@
  * SessionStart — runs the ledger sweep on every source (where `.omelette/`
  * holds a ledger; without one there is nothing to sweep), so a ledger whose
  * branch is gone is archived before a session reads it. Then, on `compact` and
- * `clear`, the other half, and the half that is PROMISED: Claude Code's hooks
- * reference says a SessionStart hook's stdout is added to the session's
- * context, where PreCompact's is documented nowhere. Those two sources lost the
- * context; a startup, a resume and a fork did not, and print nothing. The print
+ * `clear`, the other half, the one that reaches the session itself: a
+ * SessionStart hook's stdout is added to its context, where PreCompact's is the
+ * summary's instructions. Those two sources lost the context; a startup, a resume and a fork did not, and print nothing. The print
  * is three sections, bounded, in the order of the three questions a fresh
  * context asks: where the work stands (the last handoff block of each open
  * ledger, then of each untracked one), what was decided (the decisions
