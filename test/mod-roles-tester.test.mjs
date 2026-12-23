@@ -126,7 +126,7 @@ test('the value bound is VALUE\'s: 128 characters read, bare or quoted or before
   assert.deepEqual(frontmatterOf('---\nmodel: claude-opus-5-5# not a comment\n---\n'), {}, 'no whitespace before the hash: part of the value, which is no id');
 });
 
-test('the tree draws a pin and an effort flag dim, as it draws a touched record', () => {
+test('the counter draws a pin dim, as it draws a touched record, and an effort flag as a warning', () => {
   const state = [
     { type: 'spawn', at: T0, agentId: 'c1c1c1c1', role: 'omelette-coder', model: 'claude-opus-5-5' },
     { type: 'pinned', at: T0, agentId: 'c1c1c1c1', from: 'haiku', to: 'claude-opus-5-5' },
@@ -135,6 +135,5 @@ test('the tree draws a pin and an effort flag dim, as it draws a touched record'
   ].reduce(reduce, initialState(T0));
   const rows = layout(state, { columns: 52, rows: 60 });
   const noted = rows.filter((row) => row.some((segment) => /pinned|definition says/.test(segment.text)));
-  assert.equal(noted.length, 2);
-  for (const row of noted) assert.ok(row.some((segment) => /pinned|definition says/.test(segment.text) && segment.tone === 'dim'), JSON.stringify(row));
+  assert.deepEqual(noted.map((row) => row.at(-1).tone), ['dim', 'warn']);
 });

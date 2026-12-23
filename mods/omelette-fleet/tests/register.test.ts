@@ -1211,7 +1211,7 @@ describe('motion', () => {
 
     const again = await $.ui.mount({ ...PANE, plugin: PLUGIN })
 
-    expect(await again.find({ type: 'Text', text: '│ ◌ coder-medium│' }), 'the waiting glyph, no spinner').toBeDefined()
+    expect(await again.find({ type: 'Text', text: /^◌ coder-medium +waiting/ }), 'the waiting glyph, no spinner').toBeDefined()
     await again.unmount()
   })
 
@@ -1237,7 +1237,7 @@ describe('motion', () => {
     await pane.unmount()
   })
 
-  test('animate off: the tick stays at a second with an agent running, and the box shows a static ▶', { options: { autoOpen: false, animate: false } }, async ($, on) => {
+  test('animate off: the tick stays at a second with an agent running, and the order shows a static ▶', { options: { autoOpen: false, animate: false } }, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
     const world = worldOf(on)
 
@@ -1250,7 +1250,7 @@ describe('motion', () => {
 
     const pane = await $.ui.mount({ ...PANE, plugin: PLUGIN })
 
-    expect(await pane.find({ type: 'Text', text: '│ ▶ coder-medium│' })).toBeDefined()
+    expect(await pane.find({ type: 'Text', text: /^▶ coder-medium +thinking/ })).toBeDefined()
     await clock.advance(1_000)
 
     const before = world.asks
@@ -1262,7 +1262,7 @@ describe('motion', () => {
 })
 
 describe('the pane', () => {
-  test('mounted on the terminal at 71 columns it draws the frames, in the terminal\'s own elements', async ($, on) => {
+  test('mounted on the terminal at 71 columns it draws the kitchen, in the terminal\'s own elements', async ($, on) => {
     worldOf(on)
     mock.clock(on, { now: NOW })
     mock.env(on, { HOME })
@@ -1272,11 +1272,11 @@ describe('the pane', () => {
 
     const pane = await $.ui.mount({ ...PANE, plugin: PLUGIN })
 
-    expect(await pane.find({ type: 'Text', text: `${' '.repeat(27)}┌───────────────┐` }), 'the agent\'s box').toBeDefined()
-    expect(await pane.find({ type: 'Text', text: '│ ⠋ coder-medium│' }), 'the spinner\'s first frame').toBeDefined()
-    expect(await pane.find({ type: 'Text', text: '└───────────────┘ └───────────────┘ └───────────────┘ └───────────────┘' }), 'the four units\' frames').toBeDefined()
-    expect(await pane.find({ type: 'Text', text: '● orchestrator' })).toBeDefined()
-    expect(await pane.find({ type: 'Text', text: 'ctx 31% · 5h 11% · 7d 71%' })).toBeDefined()
+    expect(await pane.find({ type: 'Text', text: 'Cooking: 1 agent' }), 'the phrase').toBeDefined()
+    expect(await pane.find({ type: 'Text', text: /^⠋ coder-medium +thinking/ }), 'the order, the spinner\'s first frame').toBeDefined()
+    expect(await pane.find({ type: 'Text', text: /^· gemini +· grok +· codex +· mistral$/ }), 'the four burners').toBeDefined()
+    expect(await pane.find({ type: 'Text', text: /● orchestrator/ })).toBeDefined()
+    expect(await pane.find({ type: 'Text', text: /ctx ━━─── 31%  5h ━──── 11%  7d ━━━━─ 71%$/ })).toBeDefined()
     await pane.unmount()
   })
 
@@ -1294,7 +1294,7 @@ describe('the pane', () => {
 
       expect(svgs, surface).toHaveLength(1)
       expect(String(svgs[0]?.props.source)).toMatch(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" [^>]*>.*<\/svg>$/)
-      expect(String(svgs[0]?.props.alt)).toContain('│ ▶ coder-medium│')
+      expect(String(svgs[0]?.props.alt)).toContain('▶ coder-medium   thinking')
       expect(typeof svgs[0]?.props.width).toBe('number')
       expect(await pane.find({ type: 'Text', text: 'ctx 31% · 5h 11% · 7d 71%' }), surface).toBeDefined()
       expect(await pane.find({ type: 'Text', text: /^\d\d:\d\d:\d\d orchestrator → coder-medium · Agent$/ }), surface).toBeDefined()
@@ -1304,7 +1304,7 @@ describe('the pane', () => {
   })
 
   for (const [name, env] of [['NO_COLOR', { HOME, NO_COLOR: '1' }], ['TERM=dumb', { HOME, TERM: 'dumb' }]] as const) {
-    test(`with ${name} the frames are ASCII and no segment carries a style`, async ($, on) => {
+    test(`with ${name} the drawing is ASCII and no segment carries a style`, async ($, on) => {
       worldOf(on)
       mock.clock(on, { now: NOW })
       mock.env(on, env)
@@ -1313,9 +1313,9 @@ describe('the pane', () => {
       const pane = await $.ui.mount({ ...PANE, plugin: PLUGIN })
       const texts = await pane.findAll({ type: 'Text' })
 
-      expect(await pane.find({ type: 'Text', text: '+---------------+ +---------------+ +---------------+' })).toBeDefined()
-      expect(texts.some(text => /[─│┌┐└┘●▶]/.test(String(text.text)))).toBe(false)
-      expect(texts.some(text => text.props.color !== undefined || text.props.bold !== undefined || text.props.dimColor !== undefined)).toBe(false)
+      expect(await pane.find({ type: 'Text', text: /^stove -+$/ })).toBeDefined()
+      expect(texts.every(text => /^[\x20-\x7e]*$/.test(String(text.text)))).toBe(true)
+      expect(texts.some(text => ['color', 'backgroundColor', 'bold', 'dimColor'].some(prop => text.props[prop] !== undefined))).toBe(false)
       await pane.unmount()
     })
   }
@@ -1328,24 +1328,39 @@ describe('the pane, its colours and its rows', () => {
   /** The pane's rows: the children of the root Box, as text. */
   const rowsOf = async (pane: { drawn: () => Promise<unknown> }) => ((await pane.drawn()) as Node).children?.map(flat) ?? []
 
-  test('normal colour: live is the accent colour and bold, dim is dimColor, plain has no style', async ($, on) => {
-    worldOf(on)
+  test('each tone is the theme\'s own colour or weight, and a pixel of the cook has two colours of its own', async ($, on) => {
+    const world = worldOf(on)
+
     mock.clock(on, { now: NOW })
     mock.env(on, { HOME })
     on('agent.spawn', () => SPAWNED)
+    on('classic.SubagentStop', () => ({}))
+    on('session.measure', ($, e) => ({ changed: e.changed }))
     await $.session.start(SESSION)
+    await $.session.measure({ context: { window: 1_000_000, percent: 91 }, rateLimits: [], changed: ['context'] } as never)
     await $.agent.spawn(SPAWN as never)
 
-    const pane = await $.ui.mount({ ...PANE, plugin: PLUGIN })
-    const texts = await textsOf(pane)
-    const live = texts.filter(text => text.props.color !== undefined)
-    const dim = texts.filter(text => text.props.dimColor === true)
+    const styleOf = async (query: string | RegExp) => {
+      const pane = await $.ui.mount({ ...PANE, plugin: PLUGIN })
+      const texts = await textsOf(pane)
+      const { color, backgroundColor, bold, dimColor } = texts.filter(text => (typeof query === 'string' ? text.text === query : query.test(text.text))).at(-1)?.props ?? {}
 
-    expect(live.length).toBeGreaterThan(0)
-    expect(live.every(text => text.props.color === 'claude' && text.props.bold === true)).toBe(true)
-    expect(dim.length).toBeGreaterThan(0)
-    expect(live.some(text => text.text.includes('┬') || text.text.includes('┴') || text.text.includes('│'))).toBe(true)
-    await pane.unmount()
+      await pane.unmount()
+
+      return JSON.parse(JSON.stringify({ color, backgroundColor, bold, dimColor }))
+    }
+
+    expect(await styleOf('Cooking: 1 agent'), 'live').toEqual({ color: 'claude', bold: true })
+    expect(await styleOf('coder-medium'), 'strong').toEqual({ bold: true })
+    expect(await styleOf('stove '), 'dim').toEqual({ dimColor: true })
+    expect(await styleOf(/^─+$/), 'faint').toEqual({ color: 'subtle' })
+    expect(await styleOf(' 91%!'), 'warn').toEqual({ color: 'warning', bold: true })
+    expect(await styleOf(/^▀+$/), 'a pixel').toEqual({ color: expect.stringMatching(/^#[0-9a-f]{6}$/), backgroundColor: expect.stringMatching(/^#[0-9a-f]{6}$/) })
+    await $.classic.SubagentStop(STOP as never)
+    expect(await styleOf('Served: coder-medium, 0:00 ago'), 'ok').toEqual({ color: 'success' })
+    world.agents = [{ ...LISTED, status: 'failed' }]
+    await $.session.start(SESSION)
+    expect(await styleOf('Failed: coder-medium'), 'bad').toEqual({ color: 'error', bold: true })
   })
 
   test('the pane\'s rows come from scroll.bodyRows, else the viewport; no more rows than that', async ($, on) => {
@@ -1354,11 +1369,11 @@ describe('the pane, its colours and its rows', () => {
     mock.env(on, { HOME })
     await $.session.start(SESSION)
 
-    const small = await $.ui.mount({ ...PANE, plugin: PLUGIN, props: { ...PANE.props, bodyColumns: 80, scroll: { offset: 0, bodyRows: 4 } } })
-    const tree = await rowsOf(small)
+    const small = await $.ui.mount({ ...PANE, plugin: PLUGIN, props: { ...PANE.props, bodyColumns: 80, scroll: { offset: 0, bodyRows: 7 } } })
+    const counter = await rowsOf(small)
 
-    expect(tree.length).toBe(4)
-    expect(tree.at(-1)).toMatch(/… \+\d+/)
+    expect(counter.length).toBe(7)
+    expect(counter.at(-1)).toMatch(/… \+\d+ more/)
     await small.unmount()
 
     const viewport = await $.ui.mount({ ...PANE, plugin: PLUGIN, viewport: { columns: 180, rows: 3, isFullscreen: true }, props: { ...PANE.props, bodyColumns: 80, scroll: undefined } })
@@ -1412,7 +1427,7 @@ describe('the pane on a surface that draws an Svg', () => {
       expect(rows.every((row: string) => [...row].length <= 40), 'within bodyColumns').toBe(true)
       const [svg] = await pane.findAll({ type: 'Svg' })
 
-      expect(String(svg?.props.alt), 'the alt\'s history in the host\'s zone too').toContain(`${local(NOW)} coder-medium → orchestrator`)
+      expect(String(svg?.props.alt), 'the alt\'s history in the host\'s zone too').toContain(`${local(NOW)}  ← coder-medium`)
       await pane.unmount()
     }
   })

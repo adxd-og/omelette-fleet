@@ -115,26 +115,24 @@ const stoppedCoder = (touched) => run(initialState(T0),
 const drawn = (state, columns) => layout(state, { columns, rows: 60 });
 const touchedRowsOf = (rows) => rows.filter((row) => row.some((segment) => segment.text.includes('touched')));
 
-test('the terminal draws a reported agent\'s touched line as one dim row under the graph, whole when it fits, the file name and count when not', () => {
-  const wide = drawn(stoppedCoder(TOUCHED), 100);
-  assert.deepEqual(touchedRowsOf(wide), [[{ text: TOUCHED, tone: 'dim' }]]);
-  const at = plainRows(wide).indexOf(TOUCHED);
-  assert.ok(at > plainRows(wide).findIndex((row) => row.includes('gemini')), 'under the graph');
-  assert.ok(at < plainRows(wide).findIndex((row) => / → /.test(row)), 'above the history');
-
-  // TOUCHED is 71 cells, the narrowest graph: one more file and it no longer fits.
-  const longer = TOUCHED.replace('— 2 files', '— 12 files');
-  assert.deepEqual(touchedRowsOf(drawn(stoppedCoder(longer), 71)), [[{ text: SHORT.replace('— 2 files', '— 12 files'), tone: 'dim' }]]);
+test('the kitchen draws a reported agent\'s touched line as one dim row under its own, whole when it fits, the file name and count when not', () => {
+  // TOUCHED is 71 cells, and what an agent does starts at the 18th: 88 columns hold it whole.
+  const noteOf = (rows) => touchedRowsOf(rows).map((row) => row.at(-1));
+  const wide = drawn(stoppedCoder(TOUCHED), 88);
+  assert.deepEqual(noteOf(wide), [{ text: TOUCHED, tone: 'dim' }]);
+  const rows = plainRows(wide);
+  assert.match(rows[rows.findIndex((row) => row.includes(TOUCHED)) - 1], /^✓ coder +reported/);
+  assert.deepEqual(noteOf(drawn(stoppedCoder(TOUCHED), 87)), [{ text: SHORT, tone: 'dim' }]);
   assert.deepEqual(touchedRowsOf(drawn(stoppedCoder(undefined), 100)), [], 'no record, no row');
   const resumed = reduce(stoppedCoder(TOUCHED), { type: 'step', at: T0 + 300, agentId: 'a1b2c3d4e5f6', model: 'claude-opus-5-5' });
   assert.deepEqual(touchedRowsOf(drawn(resumed, 100)), [], 'running again: the line is the last run\'s, not drawn');
 });
 
-test('the tree draws the touched line under its agent\'s own rows', () => {
+test('the counter draws the touched line under its agent\'s own rows', () => {
   const rows = plainRows(drawn(stoppedCoder(TOUCHED), 52));
-  const coder = rows.findIndex((row) => row.includes('· coder'));
-  assert.equal(rows[coder + 2], `│   ${SHORT}`);
-  assert.match(rows[coder + 3], /reviewer/, 'the next actor follows it');
+  const coder = rows.findIndex((row) => row.startsWith('✓ coder'));
+  assert.equal(rows[coder + 1], `    ${SHORT}`);
+  assert.match(rows[coder + 2], /reviewer/, 'the next actor follows it');
   assert.equal(touchedRowsOf(drawn(stoppedCoder(undefined), 52)).length, 0);
 });
 
@@ -146,17 +144,17 @@ test('the Svg draws the touched line dim under the units and grows by its row; t
   const whole = TOUCHED.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   assert.match(with1.source, new RegExp(`<g opacity="0\\.5"><text x="\\d+" y="\\d+">${whole}</text></g></svg>$`));
   assert.equal(with1.height, bare.height + 16 + 10);
-  assert.ok(with1.alt.split('\n').includes(TOUCHED));
+  assert.ok(with1.alt.includes(SHORT));
 });
 
-test('past six notes the graph and the Svg show the newest six under a "+K more notes" line', () => {
+test('past six notes the Svg shows the newest six under a "+K more notes" line; the terminal hangs each under its agent', () => {
   let state = initialState(T0);
   for (let i = 1; i <= 8; i++) {
     const id = `${i}`.repeat(8);
     state = run(state, { type: 'spawn', at: T0, agentId: id, role: 'omelette-tester' }, { type: 'stop', at: T0 + i, agentId: id, touched: `touched: .omelette/reports/touched-omelette-tester-${id}.md — ${i} files` });
   }
-  const rows = plainRows(drawn(state, 160)).filter((row) => row.includes('touched') || row.includes('more notes'));
-  assert.deepEqual(rows, ['+2 more notes', ...[3, 4, 5, 6, 7, 8].map((i) => `touched: .omelette/reports/touched-omelette-tester-${`${i}`.repeat(8)}.md — ${i} files`)]);
+  const rows = plainRows(drawn(state, 160)).filter((row) => row.includes('touched') || row.includes('more notes')).map((row) => row.trim());
+  assert.deepEqual(rows, [1, 2, 3, 4, 5, 6, 7, 8].map((i) => `touched: .omelette/reports/touched-omelette-tester-${`${i}`.repeat(8)}.md — ${i} files`));
   const { source } = svgOf(state);
   assert.equal((source.match(/ files<\/text>/g) ?? []).length, 6);
   assert.ok(source.includes('>+2 more notes</text>'));

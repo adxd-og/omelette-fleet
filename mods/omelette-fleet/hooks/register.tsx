@@ -69,7 +69,9 @@ const ROLE_LIST_MS = 1000
 
 /** A fleet-model event before its time is stamped (model.mjs, FleetEvent). */
 type ModelEvent = { readonly type: string; readonly [field: string]: unknown }
-type Tone = 'plain' | 'live' | 'dim'
+/** A piece of a drawn row (layout.mjs, Segment): its tone, or on a pixel its own two colours. */
+type Segment = { readonly tone: 'plain' | 'strong' | 'dim' | 'faint' | 'live' | 'ok' | 'warn' | 'bad'; readonly fg?: string; readonly bg?: string }
+type Style = { readonly color?: string; readonly backgroundColor?: string; readonly bold?: boolean; readonly dimColor?: boolean }
 
 /**
  * The tick's chain of one-shot timers: the generation it started under, and
@@ -818,13 +820,25 @@ const precomputeAnswer = async ($: EngineInterface): Promise<GateAnswer> => {
   return fresh === undefined ? { skip: GATE_SKIP } : { fresh }
 }
 
-/** The text style of a tone; none in the ASCII form, where liveness is the ▶ alone. */
-const styleOf = (tone: Tone, isAscii: boolean): { color?: string; bold?: boolean; dimColor?: boolean } => {
-  if (isAscii || tone === 'plain') {
+/** The text style of each tone: the theme's own colours, so the person's theme decides the shade. */
+const STYLES: Readonly<Record<Segment['tone'], Style>> = {
+  plain: {},
+  strong: { bold: true },
+  dim: { dimColor: true },
+  faint: { color: 'subtle' },
+  live: { color: 'claude', bold: true },
+  ok: { color: 'success' },
+  warn: { color: 'warning', bold: true },
+  bad: { color: 'error', bold: true },
+}
+
+/** A segment's text style; none in the ASCII form, where the glyphs and the words say it alone. */
+const styleOf = ({ tone, fg, bg }: Segment, isAscii: boolean): Style => {
+  if (isAscii) {
     return {}
   }
 
-  return tone === 'live' ? { color: 'claude', bold: true } : { dimColor: true }
+  return fg === undefined ? STYLES[tone] : { color: fg, ...(bg !== undefined && { backgroundColor: bg }) }
 }
 
 /** `Date.prototype.getTimezoneOffset` at `at`: each history time in the zone it fell in. */
@@ -1111,7 +1125,7 @@ export const register: Register = (on, options) => {
       <Box flexDirection="column">
         {rows.map(row => (
           <Text wrap="truncate-end">
-            {row.length === 0 ? ' ' : row.map(segment => <Text {...styleOf(segment.tone, isAscii)}>{segment.text}</Text>)}
+            {row.length === 0 ? ' ' : row.map(segment => <Text {...styleOf(segment, isAscii)}>{segment.text}</Text>)}
           </Text>
         ))}
       </Box>

@@ -113,8 +113,8 @@ test('readRoleDefinitions never rejects: HOME unreadable and a relative cwd leav
 
 const T0 = Date.UTC(2026, 10, 3, 12, 0, 0);
 const run = (state, ...events) => events.reduce(reduce, state);
-const PIN = 'coder: pinned haiku → claude-opus-5-5';
-const FLAG = 'coder: effort medium (definition says xhigh)';
+const PIN = 'pinned haiku → claude-opus-5-5';
+const FLAG = '! effort medium (definition says xhigh)';
 const TOUCHED = 'touched: .omelette/reports/touched-omelette-coder-c1c1c1c1.md — 2 files';
 
 /** An omelette-coder `c1c1c1c1` on medium, pinned and flagged as asked, then a reviewer `r1` with neither; stopped with a record when asked. */
@@ -128,33 +128,35 @@ const fleetOf = ({ pinned = false, flagged = false, touched = false } = {}) => r
   { type: 'tick', at: T0 + 100 });
 const drawn = (state, columns, isAscii = false) => layout(state, { columns, rows: 60, isAscii });
 const isNote = (text) => /pinned|definition says|touched/.test(text);
-const noteRowsOf = (rows) => rows.filter((row) => row.some((segment) => isNote(segment.text)));
+/** The notes drawn, as segments, whatever stands beside them in their row. */
+const notesIn = (rows) => rows.flatMap((row) => row.filter((segment) => isNote(segment.text)));
+const textsOf = (rows) => notesIn(rows).map((note) => note.text);
 
-test('the graph draws a pin and an effort flag as dim notes under it, above the history; each only when the row has it', () => {
+test('the kitchen hangs a pin, dim, and an effort flag, a warning, under their agent; each only when the row has it', () => {
   const rows = drawn(fleetOf({ pinned: true, flagged: true }), 100);
-  assert.deepEqual(noteRowsOf(rows), [[{ text: PIN, tone: 'dim' }], [{ text: FLAG, tone: 'dim' }]]);
+  assert.deepEqual(notesIn(rows), [{ text: PIN, tone: 'dim' }, { text: FLAG, tone: 'warn' }]);
   const plain = plainRows(rows);
-  assert.ok(plain.indexOf(PIN) > plain.findIndex((row) => row.includes('gemini')), 'under the graph');
-  assert.ok(plain.indexOf(FLAG) < plain.findIndex((row) => /^\d\d:\d\d:\d\d /.test(row)), 'above the history');
+  const coder = plain.findIndex((row) => row.startsWith('▶ coder '));
+  assert.deepEqual([plain[coder + 1].endsWith(PIN), plain[coder + 2].trim(), plain[coder + 3].startsWith('▶ reviewer')], [true, FLAG, true], 'the first beside the model, the next under it');
 
-  assert.deepEqual(plainRows(noteRowsOf(drawn(fleetOf({ pinned: true }), 100))), [PIN]);
-  assert.deepEqual(plainRows(noteRowsOf(drawn(fleetOf({ flagged: true }), 100))), [FLAG]);
-  assert.deepEqual(noteRowsOf(drawn(fleetOf(), 100)), [], 'neither: no note');
-  assert.deepEqual(plainRows(noteRowsOf(drawn(fleetOf({ pinned: true }), 100, true))), ['coder: pinned haiku -> claude-opus-5-5'], 'ASCII');
-  assert.deepEqual(plainRows(noteRowsOf(drawn(fleetOf({ pinned: true, flagged: true, touched: true }), 100))), [PIN, FLAG, TOUCHED], 'an agent\'s notes in order, its touched record last');
+  assert.deepEqual(textsOf(drawn(fleetOf({ pinned: true }), 100)), [PIN]);
+  assert.deepEqual(textsOf(drawn(fleetOf({ flagged: true }), 100)), [FLAG]);
+  assert.deepEqual(notesIn(drawn(fleetOf(), 100)), [], 'neither: no note');
+  assert.deepEqual(textsOf(drawn(fleetOf({ pinned: true }), 100, true)), ['pinned haiku -> claude-opus-5-5'], 'ASCII');
+  assert.deepEqual(textsOf(drawn(fleetOf({ pinned: true, flagged: true, touched: true }), 100)), [PIN, FLAG, TOUCHED], 'an agent\'s notes in order, its touched record last');
 });
 
-test('the tree draws the pin and the effort flag under their agent\'s own rows', () => {
+test('the counter draws the pin and the effort flag under their agent\'s own rows', () => {
   const rows = plainRows(drawn(fleetOf({ pinned: true, flagged: true }), 52));
   const coder = rows.findIndex((row) => row.includes(' coder '));
-  assert.deepEqual(rows.slice(coder + 1, coder + 3), [`│   ${PIN}`, `│   ${FLAG}`]);
-  assert.match(rows[coder + 3], /reviewer/, 'the next actor follows them');
-  assert.deepEqual(noteRowsOf(drawn(fleetOf(), 52)), []);
+  assert.deepEqual(rows.slice(coder + 2, coder + 4), [`    ${PIN}`, `    ${FLAG}`]);
+  assert.match(rows[coder + 4], /reviewer/, 'the next actor follows them');
+  assert.deepEqual(notesIn(drawn(fleetOf(), 52)), []);
 });
 
 test('the Svg draws the pin and the effort flag in its dim group under the units; neither, no note', () => {
   const { source } = svgOf(fleetOf({ pinned: true, flagged: true }));
   const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  assert.match(source, new RegExp(`<g opacity="0\\.5"><text x="\\d+" y="\\d+">${literal(PIN)}</text><text x="\\d+" y="\\d+">${literal(FLAG)}</text></g>`));
+  assert.match(source, new RegExp(`<g opacity="0\\.5"><text x="\\d+" y="\\d+">coder: ${literal(PIN)}</text><text x="\\d+" y="\\d+">coder: ${literal(FLAG.slice(2))}</text></g>`));
   assert.equal(/pinned|definition says/.test(svgOf(fleetOf()).source), false);
 });

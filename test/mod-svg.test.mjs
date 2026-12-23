@@ -193,8 +193,8 @@ test('alt is the terminal drawing at 71 columns and 40 rows, history included, e
   const tzOffsetAt = (at) => (at < NOW - 2 * MIN ? -180 : -120);
   const { alt } = svgOf(state, { tzOffsetAt });
   assert.equal(alt, plainRows(layout(state, { columns: 71, rows: 40, isAscii: false, tzOffsetAt })).join('\n'));
-  assert.ok(alt.includes('12:01:00 orchestrator → coder-medium · Agent'), alt);
-  assert.ok(alt.includes('11:05:00 orchestrator → grok · code_review'), alt);
+  assert.ok(alt.includes('12:01:00  → coder-medium  Agent'), alt);
+  assert.ok(alt.includes('11:05:00  → grok          code_review'), alt);
 });
 
 test('a unit with several open calls shows <tool> ×N on one link; one another session calls shows ← other and has no link', () => {
@@ -465,18 +465,15 @@ test('the motion CSS is coherent: the flow targets the class the live links carr
   assert.equal(rectsOf(source).filter((r) => r.stroke === accent).length, 2, 'the agent and the unit that run');
 });
 
-test('the alt is drawn at the SVG\'s own width whatever the agents: none, one, two or four (71 cells), five with a long history label (no cell lost to the width), ten (the fold is in it)', () => {
+test('the alt is drawn at the SVG\'s own width whatever the agents: none, one, two or four (71 cells), five with a long history label (no cell lost to the width), ten (every one is in it, though the image folds)', () => {
   const label = 'a history label far too long to fit any pane at all, so the width it is cut at shows';
   for (const count of [0, 1, 2, 4, 5, 10]) {
     const agents = Array.from({ length: count }, (_, i) => agent(`a${i + 1}`));
     const state = stateOf(agents, {}, { history: [{ at: NOW - MIN, from: 'main', to: 'unit:grok', label }] });
-    const { source, alt } = svgOf(state, { tzOffsetAt: UTC });
+    const { alt } = svgOf(state, { tzOffsetAt: UTC });
     const shown = Math.min(count, count > 6 ? 6 : count);
     const width = Math.max(71, shown * 18 - 1);
     assert.equal(alt, plainRows(layout(state, { columns: width, rows: 40, isAscii: false, tzOffsetAt: UTC })).join('\n'), `${count} agents`);
-    assert.ok(alt.length > 0);
-    const imageAgents = rectsOf(source).length - 5;
-    const altTops = (alt.split('\n').find((row) => row.includes('┌')) ?? '').split('┌').length - 1;
-    if (count > 0) assert.equal(altTops, imageAgents, `${count} agents: as many boxes in the alt as in the image`);
+    assert.equal((alt.match(/^▶ a\d+ /gm) ?? []).length, count, `${count} agents in the alt`);
   }
 });

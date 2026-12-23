@@ -217,21 +217,24 @@ const paneWith = (...agents) => ({
   ],
 });
 
-test('the pane labels every guarded role whole in a graph box, coder-hard and coder-xhard among them, with fable and the effort under each', () => {
+test('the pane labels every guarded role whole in both its forms, coder-hard and coder-xhard among them, with fable and the effort under each', () => {
   const labels = ROLES.map(shortRole);
   assert.ok(labels.includes('coder-hard') && labels.includes('coder-xhard'), labels.join(', '));
   for (const role of ROLES) {
-    const graph = plainRows(layout(paneWith({ role }), { columns: 71, rows: 40 })).join('\n');
-    assert.ok(graph.includes(`│ ▶ ${shortRole(role)}`), `${role}:\n${graph}`);
-    assert.ok(!graph.includes('…'), `${role}: nothing cut:\n${graph}`);
+    for (const columns of [71, 40]) {
+      const drawn = plainRows(layout(paneWith({ role }), { columns, rows: 40 })).join('\n');
+      assert.ok(drawn.includes(`\n▶ ${shortRole(role)} `), `${role}:\n${drawn}`);
+      assert.ok(!drawn.includes('…'), `${role}: nothing cut:\n${drawn}`);
+    }
   }
   const both = paneWith(
     { role: 'omelette-coder-hard', model: FABLE, effort: 'high' },
     { role: 'omelette-coder-xhard', model: FABLE, effort: 'xhigh' },
   );
-  const graph = plainRows(layout(both, { columns: 71, rows: 40 })).join('\n');
-  for (const box of ['│ ▶ coder-hard  │', '│ fable · high  │', '│ ▶ coder-xhard │', '│ fable · xhigh │']) assert.ok(graph.includes(box), `${box}:\n${graph}`);
-  const tree = plainRows(layout(both, { columns: 40, rows: 40 }));
-  assert.ok(tree.includes('├ ▶ coder-hard  fable · high'), tree.join('\n'));
-  assert.ok(tree.includes('├ ▶ coder-xhard  fable · xhigh'), tree.join('\n'));
+  const kitchen = plainRows(layout(both, { columns: 71, rows: 40 }));
+  const first = kitchen.findIndex((row) => row.startsWith('▶ coder-hard '));
+  assert.deepEqual(kitchen.slice(first, first + 4).map((row) => row.slice(0, 17).trimEnd()), ['▶ coder-hard', '  fable · high', '▶ coder-xhard', '  fable · xhigh']);
+  const counter = plainRows(layout(both, { columns: 40, rows: 40 }));
+  assert.ok(counter.some((row) => row.startsWith('▶ coder-hard  fable · high ')), counter.join('\n'));
+  assert.ok(counter.some((row) => row.startsWith('▶ coder-xhard  fable · xhigh ')), counter.join('\n'));
 });

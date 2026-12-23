@@ -173,7 +173,7 @@ test('the repro wrapper runs bash under the kernel profile: a write in the clone
   }
 });
 
-test('the pane draws the four-unit graph from 71 columns and the tree at 70 (GRAPH_MIN is exactly 71)', () => {
+test('the pane draws the four units side by side from 71 columns and in a list at 70 (KITCHEN_MIN is exactly 71)', () => {
   const NOW = Date.UTC(2026, 9, 8, 9, 6, 0);
   const unit = (name, order) => ({ id: `unit:${name}`, kind: 'unit', role: name, status: 'idle', since: NOW - 3600000, feed: 'ok', order });
   const state = {
@@ -184,11 +184,10 @@ test('the pane draws the four-unit graph from 71 columns and the tree at 70 (GRA
     ],
   };
   const draw = (columns) => plainRows(layout(state, { columns, rows: 30, isAscii: false, tzOffsetAt: () => 0 }));
-  const graph = draw(71);
-  const tree = draw(70);
-  assert.ok(graph.some((r) => r.includes('└───────────────┘ └───────────────┘ └───────────────┘ └───────────────┘')), 'four boxes side by side at 71');
-  assert.ok(!tree.some((r) => r.includes('└───')), 'no boxes at 70');
-  assert.ok(tree.some((r) => r.includes('mistral')), 'the tree lists the fourth unit');
+  assert.ok(draw(71).some((r) => /^· gemini +· grok +· codex +· mistral$/.test(r)), 'four burners side by side at 71');
+  const counter = draw(70);
+  assert.ok(!counter.some((r) => /gemini.*mistral/.test(r)), 'no burners at 70');
+  assert.ok(counter.some((r) => r.includes('mistral')), 'the counter lists the fourth unit');
 });
 
 // honest-runs D: a new wrapper never stands beside an old profile; for one writer an old wrapper beside a new profile fails closed.
