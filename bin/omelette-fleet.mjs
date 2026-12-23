@@ -3250,10 +3250,11 @@ function guardCall(hook, cwd) {
     const last = commands.length === 1 && !first.piped && !first.background && !first.fed && hook.async !== true && hook.asyncRewake !== true && hook.if === undefined;
     // From below a project's root doctor reads another directory than a session at the root.
     const above = (word) => guardDirs(cwd, homedir()).slice(1).some((dir) => fileThere(wordPath(word, dir, shell) || ''));
-    // A node named by its own path, as a version manager's is, goes with an upgrade.
-    const nodeAt = node && /[\\/]/.test(program.text) ? wordPath(program, cwd, shell) : null;
-    const noNode = nodeAt !== null && fileThere(nodeAt) === false && !above(program);
-    if (there && last && !noNode) return { call: 'runs' };
+    // A node named by its own path, as a version manager's is, goes with an upgrade; null: doctor cannot say.
+    const nodeAt = node && /[\\/]/.test(program.text) ? wordPath(program, cwd, shell) : undefined;
+    const nodeThere = nodeAt === undefined || (nodeAt === null ? null : fileThere(nodeAt));
+    const noNode = nodeThere === false && !above(program);
+    if (there && last && nodeThere) return { call: 'runs' };
     if (naming.length === 1 && (noNode || (there === false && !((node || /[\\/]/.test(script.text)) && above(script))))) {
       const at = shortened(visible((noNode ? program : script).text), HOOK_PATH_SHOWN);
       if (noNode) return { call: null, dead: (event) => `${event} starts ${at}, and ${notThere(program, cwd, 'no such file is there')}` };

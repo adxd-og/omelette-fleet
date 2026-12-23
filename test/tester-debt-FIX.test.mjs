@@ -1,0 +1,47 @@
+/**
+ * omelette-fleet :: test/tester-debt-FIX.test.mjs
+ * The tester's rows for the debt plan's last fixes (4f1153b..e518263): a hook's node doctor cannot name, a capped stderr
+ * that is one line, a `.git/HEAD` git goes past, and a cd the walk does not follow. The rendered guard answers the
+ * events; nothing a row spells is run.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { runProcess } from '../core/spawn.mjs';
+
+const fresh = () => realpathSync(mkdtempSync(join(tmpdir(), 'omelette-tester-fix-')));
+const BIN = join(import.meta.dirname, '..', 'bin', 'omelette-fleet.mjs');
+
+function put(path, text) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+}
+
+test('doctor: a node named by a path doctor does not expand is not verified, in the shell form and with args', () => {
+  const dir = fresh();
+  const proj = join(dir, 'proj');
+  mkdirSync(join(proj, '.claude'), { recursive: true });
+  const gone = join(dir, 'no-such-cli');
+  const env = { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', AGY_BIN: gone, GROK_BIN: gone, CODEX_BIN: gone, VIBE_BIN: gone };
+  const run = (args) => spawnSync(process.execPath, [BIN, ...args], { cwd: proj, encoding: 'utf8', env, timeout: 30000 });
+  assert.equal(run(['rules', '--hooks']).status, 0);
+  const script = '"$CLAUDE_PROJECT_DIR"/.claude/hooks/omelette-guard.mjs';
+  const events = ['PreToolUse', 'PreCompact', 'SessionStart', 'SubagentStop'];
+  const hooksLine = (hook) => {
+    put(join(proj, '.claude', 'settings.json'), JSON.stringify({ hooks: Object.fromEntries(events.map((e) => [e, [{ hooks: [{ type: 'command', ...hook }] }]])) }));
+    return run(['doctor']).stdout.split('\n').find((l) => l.startsWith('hooks ')) || '';
+  };
+  // Which node each of these starts, and whether one is there, doctor cannot say.
+  for (const hook of [
+    { command: `"$NVM_BIN/node" ${script}` },
+    { command: `"\${VOLTA_HOME}/bin/node" ${script}` },
+    { command: `~no-such-user/bin/node ${script}` },
+    { command: '$HOME/no-such/node', args: ['${CLAUDE_PROJECT_DIR}/.claude/hooks/omelette-guard.mjs'] },
+  ]) {
+    assert.match(hooksLine(hook), /\(wired, not verified: PreToolUse, PreCompact, SessionStart, SubagentStop/, JSON.stringify(hook));
+  }
+});
