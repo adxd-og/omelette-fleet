@@ -19,7 +19,7 @@ import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
 const B = '.omelette/backlog.md';
 const CURATED = (file) => `${file} is appended to, never rewritten; to replace it on purpose, move it first`;
 const CODER = 'omelette-coder';
-const HISTORY = `${CODER} never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead`;
+const HISTORY = `${CODER} never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead`;
 const CONFIG = `${CODER} never writes git config (a git config write, or an alias or include set with -c or --config-env); report instead`;
 const TREE = `${CODER} never discards work in the tree (a checkout of paths, a forced checkout or switch, a restore of the work tree, a clean); report instead`;
 

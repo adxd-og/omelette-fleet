@@ -24,7 +24,7 @@ import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
 
 /** The refusal names the agent it caught (hooks/omelette-guard.mjs, GUARDED_AGENTS). */
-const REFUSAL = (agent) => `${agent} never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead`;
+const REFUSAL = (agent) => `${agent} never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead`;
 
 /** The guard exactly as `rules --hooks` writes it, in a throwaway directory — as test/hooks.test.mjs's guard() does. */
 function guard() {
@@ -124,12 +124,12 @@ test('G4: a branch is created however the flags are clustered, quoted, tracked o
     'git checkout -qB x',
     'git switch -qC x',
     'git branch -q -- x',
+    'git branch -d -- x', // a delete: refused since 1.19.0
   ]) mustRefuse(g, command);
   for (const command of [
     'git branch -l x',
     'git branch --contains HEAD x',
     'git branch --show-current',
-    'git branch -d -- x',
     'git branch --column=always',
     'git checkout -',
     'git switch -',

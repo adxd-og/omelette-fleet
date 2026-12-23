@@ -22,7 +22,7 @@ function guard() {
   return path;
 }
 
-const REFUSAL = 'omelette-coder never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead';
+const REFUSAL = 'omelette-coder never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead';
 const WRITE = 'git commit -m x';
 
 /** Each row `[command, code]`: 2 is refused with the role's sentence, 0 passes in silence. */
@@ -124,7 +124,7 @@ test('a word that is only a substitution costs one level past the depth limit, a
   let nest = 'eval "$(echo gi)t commit -m x"'; // both shells run git: `$(echo gi)t` is the word `git`
   for (let level = 1; level < 5; level++) nest = `eval "$(echo ${nest})"`;
   rows([
-    [nest, 2, ' — a command substitution where git or its subcommand goes is not read'],
+    [nest, 2, ' — a command substitution where git, its subcommand or a deciding argument goes is not read'],
     [`echo "$(echo "$(echo "$(echo "$(echo "\`echo a\`")")")")"`, 0],
     [`echo "$(echo "$(echo "$(echo "$(echo "$(echo a)")")")")"`, 0],
   ]);

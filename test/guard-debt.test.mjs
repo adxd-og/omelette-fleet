@@ -32,7 +32,7 @@ const preToolUse = (command) => ({
   hook_event_name: 'PreToolUse', tool_name: 'Bash', agent_type: 'omelette-coder', tool_input: { command },
 });
 
-const REFUSAL = 'omelette-coder never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead';
+const REFUSAL = 'omelette-coder never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead';
 const WRITE = 'git commit -m x';
 
 /** Each row `[command, code]`: 2 is refused with the role's sentence, 0 passes in silence. */
@@ -46,7 +46,9 @@ function rows(list) {
 }
 
 const CONFIG_REFUSAL = 'omelette-coder never writes git config (a git config write, or an alias or include set with -c or --config-env); report instead';
-const UNREAD_REFUSAL = `${REFUSAL} — a command substitution where git or its subcommand goes is not read`;
+const UNREAD_REFUSAL = `${REFUSAL} — a command substitution where git, its subcommand or a deciding argument goes is not read`;
+/** The unread sentence with one name for whatever it says was not read (1.19.0): what it names is guard-debt.test.mjs's to pin. */
+const unnamed = (err) => err.replace(/ — (?:a variable|a glob|a brace expansion|a word|what xargs hands over) where git,/, ' — a command substitution where git,');
 
 /** Each row `[command, sentence]`: refused with that sentence, or passing in silence where it is ''. */
 function said(list) {
@@ -54,7 +56,7 @@ function said(list) {
   for (const [command, sentence] of list) {
     const r = fire(path, preToolUse(command));
     assert.equal(r.code, sentence ? 2 : 0, `${JSON.stringify(command)} → ${r.code} ${r.err}`);
-    assert.equal(r.err.trim(), sentence, JSON.stringify(command));
+    assert.equal(unnamed(r.err.trim()), sentence, JSON.stringify(command));
   }
 }
 
@@ -947,4 +949,125 @@ test('the tree refusal names the role and the class; reset and every history wri
     ['git clean -fd; git -C $(pwd) status', UNREAD_REFUSAL],
     ['git reset --soft HEAD~1', ''],
   ]);
+});
+
+// The debt's T4 (spec 2026-12-23): what a role may not do with git, and what it may read.
+
+test('bisect, notes and replace are refused save the verbs that read; filter-branch always; worktree list passes', () => {
+  rows([
+    ['git bisect start', 2],
+    ['git bisect start HEAD HEAD~5', 2],
+    ['git bisect run npm test', 2],
+    ['git bisect reset', 2],
+    ['git bisect', 2],
+    ['git bisect log', 0],
+    ['git bisect terms', 0],
+    ['git bisect view', 0],
+    ['git bisect view --stat', 0],
+    ['(git bisect log)', 0],
+    ['git bisect view tag v1 -m', 2], // a word there is the git command `view` runs
+    ['git bisect view --output=f', 2],
+    ['git notes add -m x', 2],
+    ['git notes remove HEAD', 2],
+    ['git notes list', 0],
+    ['git notes show HEAD', 0],
+    ['git replace HEAD HEAD~1', 2],
+    ['git replace -d HEAD', 2],
+    ['git replace -l', 0],
+    ['git replace --list', 0],
+    ["git filter-branch --tree-filter 'rm f' HEAD", 2],
+    ['git worktree list', 0],
+    ['git worktree list --porcelain', 0],
+    ['git worktree add ../w', 2],
+    ['git worktree remove ../w', 2],
+    ['git worktree', 2],
+    ['xargs git worktree list', 2], // what xargs appends is not read
+    ['xargs git notes', 2],
+    // Asked for the usage and nothing else, git does nothing.
+    ['git bisect --help', 0],
+    ['git notes -h', 0],
+    ['(git subtree -h)', 0],
+    ['git commit --help', 0],
+    ['git commit --help -m x', 2],
+    ['xargs git bisect -h', 2],
+  ]);
+});
+
+test('subtree is refused save a split that makes no branch and joins nothing back', () => {
+  rows([
+    ['git subtree split --prefix=lib', 0],
+    ['git subtree split -P lib HEAD', 0],
+    ['git subtree --prefix lib split', 0],
+    ['git subtree split --prefix=lib -b out', 2],
+    ['git subtree split --prefix=lib -bout', 2],
+    ['git subtree split --prefix=lib --branch=out', 2],
+    ['git subtree split --prefix=lib --rejoin', 2], // commits a merge to HEAD
+    ['git subtree -m split push --prefix=lib origin x', 2], // `split` is the message
+    ['git subtree push --prefix=lib origin x', 2],
+    ['git subtree add --prefix=lib origin x', 2],
+    ['git subtree', 2],
+  ]);
+});
+
+test('fetch is refused with a refspec that names a destination, and only then', () => {
+  rows([
+    ['git fetch', 0],
+    ['git fetch origin', 0],
+    ['git fetch origin main', 0],
+    ['git fetch --all --prune', 0],
+    ['git fetch --prune origin main:', 0],
+    ['git fetch -pj 4 origin main', 0],
+    ['git fetch --depth 1 origin main', 0],
+    ['git fetch git@host:a/b.git main', 0],
+    ['git fetch https://host/a.git', 0],
+    ['git fetch origin main:', 0], // no destination
+    ['git fetch . HEAD:refs/heads/x', 2],
+    ['git fetch origin main:main', 2],
+    ['git fetch origin +main:main', 2],
+    ['git fetch origin main "dev:dev"', 2],
+    ['git fetch -- origin main:main', 2],
+    ['git fetch --upload-pack -- origin main:main', 2],
+    ['git fetch origin "main:$X"', 2],
+    ['git fetch {origin,main:x}', 2],
+    ['git fetch origin main --refmap=refs/heads/main:refs/heads/x', 2],
+    ['git fetch --refmap refs/heads/main:refs/heads/x origin main', 2],
+    ['echo main:x | git fetch --stdin origin', 2],
+    ['git fetch --prune --prune-tags', 2], // deletes local tags
+    ['git fetch -pP origin', 2],
+    ['git fetch --set-upstream origin main', 2], // writes config
+    ['echo main:x | xargs git fetch origin', 2],
+  ]);
+});
+
+test('branch: a delete is refused in every spelling', () => {
+  rows([
+    ['git branch -d x', 2],
+    ['git branch -D x', 2],
+    ['git branch --delete x', 2],
+    ['git branch -dr origin/x', 2],
+    ['git branch -qD x', 2],
+    ['git branch -l x', 0],
+    ['git branch --show-current', 0],
+  ]);
+});
+
+test('the unread refusal names what was not read', () => {
+  const path = guard();
+  for (const [command, what] of [
+    ['git $x', 'a variable'],
+    ['git "${x}" -m y', 'a variable'],
+    ['git -C $DIR status', 'a variable'],
+    ['git $(echo x)', 'a command substitution'],
+    ['git `echo x`', 'a command substitution'],
+    ['git c?mmit', 'a glob'],
+    ['git {-C,.} status', 'a brace expansion'],
+    ['{git,x} status', 'a brace expansion'],
+    ['echo x | xargs git', 'what xargs hands over'],
+    ['git config $K', 'a variable'],
+    ['git checkout {main,x}', 'a brace expansion'],
+  ]) {
+    const r = fire(path, preToolUse(command));
+    assert.equal(r.code, 2, JSON.stringify(command));
+    assert.equal(r.err.trim(), `${REFUSAL} — ${what} where git, its subcommand or a deciding argument goes is not read`, JSON.stringify(command));
+  }
 });

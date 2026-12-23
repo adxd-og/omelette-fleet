@@ -19,7 +19,7 @@ const B = '.omelette/backlog.md';
 const D = '.omelette/decisions.md';
 const CURATED = (file) => `${file} is appended to, never rewritten; to replace it on purpose, move it first`;
 const CODER = 'omelette-coder';
-const HISTORY = `${CODER} never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead`;
+const HISTORY = `${CODER} never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead`;
 const TREE = `${CODER} never discards work in the tree (a checkout of paths, a forced checkout or switch, a restore of the work tree, a clean); report instead`;
 const FENCE = 'omelette-reviewer writes nothing but .omelette/reports/<name>-review.md';
 

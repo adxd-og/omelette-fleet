@@ -167,7 +167,7 @@ test('the guard refuses a git write by either hard coder and names the one it ca
     for (const command of ['git commit -m "wip"', 'git stash', 'git switch -c feat/x']) {
       const r = fire(agent, command);
       assert.equal(r.status, 2, `${agent}: ${command} should be refused: ${r.stdout}${r.stderr}`);
-      assert.equal(r.stderr.trim(), `${agent} never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead`);
+      assert.equal(r.stderr.trim(), `${agent} never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead`);
     }
     const read = fire(agent, 'git diff HEAD');
     assert.equal(read.status, 0, `${agent}: a read passes: ${read.stderr}`);

@@ -21,7 +21,7 @@ function guard() {
   return path;
 }
 
-const REFUSAL = 'omelette-coder never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead';
+const REFUSAL = 'omelette-coder never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead';
 const WRITE = 'git commit -m x';
 const bs = (n) => '\\'.repeat(n);
 

@@ -13,8 +13,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
 
-const REFUSAL = (agent) => `${agent} never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead`;
-const UNREAD = (agent) => `${REFUSAL(agent)} — a command substitution where git or its subcommand goes is not read`;
+const REFUSAL = (agent) => `${agent} never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead`;
+const UNREAD = (agent) => `${REFUSAL(agent)} — a command substitution where git, its subcommand or a deciding argument goes is not read`;
+/** The unread sentence with one name for whatever it says was not read (1.19.0): what it names is guard-debt.test.mjs's to pin. */
+const unnamed = (err) => err.replace(/ — (?:a variable|a glob|a brace expansion|a word|what xargs hands over) where git,/, ' — a command substitution where git,');
 
 /** The ten commands of the defect report: unquoted the substitution vanishes, quoted it is the subcommand, inside the program word it expands to git. */
 const DEFECT = [
@@ -51,7 +53,7 @@ function check(rows, agent = 'omelette-reviewer') {
   for (const [command, code, err] of rows) {
     const r = run(path, command, agent);
     assert.equal(r.code, code, `${JSON.stringify(command)} should exit ${code}, exited ${r.code}: ${r.err}`);
-    assert.equal(r.err, err, JSON.stringify(command));
+    assert.equal(unnamed(r.err), err, JSON.stringify(command));
   }
 }
 

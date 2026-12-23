@@ -20,7 +20,7 @@ import { HANDOFF_MARKER } from '../mods/omelette-fleet/hooks/handoff.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const GUARD_MODULE = pathToFileURL(join(ROOT, 'mods', 'omelette-fleet', 'hooks', 'guard.mjs')).href;
-const REFUSAL = 'omelette-coder never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead';
+const REFUSAL = 'omelette-coder never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead';
 const sha = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
 
 let loads = 0;

@@ -161,7 +161,7 @@ test('every definition rules --agents ships is a role the guard refuses by name'
       encoding: 'utf8', cwd: dir, timeout: 20000,
     });
     assert.equal(r.status, 2, `${agent} ships, so the guard contains it: ${r.stdout}${r.stderr}`);
-    assert.equal(r.stderr.trim(), `${agent} never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead`);
+    assert.equal(r.stderr.trim(), `${agent} never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead`);
   }
 });
 

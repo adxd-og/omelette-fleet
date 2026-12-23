@@ -23,7 +23,9 @@ function guard() {
   return path;
 }
 
-const REFUSAL = 'omelette-coder never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead';
+const REFUSAL = 'omelette-coder never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead';
+/** The unread sentence with one name for whatever it says was not read (1.19.0): what it names is guard-debt.test.mjs's to pin. */
+const unnamed = (err) => err.replace(/ — (?:a variable|a glob|a brace expansion|a word|what xargs hands over) where git,/, ' — a command substitution where git,');
 const TREE = 'omelette-coder never discards work in the tree (a checkout of paths, a forced checkout or switch, a restore of the work tree, a clean); report instead';
 const WRITE = 'git commit -m x';
 /** eval of escaped backquotes: only eval's joined words hold the substitution that commits. */
@@ -47,7 +49,7 @@ function said(list) {
     const r = fire(path, bash(command, 'omelette-coder'));
     assert.equal(r.signal, null, `the guard hung: ${JSON.stringify(command)}`);
     assert.equal(r.status, sentence ? 2 : 0, `${JSON.stringify(command)} → ${r.status} ${r.stderr}`);
-    assert.equal((r.stderr || '').trim(), sentence, JSON.stringify(command));
+    assert.equal(unnamed((r.stderr || '').trim()), sentence, JSON.stringify(command));
     if (sentence) continue;
     const main = fire(path, bash(command));
     assert.equal(main.status, 0, `main thread: ${JSON.stringify(command)} → ${main.status} ${main.stderr}`);
@@ -247,7 +249,7 @@ test('fix round 1, F2: exec\'s options are stepped over as both shells read them
 
 test('fix round 1, F3: every word that decides a refusal is read with its escapes off, as the program receives it', () => {
   // The sentence of a subcommand the guard leaves unread — xargs hands it one, or a brace expansion makes an option.
-  const UNREAD = `${REFUSAL} — a command substitution where git or its subcommand goes is not read`;
+  const UNREAD = `${REFUSAL} — a command substitution where git, its subcommand or a deciding argument goes is not read`;
   said([
     // both shells hand the word on unescaped, the program as git reads it
     ['git rebase --ex\\ec --abort main', REFUSAL], // `--exec --abort main`: a rebase whose command is `--abort`
@@ -378,7 +380,7 @@ test('a log-family reader that writes a file through --output is refused to a gu
 test('a braced subcommand is what the shells make of it: `git {log,commit}` is a log, the forms beside it write', () => {
   // Run with a fake git (bash 3.2 and zsh 5.9): `git commit log`, `git log commit -m x`, `git commit`, `git log --output=f`;
   // `{git,} commit` is `git commit` in bash. A braced option in the subcommand's place is refused unread.
-  const UNREAD = `${REFUSAL} — a command substitution where git or its subcommand goes is not read`;
+  const UNREAD = `${REFUSAL} — a command substitution where git, its subcommand or a deciding argument goes is not read`;
   said([
     ['git {log,commit}', ''],
     ['git {log,commit} -m x', ''],

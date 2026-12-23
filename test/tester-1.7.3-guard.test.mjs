@@ -21,7 +21,7 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const REAL_LEDGER = pathToFileURL(join(ROOT, 'core', 'ledger.mjs')).href;
 // The guard's HOME is a throwaway of its own: a project whose .omelette is $HOME/.omelette is the fleet home.
 const HOME = mkdtempSync(join(tmpdir(), 'omelette-home-tester173-'));
-const REFUSAL = 'omelette-coder never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead';
+const REFUSAL = 'omelette-coder never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead';
 const HANDOFF_LINE = 'HANDOFF: re-read .omelette/ledger-*.md before continuing.\n';
 const STAMP = /\n## Compaction \S+ \(trigger: auto\) — branch \S+ · HEAD \S+ · \S+ dirty files — re-read this ledger before continuing\n$/;
 const bytes = (s) => Buffer.byteLength(s, 'utf8');

@@ -30,9 +30,11 @@ function guard() {
   return path;
 }
 
-const REFUSAL = 'omelette-coder never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead';
+const REFUSAL = 'omelette-coder never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead';
 /** The sentence for a git word or subcommand the guard does not read: a brace expansion's, a substitution's. */
-const UNREAD = `${REFUSAL} — a command substitution where git or its subcommand goes is not read`;
+const UNREAD = `${REFUSAL} — a command substitution where git, its subcommand or a deciding argument goes is not read`;
+/** The unread sentence with one name for whatever it says was not read (1.19.0): what it names is guard-debt.test.mjs's to pin. */
+const unnamed = (err) => err.replace(/ — (?:a variable|a glob|a brace expansion|a word|what xargs hands over) where git,/, ' — a command substitution where git,');
 const TOO_DEEP ='omelette-coder: command too deep to read (over 1 MiB of bracket scanning) — split it, or write the file with Write';
 const TREE = 'omelette-coder never discards work in the tree (a checkout of paths, a forced checkout or switch, a restore of the work tree, a clean); report instead';
 const CONFIG = 'omelette-coder never writes git config (a git config write, or an alias or include set with -c or --config-env); report instead';
@@ -58,7 +60,7 @@ function rows(list) {
   for (const [command, code, sentence = REFUSAL] of list) {
     const r = fire(path, command);
     assert.equal(r.status, code, `${JSON.stringify(command)} → ${r.status} ${r.stderr}`);
-    assert.equal((r.stderr || '').trim(), code === 2 ? sentence : '', JSON.stringify(command));
+    assert.equal(unnamed((r.stderr || '').trim()), code === 2 ? sentence : '', JSON.stringify(command));
   }
 }
 

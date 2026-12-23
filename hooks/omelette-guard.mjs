@@ -129,9 +129,10 @@ const NONBLOCK = constants.O_NONBLOCK || 0;
  * arguments (invocations). Then:
  *   - a subcommand in WRITES_HISTORY writes, whatever follows it;
  *   - `branch`, `checkout`, `switch`, `tag`, `rebase`, `reset`,
- *     `symbolic-ref`, `config`, `restore`, `clean` and `stash` are read by
- *     their ARGUMENTS, because a flag or a name among them decides what they do
- *     — see WRITES_BY_ARGUMENTS below;
+ *     `symbolic-ref`, `config`, `restore`, `clean`, `stash` and, since 1.19.0,
+ *     `worktree`, `bisect`, `notes`, `replace`, `subtree` and `fetch` are read
+ *     by their ARGUMENTS, because a flag or a name among them decides what they
+ *     do — see WRITES_BY_ARGUMENTS below;
  *   - the key of a `-c` or `--config-env` global option is read, and an
  *     `alias`, `include` or `includeIf` key refuses the invocation (1.10.1,
  *     configKeyVerdict): `git -c alias.ci=commit ci` commits;
@@ -160,11 +161,12 @@ const NONBLOCK = constants.O_NONBLOCK || 0;
  */
 
 /**
- * Subcommands that create a commit, move a worktree, or set or delete a ref by
- * hand (`update-ref`, `-d` included) — nothing after them makes them read-only.
- * `stash` left them in 1.16.0: its `list` and `show` read (stashWrites).
+ * Subcommands that create a commit, or set or delete a ref by hand (`update-ref`,
+ * `-d` included) — nothing after them makes them read-only. `stash` left them in
+ * 1.16.0: its `list` and `show` read (stashWrites); `worktree` in 1.19.0, for its
+ * `list` (readsBy), when `filter-branch` came in.
  */
-const WRITES_HISTORY = new Set(['commit', 'merge', 'cherry-pick', 'revert', 'am', 'pull', 'push', 'worktree', 'update-ref']);
+const WRITES_HISTORY = new Set(['commit', 'merge', 'cherry-pick', 'revert', 'am', 'pull', 'push', 'update-ref', 'filter-branch']);
 
 /**
  * WHAT A REFUSAL IS FOR: the class a verdict carries (forbidden), which picks the sentence the role reads (REFUSALS).
@@ -2439,24 +2441,29 @@ function subcommandAt(tokens, at, slot = {}) {
   const holds = (k) => SUBSTITUTED.test(bare(tokens[k]));
   const braced = (k) => tokenBraces(tokens[k]) !== null;
   const quotedWhole = (k) => !withExpansionsMarked(bare(tokens[k])).includes(UNQUOTED_MARK);
-  const readKey = (value) => { slot.config ||= configKeyVerdict(value); };
+  const readKey = (value, k) => {
+    if (slot.config) return;
+    slot.config = configKeyVerdict(value);
+    slot.key = tokens[k].text;
+  };
   // A `-c` or `--config-env=` option with its value glued on (`-calias.x=y`): the value is what follows the name.
   const readGlued = (k) => {
     const word = shellWord(bare(tokens[k]));
-    if (word.startsWith('--config-env=')) readKey(word.slice('--config-env='.length));
-    else if (word.startsWith('-c') && word.length > 2) readKey(word.slice(2));
+    if (word.startsWith('--config-env=')) readKey(word.slice('--config-env='.length), k);
+    else if (word.startsWith('-c') && word.length > 2) readKey(word.slice(2), k);
   };
-  if (holds(at) || braced(at)) return { name: UNREAD_SUBCOMMAND, from: at + 1 };
+  if (holds(at) || braced(at)) return { name: UNREAD_SUBCOMMAND, from: at + 1, what: tokens[at].text };
   let j = at + 1;
   let fallback = -1;
   let unread = false;
+  let what = ''; // the last word that made it `unread`
   const isWord = () => j < tokens.length && !tokens[j].separator && !isGitWord(tokens[j]);
   while (isWord()) {
     if (holds(j)) {
       const glued = withExpansionsMarked(bare(tokens[j]));
-      if (!GLUED_OPTION.test(glued)) return { name: UNREAD_SUBCOMMAND, from: j + 1 };
+      if (!GLUED_OPTION.test(glued)) return { name: UNREAD_SUBCOMMAND, from: j + 1, what: tokens[j].text };
       // Only a value behind `=` is held whole by its quotes: `-C"$x"` empty is a bare `-C`.
-      if (glued.includes(UNQUOTED_MARK) || !glued.startsWith('--')) unread = true;
+      if (glued.includes(UNQUOTED_MARK) || !glued.startsWith('--')) { unread = true; what = tokens[j].text; }
       readGlued(j);
       j++;
       continue;
@@ -2468,11 +2475,11 @@ function subcommandAt(tokens, at, slot = {}) {
     const text = unquote(bare(tokens[j]), true);
     if (GLOBAL_VALUED.test(text) && !GLOBAL_NO_VALUE.has(text)) {
       j++;
-      if ((text === '-c' || text === '--config-env') && j < tokens.length && !tokens[j].separator) readKey(shellWord(bare(tokens[j])));
+      if ((text === '-c' || text === '--config-env') && j < tokens.length && !tokens[j].separator) readKey(shellWord(bare(tokens[j])), j);
       // git takes the next word as the value whatever it opens with: `git -C -foo commit`.
       if (isWord()) {
         // A braced value may be several words, the subcommand among them: `git -C {.,commit} -m x`.
-        if ((holds(j) && !(KNOWN_VALUED.has(text) && quotedWhole(j))) || braced(j)) unread = true;
+        if ((holds(j) && !(KNOWN_VALUED.has(text) && quotedWhole(j))) || braced(j)) { unread = true; what = tokens[j].text; }
         else if (subcommandOf(tokens[j])) fallback = j;
         j++;
       }
@@ -2485,11 +2492,11 @@ function subcommandAt(tokens, at, slot = {}) {
   if (isWord()) {
     slot.at = j;
     const read = slotSubcommand(tokens[j]);
-    if (read.unread) return { name: UNREAD_SUBCOMMAND, from: j + 1 };
-    if (read.name) return { name: read.name, from: j + 1, unread, lead: read.lead };
+    if (read.unread) return { name: UNREAD_SUBCOMMAND, from: j + 1, what: tokens[j].text };
+    if (read.name) return { name: read.name, from: j + 1, unread, what, lead: read.lead };
   }
-  if (fallback >= 0) return { name: subcommandOf(tokens[fallback]), from: fallback + 1, unread };
-  return unread ? { name: UNREAD_SUBCOMMAND, from: j } : null;
+  if (fallback >= 0) return { name: subcommandOf(tokens[fallback]), from: fallback + 1, unread, what };
+  return unread ? { name: UNREAD_SUBCOMMAND, from: j, what } : null;
 }
 
 /**
@@ -2534,6 +2541,8 @@ function subcommandOf(token) {
  * A `-c` or `--config-env` key the walk refused (subcommandAt's `slot.config`)
  * is a call of its own, `{ name: null, args: [], config }`: it names no
  * subcommand and takes no argument, so every word is collected where it was.
+ * `what` is the word that left a call unread, for the refusal to name (notRead);
+ * `handed` says that xargs hands git that word.
  */
 function invocations(tokens) {
   const calls = [];
@@ -2549,11 +2558,11 @@ function invocations(tokens) {
     const slot = {};
     const atProgram = i === program || (fed !== null && fed.program === i);
     let found = isGitWord(tokens[i], atProgram) ? subcommandAt(tokens, i, slot) : null;
-    if (slot.config) calls.push({ name: null, args: [], config: slot.config });
+    if (slot.config) calls.push({ name: null, args: [], config: slot.config, what: slot.key });
     // The git xargs runs, with no subcommand of its own or the placeholder in its place: xargs hands it one.
     if (!found && fed && fed.program === i && isGitWord(tokens[i], true)
       && (slot.at < 0 || fed.replace.some((r) => unquote(tokens[slot.at].text, true).includes(r)))) {
-      found = { name: UNREAD_SUBCOMMAND, from: i + 1 };
+      found = { name: UNREAD_SUBCOMMAND, from: i + 1, handed: true };
     }
     if (!found) {
       if (isXargsWord(tokens[i])) { xargs = true; fed = xargsCommand(tokens, i); }
@@ -2562,7 +2571,7 @@ function invocations(tokens) {
       continue;
     }
     collect(i, found.from); // the `git` word, its options and its subcommand
-    call = { name: found.name, args: [...(found.lead || [])], xargs, unread: found.unread === true };
+    call = { name: found.name, args: [...(found.lead || [])], xargs, unread: found.unread === true, what: found.what, handed: found.handed };
     calls.push(call);
     i = found.from;
   }
@@ -2939,20 +2948,21 @@ function rebaseWrites(args) {
 /**
  * `git branch` CREATES a branch whenever it is handed a name and no mode that
  * takes an existing one: a listing (`-l`/`--list`, or a filter that implies one —
- * `--contains`, `--no-contains`, `--merged`, `--no-merged`, `--points-at`), a
- * delete (`-d`/`-D`/`--delete`), `--show-current`, `--edit-description` or
- * `--unset-upstream`. Every other flag leaves a name a name — `-q`, `-v`, `-t`,
+ * `--contains`, `--no-contains`, `--merged`, `--no-merged`, `--points-at`),
+ * `--show-current`, `--edit-description` or `--unset-upstream`. Every other flag leaves a name a name — `-q`, `-v`, `-t`,
  * `--no-track`, `--create-reflog`, one git has never heard of — and so does a
  * bare `--`: measured on git 2.38.1, `git branch -v x` and `git branch -- x`
  * each create `x`. A branch that exists MOVES under rename (`-m`/`-M`/`--move`),
  * copy (`-c`/`-C`/`--copy`), force-reset (`-f`/`--force`) or a new upstream
- * (`-u`/`--set-upstream-to`), whatever mode sits beside them.
+ * (`-u`/`--set-upstream-to`), and goes under a delete (`-d`/`-D`/`--delete`, a
+ * write since 1.19.0: a branch is the session's to drop, merged or not, `-dr`'s
+ * remote-tracking one too), whatever mode sits beside them.
  */
-const BRANCH_WRITE_SHORT = new Set([...'cCfmMu']);
-const BRANCH_WRITE_LONG = new Set(['--copy', '--force', '--move', '--set-upstream-to']);
-const BRANCH_MODE_SHORT = new Set([...'dDl']);
+const BRANCH_WRITE_SHORT = new Set([...'cCdDfmMu']);
+const BRANCH_WRITE_LONG = new Set(['--copy', '--delete', '--force', '--move', '--set-upstream-to']);
+const BRANCH_MODE_SHORT = new Set([...'l']);
 const BRANCH_MODE_LONG = new Set([
-  '--contains', '--delete', '--edit-description', '--list', '--merged', '--no-contains', '--no-merged',
+  '--contains', '--edit-description', '--list', '--merged', '--no-contains', '--no-merged',
   '--points-at', '--show-current', '--unset-upstream',
 ]);
 
@@ -3577,6 +3587,90 @@ function stashWrites(args) {
 }
 
 /**
+ * A subcommand that reads only by its first word (1.19.0): `git worktree list`, `git notes list` and `show`, `git
+ * replace -l`. Every other word there, and none, writes or is taken to: `git notes` and `git replace` alone list too,
+ * and have a spelling that says so.
+ */
+const readsBy = (...verbs) => (args) => !(args.length > 0 && verbs.includes(unquote(args[0].text, true)));
+
+/**
+ * Does this `git bisect` write (1.19.0)? `start`, `good`, `bad`, `skip`, `reset`, `run` and `replay` move HEAD and write
+ * `refs/bisect/*`; `log`, `terms` and `view` read. `view` hands its words to `git log` when the first is an option, and
+ * otherwise runs them as a git command (bisect_visualize in git's source: `git bisect view tag v1 -m` is `git tag v1 -m
+ * --bisect`), so a word there refuses, and so does log's `--output`.
+ */
+function bisectWrites(args) {
+  const [verb, ...words] = args.map(({ text }) => unquote(text, true));
+  if (verb !== 'view') return verb !== 'log' && verb !== 'terms';
+  return (words.length > 0 && !words[0].startsWith('-')) || outputFiles(words).length > 0;
+}
+
+/** `git subtree`'s options (its OPTS_SPEC, 2.38.1 and 2.50), as gitArguments reads them. */
+const SUBTREE_ARGUMENTS = {
+  longs: ['annotate', 'branch', 'debug', 'gpg-sign', 'help', 'ignore-joins', 'message', 'onto', 'prefix', 'quiet', 'rejoin', 'squash'],
+  valued: new Set(['annotate', 'branch', 'message', 'onto', 'prefix']),
+  shortValued: new Set([...'bmP']),
+};
+const SUBTREE_WRITES = new Set(['branch', 'rejoin']);
+const SUBTREE_WRITES_SHORT = new Set([...'b']);
+
+/**
+ * Does this `git subtree` write (1.19.0)? In every form but a `split` — the first word that is no option, which may stand
+ * behind them — with no `-b`/`--branch`, which creates one, and no `--rejoin`, which merges into HEAD.
+ */
+function subtreeWrites(args) {
+  const read = gitArguments(args, SUBTREE_ARGUMENTS);
+  if (read.braced || read.expanded) return UNREAD_SUBCOMMAND;
+  return read.positionals[0] !== 'split' || discards(read.options, SUBTREE_WRITES, SUBTREE_WRITES_SHORT);
+}
+
+/**
+ * The long options of `git fetch` that take the next word as their value (FETCH_VALUED), those that write (FETCH_WRITES),
+ * and `prune`, whose name opens one of them. No other is listed, as nothing here asks for one; an option whose value is
+ * not known to be one leaves that word a repository, and the next a refspec.
+ */
+const FETCH_VALUED = new Set([
+  'deepen', 'depth', 'filter', 'jobs', 'negotiation-tip', 'refmap', 'server-option', 'shallow-exclude', 'shallow-since', 'upload-pack',
+]);
+/** `--stdin` reads refspecs the guard does not see, `--prune-tags` (`-P`) deletes local tags, `--set-upstream` writes config. */
+const FETCH_WRITES = new Set(['stdin', 'prune-tags', 'set-upstream']);
+const FETCH_LONGS = [...FETCH_VALUED, ...FETCH_WRITES, 'prune'];
+/** A refspec that names a destination: `main:x`, `+main:x`, `HEAD:refs/heads/x`; `main:` names none. */
+const REFSPEC_DESTINATION = /:./s;
+
+/**
+ * Does this `git fetch` write a ref by hand (1.19.0)? `git fetch . HEAD:refs/heads/x` creates the branch, whatever the
+ * remote. So any word behind the repository — the first that is no option, which may hold a `:` of its own
+ * (`git@host:a.git`) — that names a destination writes, as does one in `--refmap`, and `--stdin`, whose refspecs are not
+ * in the command. A plain fetch, with refspecs that name none, moves the remote-tracking refs the config names: it reads.
+ */
+function fetchWrites(args) {
+  const named = (word) => REFSPEC_DESTINATION.test(word);
+  let repository = false; // the repository has been read
+  let separated = false;
+  let option = ''; //        the option whose value is the next word
+  for (const arg of args) {
+    const word = shellWord(arg.text);
+    if (option) {
+      if (option === 'refmap' && named(word)) return true;
+      option = '';
+    } else if (separated || word === '-' || !word.startsWith('-')) {
+      if (named(word) && (repository || tokenBraces(arg) !== null)) return true; // `{origin,main:x}` is both
+      repository = true;
+    } else if (word === '--') separated = true;
+    else if (word.startsWith('--')) {
+      const eq = word.indexOf('=');
+      const long = gitLong(word.slice(2, eq < 0 ? word.length : eq), FETCH_LONGS);
+      if (long?.negated !== false) continue;
+      if (FETCH_WRITES.has(long.name) || (long.name === 'refmap' && eq >= 0 && named(word))) return true;
+      if (eq < 0 && FETCH_VALUED.has(long.name)) option = long.name;
+    } else if (/^-[^jo]*P/.test(word)) return true; // `-P`, `-pP`
+    else if (/^-[^jo]*[jo]$/.test(word)) option = word.slice(-1); // `-j 4`, `-o x`
+  }
+  return false;
+}
+
+/**
  * The subcommands read by their arguments, and the question each one is asked. A reader answers false; true, a write
  * of HISTORY; the class of another write (CONFIG, TREE); or UNREAD_SUBCOMMAND, where what decides it cannot be read.
  * `checkout` and `switch` are asked two questions, the branch one first: `git checkout -f -b x` creates a branch, and
@@ -3594,6 +3688,12 @@ const WRITES_BY_ARGUMENTS = new Map([
   ['restore', restoreDiscards],
   ['clean', cleanDiscards],
   ['stash', stashWrites],
+  ['worktree', readsBy('list')],
+  ['bisect', bisectWrites],
+  ['notes', readsBy('list', 'show')],
+  ['replace', readsBy('-l', '--list')],
+  ['subtree', subtreeWrites],
+  ['fetch', fetchWrites],
   ...OUTPUT_READERS.map((name) => [name, outputWrites]),
 ]);
 
@@ -3631,11 +3731,13 @@ const SUBCOMMAND_BRACED = new RegExp(`^(${[...WRITES_HISTORY, ...WRITES_BY_ARGUM
  * `stash` (1.16.0) reads only by its first word, `list` or `show`, and a bare
  * `xargs git stash` takes that word from xargs' input; as with the others, a
  * `git stash` xargs runs is refused whatever follows it — `xargs git stash
- * list`, which only lists, too.
+ * list`, which only lists, too. So are the six of 1.19.0, `worktree` as it was
+ * before it had a reader: `echo HEAD:x | xargs git fetch .` creates `x`.
  */
 const FED_BY_XARGS_WRITES = new Map([
   ['branch', HISTORY], ['checkout', HISTORY], ['switch', HISTORY], ['symbolic-ref', HISTORY], ['tag', HISTORY],
   ['config', CONFIG], ['restore', TREE], ['clean', TREE], ['stash', HISTORY],
+  ['worktree', HISTORY], ['bisect', HISTORY], ['notes', HISTORY], ['replace', HISTORY], ['subtree', HISTORY], ['fetch', HISTORY],
 ]);
 
 /**
@@ -3675,6 +3777,19 @@ const pastDepth = (text) => {
   const joined = span.replace(/['"\\]/g, '');
   return /\bgit\b/i.test(joined) || SUBSTITUTED.test(joined) || /[<>]\(/.test(joined) || braceScan(joined) !== null ? UNREAD_SUBCOMMAND : false;
 };
+
+/** What a word the guard does not read holds, for the refusal to name (1.19.0): the first of these, in this order, that stands in it. */
+function unreadKind(text) {
+  if (/[$<>]\(|`/.test(text)) return 'a command substitution';
+  if (SUBSTITUTED.test(text)) return 'a variable';
+  if (braceScan(text) !== null) return 'a brace expansion';
+  return globbed(text) ? 'a glob' : 'a word';
+}
+/** …of a call: the word that left it unread (`what`), or the argument its reader could not take — an expansion or a brace. */
+function notRead({ handed, what, args }) {
+  if (handed) return 'what xargs hands over';
+  return unreadKind(what || (args.find(({ text }) => SUBSTITUTED.test(text) || braceScan(text) !== null)?.text ?? ''));
+}
 
 /** What quotes a character in a shell: a quote or a backslash — and a backslash-newline, which goes whole. In an unread text it quotes nothing and is no character of a word. */
 const QUOTING = /\\\n|[\\'"]/g;
@@ -3747,6 +3862,8 @@ class TooWide extends TooDeep {}
  * `git -c checkout -b config`, which git rejects (an unknown option, nothing written). Passed on 1.10.0 and refused
  * now: `git --bogus config a.b c`.
  *
+ * `later.what` names what an unread verdict did not read (notRead, 1.19.0).
+ *
  * @returns {string|symbol|false} false when it may run; the class of the write it read (HISTORY, CONFIG, TREE), whose
  *   sentence REFUSALS holds; UNREAD_SUBCOMMAND when none does but one has a substitution where git or its subcommand
  *   goes (subcommandAt), or a `git config` positional or `-c` key it cannot read — its refusal says so
@@ -3779,9 +3896,18 @@ const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false, othe
   const writes = calls.map(writeOf);
   if (unreadFrom >= 0) for (const write of namedWrites(raw.slice(unreadFrom))) writes.push(write);
   const unreadCall = ({ name, unread }) => unread || name === UNREAD_SUBCOMMAND;
-  if (writes.includes(HISTORY)) return HISTORY;
-  if (calls.some(unreadCall)) return UNREAD_SUBCOMMAND;
-  later.verdict ||= writes.find(Boolean) ?? false;
+  // The verdict of these calls: a history write, then one that is not read; the first of a later class is kept.
+  const answer = (made, verdicts) => {
+    if (verdicts.includes(HISTORY)) return HISTORY;
+    const unread = made.find(unreadCall);
+    if (unread) { later.what = notRead(unread); return UNREAD_SUBCOMMAND; }
+    const kept = later.verdict ? -1 : verdicts.findIndex(Boolean);
+    if (kept >= 0) later.verdict = verdicts[kept];
+    if (later.verdict === UNREAD_SUBCOMMAND && kept >= 0) later.what = notRead(made[kept]);
+    return false;
+  };
+  const answered = answer(calls, writes);
+  if (answered) return answered;
   // THE WORDS AS EACH SHELL HANDS THEM TO GIT (1.17.0), asked the same once the words as read above answered nothing.
   // A word with a `$'…'` is another word where a shell decodes a control escape or ends the word at a NUL (ansiC,
   // AS_BASH and AS_ZSH): bash 3.2 ends `$'commit\c@x'` at the NUL its `\c@` is, and zsh ends `commit$'\0'x` and
@@ -3827,14 +3953,18 @@ const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false, othe
     if (joined && !later.piped) continue;
     if (handOn(reading, without, joined, false)) handOn(reading, without, joined, true);
   }
-  const partedWrites = parted.map(writeOf);
-  if (partedWrites.includes(HISTORY)) return HISTORY;
-  if (parted.some(unreadCall)) return UNREAD_SUBCOMMAND;
-  later.verdict ||= partedWrites.find(Boolean) ?? false;
+  const partedAnswer = answer(parted, parted.map(writeOf));
+  if (partedAnswer) return partedAnswer;
   const otherAt = new Set(others);
   for (let k = 0; k < spans.length; k++) {
     if (otherAt.has(k) && (later.others -= spans[k].length) < 0) throw new TooDeep(); // no partial reading: refused whole
-    const verdict = depth < QUOTE_DEPTH ? forbidden(spans[k], depth + 1, feeds[k], later, asZsh || k === unjoined) : pastDepth(spans[k]);
+    if (depth < QUOTE_DEPTH) {
+      const verdict = forbidden(spans[k], depth + 1, feeds[k], later, asZsh || k === unjoined);
+      if (verdict) return verdict;
+      continue;
+    }
+    const verdict = pastDepth(spans[k]);
+    if (verdict === UNREAD_SUBCOMMAND) later.what = unreadKind(spans[k]);
     if (verdict) return verdict;
   }
   return depth === 0 && later.verdict;
@@ -3849,6 +3979,8 @@ const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false, othe
 function writeOf({ name, args, xargs, config }) {
   if (config) return config;
   if (name === UNREAD_SUBCOMMAND) return false;
+  // Asked for its usage and nothing else, git prints it and does nothing (1.19.0): `git bisect -h`, `git notes --help`.
+  if (!xargs && args.length === 1 && ['-h', '--help'].includes(closed(args[0].text))) return false;
   if (WRITES_HISTORY.has(name)) return HISTORY;
   if (xargs && FED_BY_XARGS_WRITES.has(name)) return FED_BY_XARGS_WRITES.get(name);
   const reader = WRITES_BY_ARGUMENTS.get(name);
@@ -3916,8 +4048,9 @@ function flagLeft(text) {
  * whole the same way: `omelette-coder-hard-2` is somebody else's agent.
  */
 const GUARDED_AGENTS = new Set(['omelette-coder', 'omelette-coder-medium', 'omelette-coder-hard', 'omelette-coder-xhard', 'omelette-tester', 'omelette-reviewer']);
-const REFUSAL = (agent) => `${agent} never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead`;
-const UNREAD_REFUSAL = (agent) => `${REFUSAL(agent)} — a command substitution where git or its subcommand goes is not read`;
+const REFUSAL = (agent) => `${agent} never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead`;
+/** …and what was not read, as notRead names it (1.19.0): until then it blamed a command substitution whatever stood there. */
+const UNREAD_REFUSAL = (agent, what) => `${REFUSAL(agent)} — ${what} where git, its subcommand or a deciding argument goes is not read`;
 const CONFIG_REFUSAL = (agent) => `${agent} never writes git config (a git config write, or an alias or include set with -c or --config-env); report instead`;
 const TREE_REFUSAL = (agent) => `${agent} never discards work in the tree (a checkout of paths, a forced checkout or switch, a restore of the work tree, a clean); report instead`;
 /** The sentence each verdict of forbidden is refused with: one entry per class, and the unread verdict's. */
@@ -7376,10 +7509,11 @@ async function preToolUse(event) {
     if (!GUARDED_AGENTS.has(agent) || event.tool_name !== 'Bash') return;
     reason = REFUSAL(agent);
     try {
-      const verdict = forbidden(str(input.command));
+      const later = { verdict: false, others: OTHER_READINGS_BUDGET, what: '' };
+      const verdict = forbidden(str(input.command), 0, NOT_FED, later);
       if (!verdict && held === null) return;
       // A verdict REFUSALS does not name refuses all the same, with the history sentence: the guard fails closed.
-      reason = verdict ? (REFUSALS.get(verdict) ?? REFUSAL)(agent) : held;
+      reason = verdict ? (REFUSALS.get(verdict) ?? REFUSAL)(agent, later.what) : held;
     } catch (e) {
       if (!(e instanceof TooDeep)) throw e;
       reason = e instanceof TooWide ? TOO_WIDE(agent) : TOO_DEEP(agent);

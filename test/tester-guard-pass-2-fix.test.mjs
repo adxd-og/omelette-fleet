@@ -23,7 +23,7 @@ const B = '.omelette/backlog.md';
 const CURATED = (file) => `${file} is appended to, never rewritten; to replace it on purpose, move it first`;
 const BRACE = '${'; // a template literal below must not read `${1}` as its own
 const CODER = 'omelette-coder';
-const HISTORY = `${CODER} never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead`;
+const HISTORY = `${CODER} never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead`;
 
 /** The guard as `rules --hooks` writes it; `proj` holds every curated file. */
 function sandbox() {

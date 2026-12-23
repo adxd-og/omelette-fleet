@@ -19,7 +19,7 @@ import { HOOK_FILES, hookSettingsSnippet, renderHookFile } from '../core/rules.m
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const BIN = join(ROOT, 'bin', 'omelette-fleet.mjs');
 const GUARD_MODULE = pathToFileURL(join(ROOT, 'mods', 'omelette-fleet', 'hooks', 'guard.mjs')).href;
-const REFUSAL = 'omelette-coder never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead';
+const REFUSAL = 'omelette-coder never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead';
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const CAP = 1024 * 1024;
 

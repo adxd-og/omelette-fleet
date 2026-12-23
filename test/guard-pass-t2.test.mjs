@@ -24,7 +24,7 @@ function guard() {
   return path;
 }
 
-const REFUSAL = 'omelette-coder never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead';
+const REFUSAL = 'omelette-coder never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead';
 const WRITE = 'git commit -m x';
 
 /** Each row `[command, code]`: 2 is refused with the role's sentence, 0 passes in silence. */

@@ -19,7 +19,7 @@ import { HOOK_FILES, HOOK_MARKER, parseHookMarker, renderHookFile } from '../cor
 import { printed } from './fixtures/ledger-1.7.3.mjs';
 
 /** The refusal names the agent it caught, so two guarded roles never read each other's line. */
-const REFUSAL = (agent) => `${agent} never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead`;
+const REFUSAL = (agent) => `${agent} never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead`;
 
 /** The guard exactly as `rules --hooks` writes it, in a throwaway directory. */
 function guard() {
@@ -154,9 +154,9 @@ test('PreToolUse: everything else runs — other git commands, other tools, othe
     preToolUse({ tool_input: { command: 'git checkout main' } }),
     preToolUse({ tool_input: { command: 'git switch main' } }),
     preToolUse({ tool_input: { command: 'git merge-base main HEAD' } }),
-    // `git branch` READS until it is given a name or a flag that moves a ref:
-    // listing, deleting and the remote/all/verbose views are how a coder finds
-    // out where it is.
+    // `git branch` READS until it is given a name or a flag that moves or drops
+    // a ref: listing and the remote/all/verbose views are how a coder finds out
+    // where it is.
     preToolUse({ tool_input: { command: 'git branch' } }),
     preToolUse({ tool_input: { command: 'git branch --list' } }),
     preToolUse({ tool_input: { command: 'git branch -l' } }),
@@ -164,8 +164,6 @@ test('PreToolUse: everything else runs — other git commands, other tools, othe
     preToolUse({ tool_input: { command: 'git branch -r' } }),
     preToolUse({ tool_input: { command: 'git branch -v' } }),
     preToolUse({ tool_input: { command: 'git branch -av' } }),
-    preToolUse({ tool_input: { command: 'git branch -d x' } }),
-    preToolUse({ tool_input: { command: 'git branch -D x' } }),
     preToolUse({ tool_input: { command: 'git branch --list feature-c' } }),
     // the same command from anything that is not one of the two guarded roles
     // (`omelette-tester` sat here until 0.3.4 — it is guarded now, below)

@@ -16,7 +16,7 @@ import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
 import { touchedLine } from '../mods/omelette-fleet/hooks/guard.mjs';
 
 const AGENTS = ['omelette-coder', 'omelette-coder-medium', 'omelette-coder-hard', 'omelette-tester', 'omelette-reviewer'];
-const REFUSAL = (agent) => `${agent} never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead`;
+const REFUSAL = (agent) => `${agent} never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead`;
 const ID = 'abcdef0123456789';
 const NOTE = (program) => `- (${program} ran inline code: files it wrote are not listed — compare git status)`;
 
