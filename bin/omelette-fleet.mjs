@@ -153,7 +153,8 @@ const COMMANDS = {
       'A unit whose vendor CLI is not in PATH is skipped unless --force.',
       'Over an entry that is already there it keeps that entry\'s `env` and',
       '`timeout` and names what it kept. With the entry gone, it takes both',
-      'from the copy an earlier run left, <home>/install-restore/<name>.json,',
+      'from the copy an earlier run left, <home>/install-restore/<name>.json',
+      '(<name>.<hash>.json under CLAUDE_CONFIG_DIR, one per registry),',
       'and removes that copy once the registration is through; a copy with',
       'neither to take is named and left. An entry that is there wins over a',
       'copy. With a .claude.json that cannot be read it registers nothing,',
@@ -174,7 +175,8 @@ const COMMANDS = {
       'server that is not registered is a no-op; a removal that FAILS for',
       'one that IS registered exits 1. So does a .claude.json that cannot be',
       'read, and then nothing is removed. A copy `install` left of one of',
-      'them, <home>/install-restore/<name>.json, is named, since it can hold',
+      'them, <home>/install-restore/<name>.json (<name>.<hash>.json under',
+      'CLAUDE_CONFIG_DIR, one per registry), is named, since it can hold',
       'tokens, and not deleted.',
     ],
   },
@@ -1144,6 +1146,9 @@ const msValue = (raw, { min = 1 } = {}) => {
   return Number.isInteger(n) && n >= min ? n : null;
 };
 
+/** The `timeout` of a registration as the client takes it: a number, digits in quotes are none to it. Null for what it ignores. */
+const serverTimeout = (raw) => (typeof raw === 'number' ? msValue(raw, { min: MIN_SERVER_TIMEOUT_MS }) : null);
+
 /** 1800000 → `30 min`; 90000 → `90 s`. Whichever shape the operator would recognise. */
 const fmtWindow = (ms) => (ms % 60000 === 0 ? `${ms / 60000} min` : `${Math.round(ms / 1000)} s`);
 
@@ -1237,8 +1242,7 @@ function timeoutWalls({ units = [], registration = {}, cwd = process.cwd(), env 
   const ownTimeout = (u) => {
     const reg = registration[u.unit];
     const raw = reg && isObj(reg.entry) ? reg.entry.timeout : undefined;
-    if (raw === undefined) return undefined;
-    return typeof raw === 'number' ? msValue(raw, { min: MIN_SERVER_TIMEOUT_MS }) : null; // digits in quotes are no number to the client
+    return raw === undefined ? undefined : serverTimeout(raw);
   };
   const shared = enabled.filter((u) => !ownTimeout(u));
   const worst = shared.length ? shared.reduce((a, b) => (needFor(b) > needFor(a) ? b : a)) : null;
@@ -1671,15 +1675,15 @@ const addJson = (name, entry) => ['claude', 'mcp', 'add-json', '-s', 'user', nam
 
 /**
  * ONE RULE FOR VALUES. A field of an entry is bare when it is no more than what
- * registers a server: `type` stdio, `command`, one absolute path in `args`, an
- * empty `env`. An entry with any other field, a token or not, is not bare, and
+ * registers a server here: `type` stdio, `command` node, one absolute path in
+ * `args`, an empty `env`. An entry with any other field, a token or not, is not bare, and
  * then no value of it is printed: not on a line, not in a command, and not in
  * what `claude` says, which may repeat it cut anywhere (claudeSaid). Fields are
  * named, never shown. What is not an object is not bare either.
  */
 const bareField = (key, v) => (
   key === 'type' ? v === 'stdio'
-    : key === 'command' ? typeof v === 'string'
+    : key === 'command' ? v === 'node'
       : key === 'args' ? Array.isArray(v) && v.length === 1 && typeof v[0] === 'string' && isAbsolute(v[0])
         : key === 'env' && !!isObj(v) && !Object.keys(v).length);
 const isBare = (entry) => !!isObj(entry) && Object.entries(entry).every(([key, v]) => bareField(key, v));
@@ -1698,7 +1702,7 @@ function carriedOver(old) {
   const good = all.filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v));
   const bad = all.filter((pair) => !good.includes(pair));
   const raw = old ? old.timeout : undefined;
-  const timeout = raw === undefined ? null : msValue(raw, { min: MIN_SERVER_TIMEOUT_MS });
+  const timeout = serverTimeout(raw);
   const others = Object.entries(old || {}).filter(([key, v]) => key !== 'env' && key !== 'timeout' && !bareField(key, v)).map(([key]) => key);
   const words = (vars, more) => [...(vars.length ? [`env ${vars.map(([k]) => k).join(', ')}`] : []), ...more].join(' · ');
   const refused = words(bad, [
@@ -2063,9 +2067,11 @@ async function cmdInstall(argv) {
       continue;
     }
     out(`${pad(p.name, 7)} ${p.bin} → ${p.binPath || '(not found, --force)'}`);
-    if (!p.copied && !p.restored) sayCopy(p);
+    // With no `claude` a real run writes a copy for what is kept alone: the printed command reads it.
+    const copies = claudePath ? p.copied : !!p.kept;
+    if (!copies && !p.restored) sayCopy(p);
     if (dry) {
-      if (p.copied && p.copy) {
+      if (copies && p.copy) {
         if (p.copy.unseen || p.copy.blocked) sayCopy(p);
         else sayWrittenOver(p.id, 'would be', '        ');
       }
@@ -2114,10 +2120,16 @@ async function cmdInstall(argv) {
     } else if (p.copied && !added) {
       dropCopy(p.id);
     } else if (added && !p.involved.every(isBare)) {
-      // `claude` refuses an `add` over an entry that is there: the command takes nothing away. The copy stays, since it reads it.
-      said.push(`        ${p.present ? 'the old entry is still registered' : 'nothing was registered'} — to see what claude says, run:`);
-      command(p.copied ? addFromCopy(p.id) : printed(p.add));
-      if (p.copied) copyKept();
+      // `claude` refuses an `add` over an entry that is there: the command takes nothing away. The registry has the
+      // old entry, so its copy goes; where the one that failed holds values, the shell reads them from a copy of that.
+      const there = `        ${p.present ? 'the old entry is still registered' : 'nothing was registered'}`;
+      if (p.copied) dropCopy(p.id);
+      try {
+        if (p.kept) writeCopy(p.id, p.entry);
+        said.push(`${there} — to see what claude says, run:`);
+        command(p.kept ? addFromCopy(p.id) : printed(p.add));
+        if (p.kept) copyKept();
+      } catch (e) { said.push(`${there}, and no command shows what claude says: ${copyPath(p.id)} cannot be written (${e.message})`); }
     }
     said.forEach((line) => out(line));
     // Nothing else says how to put the entry back: when nobody read it on stdout, it goes to stderr.

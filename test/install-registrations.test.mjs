@@ -130,6 +130,27 @@ test('what `claude` would refuse in the entry is left out by name instead of fai
   assert.deepEqual(serversOf(s)['omelette-codex'], entry('codex', { env: { A: 'a', N: '1' } }));
   assert.match(r.out, /kept from the old entry: env A, N$/m);
   assert.match(r.out, /NOT kept, not valid in an entry: env BAD · timeout$/m);
+  // Digits in quotes are no number to the client: what it ignored so far does not start to count.
+  const quoted = sandbox({ mcpServers: { 'omelette-codex': entry('codex', { timeout: '5000' }) } });
+  assert.match(cli(quoted, ['install', '--units', 'codex']).out, /NOT kept, not valid in an entry: timeout$/m);
+  assert.equal(serversOf(quoted)['omelette-codex'].timeout, undefined);
+});
+
+test('a `command` that is not node is named as not kept, and only the copy holds it: the restore puts it back', () => {
+  const was = { ...entry('codex', { env: {} }), command: '/opt/s3cret/bin/node' };
+  const s = sandbox({ mcpServers: { 'omelette-codex': was } });
+  const dry = cli(s, ['install', '--units', 'codex', '--dry-run']);
+  const failed = cli(s, ['install', '--units', 'codex'], { CLAUDE_FAILS: 'add' });
+  assert.equal(failed.code, 1);
+  assert.deepEqual(JSON.parse(readFileSync(copyOf(s, 'codex'), 'utf8')), was);
+  const lines = failed.out.split('\n');
+  const paste = spawnSync('/bin/sh', ['-c', lines[lines.findIndex((l) => l.endsWith('restore it with:')) + 1]], { cwd: s.dir, encoding: 'utf8', timeout: 5000, env: envOf(s) });
+  assert.equal(paste.status, 0, paste.stderr);
+  assert.deepEqual(serversOf(s)['omelette-codex'], was);
+  const done = cli(s, ['install', '--units', 'codex']);
+  for (const { out } of [dry, done]) assert.match(out, /NOT kept, install does not carry over: command$/m);
+  assert.doesNotMatch(dry.out + failed.out + failed.err + done.out, /s3cret/);
+  assert.equal(serversOf(s)['omelette-codex'].command, 'node');
 });
 
 test('install keeps what the registry `claude` acts on holds: under CLAUDE_CONFIG_DIR never the one in HOME', () => {
@@ -211,8 +232,28 @@ test('an `add` that fails after a `remove` that failed too does not say the entr
   const r = cli(s, ['install', '--units', 'codex'], { CLAUDE_FAILS: 'remove' });
   assert.equal(r.code, 1);
   assert.match(r.out, /FAILED \(exit 1\): [^]*the old entry is still registered/);
-  assert.doesNotMatch(r.out, /gone|restore it/);
+  assert.doesNotMatch(r.out, /gone|restore it|once the entry is back/);
   assert.equal(serversOf(s)['omelette-codex'].env.A, 'a');
+});
+
+test('with the old entry still registered the printed command is the add that failed, and a copy is left only for the values it holds', () => {
+  for (const [what, was, kept] of [
+    ['a variable to keep', { ...entry('codex', { env: { A: 's3cret' } }), args: ['/elsewhere/servers/codex.mjs'] }, true],
+    ['a field alone that is not kept', { ...entry('codex', { env: {} }), alwaysLoad: true }, false],
+  ]) {
+    const s = sandbox({ mcpServers: { 'omelette-codex': was } });
+    const r = cli(s, ['install', '--units', 'codex'], { CLAUDE_FAILS: 'remove' });
+    assert.equal(r.code, 1, what);
+    assert.doesNotMatch(r.out + r.err, /s3cret|once the entry is back/, what);
+    assert.deepEqual(serversOf(s)['omelette-codex'], was, what);
+    assert.deepEqual(copiesIn(s), kept ? ['omelette-codex.json'] : [], what);
+    const lines = r.out.split('\n');
+    const failed = claudeRan(s).at(-1);
+    const paste = spawnSync('/bin/sh', ['-c', lines[lines.findIndex((l) => l.endsWith('to see what claude says, run:')) + 1]], { cwd: s.dir, encoding: 'utf8', timeout: 5000, env: envOf(s) });
+    assert.match(paste.stderr, /already exists/, what);
+    const again = claudeRan(s).at(-1);
+    assert.deepEqual(kept ? [...again.slice(0, -1), JSON.parse(again.at(-1))] : again, kept ? [...failed.slice(0, -1), JSON.parse(failed.at(-1))] : failed, what);
+  }
 });
 
 test('the fleet home a copy makes is its owner\'s alone, and under a home that is not absolute nothing is made and nothing removed', () => {
@@ -354,7 +395,7 @@ test('install with the entry gone registers from the copy a failed run left: its
   assert.equal(r.code, 0, r.out + r.err);
   assert.deepEqual(serversOf(s), { 'omelette-codex': entry('codex', { env: { TOKEN: 's3cret one' }, timeout: 5000 }) });
   assert.ok(r.out.includes(`\n        kept from the copy ${copyOf(s, 'codex')}: env TOKEN · timeout\n`), r.out);
-  assert.match(r.out, /NOT kept, not valid in an entry: env BAD; install does not carry over: alwaysLoad$/m);
+  assert.match(r.out, /NOT kept, not valid in an entry: env BAD; install does not carry over: command, alwaysLoad$/m);
   assert.doesNotMatch(r.out + r.err, /s3cret|elsewhere|old entry/);
   assert.deepEqual(copiesIn(s), []);
 });
@@ -393,6 +434,11 @@ test('install --dry-run and install with no claude take the copy too: its values
   assert.ok(dry.out.includes(`\n        would keep from the copy ${copyOf(s, 'codex')}: env TOKEN · timeout\n`), dry.out);
   assert.equal(readFileSync(copyOf(s, 'codex'), 'utf8'), before);
   assert.deepEqual(claudeRan(s), []);
+  assert.doesNotMatch(dry.out, /written over/, 'with `claude` the add takes its values and the copy goes');
+  // With none the real run rewrites the copy, and what the new entry does not take from it is nowhere else.
+  const alone = cli(s, ['install', '--units', 'codex', '--dry-run'], { PATH: join(s.dir, 'nothing-here') });
+  assert.ok(alone.out.includes(`\n        an older copy is there and would be written over: ${copyOf(s, 'codex')} `), alone.out);
+  assert.equal(readFileSync(copyOf(s, 'codex'), 'utf8'), before);
 
   const byHand = cli(s, ['install', '--units', 'codex'], { PATH: join(s.dir, 'nothing-here') });
   assert.equal(byHand.code, 0, byHand.err);
