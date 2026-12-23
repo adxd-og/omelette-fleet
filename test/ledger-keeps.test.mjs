@@ -390,3 +390,64 @@ function trackedRegister(rel) {
 const onBranch = (p, ref) => p.git(['symbolic-ref', 'HEAD', `refs/heads/${ref}`]);
 const CUT = 'lane: ledger-lane.md cut at its last handoff — the lines above it → .omelette/archive/ledger-lane-2026-12-03.md';
 
+test('a tracked register takes a standing ledger\'s rulings on that ledger\'s branch alone: on another one or on none nothing is written or cut, the line says so, and the rest of the sweep goes on', { skip: GIT_SKIP }, () => {
+  const p = trackedRegister('docs/D[1].md'); // a name, not a pattern
+  p.write('.omelette/ledger-gone.md', ledger('feat/gone', `- 2026-12-02 ${R('g')}`));
+  const wait = 'standing: ledger-lane.md — 1 binding ruling(s) wait for main: docs/D[1].md is tracked and HEAD is not on that branch';
+  const closed = 'closed: ledger-gone.md (feat/gone gone) — 1 binding ruling → docs/D[1].md, moved to .omelette/archive/';
+  const lane = p.read('.omelette/ledger-lane.md');
+  const head = p.git(['rev-parse', 'HEAD']);
+  onBranch(p, 'feat/other');
+  const before = p.snapshot();
+  assert.deepEqual(sweep(p, { dryRun: true }).lines, [closed, wait]);
+  assert.deepEqual(p.snapshot(), before);
+  assert.deepEqual(sweep(p).lines, [closed, wait]);
+  assert.equal(p.read('docs/D[1].md'), `# D\n- 2026-12-02 · gone · ${R('g')}\n`);
+  p.git(['update-ref', '--no-deref', 'HEAD', head]); // detached
+  assert.deepEqual(sweep(p).lines, [wait]);
+  assert.equal(p.read('.omelette/ledger-lane.md'), lane);
+  onBranch(p, 'main');
+  assert.deepEqual(sweep(p).lines, ['standing: ledger-lane.md — 1 binding ruling → docs/D[1].md', CUT]);
+  assert.ok(p.read('docs/D[1].md').endsWith(`- 2026-12-01 · lane · ${R('a')}\n`));
+});
+
+test('a register tracked as .omelette/decisions.md, or named through a linked directory, waits for the branch too; an untracked one does not, and one that lacks nothing asks nothing', { skip: GIT_SKIP || POSIX }, () => {
+  const own = project();
+  own.write(REGISTER, '# D\n');
+  own.git(['add', '-f', REGISTER]);
+  own.write('.omelette/ledger-lane.md', ledger('main', `- 2026-12-01 ${R('a')}`));
+  onBranch(own, 'feat/other');
+  assert.match(sweep(own).lines[0], /wait for main: \.omelette\/decisions\.md is tracked/);
+
+  const linked = trackedRegister('docs/D.md');
+  symlinkSync('docs', join(linked.dir, 'notes'));
+  linked.write(REGISTER, 'register: notes/D.md\n');
+  onBranch(linked, 'feat/other');
+  assert.match(sweep(linked).lines[0], /wait for main: notes\/D\.md is tracked/);
+
+  const untracked = trackedRegister('docs/D.md');
+  untracked.write(REGISTER, 'register: docs/mine.md\n'); // docs/D.md beside it is tracked
+  onBranch(untracked, 'feat/other');
+  assert.deepEqual(sweep(untracked).lines, ['standing: ledger-lane.md — 1 binding ruling → docs/mine.md', CUT]);
+
+  const whole = trackedRegister('docs/D.md');
+  whole.write('docs/D.md', `- 2026-12-01 · lane · ${R('a')}\n`);
+  onBranch(whole, 'feat/other');
+  assert.deepEqual(sweep(whole, { env: gitFailing('symbolic-ref', 'exit 128') }).lines, [CUT]);
+});
+
+test('git that cannot say whether the register is tracked, or what HEAD names: nothing written, the ledger not cut, the rest swept', { skip: GIT_SKIP || POSIX }, () => {
+  const no = 'echo "fatal: no" >&2; exit 128';
+  // The sweep's first ls-files, for .omelette/, is answered; the one for the register is not.
+  for (const [verb, how] of [['ls-files', `case "$*" in *docs*) ${no};; esac`], ['symbolic-ref', no]]) {
+    const p = trackedRegister('docs/D.md');
+    old(p, '.omelette/reports/old.md');
+    const lane = p.read('.omelette/ledger-lane.md');
+    const r = sweep(p, { env: gitFailing(verb, how) });
+    assert.equal(r.error, null);
+    assert.deepEqual(r.lines, [`standing: ledger-lane.md — 1 binding ruling(s) wait: git ${verb} failed (fatal: no)`, 'reports: removed 1 (2 B), kept 0 named by an open ledger'], verb);
+    assert.equal(p.read('docs/D.md'), '# D\n');
+    assert.equal(p.read('.omelette/ledger-lane.md'), lane);
+  }
+});
+

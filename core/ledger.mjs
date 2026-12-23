@@ -126,18 +126,25 @@ function branchAsker(projectDir, opts, failure = null) {
 const fold = (s) => String(s).normalize('NFC').toUpperCase().toLowerCase();
 
 /**
+ * The names git tracks under one pathspec, relative to projectDir and folded:
+ * one `git ls-files`, fsmonitor off, because reading the index would run the
+ * program it names.
+ */
+function lsFiles(projectDir, pathspec, opts) {
+  const r = runGit(projectDir, ['-c', 'core.fsmonitor=false', 'ls-files', '-z', '--', pathspec], { ...opts, stdout: 'pipe' });
+  if (r.status !== 0) return { ...gitError(r), command: 'ls-files' };
+  return { names: new Set(String(r.stdout).split('\0').filter(Boolean).map(fold)) };
+}
+
+/**
  * What git tracks under the project's `.omelette/` — the repository's files,
- * not the session's: one `git ls-files`, the paths relative to projectDir and
- * folded (ask through isTracked). The pathspec ignores case, because a
- * repository's `.Omelette/` is this directory on a filesystem that ignores it;
- * fsmonitor is off, because reading the index would run the program it names.
- * An ignored or untracked `.omelette/` answers with no name.
+ * not the session's (ask through isTracked). The pathspec ignores case, because
+ * a repository's `.Omelette/` is this directory on a filesystem that ignores
+ * it. An ignored or untracked `.omelette/` answers with no name.
  * @returns {{names:Set<string>}|{error:'no-git'|'not-a-repo'|'timeout'|'git-failed', command:'ls-files', detail?:string}}
  */
 export function trackedNames(projectDir, { env = process.env, timeoutMs = GIT_TIMEOUT_MS } = {}) {
-  const r = runGit(projectDir, ['-c', 'core.fsmonitor=false', 'ls-files', '-z', '--', ':(icase).omelette'], { env, timeoutMs, stdout: 'pipe' });
-  if (r.status !== 0) return { ...gitError(r), command: 'ls-files' };
-  return { names: new Set(String(r.stdout).split('\0').filter(Boolean).map(fold)) };
+  return lsFiles(projectDir, ':(icase).omelette', { env, timeoutMs });
 }
 
 /**
@@ -665,12 +672,40 @@ function sameFile(a, b) {
   }
 }
 
-/** The line a git failure (branchAsker's, trackedNames') stops the sweep with. */
-function gitLine({ error, command, detail }, timeoutMs) {
-  if (error === 'no-git') return 'sweep: git not found on PATH — nothing swept';
-  if (error === 'not-a-repo') return 'sweep: not inside a git repository — nothing swept';
-  if (error === 'timeout') return `sweep: git ${command} did not answer within ${timeoutMs / 1000} s — nothing swept`;
-  return `sweep: git ${command} failed${detail ? ` (${detail})` : ''} — nothing swept`;
+/** A git failure (branchAsker's, trackedNames', registerBranch's) in a line's words. */
+function gitReason({ error, command, detail }, timeoutMs) {
+  if (error === 'no-git') return 'git not found on PATH';
+  if (error === 'not-a-repo') return 'not inside a git repository';
+  if (error === 'timeout') return `git ${command} did not answer within ${timeoutMs / 1000} s`;
+  return `git ${command} failed${detail ? ` (${detail})` : ''}`;
+}
+
+/** The line a git failure stops the sweep with. */
+const gitLine = (failure, timeoutMs) => `sweep: ${gitReason(failure, timeoutMs)} — nothing swept`;
+
+/**
+ * Whether git tracks the register, and then the branch HEAD names (null when
+ * detached). `tracked`, trackedNames' answer, holds the register's default
+ * place; the file a redirect names is asked about by its real directory, which
+ * git knows it under. An untracked register needs no branch, and HEAD is not
+ * read for it.
+ * @returns {{tracked:boolean, branch?:string|null}|{error:string, command:string, detail?:string}}
+ */
+function registerBranch(projectDir, register, tracked, opts) {
+  if (tracked.error) return { tracked: false }; // not a repository: any other failure has stopped the sweep
+  if (register.via === null) {
+    if (!isTracked(tracked, register.rel)) return { tracked: false };
+  } else {
+    let rel = register.rel;
+    try {
+      rel = relative(realpathSync(projectDir), join(realpathSync(dirname(register.path)), basename(register.path))).split(sep).join('/');
+    } catch { /* gone meanwhile: as it is spelled */ }
+    const found = lsFiles(projectDir, `:(literal,icase)${rel}`, opts);
+    if (found.error) return found;
+    if (!found.names.size) return { tracked: false };
+  }
+  const head = headBranch(projectDir, opts);
+  return head.error ? { ...head, command: 'symbolic-ref' } : { tracked: true, branch: head.branch };
 }
 
 /** The reports step's one deadline (spec A): past it the step stops and says how many are left. */
@@ -682,9 +717,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * is milliseconds ahead of `now`, never a minute.
  */
 const FUTURE_SLACK_MS = 60 * 1000;
-/** A ledger or the backlog is read at most this far for the names it holds; a longer one stops the step. */
+/** A ledger, the backlog or the register is read at most this far for the names it holds; a longer one stops the step. */
 const NAMES_READ_MAX = 4 * 1024 * 1024;
-/** What one sweep reads for names, the ledgers and the backlog together; past it the step stops. */
+/** What one sweep reads for names, the ledgers, the backlog and the register together; past it the step stops. */
 const NAMES_TOTAL_MAX = 16 * 1024 * 1024;
 const MIB = 1024 * 1024;
 /** A byte bound as the reports line names it: `16 MiB`, or bytes when it is no whole MiB. */
@@ -1230,17 +1265,24 @@ function cutLane(dir, ledger, { harvested, maxKB, now, dryRun, warning }) {
  * `ledger sweep`: every closed root ledger's binding rulings go to the
  * register (dated, with the plan), the ledger gets a `closed` line and moves
  * to `.omelette/archive/`; a standing ledger's rulings go there too, at every
- * sweep and before the cut, and the ledger stays as it is. A foreign ledger
- * (git tracks it) is named and left. Every precondition is settled before the
- * first write — git unable to say what is tracked stops the sweep like any
- * other failure of git, for nobody knows then whose the files are; the
- * register never gains a ruling it already holds (heldRulings), so a second run,
- * or one cut short and retried on another day, adds nothing; a move never
- * overwrites, and one cut short after its link is finished. Then the reports
+ * sweep and before the cut, and the ledger stays as it is. Into a register git
+ * tracks they go only while HEAD is on that ledger's own branch: a line written
+ * on another one would be committed there. Until then, or when git cannot say
+ * (registerBranch, asked only for a ruling the register lacks), the ledger's
+ * line says they wait, nothing of it is written, the ledger is not cut, and the
+ * sweep goes on; a closed ledger's rulings wait for no branch. A foreign ledger
+ * (git tracks it) is named and left. Every other precondition is settled before
+ * the first write — git unable to say what is tracked under `.omelette/` stops
+ * the sweep like any other failure of git, for nobody knows then whose the
+ * files are; the register never gains a ruling it already holds (heldRulings),
+ * so a second run, or one cut short and retried on another day, adds nothing,
+ * but two sweeps at one moment may each add it; a move never overwrites, and
+ * one cut short after its link is finished. Then the reports
  * step (sweepReports): what `.omelette/reports/` holds past `hygiene`'s keeps
  * goes, unless a ledger left in the root, the backlog or the register names it
  * — one line, or none; then the lane cut (cutLane) of the standing ledgers left
- * in the root, in name order, up to the first one cut: at most one cut a sweep.
+ * in the root whose rulings do not wait, in name order, up to the first one
+ * cut: at most one cut a sweep.
  * A stopped ledger step stops the whole sweep. `dryRun` returns the same
  * lines and writes nothing; `hygiene` (both steps'), `deadlineMs`, `clock`
  * and `namesTotalMax` (the reports step's) are what a test hands in. The
@@ -1312,19 +1354,26 @@ export function sweepLedgers(projectDir, { dryRun = false, now = new Date(), env
 
   // The register lines each source adds: none the register holds, or an earlier one of this batch gave.
   const fresh = [];
+  let where = null; // registerBranch's answer, once a standing ledger needs it
   if (sources.some((s) => s.rulings.length)) {
     try {
       const text = readRegister(register.path);
       const held = heldRulings(text);
       for (const s of sources) {
-        s.added = 0;
+        const added = [];
         for (const b of s.rulings) {
           const line = registerLine({ ...b, date: b.date ?? localDay(now), plan: s.plan });
           if (held.has(line)) continue;
           held.add(line);
-          fresh.push(line);
-          s.added++;
+          added.push(line);
         }
+        s.added = added.length;
+        if (s.state === 'standing' && added.length) {
+          where ??= registerBranch(projectDir, register, tracked, { env, timeoutMs });
+          if (where.error) s.waits = `: ${gitReason(where, timeoutMs)}`;
+          else if (where.tracked && where.branch !== s.branch) s.waits = ` for ${visible(s.branch)}: ${visible(register.rel)} is tracked and HEAD is not on that branch`;
+        }
+        if (!s.waits) fresh.push(...added);
       }
       // Phase C, the writes: the register first, then each closed ledger's closed line and move.
       if (fresh.length && !dryRun) appendToRegister(register.path, `${text && !text.endsWith('\n') ? '\n' : ''}${fresh.join('\n')}\n`);
@@ -1337,7 +1386,8 @@ export function sweepLedgers(projectDir, { dryRun = false, now = new Date(), env
   let archived = listed.archived;
   for (const s of sources) {
     if (s.state === 'standing') {
-      if (s.added) slots[s.i] = `standing: ${visible(s.name)} — ${taking(s.added)}${visible(register.rel)}`;
+      if (s.waits) slots[s.i] = `standing: ${visible(s.name)} — ${s.added} binding ruling(s) wait${s.waits}`;
+      else if (s.added) slots[s.i] = `standing: ${visible(s.name)} — ${taking(s.added)}${visible(register.rel)}`;
       continue;
     }
     const n = s.rulings.length;
@@ -1375,9 +1425,10 @@ export function sweepLedgers(projectDir, { dryRun = false, now = new Date(), env
   if (reports) lines.push(reports);
   // At most one cut a sweep: each reads, writes, syncs and reads back up to
   // LANE_READ_MAX. A refusal is not the cut; the standing ledgers after the cut
-  // one wait for the next sweep.
+  // one wait for the next sweep. One whose rulings wait keeps them: not cut.
   let cuts = 0;
-  const standing = remaining.filter((l) => l.state === 'standing');
+  const waiting = new Set(sources.filter((s) => s.waits).map((s) => s.name));
+  const standing = remaining.filter((l) => l.state === 'standing' && !waiting.has(l.name));
   const texts = new Map(sources.map((s) => [s.name, s.text]));
   for (let k = 0; k < standing.length; k++) {
     const cut = cutLane(dir, standing[k], { harvested: texts.get(standing[k].name), maxKB: hygiene.laneMaxKB, now, dryRun, warning: hygieneWarning(hygiene) });
