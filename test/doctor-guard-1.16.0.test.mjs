@@ -18,7 +18,8 @@ function fixture() {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-doctor116-')));
   const proj = join(dir, 'proj');
   mkdirSync(join(proj, '.claude'), { recursive: true });
-  const env = { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' };
+  const gone = join(dir, 'no-such-cli');
+  const env = { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', AGY_BIN: gone, GROK_BIN: gone, CODEX_BIN: gone, VIBE_BIN: gone };
   const run = (args) => spawnSync(process.execPath, [BIN, ...args], { cwd: proj, encoding: 'utf8', env });
   const written = run(['rules', '--hooks']);
   assert.equal(written.status, 0, written.stderr);

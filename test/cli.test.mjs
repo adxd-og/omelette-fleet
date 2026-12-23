@@ -6,8 +6,8 @@
  *
  * NOTHING REAL IS TOUCHED: every run gets its own OMELETTE_HOME, and HOME is
  * pointed at that temp dir too so `~/.claude.json` and the default fleet home
- * resolve inside the sandbox. The vendor CLIs are a single fake node script
- * that answers `--version`, `models` and `login status`; `claude` itself is
+ * resolve inside the sandbox. The vendor CLIs are absent (NO_CLIS), or a fake
+ * script that answers `--version`, `models` and `login status`; `claude` itself is
  * never required — install is only ever tested with --dry-run.
  *
  * NO TEST REACHES THE NETWORK: OMELETTE_UPDATE_CHECK=0 is part of the default
@@ -29,6 +29,8 @@ import { AGENT_MARKER, FLEET_CONTRACT, HOOK_EVENTS, HOOK_MARKER, RULES_MARKER, S
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const BIN = join(ROOT, 'bin', 'omelette-fleet.mjs');
+/** The default of every run: no vendor CLI at all, whatever PATH holds. A row that needs one names its own fake over it. */
+const NO_CLIS = Object.fromEntries(['AGY_BIN', 'GROK_BIN', 'CODEX_BIN', 'VIBE_BIN'].map((name) => [name, join(ROOT, 'test', 'no-such-cli')]));
 
 /** A fresh fleet home per test; HOME follows it so nothing leaks into the real one. */
 function home() {
@@ -52,7 +54,7 @@ function cli(args, { dir, env = {}, timeout } = {}) {
     encoding: 'utf8',
     // The update check is OFF for every run: a unit test that quietly calls
     // GitHub is a flaky test and a slow one. `env` can still switch it back on.
-    env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...env },
+    env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS, ...env },
   });
   return { code: r.status, out: r.stdout || '', err: r.stderr || '' };
 }
@@ -301,7 +303,7 @@ const cliIn = (proj, dir, args, env = {}) => {
   const r = spawnSync(process.execPath, [BIN, ...args], {
     cwd: proj,
     encoding: 'utf8',
-    env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...env },
+    env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS, ...env },
   });
   return { code: r.status, out: r.stdout || '', err: r.stderr || '' };
 };
@@ -1159,7 +1161,7 @@ function initializeServer(serverPath, env, { timeoutMs = 10_000, cwd = env.dir }
     // decides how much contract it sends back, and the default here would be
     // this checkout — which renders its own .claude/rules on a developer
     // machine and not on CI.
-    const p = spawn(process.execPath, [serverPath], { cwd, env: { PATH: process.env.PATH, HOME: env.dir, OMELETTE_HOME: env.dir, OMELETTE_UPDATE_CHECK: '0', OMELETTE_STATUS: '0' } });
+    const p = spawn(process.execPath, [serverPath], { cwd, env: { PATH: process.env.PATH, HOME: env.dir, OMELETTE_HOME: env.dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS, OMELETTE_STATUS: '0' } });
     let buf = '';
     let err = '';
     let done = false;
@@ -1255,7 +1257,7 @@ test('a server started where the rules are installed sends ONE line instead of t
 /** The `up ·` line a unit server prints on stderr the moment it starts, in `cwd`. */
 function startupLine(serverPath, env, cwd, { timeoutMs = 10_000 } = {}) {
   return new Promise((resolve, reject) => {
-    const p = spawn(process.execPath, [serverPath], { cwd, env: { PATH: process.env.PATH, HOME: env.dir, OMELETTE_HOME: env.dir, OMELETTE_UPDATE_CHECK: '0', OMELETTE_STATUS: '0' } });
+    const p = spawn(process.execPath, [serverPath], { cwd, env: { PATH: process.env.PATH, HOME: env.dir, OMELETTE_HOME: env.dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS, OMELETTE_STATUS: '0' } });
     let err = '';
     let done = false;
     const settle = (fn, v) => { if (done) return; done = true; clearTimeout(timer); p.kill(); fn(v); };
@@ -1573,7 +1575,7 @@ test('rules: writes the managed file into <cwd>/.claude/rules, is idempotent, re
   const dir = home();
   const proj = join(dir, 'proj'); mkdirSync(proj);
   const target = join(proj, '.claude', 'rules', 'omelette-fleet.md');
-  const r1 = spawnSync(process.execPath, [BIN, 'rules'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } });
+  const r1 = spawnSync(process.execPath, [BIN, 'rules'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } });
   assert.equal(r1.status, 0, r1.stderr);
   assert.match(r1.stdout, /^written .*omelette-fleet\.md \(v\d+\.\d+\.\d+, was absent\)/m);
   // True for --global and for --agents too: it never names one location, and it
@@ -1582,11 +1584,11 @@ test('rules: writes the managed file into <cwd>/.claude/rules, is idempotent, re
   const text = readFileSync(target, 'utf8');
   assert.ok(text.startsWith('<!-- omelette-fleet rules v'));
   assert.match(text, /Tester flow/);
-  const r2 = spawnSync(process.execPath, [BIN, 'rules'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } });
+  const r2 = spawnSync(process.execPath, [BIN, 'rules'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } });
   assert.equal(r2.status, 0);
   assert.match(r2.stdout, /^up to date/m);
   writeFileSync(target, text.replace(/rules v\d+\.\d+\.\d+/, 'rules v0.0.1'));
-  const r3 = spawnSync(process.execPath, [BIN, 'rules'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } });
+  const r3 = spawnSync(process.execPath, [BIN, 'rules'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } });
   assert.match(r3.stdout, /was 0\.0\.1\)/);
   assert.equal(readFileSync(target, 'utf8'), text);
 });
@@ -1596,7 +1598,7 @@ test('rules: a foreign file is never touched without --force, and --remove refus
   const proj = join(dir, 'proj'); mkdirSync(join(proj, '.claude', 'rules'), { recursive: true });
   const target = join(proj, '.claude', 'rules', 'omelette-fleet.md');
   writeFileSync(target, '# mine\n');
-  const run = (args) => spawnSync(process.execPath, [BIN, 'rules', ...args], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } });
+  const run = (args) => spawnSync(process.execPath, [BIN, 'rules', ...args], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } });
   const r1 = run([]);
   assert.equal(r1.status, 1); assert.match(r1.stderr, /not managed by omelette-fleet/); assert.equal(readFileSync(target, 'utf8'), '# mine\n');
   const r2 = run(['--remove']);
@@ -1615,7 +1617,7 @@ test('rules: a write it cannot do is one refusal line — no stack, no .tmp, no 
   const rulesDir = join(proj, '.claude', 'rules');
   mkdirSync(rulesDir, { recursive: true });
   chmodSync(rulesDir, 0o500); // readable, listable, NOT writable
-  const r = spawnSync(process.execPath, [BIN, 'rules'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } });
+  const r = spawnSync(process.execPath, [BIN, 'rules'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } });
   const left = readdirSync(rulesDir);
   chmodSync(rulesDir, 0o700); // leave the temp tree removable
   assert.equal(r.status, 1, r.stdout + r.stderr);
@@ -1634,7 +1636,7 @@ const posixPerms = !(process.platform === 'win32' || (process.getuid && process.
 /** The rules command, run inside a project dir, with an env we can extend. */
 const rulesIn = (proj, dir, args = [], env = {}) => spawnSync(process.execPath, [BIN, 'rules', ...args], {
   cwd: proj, encoding: 'utf8',
-  env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...env },
+  env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS, ...env },
 });
 
 test('rules: a pre-existing temporary file is refused, never followed or truncated', { skip: !symlinksWork && 'symlinks need privileges here' }, () => {
@@ -1788,9 +1790,9 @@ test('rules: --global honours CLAUDE_CONFIG_DIR; --print and --dry-run write not
   const r2 = cli(['rules', '--global'], { dir });
   assert.ok(existsSync(join(dir, '.claude', 'rules', 'omelette-fleet.md')), 'HOME/.claude/rules without CLAUDE_CONFIG_DIR');
   const proj = join(dir, 'p2'); mkdirSync(proj);
-  const p = spawnSync(process.execPath, [BIN, 'rules', '--print'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } });
+  const p = spawnSync(process.execPath, [BIN, 'rules', '--print'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } });
   assert.equal(p.status, 0); assert.ok(p.stdout.startsWith('<!-- omelette-fleet rules v')); assert.ok(!existsSync(join(proj, '.claude')));
-  const d = spawnSync(process.execPath, [BIN, 'rules', '--dry-run'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } });
+  const d = spawnSync(process.execPath, [BIN, 'rules', '--dry-run'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } });
   assert.equal(d.status, 0); assert.match(d.stdout, /^would write /m); assert.ok(!existsSync(join(proj, '.claude')));
   const bad = cli(['rules', '--print', '--remove'], { dir });
   assert.equal(bad.code, 1);
@@ -1801,7 +1803,7 @@ test('rules: --global honours CLAUDE_CONFIG_DIR; --print and --dry-run write not
 test('rules --agents writes every managed agent definition, refreshes them, and --remove --agents takes them away', () => {
   const dir = home();
   const proj = join(dir, 'proj'); mkdirSync(proj);
-  const run = (args) => spawnSync(process.execPath, [BIN, 'rules', ...args], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } });
+  const run = (args) => spawnSync(process.execPath, [BIN, 'rules', ...args], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } });
   const r1 = run(['--agents']);
   assert.equal(r1.status, 0, r1.stderr);
   assert.ok(existsSync(join(proj, '.claude', 'rules', 'omelette-fleet.md')), 'the rules file is written too');
@@ -1825,7 +1827,7 @@ test('rules --agents writes every managed agent definition, refreshes them, and 
 test('rules --agents renders the configured agent settings, and a later `set` makes it rewrite the file', () => {
   const dir = home();
   const proj = join(dir, 'proj'); mkdirSync(proj);
-  const rules = () => spawnSync(process.execPath, [BIN, 'rules', '--agents'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } });
+  const rules = () => spawnSync(process.execPath, [BIN, 'rules', '--agents'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } });
   const testerFile = join(proj, '.claude', 'agents', 'omelette-tester.md');
   const coderFile = join(proj, '.claude', 'agents', 'omelette-coder.md');
 
@@ -1855,7 +1857,7 @@ test('rules --agents warns about an invalid agent setting on stderr and still wr
   const dir = home();
   const proj = join(dir, 'proj'); mkdirSync(proj);
   writeFileSync(join(dir, 'fleet.config.json'), JSON.stringify({ version: 1, agents: { tester: { maxTurns: 'lots' } } }));
-  const r = spawnSync(process.execPath, [BIN, 'rules', '--agents'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } });
+  const r = spawnSync(process.execPath, [BIN, 'rules', '--agents'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stderr, /agents\.tester\.maxTurns = "lots" is invalid/);
   assert.match(readFileSync(join(proj, '.claude', 'agents', 'omelette-tester.md'), 'utf8'), /^maxTurns: 80$/m);
@@ -2042,7 +2044,7 @@ test('the snippet is absolute and shell-quoted: a path with spaces, and a RELATI
   // …and what it printed is still JSON, and is still recognised as wired.
   const snippet = JSON.parse(snippetFrom(spaced.stdout));
   writeFileSync(join(proj, '.claude', 'settings.json'), JSON.stringify(snippet, null, 2));
-  const doc = spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } }).stdout;
+  const doc = spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } }).stdout;
   assert.match(doc, /^hooks {9}project: v\d+\.\d+\.\d+\S* \(wired: PreToolUse, PreCompact, SessionStart, SubagentStop\)/m, doc);
 
   // A relative CLAUDE_CONFIG_DIR still has to yield an absolute hook command: a
@@ -2058,7 +2060,7 @@ test('the snippet is absolute and shell-quoted: a path with spaces, and a RELATI
 test('doctor sees the guard wired in settings.local.json too, and names a settings file it could not read', () => {
   const dir = home();
   const proj = join(dir, 'proj'); mkdirSync(proj);
-  const doctor = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } }).stdout;
+  const doctor = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } }).stdout;
   const written = rulesIn(proj, dir, ['--hooks']);
   assert.equal(written.status, 0, written.stderr);
   const snippet = JSON.parse(snippetFrom(written.stdout));
@@ -2117,7 +2119,7 @@ test('doctor reports the guard hook and whether settings.json wires it — readi
   const proj = join(dir, 'proj'); mkdirSync(proj);
   const settings = join(proj, '.claude', 'settings.json');
   const guard = join(proj, '.claude', 'hooks', 'omelette-guard.mjs');
-  const doctor = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } }).stdout;
+  const doctor = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } }).stdout;
   assert.match(doctor(), /^hooks {9}project: absent · global: absent$/m);
 
   // The script alone does nothing: a hook only runs once settings.json calls it.
@@ -2175,7 +2177,7 @@ test('doctor: a PreToolUse matcher is a REGEX — "Bash|Edit" and ".*" wire the 
   const dir = home();
   const proj = join(dir, 'proj'); mkdirSync(proj);
   const settings = join(proj, '.claude', 'settings.json');
-  const doctor = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } }).stdout;
+  const doctor = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } }).stdout;
   const written = rulesIn(proj, dir, ['--hooks']);
   assert.equal(written.status, 0, written.stderr);
   const snippet = JSON.parse(snippetFrom(written.stdout));
@@ -2237,7 +2239,7 @@ test('doctor: a PreToolUse matcher is a REGEX — "Bash|Edit" and ".*" wire the 
 test('doctor: the guard line names both deliveries — the settings hook by its groups, the mod by what the plugin files say', () => {
   const dir = home();
   const proj = join(dir, 'proj'); mkdirSync(proj);
-  const doctor = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } }).stdout;
+  const doctor = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } }).stdout;
   const guardLine = () => doctor().split('\n').find((line) => line.startsWith('guard ')) || '';
   const written = rulesIn(proj, dir, ['--hooks']);
   assert.equal(written.status, 0, written.stderr);
@@ -2280,7 +2282,7 @@ test('doctor: the guard line names both deliveries — the settings hook by its 
 test('doctor: a settings file with only a SubagentStop group — the guard line reads the settings hook as not wired, no PreToolUse entry', () => {
   const dir = home();
   const proj = join(dir, 'proj'); mkdirSync(proj);
-  const doctor = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } }).stdout;
+  const doctor = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } }).stdout;
   const written = rulesIn(proj, dir, ['--hooks']);
   assert.equal(written.status, 0, written.stderr);
   const command = JSON.parse(snippetFrom(written.stdout)).hooks.PreToolUse[0].hooks[0].command;
@@ -2294,7 +2296,7 @@ test('doctor: a guard wired at 0.3.2 — PreToolUse and PreCompact only — is N
   const dir = home();
   const proj = join(dir, 'proj'); mkdirSync(proj);
   const settings = join(proj, '.claude', 'settings.json');
-  const doctor = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } }).stdout;
+  const doctor = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } }).stdout;
   const written = rulesIn(proj, dir, ['--hooks']);
   assert.equal(written.status, 0, written.stderr);
   const snippet = JSON.parse(snippetFrom(written.stdout));
@@ -2312,7 +2314,7 @@ test('doctor: a SessionStart matcher is read like any other — `compact` wires 
   const dir = home();
   const proj = join(dir, 'proj'); mkdirSync(proj);
   const settings = join(proj, '.claude', 'settings.json');
-  const doctor = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } }).stdout;
+  const doctor = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } }).stdout;
   const written = rulesIn(proj, dir, ['--hooks']);
   assert.equal(written.status, 0, written.stderr);
   const snippet = JSON.parse(snippetFrom(written.stdout));
@@ -2346,7 +2348,7 @@ test('doctor: a SessionStart matcher is read like any other — `compact` wires 
 test('doctor: a 0.3.6 settings.json (the five events that existed then) reads as wired and names the two retired ones', () => {
   const dir = home();
   const proj = join(dir, 'proj'); mkdirSync(proj);
-  const doctor = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } }).stdout;
+  const doctor = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } }).stdout;
   const written = rulesIn(proj, dir, ['--hooks']);
   assert.equal(written.status, 0, written.stderr);
   const snippet = JSON.parse(snippetFrom(written.stdout));
@@ -2373,7 +2375,7 @@ test('doctor reports the skill on its own line: absent, ours with a count, forei
   const skillDir = join(proj, '.claude', 'skills', 'omelette-test');
   mkdirSync(skillDir, { recursive: true });
   const skill = join(skillDir, 'SKILL.md');
-  const run = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } }).stdout;
+  const run = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } }).stdout;
   assert.match(run(), /^skills {8}project: absent · global: absent$/m);
   writeFileSync(skill, MARKED_SKILL('0.0.1'));
   assert.match(run(), /^skills {8}project: v0\.0\.1 \(1\) \[run: omelette-fleet rules --agents\] · global: absent$/m);
@@ -2386,7 +2388,7 @@ test('doctor reports the skill on its own line: absent, ours with a count, forei
 test('doctor reports the rules files: absent, ours with version, foreign', () => {
   const dir = home();
   const proj = join(dir, 'proj'); mkdirSync(join(proj, '.claude', 'rules'), { recursive: true });
-  const run = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } }).stdout;
+  const run = () => spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } }).stdout;
   assert.match(run(), /^rules {9}project: absent · global: absent/m);
   writeFileSync(join(proj, '.claude', 'rules', 'omelette-fleet.md'), MARKED_RULES('0.0.1'));
   assert.match(run(), /^rules {9}project: v0\.0\.1 \[run: omelette-fleet rules\] · global: absent/m);
@@ -2522,7 +2524,7 @@ test('a PRERELEASE marker next to the same release reads as behind, in doctor an
   // EQUAL: only "the marker is not this install's string" catches it.
   writeFileSync(rulesPath, rules(`${installed}-rc.1`));
   for (const f of ['omelette-coder.md', 'omelette-coder-medium.md', 'omelette-coder-hard.md', 'omelette-tester.md', 'omelette-reviewer.md']) writeFileSync(join(proj, '.claude', 'agents', f), agent(`${installed}-rc.1`));
-  const d = spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' } });
+  const d = spawnSync(process.execPath, [BIN, 'doctor'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS } });
   assert.ok(d.stdout.includes(`project: v${installed}-rc.1 [run: omelette-fleet rules]`), d.stdout);
   assert.match(d.stdout, /^agents {8}project: v.*-rc\.1 \(5\) \[run: omelette-fleet rules --agents\]/m);
 
@@ -2530,7 +2532,7 @@ test('a PRERELEASE marker next to the same release reads as behind, in doctor an
   const pkgRoot = mkdtempSync(join(tmpdir(), 'omelette-npm-pre-'));
   writeFileSync(join(pkgRoot, 'package.json'), JSON.stringify({ name: 'omelette-fleet', version: '0.9.0' }, null, 2));
   writeFileSync(rulesPath, rules('0.9.0-rc.1'));
-  const u = spawnSync(process.execPath, [BIN, 'update', '--check'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', OMELETTE_PKG_ROOT: pkgRoot } });
+  const u = spawnSync(process.execPath, [BIN, 'update', '--check'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS, OMELETTE_PKG_ROOT: pkgRoot } });
   assert.equal(u.status, 0, u.stderr);
   assert.match(u.stdout, /rules file .*omelette-fleet\.md is v0\.9\.0-rc\.1 \(this install is v0\.9\.0\) — refresh: omelette-fleet rules/);
   assert.equal(readFileSync(rulesPath, 'utf8'), rules('0.9.0-rc.1'), 'a hint is never a rewrite');
@@ -2568,7 +2570,7 @@ test('update --check mentions a rules file whose marker is behind, and never rew
   const agentText = (v) => MARKED_AGENT(v, 'omelette-coder');
   const agentPaths = ['omelette-coder.md', 'omelette-tester.md'].map((f) => join(proj, '.claude', 'agents', f));
   for (const p of agentPaths) writeFileSync(p, agentText('0.0.1'));
-  const r = spawnSync(process.execPath, [BIN, 'update', '--check'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', OMELETTE_PKG_ROOT: fx.clone } });
+  const r = spawnSync(process.execPath, [BIN, 'update', '--check'], { cwd: proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS, OMELETTE_PKG_ROOT: fx.clone } });
   assert.match(r.stdout, /rules file .*omelette-fleet\.md is v0\.0\.1 \(this install is v0\.1\.0\) — refresh: omelette-fleet rules/);
   // one line per SCOPE for the agent files, not one per file
   assert.match(r.stdout, /agent files under .*\.claude\/agents are v0\.0\.1 \(this install is v0\.1\.0\) — refresh: omelette-fleet rules --agents/);
@@ -2896,7 +2898,7 @@ test('results --stats --since: a window of <n>h / <n>d or a date, measured on st
 /** A doctor run inside one project, with the fleet home and HOME under our control. */
 const doctorIn2 = (proj, dir, env = {}) => spawnSync(process.execPath, [BIN, 'doctor'], {
   cwd: proj, encoding: 'utf8',
-  env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...env },
+  env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS, ...env },
 }).stdout;
 
 test('set handoff.<key> edits the top-level block, show prints it, and a bad value is refused', () => {
@@ -3101,7 +3103,7 @@ test('doctor says which contract a unit server started here would send', () => {
 
 test('doctor --help names the handoff line, because it is a line an operator has to be able to look up', () => {
   const help = spawnSync(process.execPath, [BIN, 'help', 'doctor'], {
-    encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home(), OMELETTE_UPDATE_CHECK: '0' },
+    encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home(), OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS },
   }).stdout;
   assert.match(help, /`handoff` line/);
 });
@@ -3518,7 +3520,7 @@ test('set and doctor refuse a link planted at their temporary name — the targe
       mkdirSync(empty, { recursive: true });
       const r = spawnSync(process.execPath, ['--require', preload, BIN, ...args], {
         cwd: dir, encoding: 'utf8', timeout: 20000,
-        env: { PATH: empty, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', VICTIM: victim, PLANT: plant },
+        env: { PATH: empty, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS, VICTIM: victim, PLANT: plant },
       });
       const output = `${r.stdout}${r.stderr}`;
       assert.equal(r.signal, null, output);
@@ -3604,7 +3606,7 @@ test('install: a printed registration quotes a server path that holds a space, a
     const server = join(realpathSync(pkg), 'servers', 'codex.mjs');
     const run = (args) => spawnSync(process.execPath, [join(pkg, 'bin', 'omelette-fleet.mjs'), ...args], {
       cwd: dir, encoding: 'utf8',
-      env: { PATH: join(dir, 'empty'), HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', CODEX_BIN: fake },
+      env: { PATH: join(dir, 'empty'), HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', ...NO_CLIS, CODEX_BIN: fake },
     });
     const dry = run(['install', '--dry-run', '--units', 'codex']);
     assert.equal(dry.status, 0, dry.stdout + dry.stderr);
