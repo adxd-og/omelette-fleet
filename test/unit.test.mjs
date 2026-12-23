@@ -1066,4 +1066,10 @@ test('the warning for a configured model outside the catalog names what runs ins
   const runsAs = ({ model, effort }) => ({ model: effort === 'low' ? 'm-deep' : model || 'm-fast', effort });
   assert.match(await warned({ runsAs }), /using the catalog head "m-fast"$/);
   assert.match(await warned({ runsAs }, { units: { fake: { model: 'm-gone', effort: 'low' } } }), /"m-deep"/);
+  // A tool that runs something of its own says what; one that refuses the call itself says nothing here.
+  const tool = (offCatalog) => ({ tools: [{ name: 'fake_one', kind: 'research', offCatalog, description: 'd', inputSchema: { type: 'object', properties: {} }, run }] });
+  assert.match(await warned(tool('its own stages')), /using its own stages$/);
+  assert.equal(await warned(tool('')), '');
+  assert.equal(createUnitRuntime(oneTool(run, tool('x')), env(config)).tools.some((t) => 'offCatalog' in t), false, 'not in tools/list');
+  assert.throws(() => oneTool(run, tool(7)), /tool "fake_one" has an offCatalog that is not a string/);
 });

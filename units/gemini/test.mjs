@@ -652,7 +652,6 @@ async function testCall(args, ctx) {
   if (!ctx.model) return refuse(`Error: gemini.testModel "${ctx.cfg.testModel}" is not in the catalog — set it to a Gemini id (omelette-fleet set gemini.testModel=…)`);
   const entry = ctx.catalog.find(ctx.model);
   if (entry && entry.family === 'claude') return refuse(`Error: gemini_test does not run on a Claude model ("${ctx.model}"): a call is up to five agy runs on Antigravity's small, separate Claude quota`);
-  if (entry && entry.family !== 'gemini') return refuse(`Error: gemini_test does not run on a non-Gemini model ("${ctx.model}"): it runs on Gemini models only`);
   if (args.deps !== undefined && !Array.isArray(args.deps)) return refuse('Error: "deps" must be an array of paths relative to cwd');
   // A budget below one round's floor would clone, copy and check the profile only to spend nothing: refused first.
   const minRoundMs = ctx.minRoundMs ?? MIN_ROUND_MS;

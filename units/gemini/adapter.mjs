@@ -1214,6 +1214,7 @@ export default defineUnit({
     {
       name: 'gemini_deep_research',
       kind: 'pipeline',
+      offCatalog: 'deep research\'s per-stage defaults',
       description:
         'Run a MULTI-SOURCE deep-research pass on Gemini (via the local agy CLI) and ' +
         'return a synthesized markdown report. Pipeline: decompose the question into ' +
@@ -1267,6 +1268,8 @@ export default defineUnit({
       name: 'gemini_test',
       kind: 'pipeline',
       modelKey: 'testModel',
+      // The call is refused, naming the key (test.mjs).
+      offCatalog: '',
       description:
         'A SECOND TESTER on Gemini (default Gemini 4 Neon (High), `gemini.testModel`). The unit makes a disposable ' +
         'HEAD-only clone of `cwd` (uncommitted and ignored files are not in it), applies and commits `patch` there, and ' +

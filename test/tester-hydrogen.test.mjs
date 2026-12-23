@@ -68,8 +68,10 @@ for (const stale of ['Gemini 3.8 Flash (High)', 'Gemini 4 Hydrogen (High)']) tes
   assert.equal(err.split('is not in the catalog').length - 1, 1, 'warned once, not per call');
 
   const deep = rig({ model: stale });
-  const r = await deep.rt.callTool('gemini_deep_research', ARGS.gemini_deep_research);
+  let r;
+  const said = await withStderr(async () => { r = await deep.rt.callTool('gemini_deep_research', ARGS.gemini_deep_research); });
   assert.ok(!r.isError, r.text);
+  assert.ok(said.includes(`config: default model "${stale}" is not in the catalog — using deep research's per-stage defaults\n`), said);
   assert.ok(deep.spawns.length >= 3);
   const used = new Set(deep.spawns.map(modelArg));
   assert.deepEqual([...used].sort(), ['gemini-helium-high', 'gemini-helium-medium']);

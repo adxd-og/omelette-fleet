@@ -28,13 +28,18 @@
  *   measured: '0.166.0',                 // the vendor CLI version this release was live-gated on (docs/MEASUREMENTS.md)
  *   floor: { version, need },            // optional: the oldest CLI whose flags the unit passes, and what it needs it for
  *   catalog: makeCatalog({...}),
- *   tools: [{ name, description, inputSchema, kind, mutateGate?, modelKey?, run(args, ctx) }],
+ *   tools: [{ name, description, inputSchema, kind, mutateGate?, modelKey?, offCatalog?, run(args, ctx) }],
  * })
  *
  * tool.modelKey: the config key a call that names no model takes its model
  * from (default 'model'); it must be one of the unit's config keys (KEY_SCHEMA
  * or the unit's extraSchema); validated against the catalog as `model` is, and
  * never shown in tools/list.
+ *
+ * tool.offCatalog: what a call runs on when that configured model is not in the
+ * catalog, for the warning, where it is not what the unit's other tools run on;
+ * '' for a tool that refuses such a call itself: then nothing is warned. Never
+ * shown in tools/list.
  *
  * tool.kind: research | review | image | pipeline | catalog | local. `catalog`
  * tools never spawn and are answered by the runtime from the unit's catalog;
@@ -161,6 +166,7 @@ export function defineUnit(spec) {
     if (t.kind !== 'catalog' && typeof t.run !== 'function') throw new Error(`${where}: tool "${t.name}" needs run()`);
     if (t.modelKey !== undefined && typeof t.modelKey !== 'string') throw new Error(`${where}: tool "${t.name}" has a modelKey that is not a string`);
     if (t.modelKey !== undefined && !Object.hasOwn(KEY_SCHEMA, t.modelKey) && !Object.hasOwn(spec.extraSchema || {}, t.modelKey)) throw new Error(`${where}: tool "${t.name}" has a modelKey "${t.modelKey}" that is no config key of the unit`);
+    if (t.offCatalog !== undefined && typeof t.offCatalog !== 'string') throw new Error(`${where}: tool "${t.name}" has an offCatalog that is not a string`);
   }
   if (typeof spec.catalog.isAllowedModel !== 'function') throw new Error(`${where}: catalog must come from makeCatalog()`);
   // envPassthrough is exact names (1.5.0): a pattern admits whatever the vendor
@@ -532,12 +538,12 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
     const runs = unit.runsAs && !modelRefused && !effortRefused
       ? unit.runsAs({ model, modelFrom, effort, effortFrom })
       : { model: pinnedModel, effort };
-    if (offCatalog) {
+    if (offCatalog && tool.offCatalog !== '') {
       // What runs instead: a paired unit and one with `runsAs` pin the catalog
       // head themselves, which an effort may move within its family.
       const head = unit.pairedEffort || unit.runsAs ? unit.catalog.ids[0] : '';
       const moved = head && runs.model && runs.model !== head ? `, moved by the effort to "${runs.model}"` : '';
-      warnOnce(`config: default ${key} "${configuredModel}" is not in the catalog — using ${head ? `the catalog head "${head}"${moved}` : 'the vendor default'}`);
+      warnOnce(`config: default ${key} "${configuredModel}" is not in the catalog — using ${tool.offCatalog || (head ? `the catalog head "${head}"${moved}` : 'the vendor default')}`);
     }
 
     // What the adapter actually asked the vendor for, when the runtime named
@@ -706,7 +712,7 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
   }
 
   // tools/list must show only the public MCP shape.
-  const tools = allTools.map(({ run, kind, mutateGate, modelKey, ...pub }) => pub);
+  const tools = allTools.map(({ run, kind, mutateGate, modelKey, offCatalog, ...pub }) => pub);
   /**
    * The server is going away: no call starts another vendor process from here
    * on; the calls still running end in the feed first,

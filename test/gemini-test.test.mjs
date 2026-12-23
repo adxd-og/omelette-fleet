@@ -478,12 +478,23 @@ test('with no model the run asks for gemini.testModel, and the feed and the spoo
   assert.ok(r.text.startsWith(`_(gemini_test: ${NEON} · 1 of at most 3 rounds · `), r.text);
 });
 
+/** What `fn` writes to stderr, held back. */
+async function stderrOf(fn) {
+  const write = process.stderr.write;
+  let out = '';
+  process.stderr.write = (chunk) => { out += chunk; return true; };
+  try { await fn(); } finally { process.stderr.write = write; }
+  return out;
+}
+
 test('a Claude id and a testModel outside the catalog are refused', STUB_ROW, async () => {
   const w = toolWorld({ stub: () => { throw new Error('no spawn may happen'); } });
   const claude = await w.call({ model: 'Claude Opus 5.5 (High)' });
   assert.equal(claude.text, 'Error: gemini_test does not run on a Claude model ("Claude Opus 5.5 (High)"): a call is up to five agy runs on Antigravity\'s small, separate Claude quota');
   const off =toolWorld({ config: { testModel: 'nope' }, stub: () => { throw new Error('no spawn may happen'); } });
-  const r = await off.call();
+  let r;
+  const err = await stderrOf(async () => { r = await off.call(); });
+  assert.equal(err.includes('using the vendor default'), false, `the refusal says it, no warning does: ${err}`);
   assert.equal(r.text, 'Error: gemini.testModel "nope" is not in the catalog — set it to a Gemini id (omelette-fleet set gemini.testModel=…)');
   assert.equal(w.spawns.length + off.spawns.length, 0);
   assert.deepEqual(runs().filter((d) => !existsSync(join(RUNS, d, 'clone'))), []);
