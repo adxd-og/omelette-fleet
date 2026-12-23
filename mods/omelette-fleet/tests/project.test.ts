@@ -571,6 +571,38 @@ describe('a spawn that runs on another model than its definition\'s', () => {
     expect(seen.toasts).toEqual(['pinned omelette-coder to claude-opus-5-6[1m]'])
   })
 
+  test('a definition with a [1m] suffix, spawned on its alias or on its id without the suffix: its own id goes down and nothing is said, noted or counted; another model is pinned', async ($, on) => {
+    let state: { counts?: { pins?: number }; nodes: { pinned?: unknown }[] } | undefined
+    const seen = engineOf(on, { files: { [agentIn(WORK, CODER)]: definition(CODER, 'claude-opus-5-6[1m]') }, cwd: WORK })
+    on('state.set', ($, e, next) => {
+      if (e.key === 'fleet') {
+        state = e.value as typeof state
+      }
+
+      return next(e)
+    })
+    await $.session.start(startIn(WORK))
+    await $.agent.spawn(spawnOf(CODER, { model: 'opus' }))
+    await $.agent.spawn(spawnOf(CODER, { model: 'claude-opus-5-6' }))
+    expect(seen.models).toEqual(['claude-opus-5-6[1m]', 'claude-opus-5-6[1m]'])
+    expect(seen.toasts).toEqual([])
+    expect(state?.nodes.some(node => node.pinned !== undefined)).toBe(false)
+    expect(state?.counts?.pins).toBeUndefined()
+
+    await $.agent.spawn(spawnOf(CODER, { model: 'sonnet' }))
+    expect(seen.models.at(-1)).toBe('claude-opus-5-6[1m]')
+    expect(seen.toasts).toEqual(['pinned omelette-coder to claude-opus-5-6[1m]'])
+    expect(state?.counts?.pins).toBe(1)
+  })
+
+  test('a definition that is an alias with a suffix has no exact id: a spawn on the full id goes down as it was asked', async ($, on) => {
+    const seen = engineOf(on, { files: { [agentIn(WORK, CODER)]: definition(CODER, 'opus[1m]') }, cwd: WORK })
+    await $.session.start(startIn(WORK))
+    await $.agent.spawn(spawnOf(CODER, { model: 'claude-opus-5-6' }))
+    expect(seen.models).toEqual(['claude-opus-5-6'])
+    expect(seen.toasts).toEqual([])
+  })
+
   for (const [own, model] of [['opus', 'claude-opus-5-5'], ['opus[1m]', 'claude-opus-5-5'], ['sonnet', 'claude-sonnet-5-5[1m]'], ['opus', 'us.anthropic.claude-opus-5-5-v1:0']] as const) {
     test(`a definition whose model is the alias ${own} runs on its own model as ${model}, whichever generation the client reads the alias as`, async ($, on) => {
       const seen = engineOf(on, { files: { [agentIn(WORK, CODER)]: definition(CODER, own) }, cwd: WORK, runsOn: () => model })

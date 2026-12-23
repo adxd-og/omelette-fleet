@@ -73,7 +73,7 @@ Four things the mod does draw as one dim line each under the graph (the newest s
 
 | Note | What it says |
 |---|---|
-| `coder: pinned haiku → claude-opus-5-6` | The spawn asked for a model the role's definition does not name, and the mod set the definition's. A toast `pinned <role> to <id>` came with it. A spawn on the alias of the definition's exact id (`opus` for `claude-opus-5-6`) goes down with that id too, since the client may read the alias as another generation; it asked for that model, so there is no note, toast or count. |
+| `coder: pinned haiku → claude-opus-5-6` | The spawn asked for a model the role's definition does not name, and the mod set the definition's. A toast `pinned <role> to <id>` came with it. A spawn on the alias of the definition's exact id (`opus` for `claude-opus-5-6`) goes down with that id too, since the client may read the alias as another generation, and so does one on the id without the context suffix the definition carries (`claude-opus-5-6[1m]`); it asked for that model, so there is no note, toast or count. A suffix the definition does not carry is pinned. |
 | `coder: effort max (definition says xhigh)` | A guarded role's step reported an effort other than its definition's, once per agent. Nothing was changed; a toast `effort <x> on <role> (definition says <y>)` came with it. |
 | `touched: <file> — <n> files` | The touched record the guard wrote when the agent stopped ([CONFIG](CONFIG.md#the-touched-reports)); shown on a reported agent, and cut to its file name and count when the line is too long. |
 | `refused` | Not a note: the activity of a loop whose call the guard refused, for one tick. |

@@ -45,7 +45,7 @@ export function namesModel(value, id) {
 }
 
 /** A model name without the context suffix it may carry (`claude-opus-5-6[1m]`): the same model. */
-const unsuffixed = (name) => (typeof name === 'string' ? name.replace(/\[1m\]$/i, '') : name);
+export const unsuffixed = (name) => (typeof name === 'string' ? name.replace(/\[1m\]$/i, '') : name);
 
 /**
  * Whether an agent the engine runs on `model` runs on `id`, its definition's:

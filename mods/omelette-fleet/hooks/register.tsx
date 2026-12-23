@@ -35,7 +35,7 @@ import { gateReading, HANDOFF_MARKER, heldNote, ledgerProject, writtenInstructio
 import { headerRow, historyRows, layout, statusLine } from './layout.mjs'
 import { initialState, MAIN, reduce, roleOf } from './model.mjs'
 import { projectDirs, sessionRoot } from './project.mjs'
-import { ALIASES, namesModel, readRoleDefinitions, ROLES, runsOn } from './roles.mjs'
+import { ALIASES, namesModel, readRoleDefinitions, ROLES, runsOn, unsuffixed } from './roles.mjs'
 import { svgOf } from './svg.mjs'
 import { subjectOf } from './text.mjs'
 
@@ -525,7 +525,8 @@ const definitionOf = async ($: EngineInterface, e: { subagentType: string; fork?
 
 /**
  * The pin of a spawn, or none: a guarded role asked for by a model its
- * definition does not name (roles.mjs, namesModel) runs on the definition's.
+ * definition does not name (roles.mjs, namesModel; the definition's context
+ * suffix left out, as in runsOn) runs on the definition's.
  * None with no model asked for, no definition (definitionOf), or a definition
  * naming no model. A workflow agent is pinned (the d.ts: its `model` rewrite
  * applies), and so is a teammate (nothing says its `model` rewrite is
@@ -535,17 +536,22 @@ const definitionOf = async ($: EngineInterface, e: { subagentType: string; fork?
 const pinOf = (model: string | undefined, definition: RoleDefinition | undefined): { from: string; to: string } | undefined => {
   const to = definition?.model
 
-  return model && to !== undefined && !namesModel(model, to) ? { from: model, to } : undefined
+  return model && to !== undefined && !namesModel(model, to) && !namesModel(model, unsuffixed(to)) ? { from: model, to } : undefined
 }
 
 /**
- * The definition's exact id, for a spawn asked for by an alias that stands for
- * it (ALIASES), or none: the client may read the alias as another generation.
- * It is the model that was asked for, so nothing is said of it or counted. A
- * definition that spells an alias itself has no exact id to give.
+ * The definition's id as it is written, for a spawn that names its model
+ * otherwise (pinOf gives none): by an alias that stands for it (ALIASES),
+ * which the client may read as another generation, or without the context
+ * suffix the definition carries. It is the model that was asked for, so
+ * nothing is said of it or counted. None for a definition that is an alias,
+ * with a suffix or not: it has no exact id to give.
  */
-const exactIdOf = (model: string | undefined, definition: RoleDefinition | undefined): string | undefined =>
-  Object.entries(ALIASES).find(([alias, id]) => alias === model && id === definition?.model)?.[1]
+const exactIdOf = (model: string | undefined, definition: RoleDefinition | undefined): string | undefined => {
+  const own = definition?.model
+
+  return model && own !== undefined && !Object.hasOwn(ALIASES, unsuffixed(own)) && namesModel(model, unsuffixed(own)) ? own : undefined
+}
 
 /**
  * Says, once per role and model, that a spawn runs on a model its definition
