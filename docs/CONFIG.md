@@ -252,6 +252,7 @@ The file is rewritten at the same package version — the marker is the proof of
 | `rules rendered` | The file carries that same sentence |
 | `config; rules not re-rendered — run rules` | The file still carries the other one (the config alone changes no session) |
 | `config; rules from another version — run rules` | The file is ours but carries none of this key's sentences: another version of the package rendered it |
+| `config; rules newer than this install` | A newer release rendered the file, and it does not carry the configured sentence. Update this install: `rules` leaves the file alone |
 | `config; no rules file` | This project has no rendered file of ours at all, in either scope |
 
 A file is re-rendered at its own scope: a global one gets `run rules --global`. Since 1.15.1 every rules file of ours a session has in its context is read, the project's then the global one (one path is listed once, as global, when the working directory is the home directory), and with two files the parenthesis is:
@@ -259,9 +260,9 @@ A file is re-rendered at its own scope: a global one gets `run rules --global`. 
 | Files of ours | Parenthesis |
 |---|---|
 | none | `config; no rules file` |
-| one | the three rows above, `run rules` or `run rules --global` by its scope |
+| one | the rows above, `run rules` or `run rules --global` by its scope |
 | two, both spell the configured policy | `rules rendered` |
-| two, at least one does not | `config; project rules <state>, global rules <state> — run <commands>`; `<state>` is `rendered`, `not re-rendered` or `from another version`; `<commands>` names each file that is not `rendered`: `rules`, `rules --global`, or `rules and rules --global` |
+| two, at least one does not | `config; project rules <state>, global rules <state> — run <commands>`; `<state>` is `rendered`, `not re-rendered`, `from another version` or `newer than this install`; `<commands>` names each file in the second or third state, and `— run` goes with none: `rules`, `rules --global`, or `rules and rules --global` |
 
 **The PR-gated hint.** While the policy is `session` **and** the repository looks like one whose changes go through pull requests, the line ends with one hint: `— this repository looks PR-gated: consider set workflow.merge=pr`. Three signals, and any one of them is enough:
 
@@ -336,11 +337,11 @@ A changed value reaches a session only through a re-render — `omelette-fleet s
 
 | Question | Answer |
 |---|---|
-| Who writes it | The CLI, and only the CLI: `rules --hooks` (and `rules --global --hooks`) records each guard it writes or finds up to date, through a temporary file renamed over the record, mode 0600 |
+| Who writes it | The CLI, and only the CLI: `rules --hooks` (and `rules --global --hooks`) records each guard it writes or finds up to date, and with `--remove` drops the record of the one it removes, through a temporary file renamed over the record, mode 0600 |
 | Who reads it | The pane mod, which runs a copy of the guard only when its bytes hash to the value recorded under its exact path ([MODS](MODS.md#the-guard-delivery), [SECURITY](SECURITY.md#mod-runs-project-script)); and `doctor`, for its `guard` line. The settings hook reads nothing of it and runs the script your settings name |
 | Bounds | A record over 1 MiB, absent, not a regular file or not a JSON object is no record at all to a reader, and `rules --hooks` writes over none of these but the absent one: it names the file, leaves it as it is and exits 1, because a rewrite would lose every other project's record; an entry whose key is not an absolute path or whose hash is not 64 lowercase hex digits is dropped; a script over 4 MiB is not one we rendered |
-| What "not recorded" means | `doctor`'s guard line names a copy the mod would pass over (`project guard not recorded by this install — the mod will not run it: run omelette-fleet rules --hooks`, only when no project copy on its walk is recorded; the home copy: `… run omelette-fleet rules --global --hooks`), and, with no copy recorded, `no guard copy recorded by this install, the mod runs none`. From a subdirectory the `rules --hooks` advice ends in `in <project root>`. The copy exists, but its bytes are not the ones recorded under its path: it was rendered before 1.16.0, edited by hand, or came with a cloned repository |
-| How to fix it | Render the guard again where it lies: `omelette-fleet rules --hooks` for the project's copy, `rules --global --hooks` for the user's. Until then the mod answers with no guard from that copy; a settings hook, if wired, is unaffected |
+| What "not recorded" means | `doctor`'s guard line names a copy the mod would pass over (`project guard not recorded by this install — the mod will not run it: run omelette-fleet rules --hooks`, only when no project copy on its walk is recorded; the home copy: `… run omelette-fleet rules --global --hooks`), and, with no copy recorded, `no guard copy recorded by this install, the mod runs none`. The copy exists, but its bytes are not the ones recorded under its path: it was rendered before 1.16.0, edited by hand, or came with a cloned repository. From a subdirectory the `rules --hooks` advice ends in `in <project root>`. Over a record that is there and does not read, neither is said: the `guard` line and `next` name the file and what is wrong with it |
+| How to fix it | Render the guard again where it lies: `omelette-fleet rules --hooks` for the project's copy, `rules --global --hooks` for the user's; one a newer release rendered is left alone, and `doctor` says that it is newer. Until then the mod answers with no guard from that copy; a settings hook, if wired, is unaffected. When `guards.json` itself does not read, mend it first, or remove it and render each project's guard again: until then `rules --hooks` writes the script and prints the snippet, records nothing and exits 1 |
 
 ### The touched reports
 

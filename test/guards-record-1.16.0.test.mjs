@@ -118,3 +118,64 @@ test('doctor: the guard line names a project guard the record does not hold, and
   unlinkSync(join(f.proj, '.claude', 'settings.json'));
   assert.equal(f.guardLine(), null, 'no settings file and no plugin files: no guard line');
 });
+
+test('rules --hooks --remove drops the script\'s record and names every settings file that still calls it, whichever scope holds it', () => {
+  const f = fixture();
+  ok(f.cli('rules', '--hooks'));
+  ok(f.cli('rules', '--global', '--hooks'));
+  f.wire();
+  const hooks = (hook) => JSON.stringify({ hooks: { PreCompact: [{ hooks: [{ type: 'command', ...hook }] }] } });
+  const local = join(f.proj, '.claude', 'settings.local.json');
+  const user = join(f.dir, '.claude', 'settings.json');
+  const userLocal = join(f.dir, '.claude', 'settings.local.json');
+  writeFileSync(local, hooks({ command: `node ${f.H}` })); // the home copy: not this script
+  writeFileSync(user, hooks({ command: 'sh -c \'node "$CLAUDE_PROJECT_DIR"/.claude/hooks/omelette-guard.mjs\'' }));
+  writeFileSync(userLocal, '{');
+  const named = (r) => r.stdout.split('\n').filter((l) => /settings(\.local)?\.json/.test(l));
+  const calls = (path, script) => `${path} still calls ${script} — remove those hook entries from it; omelette-fleet never writes that file`;
+  const unread = (script) => `${userLocal} cannot be read — whether it calls ${script} is not known`;
+
+  const dry = f.cli('rules', '--hooks', '--remove', '--dry-run');
+  ok(dry);
+  assert.deepEqual(named(dry), [calls(join(f.proj, '.claude', 'settings.json'), f.P), calls(user, f.P), unread(f.P)]);
+  assert.deepEqual(Object.keys(records(f.G)), [f.P, f.H], 'a dry run drops nothing');
+
+  const removed = f.cli('rules', '--hooks', '--remove');
+  ok(removed);
+  assert.equal(existsSync(f.P), false);
+  assert.deepEqual(named(removed), named(dry));
+  assert.deepEqual(Object.keys(records(f.G)), [f.H]);
+
+  // The home copy: the exec form and `~` name it too.
+  writeFileSync(local, hooks({ command: 'node', args: [f.H] }));
+  writeFileSync(user, hooks({ command: 'node ~/.claude/hooks/omelette-guard.mjs' }));
+  // A file whose own path holds a `$` is that file; a variable nobody expands may be this one.
+  const dollar = join(f.dir, 'pa$y', 'omelette-guard.mjs');
+  mkdirSync(join(f.dir, 'pa$y'));
+  writeFileSync(dollar, '');
+  writeFileSync(userLocal, hooks({ command: `node '${dollar}'` }));
+  const other = join(f.proj, '.claude', 'settings.json');
+  writeFileSync(other, hooks({ command: 'node "$ELSEWHERE"/omelette-guard.mjs' }));
+  const home = f.cli('rules', '--global', '--hooks', '--remove');
+  ok(home);
+  assert.deepEqual(named(home), [calls(other, f.H), calls(local, f.H), calls(user, f.H)]);
+  assert.deepEqual(records(f.G), {});
+});
+
+test('rules --hooks --remove: a script that is not ours keeps its record, and a guards.json that does not read is named, exit 1', () => {
+  const f = fixture();
+  ok(f.cli('rules', '--hooks'));
+  const mine = readFileSync(f.P);
+  writeFileSync(f.P, '// somebody else\'s\n');
+  const foreign = f.cli('rules', '--hooks', '--remove');
+  assert.equal(foreign.status, 1);
+  assert.deepEqual(Object.keys(records(f.G)), [f.P]);
+
+  writeFileSync(f.P, mine);
+  writeFileSync(f.G, '{');
+  const r = f.cli('rules', '--hooks', '--remove');
+  assert.equal(r.status, 1, r.stdout);
+  assert.equal(existsSync(f.P), false, 'the script goes all the same');
+  assert.ok(r.stderr.includes(`omelette-fleet rules: cannot drop the record of ${f.P}: ${f.G} is not valid JSON`), r.stderr);
+  assert.equal(readFileSync(f.G, 'utf8'), '{');
+});

@@ -63,7 +63,7 @@ import { visible } from '../core/log.mjs';
 import { callUnitServer } from '../core/client.mjs';
 import { AGENT_SETTINGS_SCHEMA, HANDOFF_SCHEMA, HYGIENE_SCHEMA, KEY_SCHEMA, SETTINGS_SCHEMA, WORKFLOW_SCHEMA, FALSE_WORDS, TRUE_WORDS, coerce, configPath, configRefusal, danglingLink, fileWarnings, fleetHome, fleetSettings, handoffSettings, homeError, hygieneSettings, parseJson, unitConfig, workflowSettings, writeFleetConfig } from '../core/config.mjs';
 import { changedSince, checkPointers, parseCommit, parsePointers, readBoundedFile } from '../core/check.mjs';
-import { guardRecordState, guardsPath, recordGuard } from '../core/guards.mjs';
+import { forgetGuard, guardRecordState, guardsFault, guardsPath, recordGuard } from '../core/guards.mjs';
 import { OMELETTE_WARN_BYTES, PLAN_NAME, hygieneWarning, omeletteStats, openLedger, registerStats, sizeLabel, sweepLedgers } from '../core/ledger.mjs';
 import { createResultStore, formatEntry, isValidResultId, renderResultHeader } from '../core/results.mjs';
 import { cachedCheck, cliVersionMarks, compareSemver, currentVersion, detectInstall, packageRoot, updateCheckEnabled } from '../core/update.mjs';
@@ -186,7 +186,8 @@ const COMMANDS = {
       'a dirty tree or a diverged branch is refused, never overwritten. An',
       'npm install is not touched: the exact `npm i -g` line is printed.',
       '--check pulls nothing and only reports — exit 3 when an update is',
-      'available, 0 when there is none, so a script can branch on it.',
+      'available, 0 when there is none or the check is switched off, 1 when',
+      'it cannot tell, so a script can branch on it.',
       'Registrations are never rewritten: server paths survive a pull.',
     ],
   },
@@ -198,10 +199,13 @@ const COMMANDS = {
       'which Claude Code loads like CLAUDE.md. --global writes it under',
       '$CLAUDE_CONFIG_DIR or ~/.claude instead. The file carries a version',
       'marker on line 1: re-running refreshes a file with the marker, and a',
-      'file WITHOUT it is never touched (--force replaces it). --print sends',
+      'file WITHOUT it, or one a newer release rendered, is never touched',
+      '(--force replaces it). --print sends',
       'the text to stdout; --remove deletes only a file with the marker, plus',
       "the skill's own directory once its SKILL.md is gone and it is empty —",
       'a skill IS a directory, and an empty one still reads as installed.',
+      'With --hooks it also drops the script\'s record from guards.json and',
+      'names every settings file that still calls it.',
       '--agents also writes five sub-agent definitions (omelette-coder:',
       'Opus high; omelette-coder-medium: Opus medium; omelette-coder-hard:',
       'Fable high; omelette-tester:',
@@ -1561,15 +1565,15 @@ async function ghBranchProtected({ cwd = process.cwd(), env = process.env } = {}
  * and that gap is precisely what the line has to show.
  *
  * @param {Record<string,string>} sentences `MERGE_SENTENCES` or `PUSH_SENTENCES`
- * @returns {{policy: string|undefined, scope: 'project'|'global'}[]} one entry
- *   per file of ours, none when there is no such file. `policy`: the one the
- *   file spells; undefined when it spells none of them — another version of the
- *   package wrote it, with other sentences.
+ * @returns {{policy: string|undefined, scope: 'project'|'global', newer: boolean}[]}
+ *   one entry per file of ours, none when there is no such file. `policy`: the
+ *   one the file spells; undefined when it spells none of them — another version
+ *   of the package wrote it, with other sentences. `newer`: a newer one did.
  */
 function renderedPolicy(sentences, { cwd = process.cwd(), env = process.env } = {}) {
   return rulesFilesOfOurs({ cwd, env, maxBytes: RULES_READ_MAX }).map(({ text, scope }) => {
     const found = Object.entries(sentences).find(([, sentence]) => text.includes(sentence));
-    return { policy: found ? found[0] : undefined, scope };
+    return { policy: found ? found[0] : undefined, scope, newer: isNewer(parseRulesMarker(text), PKG.version) };
   });
 }
 
@@ -1577,20 +1581,21 @@ function renderedPolicy(sentences, { cwd = process.cwd(), env = process.env } = 
  * Where the rendered files stand beside the configured policy: the parenthesis
  * of both policy lines. A file behind is re-rendered at its own scope, so a
  * global one gets `--global`; with two files, each is named with its state and
- * the command names each one that is behind.
+ * the command names each one that is behind. A file a newer release rendered
+ * gets no command: `rules` would refuse it.
  */
 function renderedWhere(configured, files) {
   const run = (scope) => `rules${scope === 'global' ? ' --global' : ''}`;
   if (!files.length) return 'config; no rules file';
   if (files.every(({ policy }) => policy === configured)) return 'rules rendered';
   if (files.length === 1) {
-    const [{ policy, scope }] = files;
-    return policy === undefined ? `config; rules from another version — run ${run(scope)}`
+    const [{ policy, scope, newer }] = files;
+    return newer ? 'config; rules newer than this install' : policy === undefined ? `config; rules from another version — run ${run(scope)}`
       : `config; rules not re-rendered — run ${run(scope)}`;
   }
-  const state = ({ policy }) => (policy === configured ? 'rendered' : policy === undefined ? 'from another version' : 'not re-rendered');
-  const behind = files.filter(({ policy }) => policy !== configured).map(({ scope }) => run(scope));
-  return `config; ${files.map((f) => `${f.scope} rules ${state(f)}`).join(', ')} — run ${behind.join(' and ')}`;
+  const state = ({ policy, newer }) => (policy === configured ? 'rendered' : newer ? 'newer than this install' : policy === undefined ? 'from another version' : 'not re-rendered');
+  const behind = files.filter(({ policy, newer }) => policy !== configured && !newer).map(({ scope }) => run(scope));
+  return `config; ${files.map((f) => `${f.scope} rules ${state(f)}`).join(', ')}${behind.length ? ` — run ${behind.join(' and ')}` : ''}`;
 }
 
 /**
@@ -2403,6 +2408,9 @@ function unsafeManagedPath(path, top = dirname(dirname(path))) {
   return null;
 }
 
+/** Whether a managed file at `version` was rendered by a release newer than `current`. */
+const isNewer = (version, current) => compareSemver(version, current) > 0;
+
 /**
  * ONE implementation for every file `rules` manages — the rules file and each
  * agent definition go through this and nothing else, so "refuse a file that is
@@ -2411,7 +2419,9 @@ function unsafeManagedPath(path, top = dirname(dirname(path))) {
  * THE MARKER IS THE ONLY PROOF OF OWNERSHIP. A file we cannot parse a marker
  * out of is someone's own work: it is never written over (only --force does
  * that, explicitly) and never removed. Absent is not foreign — an ENOENT is
- * "write it", any other read error is a refusal rather than a guess.
+ * "write it", any other read error is a refusal rather than a guess. A file of
+ * ours that a NEWER release rendered is not written over without --force either:
+ * another install of this package keeps it, and this one would take it back.
  *
  * The write is tmp + rename: a half-written rules file is a file Claude Code
  * would happily load on the next session start.
@@ -2447,6 +2457,7 @@ function syncManagedFile({ path, next, parse, marker, version, top, force = fals
   }
 
   if (foreign && !force) return { code: 1, line: null, error: `omelette-fleet rules: ${path} exists and is not managed by omelette-fleet (${marker}) — leaving it alone; use --force to replace it` };
+  if (existing !== null && isNewer(existing, version) && !force) return { code: 1, line: null, error: `omelette-fleet rules: ${path} is v${existing}, newer than this install (v${version}) — leaving it alone; use --force to replace it` };
   if (existing !== null && text === next) return { code: 0, line: `up to date — ${path} (v${existing})`, error: null };
   const was = text === null ? 'absent' : (foreign ? 'foreign' : existing);
   if (dryRun) return { code: 0, line: `would write ${path} (v${version}, was ${was})`, error: null };
@@ -2611,6 +2622,41 @@ function printModInstructions() {
   out(`  ${printed(MOD_UNINSTALL)}`);
 }
 
+/**
+ * Whether `hook` starts the guard script at `script`: guardCall's reading, a
+ * hook that cannot run it included, and a word of it that leads there — whole,
+ * or inside a command line handed to a shell. A path with a variable in it that
+ * `expanded` does not know may be this one and counts, unless a file has that
+ * very name.
+ */
+function hookCalls(hook, script, cwd) {
+  const { call, dead } = guardCall(hook, cwd);
+  if (!call && !dead) return false;
+  const leads = (word) => {
+    if (basename(word) !== basename(script) || !/^[^\s]*\/|^[^\s]*$/.test(word)) return false;
+    const at = resolvePath(cwd, expanded(word, cwd));
+    return (at.includes('$') && !existsSync(at)) || sameLocation(dirname(at), dirname(script));
+  };
+  const commands = Array.isArray(hook.args) ? [{ words: [String(hook.command), ...hook.args.map(String)] }] : simpleCommands(String(hook.command));
+  if (!commands) return true; // an unclosed quote: which words it holds is not known, and it names the script
+  return commands.flatMap(({ words }) => words).some((word) => leads(word) || word.replace(/["'\\]/g, '').split(/[\s=;&|()]+/).some(leads));
+}
+
+/** After `rules --hooks --remove`: every settings file, both scopes', whose hooks still call the script, by name. */
+function sayHookCallers(script, { cwd = process.cwd(), env = process.env } = {}) {
+  const paths = [false, true].flatMap((global) => settingsTargets({ global, cwd, env }).map(({ path }) => path));
+  for (const path of new Set(paths)) {
+    const raw = readSettingsFile(path);
+    if (raw === null) continue;
+    let config = null;
+    if (raw !== UNREADABLE) { try { config = JSON.parse(raw); } catch { /* named below */ } }
+    if (!isObj(config)) { out(`${path} cannot be read — whether it calls ${script} is not known`); continue; }
+    const hooks = Object.values(isObj(config.hooks) ? config.hooks : {}).flatMap((groups) => (Array.isArray(groups) ? groups : []))
+      .flatMap((group) => (isObj(group) && Array.isArray(group.hooks) ? group.hooks : []));
+    if (hooks.some((h) => isObj(h) && hookCalls(h, script, cwd))) out(`${path} still calls ${script} — remove those hook entries from it; omelette-fleet never writes that file`);
+  }
+}
+
 async function cmdRules(argv) {
   const { flags, positional, errors } = parseArgv(argv, { booleans: ['global', 'agents', 'hooks', 'mods', 'print', 'remove', 'force', 'dry-run'] });
   if (positional.length) errors.push(`unexpected argument: ${positional[0]}`);
@@ -2679,6 +2725,17 @@ async function cmdRules(argv) {
         code = 1;
       }
     }
+    // The guard's record goes with the script, and the settings that still call it are the operator's to edit.
+    if (!r.code && f.kind === 'hooks' && flags.remove) {
+      if (!flags.dryRun) {
+        try { if (forgetGuard(f.path)) out(`dropped its record from ${guardsPath()}`); }
+        catch (e) {
+          err(`omelette-fleet rules: cannot drop the record of ${f.path}: ${(e && e.message) || e}`);
+          code = 1;
+        }
+      }
+      sayHookCallers(f.path);
+    }
     // The skill's own directory, once its SKILL.md is gone — and only after a
     // removal that really happened: `--dry-run` changes nothing at all, and a
     // "nothing to remove" run never owned anything in that directory.
@@ -2742,12 +2799,17 @@ function rulesState({ global = false, cwd = process.cwd(), env = process.env } =
  * already decided. The test is string inequality, not compareSemver: the
  * comparison ignores a prerelease tail, so a v0.3.0-rc.1 file next to a 0.3.0
  * install compares EQUAL and would otherwise be reported as current forever.
+ * `newer` is the version of a file a newer release rendered, null for none: it
+ * is not `behind`, since the refresh would be refused.
  */
 function rulesReport(current) {
   return [
     { scope: 'project', ...rulesState({}) },
     { scope: 'global', ...rulesState({ global: true }) },
-  ].map((r) => ({ ...r, behind: r.state === 'ours' && r.version !== current }));
+  ].map((r) => {
+    const newer = r.state === 'ours' && isNewer(r.version, current) ? r.version : null;
+    return { ...r, newer, behind: r.state === 'ours' && !newer && r.version !== current };
+  });
 }
 
 /**
@@ -2770,6 +2832,8 @@ function dirState({ kind, current, global = false, cwd = process.cwd(), env = pr
   });
   const ours = found.filter((f) => f.state === 'ours');
   const oldest = ours.reduce((a, f) => (a === null || compareSemver(f.version, a) < 0 ? f.version : a), null);
+  // The newest of the files a newer release rendered: with one of them the refresh would be refused, so none is offered.
+  const newer = ours.map((f) => f.version).filter((v) => isNewer(v, current)).reduce((a, v) => (a === null || isNewer(v, a) ? v : a), null);
   const state = found.some((f) => f.state === 'foreign') ? 'foreign'
     : !ours.length ? 'absent'
       : ours.length < spec.files.length ? 'partial' : 'ours';
@@ -2778,15 +2842,21 @@ function dirState({ kind, current, global = false, cwd = process.cwd(), env = pr
     // Any marked file that is not this install's own version is a scope worth
     // refreshing — string inequality, not compareSemver, so a prerelease marker
     // beside the matching release is reported rather than read as current.
-    behind: ours.some((f) => f.version !== current),
+    behind: !newer && ours.some((f) => f.version !== current),
+    newer,
   };
 }
+
+/** What a report line ends in for files of one kind at one scope: the refresh command when they are old, no command when one is newer. */
+const ageNote = (r, kind) => (
+  r.behind ? ` [run: ${refreshCommand(kind, r.scope)}]`
+    : !r.newer ? '' : r.newer === r.version && r.state === 'ours' ? ' [newer than this install]' : ` [v${r.newer} is newer than this install]`);
 
 /** One scope's rules file in doctor's summary line, with the refresh hint when it is old. */
 const rulesLabel = (r) => (
   r.state === 'absent' ? 'absent'
     : r.state === 'foreign' ? 'foreign (no marker)'
-      : `v${r.version}${r.behind ? ` [run: ${refreshCommand('rules', r.scope)}]` : ''}`);
+      : `v${r.version}${ageNote(r, 'rules')}`);
 
 /** `omelette-fleet rules …` — the command that refreshes one kind at one scope. */
 const refreshCommand = (kind, scope) => [
@@ -2797,7 +2867,7 @@ const refreshCommand = (kind, scope) => [
 const dirLabel = (r) => (
   r.state === 'absent' ? 'absent'
     : r.state === 'foreign' ? 'foreign (no marker)'
-      : `${r.state === 'partial' ? `partial (${r.present}/${r.total})` : `v${r.version} (${r.present})`}${r.behind ? ` [run: ${refreshCommand(r.kind, r.scope)}]` : ''}`);
+      : `${r.state === 'partial' ? `partial (${r.present}/${r.total})` : `v${r.version} (${r.present})`}${ageNote(r, r.kind)}`);
 
 /** Both scopes of one kind, for doctor's one-line summary and update's hint. */
 function dirReport(kind, current) {
@@ -3084,16 +3154,24 @@ function guardDirs(cwd, home) {
  * recorded copy — the mod passes over the others on its way to it — and
  * 'unrecorded' when only unrecorded ones are there; `home` is the copy in
  * `$HOME/.claude/hooks/` (the mod reads HOME, never CLAUDE_CONFIG_DIR). `root`,
- * the last of those directories, is set when it is not `cwd` itself.
+ * the last of those directories, is set when it is not `cwd` itself. `newer`:
+ * the copies a newer release rendered, which `rules --hooks` would refuse.
  */
 function guardCopies({ cwd, home }) {
-  const stateIn = (dir) => guardRecordState(join(dir, '.claude', 'hooks', HOOK_FILES[0]));
+  const at = (dir) => join(dir, '.claude', 'hooks', HOOK_FILES[0]);
+  const stateIn = (dir) => guardRecordState(at(dir));
+  const newerIn = (dir) => {
+    const text = readSettingsFile(at(dir));
+    const version = text === null || text === UNREADABLE ? null : KINDS.hooks.parse(text);
+    return version !== null && isNewer(version, PKG.version);
+  };
   const dirs = guardDirs(cwd, home);
   const states = dirs.map(stateIn);
   return {
     project: ['recorded', 'unrecorded'].find((state) => states.includes(state)) || 'absent',
     home: stateIn(home),
     root: dirs.length > 1 ? dirs[dirs.length - 1] : undefined,
+    newer: { project: dirs.some(newerIn), home: newerIn(home) },
   };
 }
 
@@ -3253,7 +3331,9 @@ function hookImportLines({ cwd = process.cwd(), env = process.env } = {}) {
     const root = parseHookPackage(text);
     if (root === null) continue;
     const modulePath = join(root, 'core', 'ledger.mjs');
-    if (!existsSync(modulePath)) lines.push(`              hook imports ${visible(modulePath)} — not found: run ${refreshCommand('hooks', global ? 'global' : 'project')}`);
+    if (existsSync(modulePath)) continue;
+    const cure = isNewer(KINDS.hooks.parse(text), PKG.version) ? 'the guard is newer than this install' : `run ${refreshCommand('hooks', global ? 'global' : 'project')}`;
+    lines.push(`              hook imports ${visible(modulePath)} — not found: ${cure}`);
   }
   return lines;
 }
@@ -3882,8 +3962,9 @@ async function cmdDoctor(argv) {
   // is its own file's: a global file is not brought into step by writing a
   // project one beside it.
   const set = (units) => (units.length ? units.join(', ') : 'none');
+  const newerRules = (scope) => rulesReport(PKG.version).find((r) => r.scope === scope).newer;
   unitsOffDrifts({ cwd: process.cwd(), env: process.env }).forEach((drift, i) => out(
-    `${i === 0 ? 'rules         ' : '              '}rendered with ${set(drift.rendered)} switched off, the config says ${set(drift.config)} — run ${refreshCommand('rules', drift.scope)}`,
+    `${i === 0 ? 'rules         ' : '              '}rendered with ${set(drift.rendered)} switched off, the config says ${set(drift.config)} — ${newerRules(drift.scope) ? 'the file is newer than this install' : `run ${refreshCommand('rules', drift.scope)}`}`,
   ));
   // The client's own two walls, against what the enabled units can take.
   // Informational, exactly like the lines above it: an operator whose client

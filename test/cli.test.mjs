@@ -3733,3 +3733,69 @@ test('a name an object inherits is an unknown unit or command: the usual error, 
   assert.equal(cli(['help', 'set'], { dir }).out, cli(['set', '--help'], { dir }).out);
 });
 
+const managedAt = (version) => ({
+  'rules/omelette-fleet.md': MARKED_RULES(version, 'theirs\n'),
+  ...Object.fromEntries(['omelette-coder', 'omelette-coder-medium', 'omelette-coder-hard', 'omelette-tester', 'omelette-reviewer'].map((n) => [`agents/${n}.md`, MARKED_AGENT(version, n)])),
+  'skills/omelette-test/SKILL.md': MARKED_SKILL(version),
+  'hooks/omelette-guard.mjs': MARKED_HOOK(version),
+});
+/** Those files written under `proj`; returns the path of one by its name. */
+function plantManaged(proj, files) {
+  const path = (f) => join(proj, '.claude', ...f.split('/'));
+  for (const [f, text] of Object.entries(files)) {
+    mkdirSync(dirname(path(f)), { recursive: true });
+    writeFileSync(path(f), text);
+  }
+  return path;
+}
+
+test('a managed file newer than this install: rules leaves it without --force, and doctor and update print no command that would refresh it', () => {
+  const dir = home();
+  const proj = join(dir, 'proj');
+  const files = managedAt('99.1.0');
+  const path = plantManaged(proj, files);
+  for (const args of [['--agents', '--hooks'], ['--agents', '--hooks', '--dry-run']]) {
+    const r = cliIn(proj, dir, ['rules', ...args]);
+    assert.equal(r.code, 1, args.join(' '));
+    assert.equal(r.out, '', 'no snippet for a script this run did not render');
+    const said = r.err.trim().split('\n');
+    assert.equal(said.length, Object.keys(files).length, r.err);
+    for (const l of said) assert.match(l, /is v99\.1\.0, newer than this install \(v[\d.]+\) — leaving it alone; use --force to replace it$/);
+    for (const [f, text] of Object.entries(files)) assert.equal(readFileSync(path(f), 'utf8'), text, f);
+  }
+
+  // Registered, a unit switched off since the render, the mod installed: every line that could advise a render has its cause.
+  registerOurs(dir, ['codex']);
+  writeFileSync(join(dir, 'fleet.config.json'), JSON.stringify({ units: { grok: { enabled: false } } }));
+  mkdirSync(join(dir, '.claude', 'plugins'), { recursive: true });
+  writeFileSync(join(dir, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'omelette-fleet@omelette-fleet': true } }));
+  writeFileSync(join(dir, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'omelette-fleet@omelette-fleet': [{ version: pkgVersion(ROOT) }] } }));
+  const command = `node ${path('hooks/omelette-guard.mjs')}`;
+  const wired = Object.fromEntries(HOOK_EVENTS.map((e) => [e, [{ hooks: [{ type: 'command', command }] }]]));
+  for (const [what, hooks, guards] of [
+    ['wired', wired],
+    ['not wired', {}],
+    ['SessionStart on compact alone', { ...wired, SessionStart: [{ matcher: 'compact', hooks: [{ type: 'command', command }] }] }],
+    ['guards.json broken', wired, '{'],
+  ]) {
+    writeFileSync(join(proj, '.claude', 'settings.json'), JSON.stringify({ hooks }));
+    if (guards) writeFileSync(join(dir, 'guards.json'), guards);
+    const { out } = cliIn(proj, dir, ['doctor']);
+    assert.doesNotMatch(out, /rules --|run rules|omelette-fleet rules/, `${what}: ${out}`);
+    for (const label of ['rules ', 'agents ', 'skills ', 'hooks ', 'merge policy ', 'push policy ', ...(guards ? [] : ['guard '])]) {
+      assert.match(out.split('\n').find((l) => l.startsWith(label)), /newer than this install/, `${what}: ${label}`);
+    }
+  }
+  rmSync(join(dir, 'guards.json'));
+
+  const root = mkdtempSync(join(tmpdir(), 'omelette-npm-newer-'));
+  writePkg(root, '0.2.0');
+  const u = cliIn(proj, dir, ['update', '--check'], { OMELETTE_PKG_ROOT: root });
+  assert.equal(u.code, 0, u.err);
+  assert.doesNotMatch(u.out, /refresh:/);
+  assert.equal(u.out.split('\n').filter((l) => l.endsWith('v99.1.0, newer than this install (v0.2.0)')).length, 4, u.out);
+
+  assert.equal(cliIn(proj, dir, ['rules', '--agents', '--hooks', '--force']).code, 0);
+  assert.equal(readFileSync(path('rules/omelette-fleet.md'), 'utf8').split('\n')[0], RULES_MARKER(pkgVersion(ROOT)));
+});
+
