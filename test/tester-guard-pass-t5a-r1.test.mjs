@@ -14,6 +14,7 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const guardPath = (() => {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-guard-'));
@@ -25,19 +26,23 @@ const guardPath = (() => {
 const GIT_WRITE = ['git', 'commit'].join(' ');
 const touch = (path, text = 'x\n') => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, text); };
 
-function fire(command, cwd, agent, timeout = 10000) {
-  const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) };
-  const t0 = Date.now();
-  const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', timeout, env: { PATH: process.env.PATH, HOME: dirname(guardPath) } });
-  return { code: r.status, signal: r.signal, err: (r.stderr || '').trim(), ms: Date.now() - t0 };
-}
+const env = { PATH: process.env.PATH, HOME: dirname(guardPath) };
+const eventOf = (command, cwd, agent) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) });
+
+/** The guard started as a process for each event, as Claude Code starts it: the rows of one test go this way, the rest to one process. */
+const started = (path, events, options) => events.map((event) => {
+  const r = spawnSync(process.execPath, [path], { input: JSON.stringify(event), encoding: 'utf8', timeout: 10000, ...options });
+  assert.equal(r.signal, null, `the guard hung: ${r.stdout}${r.stderr}`);
+  return r;
+});
 
 /** The rows that did not exit as said, each named, so one run reports them all. */
-function wrong(cwd, rows) {
+function wrong(cwd, rows, answer = guardBatch) {
   const bad = [];
-  for (const [command, code, agent] of rows) {
-    const r = fire(command, cwd, agent);
-    if (r.code !== code) bad.push(`exit ${r.code}${r.signal ? ` (${r.signal})` : ''} (wanted ${code}) for ${JSON.stringify(command.length > 100 ? command.slice(0, 100) + '...' : command)}`);
+  const answers = answer(guardPath, rows.map(([command, , agent]) => eventOf(command, cwd, agent)), { env });
+  for (const [i, [command, code]] of rows.entries()) {
+    const r = answers[i];
+    if (r.status !== code) bad.push(`exit ${r.status} (wanted ${code}) for ${JSON.stringify(command.length > 100 ? command.slice(0, 100) + '...' : command)}`);
   }
   return bad;
 }
@@ -115,15 +120,17 @@ test('fail-open hunt: a git write stays refused beside every hostile shape (unre
   const forms = [(s) => `${GIT_WRITE} -m x; rm ${s}`, (s) => `${GIT_WRITE} -m x; rm -rf ${s}`, (s) => `${GIT_WRITE} -m x; echo x > ${s}`];
   const cwds = [dir, join(dir, 'locked2'), join(dir, 'zz-not-there', 'x'), join(dir, 'p2')];
   if (fifo.status === 0) cwds.push(join(dir, 'fifo'));
-  const bad = [];
+  const calls = [];
   for (const cwd of cwds) {
     for (let i = 0; i < shapes.length; i += 5) {
-      for (const form of forms) {
-        const command = form(shapes.slice(i, i + 5).join(' '));
-        const r = fire(command, cwd, 'omelette-coder', 5000);
-        if (r.code !== 2) bad.push(`exit ${r.code}${r.signal ? ` (${r.signal})` : ''} in ${cwd.slice(dir.length) || '.'} for shapes ${i}-${i + 4}: ${JSON.stringify(command.slice(0, 90))}`);
-      }
+      for (const form of forms) calls.push({ cwd, i, command: form(shapes.slice(i, i + 5).join(' ')) });
     }
+  }
+  const bad = [];
+  const answers = guardBatch(guardPath, calls.map(({ cwd, command }) => eventOf(command, cwd, 'omelette-coder')), { env });
+  for (const [k, { cwd, i, command }] of calls.entries()) {
+    const r = answers[k];
+    if (r.status !== 2) bad.push(`exit ${r.status} in ${cwd.slice(dir.length) || '.'} for shapes ${i}-${i + 4}: ${JSON.stringify(command.slice(0, 90))}`);
   }
   assert.deepEqual(bad, []);
 });
@@ -173,5 +180,5 @@ test('RULED: a glob component that matches a link goes on through literal steps 
   touch(join(base, 'target', '.omelette', 'backlog.md'));
   mkdirSync(join(base, 'lk'));
   symlinkSync(join(base, 'target'), join(base, 'lk', 'lnk'));
-  assert.deepEqual(wrong(join(base, 'lk'), [['rm lnk/.omelette/b*', 2], ['rm ln*/.omelette/backlog.md', 2], ['rm ln*/.omelette/b*', 0], ['rm l*/*/b*', 0]]), []);
+  assert.deepEqual(wrong(join(base, 'lk'), [['rm lnk/.omelette/b*', 2], ['rm ln*/.omelette/backlog.md', 2], ['rm ln*/.omelette/b*', 0], ['rm l*/*/b*', 0]], started), []);
 });

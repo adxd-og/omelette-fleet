@@ -12,6 +12,7 @@
  *   - the `chars` cache (an entry's code points) has no row here: every mutant of it was caught by eight or more files.
  * No pair here is a spelling of one pattern: where two spellings compile to one walk the answer is the same either way
  * (the guard's own tests pin that), so none is asserted.
+ * The events of a table share one process (fixtures/guard-batch.mjs); every other row starts a guard of its own.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,6 +21,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const guardPath = (() => {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-guard-fixr3-'));
@@ -37,9 +39,10 @@ function project() {
   return dir;
 }
 
+const eventOf = (cwd, command, agent) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) });
+
 function fire(cwd, command, agent) {
-  const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) };
-  const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd, timeout: 10000 });
+  const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(eventOf(cwd, command, agent)), encoding: 'utf8', cwd, timeout: 10000 });
   return { code: r.status, err: (r.stderr || '').trim() };
 }
 
@@ -58,15 +61,14 @@ const PAIRS = [
 test('the walk cache keeps apart words that compile alike but name different files: the pair is refused in either order', () => {
   const dir = project();
   for (const agent of [undefined, 'omelette-coder']) {
-    for (const [part, miss, hit] of PAIRS) {
-      const who = agent ?? 'main thread';
-      assert.equal(fire(dir, `rm ${miss}`, agent).code, 0, `${who}, ${part}: ${miss} alone names no curated file`);
-      assert.equal(fire(dir, `rm ${hit}`, agent).code, 2, `${who}, ${part}: ${hit} alone names a curated file`);
-      for (const command of [`rm ${miss} ${hit}`, `rm ${hit} ${miss}`, `rm -rf ${miss} ${hit}`, `echo x > ${miss} > ${hit}`]) {
-        const r = fire(dir, command, agent);
-        assert.equal(r.code, 2, `${who}, ${part}: ${command} should be refused: ${r.err}`);
-      }
-    }
+    const who = agent ?? 'main thread';
+    const rows = PAIRS.flatMap(([part, miss, hit]) => [
+      [`rm ${miss}`, 0, `${who}, ${part}: ${miss} alone names no curated file`],
+      [`rm ${hit}`, 2, `${who}, ${part}: ${hit} alone names a curated file`],
+      ...[`rm ${miss} ${hit}`, `rm ${hit} ${miss}`, `rm -rf ${miss} ${hit}`, `echo x > ${miss} > ${hit}`].map((command) => [command, 2, `${who}, ${part}: ${command} should be refused`]),
+    ]);
+    const answers = guardBatch(guardPath, rows.map(([command]) => eventOf(dir, command, agent)), { cwd: dir });
+    for (const [i, [, code, what]] of rows.entries()) assert.equal(answers[i].status, code, `${what}: ${answers[i].stderr}`);
   }
 });
 

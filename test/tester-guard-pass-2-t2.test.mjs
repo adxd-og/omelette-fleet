@@ -15,6 +15,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } fro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const B = '.omelette/backlog.md';
 const L = '.omelette/ledger-x.md';
@@ -51,8 +52,10 @@ function fire(s, event, cwd) {
 function rows(s, at, agent, list) {
   const cwd = s.where[at];
   const wrong = [];
-  for (const [command, sentence] of list) {
-    const r = fire(s, { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) }, cwd);
+  const events = list.map(([command]) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) }));
+  const answers = guardBatch(s.guard, events, { cwd, env: s.env });
+  for (const [i, [command, sentence]] of list.entries()) {
+    const r = answers[i];
     const said = r.stderr.trim();
     const want = sentence instanceof RegExp || sentence ? 2 : 0;
     const ok = r.status === want && (sentence instanceof RegExp ? sentence.test(said) : said === sentence);

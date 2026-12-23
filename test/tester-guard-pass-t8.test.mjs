@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
 import { touchedLine } from '../mods/omelette-fleet/hooks/guard.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const AGENTS = ['omelette-coder', 'omelette-coder-medium', 'omelette-coder-hard', 'omelette-tester', 'omelette-reviewer'];
 const REFUSAL = (agent) => `${agent} never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead`;
@@ -43,7 +44,9 @@ function fire(event, cwd, env) {
   return { code: r.status, out: r.stdout || '', err: (r.stderr || '').trim() };
 }
 
-const bash = (command, agent, s) => fire({ hook_event_name: 'PreToolUse', tool_name: 'Bash', agent_type: agent, cwd: s.proj, tool_input: { command } }, s.proj, s.env);
+/** The answers to `commands` as `agent`, in their order, from one process (fixtures/guard-batch.mjs). */
+const bash = (commands, agent, s) => guardBatch(guardPath, commands.map((command) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', agent_type: agent, cwd: s.proj, tool_input: { command } })), { cwd: s.proj, env: s.env })
+  .map((r) => ({ code: r.status, err: r.stderr.trim() }));
 
 const use = (id, name, input) => JSON.stringify({ type: 'assistant', isSidechain: true, agentId: ID, message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
 
@@ -90,12 +93,14 @@ test('git stash (T8.1): reads and writes in the spellings the shells give them, 
   ];
   for (const agent of AGENTS) {
     const small = agent !== AGENTS[0] && agent !== AGENTS[4]; // the other three roles share the table: a short row each
-    for (const command of small ? reads.slice(0, 3) : reads) {
-      const r = bash(command, agent, s);
+    const [reading, writing] = small ? [reads.slice(0, 3), writes.slice(0, 3)] : [reads, writes];
+    const answers = bash([...reading, ...writing], agent, s);
+    for (const [i, command] of reading.entries()) {
+      const r = answers[i];
       assert.equal(r.code, 0, `${JSON.stringify(command)} (${agent}) reads: ${r.err}`);
     }
-    for (const command of small ? writes.slice(0, 3) : writes) {
-      const r = bash(command, agent, s);
+    for (const [i, command] of writing.entries()) {
+      const r = answers[reading.length + i];
       assert.equal(r.code, 2, `${JSON.stringify(command)} (${agent}) writes`);
       assert.equal(r.err, REFUSAL(agent), command);
     }

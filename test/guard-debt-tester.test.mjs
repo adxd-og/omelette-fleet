@@ -3,6 +3,7 @@
  * 1.10.1 T1 (heredoc bodies, a body inside an open group), second set. Lines of the
  * spec test/guard-debt.test.mjs leaves unpinned, and two defects found by differential
  * runs against /bin/bash 3.2 and zsh. The rendered guard is fired as Claude Code fires it.
+ * The events of a table share one process (fixtures/guard-batch.mjs); every other row starts a guard of its own.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,6 +12,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 function guard() {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-guard-debt-tester-'));
@@ -19,17 +21,14 @@ function guard() {
   return path;
 }
 
-const fire = (path, command) => spawnSync(process.execPath, [path], {
-  input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', agent_type: 'omelette-coder', tool_input: { command } }),
-  encoding: 'utf8', timeout: 20000,
-});
+const eventOf = (command, agent = 'omelette-coder') => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', agent_type: agent, tool_input: { command } });
+const fire = (path, command) => spawnSync(process.execPath, [path], { input: JSON.stringify(eventOf(command)), encoding: 'utf8', timeout: 20000 });
 
 /** Each row `[command, code]`: 2 is refused, 0 passes in silence. */
 function rows(list) {
-  const path = guard();
-  for (const [command, code] of list) {
-    const r = fire(path, command);
-    assert.equal(r.signal, null, `the guard hung on ${JSON.stringify(command)}`);
+  const answers = guardBatch(guard(), list.map(([command]) => eventOf(command)));
+  for (const [i, [command, code]] of list.entries()) {
+    const r = answers[i];
     assert.equal(r.status, code, `${JSON.stringify(command)} → ${r.status} ${r.stderr}`);
   }
 }
@@ -145,15 +144,11 @@ const unnamed = (err) => err.replace(/ — (?:a variable|a glob|a brace expansio
 
 /** Each row `[command, sentence]`: refused with exactly that sentence on stderr, or passing in silence where it is ''. */
 function said(list, agent = 'omelette-coder') {
-  const path = guard();
-  for (const [command, sentence] of list) {
-    const r = spawnSync(process.execPath, [path], {
-      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', agent_type: agent, tool_input: { command } }),
-      encoding: 'utf8', timeout: 20000,
-    });
-    assert.equal(r.signal, null, `the guard hung on ${JSON.stringify(command)}`);
+  const answers = guardBatch(guard(), list.map(([command]) => eventOf(command, agent)));
+  for (const [i, [command, sentence]] of list.entries()) {
+    const r = answers[i];
     assert.equal(r.status, sentence ? 2 : 0, `${JSON.stringify(command)} → ${r.status} ${r.stderr}`);
-    assert.equal(unnamed((r.stderr || '').trim()), sentence, JSON.stringify(command));
+    assert.equal(unnamed(r.stderr.trim()), sentence, JSON.stringify(command));
   }
 }
 

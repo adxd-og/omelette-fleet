@@ -6,6 +6,7 @@
  * `.omelette/` holds curated files, as the main session and as the guarded roles, and every refused command stands
  * beside a control that passes. Each spec row removed .omelette/backlog.md when run on 2026-12-16 (the spec's probes);
  * the other forms are named in the guard's comments with what was run for them.
+ * The events of a table share one process (fixtures/guard-batch.mjs); every other row starts a guard of its own.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,6 +15,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const B = '.omelette/backlog.md';
 const D = '.omelette/decisions.md';
@@ -39,12 +41,12 @@ function sandbox() {
 
 /** Each row `[command, sentence]` fired from the project as `agent` (none: the main session): '' passes in silence. */
 function rows(s, agent, list) {
-  for (const [command, sentence] of list) {
-    const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: s.proj, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) };
-    const r = spawnSync(process.execPath, [s.guard], { input: JSON.stringify(event), encoding: 'utf8', cwd: s.proj, timeout: 20000, env: s.env });
-    assert.equal(r.signal, null, `the guard hung: ${r.stdout}${r.stderr}`);
+  const events = list.map(([command]) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: s.proj, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) }));
+  const answers = guardBatch(s.guard, events, { cwd: s.proj, env: s.env });
+  for (const [i, [command, sentence]] of list.entries()) {
+    const r = answers[i];
     assert.equal(r.status, sentence ? 2 : 0, `${JSON.stringify(command)} (${agent || 'main session'}) → ${r.status} ${r.stderr}`);
-    assert.equal((r.stderr || '').trim(), sentence, JSON.stringify(command));
+    assert.equal(r.stderr.trim(), sentence, JSON.stringify(command));
   }
 }
 

@@ -12,6 +12,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const guardPath = (() => {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-guard-'));
@@ -39,18 +40,21 @@ function project() {
   return dir;
 }
 
+const env = { PATH: process.env.PATH, HOME: dirname(guardPath) };
+const eventOf = (command, cwd, agent) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) });
+
 function fire(command, cwd, agent) {
-  const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) };
   const t0 = Date.now();
-  const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd, timeout: 30000, env: { PATH: process.env.PATH, HOME: dirname(guardPath) } });
+  const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(eventOf(command, cwd, agent)), encoding: 'utf8', cwd, timeout: 30000, env });
   return { code: r.status, signal: r.signal, err: (r.stderr || '').trim(), ms: Date.now() - t0 };
 }
 
 /** Every row [command, exit] from `cwd`; the answer is the list of rows that did not exit as said, so the report names them all. */
 function wrong(cwd, rows) {
   const bad = [];
-  for (const [command, code, agent] of rows) {
-    const r = fire(command, cwd, agent);
+  const answers = guardBatch(guardPath, rows.map(([command, , agent]) => eventOf(command, cwd, agent)), { cwd, env });
+  for (const [i, [command, code]] of rows.entries()) {
+    const r = { code: answers[i].status, err: answers[i].stderr.trim() };
     if (r.code !== code) bad.push(`exit ${r.code} (wanted ${code}) for ${JSON.stringify(command.length > 120 ? command.slice(0, 120) + '...' : command)}${r.err ? ': ' + r.err.slice(0, 90) : ''}`);
   }
   return bad;

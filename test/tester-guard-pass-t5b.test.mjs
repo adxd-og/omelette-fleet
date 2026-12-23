@@ -12,6 +12,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const guardPath = (() => {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-guard-'));
@@ -31,13 +32,19 @@ function project() {
   return dir;
 }
 
+/** The guard started as a process for each event, as Claude Code starts it: `rows` of one test go this way, the rest to one process. */
+const started = (path, events, { cwd }) => events.map((event) => {
+  const r = spawnSync(process.execPath, [path], { input: JSON.stringify(event), encoding: 'utf8', cwd, timeout: 30000 });
+  assert.equal(r.signal, null, `the guard hung: ${r.stdout}${r.stderr}`);
+  return r;
+});
+
 /** Every row as the main thread and as omelette-coder: the exit, and on 2 the family of the sentence. */
-function rows(cwd, list) {
+function rows(cwd, list, answer = guardBatch) {
   for (const agent of [undefined, 'omelette-coder']) {
-    for (const [command, code, sentence = 'never rewritten'] of list) {
-      const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) };
-      const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd, timeout: 30000 });
-      assert.equal(r.signal, null, `the guard hung on ${command}`);
+    const answers = answer(guardPath, list.map(([command]) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) })), { cwd });
+    for (const [i, [command, code, sentence = 'never rewritten']] of list.entries()) {
+      const r = answers[i];
       assert.equal(r.status, code, `${JSON.stringify(command)} (${agent || 'main thread'}) should exit ${code}: ${r.stderr}`);
       if (code === 2) assert.ok(r.stderr.includes(sentence), `${JSON.stringify(command)}: ${r.stderr}`);
       else assert.equal(r.stderr.trim(), '', JSON.stringify(command));
@@ -136,7 +143,7 @@ test('DEFECT command cd: zsh runs the external cd (no move) so `command cd x && 
     ['command cd sub && rm .omelette/b*', 2],
     ['command cd sub && find . -name backlog.md -delete', 2],
     ['cd sub && echo x > .omelette/backlog.md', 0], // a real cd narrows: sub/.omelette/backlog.md is no curated file
-  ]);
+  ], started);
 });
 
 test('DEFECT xargs in a subshell: `)` after the writer must not hide it', () => {

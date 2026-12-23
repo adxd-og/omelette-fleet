@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, unlinkS
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const FENCE = 'omelette-reviewer writes nothing but .omelette/reports/<name>-review.md';
 const BIN = join(import.meta.dirname, '..', 'bin', 'omelette-fleet.mjs');
@@ -43,9 +44,14 @@ function project() {
   return { base, dir, out };
 }
 
-/** One event through the guard; resolves `{ code, err, ms }`. */
-function fire(cwd, { agent = 'omelette-reviewer', tool = 'Bash', input }) {
-  const event = { hook_event_name: 'PreToolUse', tool_name: tool, cwd, tool_input: input, ...(agent ? { agent_type: agent } : {}) };
+const eventOf = (cwd, { agent = 'omelette-reviewer', tool = 'Bash', input }) =>
+  ({ hook_event_name: 'PreToolUse', tool_name: tool, cwd, tool_input: input, ...(agent ? { agent_type: agent } : {}) });
+/** Many events from one directory through one process (fixtures/guard-batch.mjs), each answered as fire() does. */
+const fireAll = (cwd, calls) => guardBatch(guardPath, calls.map((call) => eventOf(cwd, call)), { cwd }).map((r) => ({ code: r.status, err: r.stderr.trim() }));
+
+/** One event through a guard of its own; resolves `{ code, err, ms }`. */
+function fire(cwd, call) {
+  const event = eventOf(cwd, call);
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const child = spawn(process.execPath, [guardPath], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -59,19 +65,15 @@ function fire(cwd, { agent = 'omelette-reviewer', tool = 'Bash', input }) {
 }
 const bash = (cwd, command, agent) => fire(cwd, { agent, input: { command } });
 
-/** Runs `rows` ([command, expected exit, cwd?]) four at a time; every failure is collected and reported at once. */
-async function rows(cwd, list, agent) {
+/** Runs `rows` ([command, expected exit]); every failure is collected and reported at once. */
+function rows(cwd, list, agent) {
   const wrong = [];
-  let next = 0;
-  const worker = async () => {
-    while (next < list.length) {
-      const [command, code, at] = list[next++];
-      const r = await bash(at ?? cwd, command, agent);
-      if (r.code !== code) wrong.push(`${JSON.stringify(command.length > 120 ? `${command.slice(0, 120)}…` : command)}: exit ${r.code}, expected ${code} (${r.err})`);
-      else if (code === 2) assert.equal(r.err, FENCE, command);
-    }
-  };
-  await Promise.all(Array.from({ length: 4 }, worker));
+  const answers = fireAll(cwd, list.map(([command]) => ({ agent, input: { command } })));
+  for (const [i, [command, code]] of list.entries()) {
+    const r = answers[i];
+    if (r.code !== code) wrong.push(`${JSON.stringify(command.length > 120 ? `${command.slice(0, 120)}…` : command)}: exit ${r.code}, expected ${code} (${r.err})`);
+    else if (code === 2) assert.equal(r.err, FENCE, command);
+  }
   assert.deepEqual(wrong, []);
 }
 
@@ -98,13 +100,14 @@ test('T6.1: Write, Edit and NotebookEdit — a `..` component anywhere in the pa
     `${R}/x..y-review.md`, `${R}/x..-review.md`, `${R}/..x-review.md`, `${R}/..-review.md`, // `..` inside a name is no component
   ];
   for (const [tool, key] of [['Write', 'file_path'], ['Edit', 'file_path'], ['NotebookEdit', 'notebook_path']]) {
-    for (const path of refused) {
-      const r = await fire(dir, { tool, input: { [key]: path, content: 'x' } });
+    const answers = fireAll(dir, [...refused, ...allowed].map((path) => ({ tool, input: { [key]: path, content: 'x' } })));
+    for (const [i, path] of refused.entries()) {
+      const r = answers[i];
       assert.equal(r.code, 2, `${tool} ${JSON.stringify(path)}: ${r.err}`);
       assert.equal(r.err, FENCE);
     }
-    for (const path of allowed) {
-      const r = await fire(dir, { tool, input: { [key]: path, content: 'x' } });
+    for (const [i, path] of allowed.entries()) {
+      const r = answers[refused.length + i];
       assert.equal(r.code, 0, `${tool} ${JSON.stringify(path)}: ${r.err}`);
     }
   }
@@ -187,8 +190,9 @@ test('T6.3: the fence is the reviewer\'s alone — the coder, the tester and the
     ['echo x > .omelette/backlog.md', 2], // a curated file is refused for everyone, with its own sentence
   ];
   for (const agent of [null, 'omelette-coder', 'omelette-coder-medium', 'omelette-coder-hard', 'omelette-tester', 'omelette-reviewer-x']) {
-    for (const [command, code] of list) {
-      const r = await bash(dir, command, agent);
+    const answers = fireAll(dir, list.map(([command]) => ({ agent, input: { command } })));
+    for (const [i, [command, code]] of list.entries()) {
+      const r = answers[i];
       assert.equal(r.code, code, `${agent ?? 'main thread'}: ${command}: ${r.err}`);
       if (code === 2) assert.match(r.err, /backlog\.md is appended to, never rewritten/);
     }

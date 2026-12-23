@@ -6,6 +6,7 @@
  * Claude Code fires it — a child process, the event on stdin, exit 2 refuses — from a project whose `.omelette/` holds
  * curated files, and every refused command stands beside a control that passes. What zsh 5.9 and bash 3.2.57 did with
  * each form (run 2026-12-17) is in the guard's comment on zshComponents.
+ * The events of a table share one process (fixtures/guard-batch.mjs); every other row starts a guard of its own.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,6 +15,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const B = '.omelette/backlog.md';
 const D = '.omelette/decisions.md';
@@ -37,14 +39,20 @@ function sandbox() {
   return { guard, root, proj, env: { PATH: process.env.PATH, HOME: join(root, 'home') } };
 }
 
+/** The guard started as a process for each event, as Claude Code starts it: `rows` of one test go this way, the rest to one process. */
+const started = (path, events, { cwd, env }) => events.map((event) => {
+  const r = spawnSync(process.execPath, [path], { input: JSON.stringify(event), encoding: 'utf8', cwd, timeout: 20000, env });
+  assert.equal(r.signal, null, `the guard hung: ${r.stdout}${r.stderr}`);
+  return r;
+});
+
 /** Each row `[command, sentence]` fired from `cwd` (the project by default) as `agent` (none: the main session): '' passes in silence. */
-function rows(s, agent, list, cwd = s.proj) {
-  for (const [command, sentence] of list) {
-    const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) };
-    const r = spawnSync(process.execPath, [s.guard], { input: JSON.stringify(event), encoding: 'utf8', cwd, timeout: 20000, env: s.env });
-    assert.equal(r.signal, null, `the guard hung: ${r.stdout}${r.stderr}`);
+function rows(s, agent, list, cwd = s.proj, answer = guardBatch) {
+  const answers = answer(s.guard, list.map(([command]) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) })), { cwd, env: s.env });
+  for (const [i, [command, sentence]] of list.entries()) {
+    const r = answers[i];
     assert.equal(r.status, sentence ? 2 : 0, `${JSON.stringify(command)} (${agent || 'main session'}) → ${r.status} ${r.stderr}`);
-    assert.equal((r.stderr || '').trim(), sentence, JSON.stringify(command));
+    assert.equal(r.stderr.trim(), sentence, JSON.stringify(command));
   }
 }
 
@@ -96,7 +104,7 @@ test('zsh\'s reading matches no `.` or `..` with a glob component, where bash\'s
     ['rm ../.omelette/b[a/x]cklog.md', CURATED(B)],
     ['rm .?/.omelette/backl?g.md', CURATED(B)], //            bash's reading: `.?` is `..`
     ['rm .?/.omelette/b[a/x]cklog.md', ''], //               zsh's `.?` is never `..`; bash reads b[a and x]cklog.md
-  ], join(s.proj, 'src'));
+  ], join(s.proj, 'src'), started);
 });
 
 test('the reviewer\'s fence: a write zsh lands in the project from outside it is refused; outside, and for anyone else, it passes', () => {

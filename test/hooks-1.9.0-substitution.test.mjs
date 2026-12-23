@@ -12,6 +12,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const REFUSAL = (agent) => `${agent} never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead`;
 const UNREAD = (agent) => `${REFUSAL(agent)} — a command substitution where git, its subcommand or a deciding argument goes is not read`;
@@ -39,19 +40,20 @@ function guardPath() {
   return path;
 }
 
-/** One PreToolUse Bash call; `agent` null is the main thread, which carries no agent_type. */
+/** A PreToolUse Bash event; `agent` null is the main thread, which carries no agent_type. */
+const eventOfCall = (command, agent) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, ...(agent ? { agent_type: agent } : {}) });
+
+/** One call, answered by a guard process of its own. */
 function run(path, command, agent) {
-  const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } };
-  if (agent) event.agent_type = agent;
-  const r = spawnSync(process.execPath, [path], { input: JSON.stringify(event), encoding: 'utf8', timeout: 20000 });
+  const r = spawnSync(process.execPath, [path], { input: JSON.stringify(eventOfCall(command, agent)), encoding: 'utf8', timeout: 20000 });
   assert.equal(r.signal, null, `the guard hung on ${command}`);
   return { code: r.status, err: (r.stderr || '').trim() };
 }
 
 function check(rows, agent = 'omelette-reviewer') {
-  const path = guardPath();
-  for (const [command, code, err] of rows) {
-    const r = run(path, command, agent);
+  const answers = guardBatch(guardPath(), rows.map(([command]) => eventOfCall(command, agent)));
+  for (const [i, [command, code, err]] of rows.entries()) {
+    const r = { code: answers[i].status, err: answers[i].stderr.trim() };
     assert.equal(r.code, code, `${JSON.stringify(command)} should exit ${code}, exited ${r.code}: ${r.err}`);
     assert.equal(unnamed(r.err), err, JSON.stringify(command));
   }

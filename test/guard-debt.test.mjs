@@ -3,6 +3,7 @@
  * 1.10.1, the guard debt. The rendered guard is fired as Claude Code fires it —
  * a child process, the event on stdin, exit 2 refuses — and every refused line
  * stands beside a neighbour that passes.
+ * The events of a table share one process (fixtures/guard-batch.mjs); every other row starts a guard of its own.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,6 +12,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 /** The guard exactly as `rules --hooks` writes it, in a throwaway directory. */
 function guard() {
@@ -35,11 +37,15 @@ const preToolUse = (command) => ({
 const REFUSAL = 'omelette-coder never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead';
 const WRITE = 'git commit -m x';
 
+/** The answers to a table's commands from one process (fixtures/guard-batch.mjs), each row beside its own, as fire() gives it. */
+function answered(list) {
+  const answers = guardBatch(guard(), list.map(([command]) => preToolUse(command)));
+  return list.map((row, i) => [row, { code: answers[i].status, err: answers[i].stderr }]);
+}
+
 /** Each row `[command, code]`: 2 is refused with the role's sentence, 0 passes in silence. */
 function rows(list) {
-  const path = guard();
-  for (const [command, code] of list) {
-    const r = fire(path, preToolUse(command));
+  for (const [[command, code], r] of answered(list)) {
     assert.equal(r.code, code, `${JSON.stringify(command)} → ${r.code} ${r.err}`);
     assert.equal(r.err.trim(), code === 2 ? REFUSAL : '', JSON.stringify(command));
   }
@@ -52,9 +58,7 @@ const unnamed = (err) => err.replace(/ — (?:a variable|a glob|a brace expansio
 
 /** Each row `[command, sentence]`: refused with that sentence, or passing in silence where it is ''. */
 function said(list) {
-  const path = guard();
-  for (const [command, sentence] of list) {
-    const r = fire(path, preToolUse(command));
+  for (const [[command, sentence], r] of answered(list)) {
     assert.equal(r.code, sentence ? 2 : 0, `${JSON.stringify(command)} → ${r.code} ${r.err}`);
     assert.equal(unnamed(r.err.trim()), sentence, JSON.stringify(command));
   }
@@ -1149,8 +1153,7 @@ test('text handed only to an interpreter: an unread subcommand passes, a spelled
 });
 
 test("…and today's rule holds where a shell stands, where the shell itself runs the text, and where a write is spelled behind the unread word", () => {
-  const path = guard();
-  for (const command of [
+  for (const [[command], r] of answered([
     "node -e 'console.log(`git ${b}`)' | sh",
     "sh x.sh; node -e 'console.log(`git ${b}`)'",
     "node <<'EOF' | bash\nconsole.log(`git ${b}`)\nEOF",
@@ -1170,16 +1173,14 @@ test("…and today's rule holds where a shell stands, where the shell itself run
     'c="git $x -m y"; node -v\n$c',
     "c='git $x -m y'; node -v\neval \"$c\"",
     "printf -v c 'git $x -m y'; node -v\neval \"$c\"",
-  ]) {
-    const r = fire(path, preToolUse(command));
+  ].map((command) => [command]))) {
     assert.equal(r.code, 2, JSON.stringify(command));
     assert.match(r.err.trim(), /is not read$/, JSON.stringify(command));
   }
 });
 
 test('the unread refusal names what was not read', () => {
-  const path = guard();
-  for (const [command, what] of [
+  for (const [[command, what], r] of answered([
     ['git $x', 'a variable'],
     ['git "${x}" -m y', 'a variable'],
     ['git -C $DIR status', 'a variable'],
@@ -1191,8 +1192,7 @@ test('the unread refusal names what was not read', () => {
     ['echo x | xargs git', 'what xargs hands over'],
     ['git config $K', 'a variable'],
     ['git checkout {main,x}', 'a brace expansion'],
-  ]) {
-    const r = fire(path, preToolUse(command));
+  ])) {
     assert.equal(r.code, 2, JSON.stringify(command));
     assert.equal(r.err.trim(), `${REFUSAL} — ${what} where git, its subcommand or a deciding argument goes is not read`, JSON.stringify(command));
   }

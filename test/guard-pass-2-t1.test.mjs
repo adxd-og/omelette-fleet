@@ -13,6 +13,7 @@
  * expansion makes. So did the release fix's (A): a plain word glued to such a
  * closer, and a flag an empty expansion leaves; a control there that reaches git
  * names the read-only git it runs.
+ * The events of a table share one process (fixtures/guard-batch.mjs); every other row starts a guard of its own.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,6 +22,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 /** The guard exactly as `rules --hooks` writes it, in a throwaway directory. */
 function guard() {
@@ -44,11 +46,12 @@ const TEXT = `cat <<'EOF'\n${WRITE}\nEOF`;
 /** `$`, a line continuation, `(`. */
 const JOINED = '$\\\n(';
 
-/** The guard's answer to one Bash command of `omelette-coder`, with the time it took. */
+const eventOf = (command) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', agent_type: 'omelette-coder', tool_input: { command } });
+
+/** The guard's answer to one Bash command of `omelette-coder`, from a process of its own, with the time it took. */
 function fire(path, command) {
-  const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', agent_type: 'omelette-coder', tool_input: { command } };
   const started = process.hrtime.bigint();
-  const r = spawnSync(process.execPath, [path], { input: JSON.stringify(event), encoding: 'utf8', timeout: 20000 });
+  const r = spawnSync(process.execPath, [path], { input: JSON.stringify(eventOf(command)), encoding: 'utf8', timeout: 20000 });
   r.ms = Number(process.hrtime.bigint() - started) / 1e6;
   assert.equal(r.signal, null, `the guard hung: ${r.stdout}${r.stderr}`);
   return r;
@@ -56,11 +59,11 @@ function fire(path, command) {
 
 /** Each row `[command, code, sentence]`: 2 is refused with the role's sentence (or the one the row names), 0 passes in silence. */
 function rows(list) {
-  const path = guard();
-  for (const [command, code, sentence = REFUSAL] of list) {
-    const r = fire(path, command);
+  const answers = guardBatch(guard(), list.map(([command]) => eventOf(command)));
+  for (const [i, [command, code, sentence = REFUSAL]] of list.entries()) {
+    const r = answers[i];
     assert.equal(r.status, code, `${JSON.stringify(command)} → ${r.status} ${r.stderr}`);
-    assert.equal(unnamed((r.stderr || '').trim()), code === 2 ? sentence : '', JSON.stringify(command));
+    assert.equal(unnamed(r.stderr.trim()), code === 2 ? sentence : '', JSON.stringify(command));
   }
 }
 

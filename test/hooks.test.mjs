@@ -8,6 +8,10 @@
  * Every run gets the script rendered into its own temp directory: the shipped
  * template carries `{{marker}}` on line 1 and is not runnable until `rules
  * --hooks` renders it, which is exactly what these tests do.
+ *
+ * The tables of PreToolUse rows go to one process per table (fireRows); what is
+ * about the process itself — stdin, the exit, a clock, an environment, a working
+ * directory that is gone — and every other event starts one of its own.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,6 +20,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { HOOK_FILES, HOOK_MARKER, parseHookMarker, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 import { printed } from './fixtures/ledger-1.7.3.mjs';
 
 /** The refusal names the agent it caught, so two guarded roles never read each other's line. */
@@ -38,6 +43,15 @@ function fire(path, input, cwd, env) {
   assert.equal(r.signal, null, `the guard hung: ${r.stdout}${r.stderr}`);
   const out = r.stdout || '';
   return { code: r.status, out: input?.hook_event_name === 'SessionStart' ? printed(out) : out, err: r.stderr || '' };
+}
+
+/**
+ * A table of PreToolUse rows answered in ONE process (fixtures/guard-batch.mjs): `eventOf(row)` is each row's event,
+ * all fired from `cwd`; the answer is every row beside its result, shaped as fire()'s, in the table's order.
+ */
+function fireRows(path, rows, eventOf, cwd) {
+  const answers = guardBatch(path, rows.map((row) => eventOf(row)), { cwd });
+  return rows.map((row, i) => [row, { code: answers[i].status, out: answers[i].stdout, err: answers[i].stderr }]);
 }
 
 /**
@@ -76,7 +90,7 @@ test('the rendered guard carries the marker on line 1 and round-trips through pa
 
 test('PreToolUse: the coder is blocked with exit 2 and the refusal on stderr', () => {
   const g = guard();
-  for (const command of [
+  for (const [command, r] of fireRows(g.path, [
     'git commit -m "wip"',
     'git push origin main',
     'git stash',
@@ -133,8 +147,7 @@ test('PreToolUse: the coder is blocked with exit 2 and the refusal on stderr', (
     'git am /tmp/p.patch',
     'git pull',
     'git tag v1.0.0',
-  ]) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  ], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 2, `${command} should be blocked: ${r.out}${r.err}`);
     assert.equal(r.err.trim(), REFUSAL('omelette-coder'));
     assert.equal(r.out, '', 'a block says nothing on stdout');
@@ -174,8 +187,7 @@ test('PreToolUse: everything else runs — other git commands, other tools, othe
     preToolUse({ tool_input: {} }),
     preToolUse({ tool_input: undefined }),
   ];
-  for (const event of allowed) {
-    const r = fire(g.path, event);
+  for (const [event, r] of fireRows(g.path, allowed, (event) => event)) {
     assert.equal(r.code, 0, `${JSON.stringify(event)} should pass: ${r.out}${r.err}`);
     assert.equal(r.err, '');
   }
@@ -185,7 +197,7 @@ test('PreToolUse: `git tag` reads and `git rebase --abort` pass; the tag writes 
   const g = guard();
   // `git tag` with nothing after it LISTS tags, and so do -l / --list / -n
   // (with or without a count) — a coder finding out where it is.
-  for (const command of [
+  for (const [command, r] of fireRows(g.path, [
     'git tag',
     'git tag -l',
     'git tag --list',
@@ -235,12 +247,11 @@ test('PreToolUse: `git tag` reads and `git rebase --abort` pass; the tag writes 
     'git rebase --quit',
     'git rebase --help',
     'git rebase -h',
-  ]) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  ], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 0, `${command} should pass: ${r.out}${r.err}`);
     assert.equal(r.err, '');
   }
-  for (const command of [
+  for (const [command, r] of fireRows(g.path, [
     // Naming a tag creates one, and so does every flag that writes or deletes one.
     'git tag v1.0.0',
     'git tag -a v1.0.0 -m "release"',
@@ -299,8 +310,7 @@ test('PreToolUse: `git tag` reads and `git rebase --abort` pass; the tag writes 
     'git rebase -i main',
     'git rebase --onto main x y',
     'git -C /x rebase --continue',
-  ]) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  ], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 2, `${command} should be blocked: ${r.out}${r.err}`);
     assert.equal(r.err.trim(), REFUSAL('omelette-coder'));
   }
@@ -870,7 +880,7 @@ test('SessionStart(compact): a ledger past 1 MiB is read from its TAIL, and the 
 test('PreToolUse: every shipped role is guarded, and the refusal names the agent it caught', () => {
   const g = guard();
   for (const agent of ['omelette-coder', 'omelette-tester', 'omelette-reviewer']) {
-    for (const command of [
+    for (const [command, r] of fireRows(g.path, [
       'git commit -m "wip"',
       'git stash',
       'git push origin main',
@@ -878,8 +888,7 @@ test('PreToolUse: every shipped role is guarded, and the refusal names the agent
       'git worktree add ../wt',
       'git tag v1.0.0',
       'git rebase main',
-    ]) {
-      const r = fire(g.path, preToolUse({ agent_type: agent, tool_input: { command } }));
+    ], (command) => preToolUse({ agent_type: agent, tool_input: { command } }))) {
       assert.equal(r.code, 2, `${agent}: ${command} should be blocked: ${r.out}${r.err}`);
       assert.equal(r.err.trim(), REFUSAL(agent), 'the refusal names the agent that was caught');
       assert.equal(r.out, '', 'a block says nothing on stdout');
@@ -888,8 +897,7 @@ test('PreToolUse: every shipped role is guarded, and the refusal names the agent
     // it was handed, the coder reads its own history, the reviewer reads the
     // change it judges. Containment is about what moves the tree, and nothing
     // here moves it.
-    for (const command of ['git status', 'git diff HEAD', 'git log --oneline -3', 'git branch --list', 'npm test']) {
-      const r = fire(g.path, preToolUse({ agent_type: agent, tool_input: { command } }));
+    for (const [command, r] of fireRows(g.path, ['git status', 'git diff HEAD', 'git log --oneline -3', 'git branch --list', 'npm test'], (command) => preToolUse({ agent_type: agent, tool_input: { command } }))) {
       assert.equal(r.code, 0, `${agent}: ${command} should pass: ${r.out}${r.err}`);
       assert.equal(r.err, '');
     }
@@ -898,14 +906,13 @@ test('PreToolUse: every shipped role is guarded, and the refusal names the agent
 
 test('PreToolUse: the guarded set is EXACT — the main thread is nobody, and a name that merely contains one is not one', () => {
   const g = guard();
-  for (const agent_type of [
+  for (const [agent_type, r] of fireRows(g.path, [
     undefined,               // the main thread carries no agent_type at all
     null, '', 42, { name: 'omelette-coder' },
     'omelette-coder-2', 'omelette-tester-2', 'my-omelette-coder', 'omelette',
     'omelette-reviewer-2', 'my-omelette-reviewer', 'reviewer',
     'OMELETTE-CODER',        // matched whole and case-sensitively, as Claude Code spells it
-  ]) {
-    const r = fire(g.path, preToolUse({ agent_type, tool_input: { command: 'git commit -m "x"' } }));
+  ], (agent_type) => preToolUse({ agent_type, tool_input: { command: 'git commit -m "x"' } }))) {
     assert.equal(r.code, 0, `agent_type ${JSON.stringify(agent_type)} is not guarded: ${r.out}${r.err}`);
     assert.equal(r.err, '', `agent_type ${JSON.stringify(agent_type)} printed to stderr`);
   }
@@ -919,7 +926,7 @@ test('PreToolUse: the guarded set is EXACT — the main thread is nobody, and a 
  */
 test('PreToolUse: a rebase option VALUE that reads like `--abort` is a value — git rebases, and the guard refuses', () => {
   const g = guard();
-  for (const command of [
+  for (const [command, r] of fireRows(g.path, [
     // `--exec`/`-x` take the next word as a shell command to run after every
     // commit. git: "Rebasing (2/2) … Executing: --abort … error: cannot run
     // --abort", and the repository is left in `.git/rebase-merge`. That is a
@@ -953,13 +960,12 @@ test('PreToolUse: a rebase option VALUE that reads like `--abort` is a value —
     // upstream ("fatal: invalid upstream '--abort'"), which is a rebase it
     // tried to start rather than one it undid.
     'git rebase -- --abort',
-  ]) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  ], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 2, `${command} should be blocked: ${r.out}${r.err}`);
     assert.equal(r.err.trim(), REFUSAL('omelette-coder'));
   }
 
-  for (const command of [
+  for (const [command, r] of fireRows(g.path, [
     // The recovery forms keep passing — they are why the rule is a value SKIP
     // and not a blanket refusal of anything with an option in it.
     'git rebase --abort',
@@ -985,8 +991,7 @@ test('PreToolUse: a rebase option VALUE that reads like `--abort` is a value —
     'git rebase -S -h',
     'git rebase -S --abort',
     'git rebase --gpg-sign --abort',
-  ]) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  ], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 0, `${command} should pass: ${r.out}${r.err}`);
     assert.equal(r.err, '');
   }
@@ -994,7 +999,7 @@ test('PreToolUse: a rebase option VALUE that reads like `--abort` is a value —
 
 test('PreToolUse: a QUOTED rebase option still takes its value, and an abbreviation of one does too', () => {
   const g = guard();
-  for (const command of [
+  for (const [command, r] of fireRows(g.path, [
     // The shell strips the quotes before git sees them, so a quoted option is
     // an option: `"--exec"` takes the next word exactly as the bare form does,
     // and the classifier's quote rule belongs to the ACTION words alone.
@@ -1010,13 +1015,12 @@ test('PreToolUse: a QUOTED rebase option still takes its value, and an abbreviat
     'git rebase --exe --abort main',
     'git rebase --ont --abort main',
     'git rebase --strat --abort main',
-  ]) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  ], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 2, `${command} should be blocked: ${r.out}${r.err}`);
     assert.equal(r.err.trim(), REFUSAL('omelette-coder'));
   }
 
-  for (const command of [
+  for (const [command, r] of fireRows(g.path, [
     // A long option that opens NO value-taking option keeps its old reading:
     // the action word behind it is an action word.
     'git rebase --verbose --abort',
@@ -1024,8 +1028,7 @@ test('PreToolUse: a QUOTED rebase option still takes its value, and an abbreviat
     // …and a quoted ACTION word is still text rather than an action: quoting is
     // how `--exec 'echo --abort now'` says the word is data.
     "git rebase --exec 'echo --abort now' --quit",
-  ]) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  ], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 0, `${command} should pass: ${r.out}${r.err}`);
     assert.equal(r.err, '');
   }
@@ -1033,7 +1036,7 @@ test('PreToolUse: a QUOTED rebase option still takes its value, and an abbreviat
 
 test('PreToolUse: quoting that STARTS INSIDE a token is quoting too — the shell joins it and git sees one option', () => {
   const g = guard();
-  for (const command of [
+  for (const [command, r] of fireRows(g.path, [
     // `--ex"ec"` reaches git as `--exec`, whose value is the next word: the
     // `--abort` behind it is that value and the rebase runs, exactly as the
     // bare and the fully quoted forms do. Reading the token as an unknown
@@ -1054,13 +1057,12 @@ test('PreToolUse: quoting that STARTS INSIDE a token is quoting too — the shel
     'git rebase "--abort"',
     'git rebase --ab"ort"',
     "git rebase --qu'it'",
-  ]) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  ], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 2, `${command} should be blocked: ${r.out}${r.err}`);
     assert.equal(r.err.trim(), REFUSAL('omelette-coder'));
   }
 
-  for (const command of [
+  for (const [command, r] of fireRows(g.path, [
     // The plainly spelled recovery forms are untouched by any of it.
     'git rebase --abort',
     'git rebase -q --abort',
@@ -1068,8 +1070,7 @@ test('PreToolUse: quoting that STARTS INSIDE a token is quoting too — the shel
     // token is the exec command and the bare `--abort` behind it is the action,
     // which git answers with `usage: git rebase …` rather than a rebase.
     "git rebase --exec 'echo --abort' --abort",
-  ]) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  ], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 0, `${command} should pass: ${r.out}${r.err}`);
     assert.equal(r.err, '');
   }
@@ -1077,7 +1078,7 @@ test('PreToolUse: quoting that STARTS INSIDE a token is quoting too — the shel
 
 test('PreToolUse: `-S` takes its key-id ATTACHED, so the rest of the cluster is that key and never a value skip', () => {
   const g = guard();
-  for (const command of [
+  for (const [command, r] of fireRows(g.path, [
     // git's parse-options gives an optional attached argument the WHOLE rest of
     // the token, so `-SABC` is `--gpg-sign=ABC` and the `C` inside `ABC` is a
     // letter of the key, not the `-C` that takes a value. `-h` behind it is the
@@ -1090,19 +1091,17 @@ test('PreToolUse: `-S` takes its key-id ATTACHED, so the rest of the cluster is 
     // rebase …` and exit 129 — an action option must be the whole argument
     // list — so nothing is written either way.
     'git rebase -qS --abort',
-  ]) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  ], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 0, `${command} should pass: ${r.out}${r.err}`);
     assert.equal(r.err, '');
   }
 
-  for (const command of [
+  for (const [command, r] of fireRows(g.path, [
     // A cluster that reaches a real value-taking letter still swallows the word
     // behind it: `-C` wants a numerical value and reads `--abort` as one.
     'git rebase -C --abort main',
     'git rebase -qC --abort main',
-  ]) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  ], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 2, `${command} should be blocked: ${r.out}${r.err}`);
     assert.equal(r.err.trim(), REFUSAL('omelette-coder'));
   }
@@ -1199,8 +1198,7 @@ test('PreToolUse: `git tag --sort` swallows the flag behind it — the listing p
   //   git tag --list --sort v1   → `--list` selects the listing and `v1` is the
   //                                sort key: `fatal: unknown field name: v1`,
   //                                nothing written. Order is what decides.
-  for (const command of ['git tag --sort --list', 'git tag --list --sort v1', 'git tag --sort=-v:refname']) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  for (const [command, r] of fireRows(g.path, ['git tag --sort --list', 'git tag --list --sort v1', 'git tag --sort=-v:refname'], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 0, `${command} should pass: ${r.out}${r.err}`);
     assert.equal(r.err, '');
   }
@@ -1210,8 +1208,7 @@ test('PreToolUse: `git tag --sort` swallows the flag behind it — the listing p
   // either — but strike the `--sort` and `git tag --list v1` lists while `git
   // tag v1` creates, and which of those the operator meant is not the guard's
   // to guess. It refuses, as it has since 0.3.3.
-  for (const command of ['git tag --sort --list v1', 'git tag --sort refname v1']) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  for (const [command, r] of fireRows(g.path, ['git tag --sort --list v1', 'git tag --sort refname v1'], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 2, `${command} should be blocked: ${r.out}${r.err}`);
     assert.equal(r.err.trim(), REFUSAL('omelette-coder'));
   }
@@ -1221,22 +1218,20 @@ test('PreToolUse: `git tag --sort` swallows the flag behind it — the listing p
 
 test('PreToolUse: omelette-coder-medium is guarded like the coder, and the refusal names it', () => {
   const g = guard();
-  for (const command of [
+  for (const [command, r] of fireRows(g.path, [
     'git commit -m "wip"',
     'git stash',
     'git branch feat/x',
     'git checkout -b feat/x',
     'git switch -c feat/x',
     'git worktree add ../wt',
-  ]) {
-    const r = fire(g.path, preToolUse({ agent_type: 'omelette-coder-medium', tool_input: { command } }));
+  ], (command) => preToolUse({ agent_type: 'omelette-coder-medium', tool_input: { command } }))) {
     assert.equal(r.code, 2, `omelette-coder-medium: ${command} should be blocked: ${r.out}${r.err}`);
     assert.equal(r.err.trim(), REFUSAL('omelette-coder-medium'), 'the refusal names the medium coder, not the coder');
     assert.equal(r.out, '', 'a block says nothing on stdout');
   }
   // …and it keeps every read the coder keeps.
-  for (const command of ['git status', 'git diff HEAD', 'git log --oneline -3', 'git branch --list', 'npm test']) {
-    const r = fire(g.path, preToolUse({ agent_type: 'omelette-coder-medium', tool_input: { command } }));
+  for (const [command, r] of fireRows(g.path, ['git status', 'git diff HEAD', 'git log --oneline -3', 'git branch --list', 'npm test'], (command) => preToolUse({ agent_type: 'omelette-coder-medium', tool_input: { command } }))) {
     assert.equal(r.code, 0, `omelette-coder-medium: ${command} should pass: ${r.out}${r.err}`);
     assert.equal(r.err, '');
   }
@@ -1244,13 +1239,12 @@ test('PreToolUse: omelette-coder-medium is guarded like the coder, and the refus
 
 test('PreToolUse: omelette-coder-medium is matched WHOLE — a name around it, or a private coder variant, is somebody else\'s agent', () => {
   const g = guard();
-  for (const agent_type of [
+  for (const [agent_type, r] of fireRows(g.path, [
     'omelette-coder-medium-2', 'my-omelette-coder-medium', 'omelette-coder-mediu', 'omelette-coder-medium ',
     'OMELETTE-CODER-MEDIUM', 'omelette-coder-high', 'omelette-coder-xhigh',
     // the 0.3.4 look-alikes, unchanged by a longer name in the set
     'omelette-coder-2', 'omelette-tester-2', 'my-omelette-coder', 'omelette',
-  ]) {
-    const r = fire(g.path, preToolUse({ agent_type, tool_input: { command: 'git commit -m "x"' } }));
+  ], (agent_type) => preToolUse({ agent_type, tool_input: { command: 'git commit -m "x"' } }))) {
     assert.equal(r.code, 0, `agent_type ${JSON.stringify(agent_type)} is not guarded: ${r.out}${r.err}`);
     assert.equal(r.err, '', `agent_type ${JSON.stringify(agent_type)} printed to stderr`);
   }
@@ -1262,14 +1256,13 @@ test('PreToolUse: omelette-coder-medium is matched WHOLE — a name around it, o
  */
 test('PreToolUse: a global long option git takes without a value never swallows the subcommand behind it', () => {
   const g = guard();
-  for (const command of [
+  for (const [command, r] of fireRows(g.path, [
     // `--no-pager` takes no value, so `checkout` is the subcommand and `tag/v1`
     // the branch it creates — not a `tag` listing that happens to come last.
     'git --no-pager checkout -b tag/v1',
     'git --no-pager switch -c tag/fix',
     'git --no-optional-locks branch tag',
-  ]) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  ], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 2, `${command} should be blocked: ${r.out}${r.err}`);
     assert.equal(r.err.trim(), REFUSAL('omelette-coder'));
   }
@@ -1280,13 +1273,12 @@ test('PreToolUse: a global long option git takes without a value never swallows 
 
 test('PreToolUse: adjacent quoted pieces are ONE shell word — a split-quoted `sh -c` script is read whole', () => {
   const g = guard();
-  for (const command of [
+  for (const [command, r] of fireRows(g.path, [
     // The shell joins `'git tag '` and `"v1"` into the one word `git tag v1`,
     // which is the script `sh -c` runs; read piece by piece it looked like a listing.
     `sh -c 'git tag '"v1"`,
     `BR=x; bash -c 'git branch '"$BR"`,
-  ]) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  ], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 2, `${command} should be blocked: ${r.out}${r.err}`);
     assert.equal(r.err.trim(), REFUSAL('omelette-coder'));
   }
@@ -1308,23 +1300,20 @@ test('PreToolUse: a git write inside nested quoting is refused at every depth; a
   // inner quotes and backslashes escaped, the way a shell script would.
   const wrap = (s) => `sh -c "${s.replace(/(["\\])/g, '\\$1')}"`;
   const nest = (s, n) => { let out = s; for (let i = 0; i < n; i++) out = wrap(out); return out; };
-  for (const base of ['git push', 'git commit -m x', 'git tag v1', 'git checkout -b x', 'git branch x']) {
-    for (const depth of [1, 3, 6]) {
-      const command = base === 'git push' && depth === 1 ? `sh -c "bash -c 'git push'"` : nest(base, depth);
-      const r = fire(g.path, preToolUse({ tool_input: { command } }));
-      assert.equal(r.code, 2, `${base} at depth ${depth} should be blocked: ${r.out}${r.err}`);
-    }
+  const atDepths = (bases) => bases.flatMap((base) => [1, 3, 6].map((depth) => [base, depth]));
+  for (const [[base, depth], r] of fireRows(g.path, atDepths(['git push', 'git commit -m x', 'git tag v1', 'git checkout -b x', 'git branch x']), ([base, depth]) => {
+    const command = base === 'git push' && depth === 1 ? `sh -c "bash -c 'git push'"` : nest(base, depth);
+    return preToolUse({ tool_input: { command } });
+  })) {
+    assert.equal(r.code, 2, `${base} at depth ${depth} should be blocked: ${r.out}${r.err}`);
   }
-  for (const base of ['git tag -l', 'echo hi']) {
-    for (const depth of [1, 3, 6]) {
-      // Since the 1.8.0 release fix `\"` inside double quotes is read as the shell
-      // reads it, so every `sh -c` here is a real level: a listing six deep is past
-      // QUOTE_DEPTH and refused unread, as any text naming git past the last level is.
-      const code = base === 'git tag -l' && depth === 6 ? 2 : 0;
-      const r = fire(g.path, preToolUse({ tool_input: { command: nest(base, depth) } }));
-      assert.equal(r.code, code, `${base} at depth ${depth} should exit ${code}: ${r.out}${r.err}`);
-      if (code === 0) assert.equal(r.err, '');
-    }
+  for (const [[base, depth], r] of fireRows(g.path, atDepths(['git tag -l', 'echo hi']), ([base, depth]) => preToolUse({ tool_input: { command: nest(base, depth) } }))) {
+    // Since the 1.8.0 release fix `\"` inside double quotes is read as the shell
+    // reads it, so every `sh -c` here is a real level: a listing six deep is past
+    // QUOTE_DEPTH and refused unread, as any text naming git past the last level is.
+    const code = base === 'git tag -l' && depth === 6 ? 2 : 0;
+    assert.equal(r.code, code, `${base} at depth ${depth} should exit ${code}: ${r.out}${r.err}`);
+    if (code === 0) assert.equal(r.err, '');
   }
 });
 
@@ -1334,7 +1323,7 @@ test('PreToolUse: a git write inside nested quoting is refused at every depth; a
  */
 test('PreToolUse: a command substitution is ONE word of the command around it, and what it runs is read as a command of its own', () => {
   const g = guard();
-  for (const command of [
+  for (const [command, r] of fireRows(g.path, [
     // The substitution is the start point; `-b new` belongs to the checkout,
     // not to the `tag` listing inside the substitution.
     'git checkout $(git tag -l v1) -b new',
@@ -1344,13 +1333,11 @@ test('PreToolUse: a command substitution is ONE word of the command around it, a
     // The substitution is `-C`'s value, and `commit` is the subcommand.
     'git -C $(git rev-parse --show-toplevel) commit -m x',
     'git -C $(mktemp -d) commit -m x',
-  ]) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  ], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 2, `${command} should be blocked: ${r.out}${r.err}`);
     assert.equal(r.err.trim(), REFUSAL('omelette-coder'));
   }
-  for (const command of ['git tag -l $(git rev-parse HEAD)', 'echo $(git tag -l)']) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  for (const [command, r] of fireRows(g.path, ['git tag -l $(git rev-parse HEAD)', 'echo $(git tag -l)'], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 0, `${command} should pass: ${r.out}${r.err}`);
     assert.equal(r.err, '');
   }
@@ -1358,14 +1345,12 @@ test('PreToolUse: a command substitution is ONE word of the command around it, a
 
 test('PreToolUse: a tag, branch, checkout or switch fed its arguments by xargs is a write — the names never appear in the command', () => {
   const g = guard();
-  for (const command of ['xargs git tag < names.txt', 'xargs git branch < names.txt']) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  for (const [command, r] of fireRows(g.path, ['xargs git tag < names.txt', 'xargs git branch < names.txt'], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 2, `${command} should be blocked: ${r.out}${r.err}`);
     assert.equal(r.err.trim(), REFUSAL('omelette-coder'));
   }
   // Without xargs, a redirection still adds nothing: these list.
-  for (const command of ['git tag > tags.txt', 'git tag 2>/dev/null']) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  for (const [command, r] of fireRows(g.path, ['git tag > tags.txt', 'git tag 2>/dev/null'], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 0, `${command} should pass: ${r.out}${r.err}`);
     assert.equal(r.err, '');
   }
@@ -1378,19 +1363,17 @@ test('PreToolUse: a tag, branch, checkout or switch fed its arguments by xargs i
  */
 test('PreToolUse: a process substitution is read as a command of its own wherever it sits — a redirection\'s target included', () => {
   const g = guard();
-  for (const command of [
+  for (const [command, r] of fireRows(g.path, [
     'echo x > >(git commit -m y)',
     'cat < <(git commit -m x)',
     'make &> >(git push)',
     'exec > >(git tag v1)',
     'while read l; do :; done < <(git commit -m x)',
-  ]) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  ], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 2, `${command} should be blocked: ${r.out}${r.err}`);
     assert.equal(r.err.trim(), REFUSAL('omelette-coder'));
   }
-  for (const command of ['diff <(git tag -l) <(git branch -l)', 'cat <(git log -1)']) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  for (const [command, r] of fireRows(g.path, ['diff <(git tag -l) <(git branch -l)', 'cat <(git log -1)'], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 0, `${command} should pass: ${r.out}${r.err}`);
     assert.equal(r.err, '');
   }
@@ -1399,7 +1382,7 @@ test('PreToolUse: a process substitution is read as a command of its own whereve
 test('PreToolUse: a reset that rewrites the tree, update-ref and a writing symbolic-ref are refused for every guarded role; the index resets and the reads pass', () => {
   const g = guard();
   for (const agent of ['omelette-coder', 'omelette-coder-medium', 'omelette-tester', 'omelette-reviewer']) {
-    for (const command of [
+    for (const [command, r] of fireRows(g.path, [
       // Each moves HEAD or a ref, and `git status --porcelain` reads clean after it.
       'git reset --hard HEAD~1',
       'git reset --merge x',
@@ -1410,12 +1393,11 @@ test('PreToolUse: a reset that rewrites the tree, update-ref and a writing symbo
       'git symbolic-ref HEAD refs/heads/x',
       'git symbolic-ref -m reason HEAD refs/heads/x',
       'git symbolic-ref -d HEAD',
-    ]) {
-      const r = fire(g.path, preToolUse({ agent_type: agent, tool_input: { command } }));
+    ], (command) => preToolUse({ agent_type: agent, tool_input: { command } }))) {
       assert.equal(r.code, 2, `${agent}: ${command} should be blocked: ${r.out}${r.err}`);
       assert.equal(r.err.trim(), REFUSAL(agent), 'the refusal names the agent that was caught');
     }
-    for (const command of [
+    for (const [command, r] of fireRows(g.path, [
       'git reset',
       'git reset --soft',
       'git reset HEAD -- file',
@@ -1424,8 +1406,7 @@ test('PreToolUse: a reset that rewrites the tree, update-ref and a writing symbo
       'git reset -- --hard',
       'git symbolic-ref --short HEAD',
       'git symbolic-ref HEAD',
-    ]) {
-      const r = fire(g.path, preToolUse({ agent_type: agent, tool_input: { command } }));
+    ], (command) => preToolUse({ agent_type: agent, tool_input: { command } }))) {
       assert.equal(r.code, 0, `${agent}: ${command} should pass: ${r.out}${r.err}`);
       assert.equal(r.err, '');
     }
@@ -1434,7 +1415,7 @@ test('PreToolUse: a reset that rewrites the tree, update-ref and a writing symbo
 
 test('PreToolUse: a `(` right behind any redirection operator opens a process substitution — zsh runs what is inside it', () => {
   const g = guard();
-  for (const command of [
+  for (const [command, r] of fireRows(g.path, [
     // zsh reads each as a redirection into a process substitution and runs the
     // command inside; the operator must not swallow the `(` behind it.
     'echo x >>(git commit -m y)',
@@ -1442,14 +1423,12 @@ test('PreToolUse: a `(` right behind any redirection operator opens a process su
     'cat <<(git push)',
     'echo x &>>(git push)',
     'echo x >|(git commit -m y)',
-  ]) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  ], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 2, `${command} should be blocked: ${r.out}${r.err}`);
     assert.equal(r.err.trim(), REFUSAL('omelette-coder'));
   }
   // An ordinary target, a heredoc marker and an appending listing stay what they are.
-  for (const command of ['echo x >> out.txt', 'cat << EOF', 'git tag >> tags.txt']) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  for (const [command, r] of fireRows(g.path, ['echo x >> out.txt', 'cat << EOF', 'git tag >> tags.txt'], (command) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, 0, `${command} should pass: ${r.out}${r.err}`);
     assert.equal(r.err, '');
   }
@@ -1457,7 +1436,7 @@ test('PreToolUse: a `(` right behind any redirection operator opens a process su
 
 test('PreToolUse: a heredoc body is text — only its unquoted substitutions run, and the command line after the operator is still read', () => {
   const g = guard();
-  for (const [command, code] of [
+  for (const [[command, code], r] of fireRows(g.path, [
     ['cat > a.mjs <<\'EOF\'\nconst x = "git commit";\nEOF\n', 0],
     ['cat > a.mjs <<EOF\nconst x = "git commit";\nEOF\n', 0],
     ['cat > a.mjs <<EOF\n$(git commit -m x)\nEOF\n', 2],
@@ -1486,8 +1465,7 @@ test('PreToolUse: a heredoc body is text — only its unquoted substitutions run
     ['cat <<\'EOF\'\nfoo\nEO\\\nF\ngit commit -m x\n', 0],
     ['cat <<EOF\nfoo\\\\\nEOF\ngit commit\n', 2],
     ['cat <<EOF\n$(git \\\npush)\nEOF\n', 2],
-  ]) {
-    const r = fire(g.path, preToolUse({ agent_type: 'omelette-coder', tool_name: 'Bash', tool_input: { command } }));
+  ], ([command]) => preToolUse({ agent_type: 'omelette-coder', tool_name: 'Bash', tool_input: { command } }))) {
     assert.equal(r.code, code, `${JSON.stringify(command)} should exit ${code}: ${r.out}${r.err}`);
     assert.equal(r.err.trim(), code === 2 ? REFUSAL('omelette-coder') : '');
   }
@@ -1495,7 +1473,7 @@ test('PreToolUse: a heredoc body is text — only its unquoted substitutions run
 
 test('PreToolUse: quoted git word — quotes hide neither the git word nor the subcommand', () => {
   const g = guard();
-  for (const [command, code] of [
+  for (const [[command, code], r] of fireRows(g.path, [
     ['"git" commit -m x', 2],
     ['git "commit" -m x', 2],
     ["g'it' commit -m x", 2],
@@ -1527,8 +1505,7 @@ test('PreToolUse: quoted git word — quotes hide neither the git word nor the s
     ['git -c -C log', 0],
     ['git "-C" /x log', 0],
     ['git "--git-dir" /x status', 0],
-  ]) {
-    const r = fire(g.path, preToolUse({ agent_type: 'omelette-reviewer', tool_name: 'Bash', tool_input: { command } }));
+  ], ([command]) => preToolUse({ agent_type: 'omelette-reviewer', tool_name: 'Bash', tool_input: { command } }))) {
     assert.equal(r.code, code, `${JSON.stringify(command)} should exit ${code}: ${r.out}${r.err}`);
     assert.equal(r.err.trim(), code === 2 ? REFUSAL('omelette-reviewer') : '');
   }
@@ -1580,11 +1557,13 @@ const WRITE_CURATED = (file) => `${file} is appended to, never rewritten: Edit f
 
 /** The main thread (no agent_type), a guarded role and a role nobody guards: the curated rule holds for all three. */
 const EVERY_AGENT = [undefined, 'omelette-coder', 'general-purpose'];
+/** Each row once per agent of EVERY_AGENT, the agent in front of it. */
+const byAgent = (rows) => rows.flatMap((row) => EVERY_AGENT.map((agent) => [agent, ...[row].flat()]));
 
 test('curated: a truncating Bash write to a curated file is refused for every agent, the main thread included; appends and reads pass', () => {
   const g = guard();
   const { dir } = curatedProject();
-  for (const [command, code, file] of [
+  for (const [[agent, command, code, file], r] of fireRows(g.path, byAgent([
     ['cat > .omelette/ledger-x.md', 2, '.omelette/ledger-x.md'],
     ['echo x >> .omelette/ledger-x.md', 0],
     ['tee .omelette/backlog.md', 2, '.omelette/backlog.md'],
@@ -1608,12 +1587,9 @@ test('curated: a truncating Bash write to a curated file is refused for every ag
     ['cd .omelette && cat > ledger-x.md', 2, 'ledger-x.md'],
     ['cat > .omelette/notes.md', 0],
     ['cat > .omelette/ledger-x.md.bak', 0],
-  ]) {
-    for (const agent of EVERY_AGENT) {
-      const r = fire(g.path, preToolUse({ agent_type: agent, cwd: dir, tool_input: { command } }), dir);
-      assert.equal(r.code, code, `${command} (${agent || 'main thread'}) should exit ${code}: ${r.out}${r.err}`);
-      assert.equal(r.err.trim(), code === 2 ? BASH_CURATED(file) : '', `${command} (${agent || 'main thread'})`);
-    }
+  ]), ([agent, command]) => preToolUse({ agent_type: agent, cwd: dir, tool_input: { command } }), dir)) {
+    assert.equal(r.code, code, `${command} (${agent || 'main thread'}) should exit ${code}: ${r.out}${r.err}`);
+    assert.equal(r.err.trim(), code === 2 ? BASH_CURATED(file) : '', `${command} (${agent || 'main thread'})`);
   }
 });
 
@@ -1624,7 +1600,7 @@ test('curated: a Write to a curated file is an append or it is refused — a new
   writeFileSync(outside, 'outside\n');
   symlinkSync(outside, join(dir, '.omelette', 'ledger-l.md'));
   const ledgerPath = join(dir, '.omelette', 'ledger-x.md');
-  for (const [filePath, content, code, file] of [
+  for (const [[agent, filePath, content, code, file], r] of fireRows(g.path, byAgent([
     [ledgerPath, `${ledger}\n- new line`, 0],
     [ledgerPath, ledger.slice(0, ledger.length / 2), 2, '.omelette/ledger-x.md'],
     // Review Focus 3: the file re-encoded is not an append, whatever it adds.
@@ -1632,13 +1608,9 @@ test('curated: a Write to a curated file is an append or it is refused — a new
     [ledgerPath, `${ledger.slice(0, -1)} and more\n`, 2, '.omelette/ledger-x.md'],
     [join(dir, '.omelette', 'ledger-new.md'), '# a new ledger\n', 0],
     [join(dir, '.omelette', 'ledger-l.md'), 'outside\nmore\n', 2, '.omelette/ledger-l.md'],
-  ]) {
-    for (const agent of EVERY_AGENT) {
-      const event = preToolUse({ agent_type: agent, cwd: dir, tool_name: 'Write', tool_input: { file_path: filePath, content } });
-      const r = fire(g.path, event, dir);
-      assert.equal(r.code, code, `Write ${filePath} (${agent || 'main thread'}) should exit ${code}: ${r.out}${r.err}`);
-      assert.equal(r.err.trim(), code === 2 ? WRITE_CURATED(file) : '');
-    }
+  ]), ([agent, filePath, content]) => preToolUse({ agent_type: agent, cwd: dir, tool_name: 'Write', tool_input: { file_path: filePath, content } }), dir)) {
+    assert.equal(r.code, code, `Write ${filePath} (${agent || 'main thread'}) should exit ${code}: ${r.out}${r.err}`);
+    assert.equal(r.err.trim(), code === 2 ? WRITE_CURATED(file) : '');
   }
   assert.equal(readFileSync(outside, 'utf8'), 'outside\n', 'the guard only answers; it writes nothing');
 });
@@ -1668,17 +1640,20 @@ test('curated (round 2): a `cd` counts at command position only, and only a proj
   const g = guard();
   const { dir } = curatedProject();
   const bare = mkdtempSync(join(tmpdir(), 'omelette-no-ledger-'));
-  for (const [cwd, command, code, file] of [
-    [dir, 'echo cd; echo y > backlog.md', 0],
-    [dir, 'grep -n cd notes.md > backlog.md', 0],
-    // Review Focus 1's accepted false refusal until the 1.8.0 release fix (G9): `cd x` is followed, to x/backlog.md.
-    [dir, 'cd x && make && echo y > backlog.md', 0],
-    [dir, 'pushd .omelette && tee backlog.md', 2, 'backlog.md'],
-    [bare, 'cd x && make && echo y > backlog.md', 0],
-    [bare, 'cd docs && echo y > decisions.md', 0],
+  for (const [cwd, rows] of [
+    [dir, [
+      ['echo cd; echo y > backlog.md', 0],
+      ['grep -n cd notes.md > backlog.md', 0],
+      // Review Focus 1's accepted false refusal until the 1.8.0 release fix (G9): `cd x` is followed, to x/backlog.md.
+      ['cd x && make && echo y > backlog.md', 0],
+      ['pushd .omelette && tee backlog.md', 2, 'backlog.md'],
+    ]],
+    [bare, [
+      ['cd x && make && echo y > backlog.md', 0],
+      ['cd docs && echo y > decisions.md', 0],
+    ]],
   ]) {
-    for (const agent of EVERY_AGENT) {
-      const r = fire(g.path, preToolUse({ agent_type: agent, cwd, tool_input: { command } }), cwd);
+    for (const [[agent, command, code, file], r] of fireRows(g.path, byAgent(rows), ([agent, command]) => preToolUse({ agent_type: agent, cwd, tool_input: { command } }), cwd)) {
       assert.equal(r.code, code, `${command} in ${cwd === bare ? 'a project without .omelette' : 'the project'} (${agent || 'main thread'}): ${r.err}`);
       assert.equal(r.err.trim(), code === 2 ? BASH_CURATED(file) : '');
     }
@@ -1690,12 +1665,11 @@ test('curated (round 2): from a subdirectory the project is the nearest director
   const { dir, ledger } = curatedProject();
   const sub = join(dir, 'sub');
   mkdirSync(sub);
-  for (const [command, code, file] of [
+  for (const [[command, code, file], r] of fireRows(g.path, [
     ['cat > ../.omelette/backlog.md', 2, '.omelette/backlog.md'],
     ['cat > ../docs/DECISIONS.md', 2, 'docs/DECISIONS.md'],
     ['cat > .omelette/backlog.md', 0], // sub/.omelette is not the project's
-  ]) {
-    const r = fire(g.path, preToolUse({ agent_type: undefined, cwd: sub, tool_input: { command } }), sub);
+  ], ([command]) => preToolUse({ agent_type: undefined, cwd: sub, tool_input: { command } }), sub)) {
     assert.equal(r.code, code, `${command} from sub/: ${r.err}`);
     assert.equal(r.err.trim(), code === 2 ? BASH_CURATED(file) : '');
   }
@@ -1723,8 +1697,7 @@ test('curated (round 2): a command too deep to read is refused for every agent, 
   const g = guard();
   const { dir } = curatedProject();
   const command = `${'$['.repeat(100000)}; cat > .omelette/backlog.md`; // `a[` until the 1.8.0 release fix
-  for (const [agent, name] of [[undefined, 'main thread'], ['general-purpose', 'general-purpose'], ['omelette-coder', 'omelette-coder']]) {
-    const r = fire(g.path, preToolUse({ agent_type: agent, cwd: dir, tool_input: { command } }), dir);
+  for (const [[agent, name], r] of fireRows(g.path, [[undefined, 'main thread'], ['general-purpose', 'general-purpose'], ['omelette-coder', 'omelette-coder']], ([agent]) => preToolUse({ agent_type: agent, cwd: dir, tool_input: { command } }), dir)) {
     assert.equal(r.code, 2, `${name}: ${r.err}`);
     assert.equal(r.err.trim(), `${name}: command too deep to read (over 1 MiB of bracket scanning) — split it, or write the file with Write`);
   }
@@ -1733,16 +1706,13 @@ test('curated (round 2): a command too deep to read is refused for every agent, 
 test('curated (round 2): a wrapper\'s options and their values are stepped over on the way to the command', () => {
   const g = guard();
   const { dir } = curatedProject();
-  for (const command of [
+  for (const [[agent, command], r] of fireRows(g.path, byAgent([
     'sudo -u root tee .omelette/backlog.md', 'sudo -E -u root -- tee .omelette/backlog.md', 'sudo --user root tee .omelette/backlog.md',
     'nice -n 10 tee .omelette/backlog.md', 'nice -10 tee .omelette/backlog.md', 'env -u FOO X=1 tee .omelette/backlog.md',
     'command -p tee .omelette/backlog.md', 'sudo -g staff nice -n 5 tee .omelette/backlog.md',
-  ]) {
-    for (const agent of EVERY_AGENT) {
-      const r = fire(g.path, preToolUse({ agent_type: agent, cwd: dir, tool_input: { command } }), dir);
-      assert.equal(r.code, 2, `${command} (${agent || 'main thread'}): ${r.err}`);
-      assert.equal(r.err.trim(), BASH_CURATED('.omelette/backlog.md'));
-    }
+  ]), ([agent, command]) => preToolUse({ agent_type: agent, cwd: dir, tool_input: { command } }), dir)) {
+    assert.equal(r.code, 2, `${command} (${agent || 'main thread'}): ${r.err}`);
+    assert.equal(r.err.trim(), BASH_CURATED('.omelette/backlog.md'));
   }
 });
 
@@ -1932,7 +1902,7 @@ test('fence: a project reached through a symlinked path writes its report, befor
 
 test('PreToolUse: heredoc (1b) — a continued operator line, a `#` delimiter and `$\'…\'` delimiters end where bash ends them', () => {
   const g = guard();
-  for (const [command, code] of [
+  for (const [[command, code], r] of fireRows(g.path, [
     // A backslash-newline joins the operator's line: the body starts after the joined line.
     ['cat <<EOF \\\n; git commit -m x\nbody\nEOF\n', 2],
     ['echo a \\\nb', 0],
@@ -1950,8 +1920,7 @@ test('PreToolUse: heredoc (1b) — a continued operator line, a `#` delimiter an
     ['cat <<$\'EOF\'\nbody\nEOF\ngit commit -m x\n', 2],
     ['cat <<$"EOF"\nbody\nEOF\ngit commit -m x\n', 2],
     ['cat <<$\'EOF\'\n$(git push)\nEOF\n', 0],
-  ]) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  ], ([command]) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, code, `${JSON.stringify(command)} should exit ${code}: ${r.out}${r.err}`);
     assert.equal(r.err.trim(), code === 2 ? REFUSAL('omelette-coder') : '');
   }
@@ -1966,7 +1935,7 @@ test('PreToolUse: heredoc (1b) — a continued operator line, a `#` delimiter an
 // logging fake `git` first on PATH.
 test('PreToolUse: heredoc (1b) — a CRLF terminator ends its body exactly where the shells end it, and a long continued body is read in linear time', () => {
   const g = guard();
-  for (const [command, code] of [
+  for (const [[command, code], r] of fireRows(g.path, [
     ['cat <<EOF\r\nx\r\nEOF\r\ngit commit -m x\r\n', 2], //          both: the word is `EOF\r`, `EOF\r` ends the body, git runs
     ['cat <<EOF\r\ngit commit -m x\r\nEOF\r\n', 0], //               both: git is body
     ['cat <<-EOF\r\n\tx\r\n\tEOF\r\ngit commit -m x\r\n', 2], //     both: git runs
@@ -1977,8 +1946,7 @@ test('PreToolUse: heredoc (1b) — a CRLF terminator ends its body exactly where
     ['cat <<EOF\nEOF\r\n: <<X\nEOF\ngit commit -m y\nX\n', 2], //    both: the body ends at `EOF`, git runs (the guard review's row)
     ['cat <<EOF\r\nEOF\n: <<X\nEOF\r\ngit commit -m y\nX\n', 2], //  both: the body ends at `EOF\r`, git runs (the guard review's row)
     ['cat <<EOF\\\r\nEOF\r\ngit commit -m y\nEOF\n', 2], //          both: `\` quotes the `\r`, the word is `EOF\r`, git runs
-  ]) {
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
+  ], ([command]) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, code, `${JSON.stringify(command)} should exit ${code}: ${r.out}${r.err}`);
   }
   const started = Date.now();
@@ -1999,8 +1967,8 @@ test('PreToolUse: heredoc (1b) — a CRLF terminator ends its body exactly where
 function releaseRows(rows) {
   const g = guard();
   const { dir } = curatedProject();
-  for (const [command, code, agent = 'omelette-coder'] of rows) {
-    const r = fire(g.path, preToolUse({ agent_type: agent ?? undefined, cwd: dir, tool_input: { command } }), dir);
+  const event = ([command, , agent = 'omelette-coder']) => preToolUse({ agent_type: agent ?? undefined, cwd: dir, tool_input: { command } });
+  for (const [[command, code, agent = 'omelette-coder'], r] of fireRows(g.path, rows, event, dir)) {
     assert.equal(r.code, code, `${JSON.stringify(command)} (${agent ?? 'main thread'}) should exit ${code}: ${r.out}${r.err}`);
     if (code === 0) assert.equal(r.err, '', JSON.stringify(command));
   }
@@ -2088,7 +2056,7 @@ test('release review (1.8.0): zsh\'s clobber `>!` and `&>!`, and `&>|`, truncate
 test('release review (1.8.0): after a `cd` the guard can follow, a relative name is resolved — against the directory it went to and the one it left', () => {
   const g = guard();
   const { dir } = curatedProject();
-  for (const [command, code, file] of [
+  for (const [[command, code, file], r] of fireRows(g.path, [
     ['cd /tmp && echo x > backlog.md', 0],
     ['cd /tmp && echo x > ledger-x.md', 0],
     ['cd "$d" && echo x > backlog.md', 2, 'backlog.md'], //      a target it cannot follow: the bare name decides, as before
@@ -2097,8 +2065,7 @@ test('release review (1.8.0): after a `cd` the guard can follow, a relative name
     ['cd docs && cd ../.omelette && tee ledger-x.md', 2, 'ledger-x.md'], // a chain, each step resolved
     ['(cd /tmp) && echo x > .omelette/backlog.md', 2, 'backlog.md'], // the cd ran in a subshell: the write is the project's
     ['cd /tmp; cat > docs/DECISIONS.md', 2, 'DECISIONS.md'], //  a cd that failed leaves the shell where it was
-  ]) {
-    const r = fire(g.path, preToolUse({ agent_type: undefined, cwd: dir, tool_input: { command } }), dir);
+  ], ([command]) => preToolUse({ agent_type: undefined, cwd: dir, tool_input: { command } }), dir)) {
     assert.equal(r.code, code, `${command}: ${r.err}`);
     assert.equal(r.err.trim(), code === 2 ? BASH_CURATED(file) : '', command);
   }

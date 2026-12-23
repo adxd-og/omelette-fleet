@@ -6,6 +6,7 @@
  * control that passes. Each refused command ran its write in bash 3.2.57 or zsh 5.9 (as noted) on 2026-12-14, with a
  * fake `git` first on PATH that only logs its argv, save the rows marked as accepted over-refusals; each control ran
  * nothing or printed a text. bsdtar hands its compress program a PATH of its own, so the tar row ran `echo RAN`.
+ * The events of a table share one process (fixtures/guard-batch.mjs); every other row starts a guard of its own.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,6 +15,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 /** The guard exactly as `rules --hooks` writes it, in a throwaway directory. */
 function guard() {
@@ -44,16 +46,15 @@ const bash = (command, agent) => ({ hook_event_name: 'PreToolUse', tool_name: 'B
  * a row that passes for the coder passes for the main thread too.
  */
 function said(list) {
-  const path = guard();
+  const answers = guardBatch(guard(), list.flatMap(([command, sentence]) => [bash(command, 'omelette-coder'), ...(sentence ? [] : [bash(command)])]));
   for (const [command, sentence] of list) {
-    const r = fire(path, bash(command, 'omelette-coder'));
-    assert.equal(r.signal, null, `the guard hung: ${JSON.stringify(command)}`);
+    const r = answers.shift();
     assert.equal(r.status, sentence ? 2 : 0, `${JSON.stringify(command)} → ${r.status} ${r.stderr}`);
-    assert.equal(unnamed((r.stderr || '').trim()), sentence, JSON.stringify(command));
+    assert.equal(unnamed(r.stderr.trim()), sentence, JSON.stringify(command));
     if (sentence) continue;
-    const main = fire(path, bash(command));
+    const main = answers.shift();
     assert.equal(main.status, 0, `main thread: ${JSON.stringify(command)} → ${main.status} ${main.stderr}`);
-    assert.equal((main.stderr || '').trim(), '', JSON.stringify(command));
+    assert.equal(main.stderr.trim(), '', JSON.stringify(command));
   }
 }
 
