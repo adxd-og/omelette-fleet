@@ -19,6 +19,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, closeSync, constants, cpSync, existsSync, fchmodSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -3893,17 +3894,20 @@ function plantManaged(proj, files) {
 }
 
 test('a managed file newer than this install: rules leaves it without --force, and doctor and update print no command that would refresh it', () => {
-  const dir = home();
+  const dir = realpathSync(home());
   const proj = join(dir, 'proj');
   const files = managedAt('99.1.0');
   const path = plantManaged(proj, files);
+  // The newer install recorded the guard it rendered.
+  const guard = path('hooks/omelette-guard.mjs');
+  writeFileSync(join(dir, 'guards.json'), JSON.stringify({ [guard]: { sha256: createHash('sha256').update(files['hooks/omelette-guard.mjs']).digest('hex'), version: '99.1.0' } }));
   for (const args of [['--agents', '--hooks'], ['--agents', '--hooks', '--dry-run']]) {
     const r = cliIn(proj, dir, ['rules', ...args]);
     assert.equal(r.code, 1, args.join(' '));
     assert.equal(r.out, '', 'no snippet for a script this run did not render');
     const said = r.err.trim().split('\n');
     assert.equal(said.length, Object.keys(files).length, r.err);
-    for (const l of said) assert.match(l, /is v99\.1\.0, newer than this install \(v[\d.]+\) — leaving it alone; use --force to replace it$/);
+    for (const l of said) assert.match(l, /is v99\.1\.0, newer than this install \(v[\d.]+\) — leaving it alone: run omelette-fleet update; when no newer omelette-fleet of yours wrote it, use --force to replace it$/);
     for (const [f, text] of Object.entries(files)) assert.equal(readFileSync(path(f), 'utf8'), text, f);
   }
 
@@ -3913,23 +3917,22 @@ test('a managed file newer than this install: rules leaves it without --force, a
   mkdirSync(join(dir, '.claude', 'plugins'), { recursive: true });
   writeFileSync(join(dir, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'omelette-fleet@omelette-fleet': true } }));
   writeFileSync(join(dir, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'omelette-fleet@omelette-fleet': [{ version: pkgVersion(ROOT) }] } }));
-  const command = `node ${path('hooks/omelette-guard.mjs')}`;
+  const command = `node ${guard}`;
   const wired = Object.fromEntries(HOOK_EVENTS.map((e) => [e, [{ hooks: [{ type: 'command', command }] }]]));
-  for (const [what, hooks, guards] of [
+  for (const [what, hooks] of [
     ['wired', wired],
     ['not wired', {}],
     ['SessionStart on compact alone', { ...wired, SessionStart: [{ matcher: 'compact', hooks: [{ type: 'command', command }] }] }],
-    ['guards.json broken', wired, '{'],
   ]) {
     writeFileSync(join(proj, '.claude', 'settings.json'), JSON.stringify({ hooks }));
-    if (guards) writeFileSync(join(dir, 'guards.json'), guards);
-    const { out } = cliIn(proj, dir, ['doctor']);
+    const lines = cliIn(proj, dir, ['doctor']).out.split('\n');
+    assert.deepEqual(lines.filter((l) => l.startsWith('next ')), ['next          a managed file is newer than this install (see the rules/agents/skills/hooks lines) — run omelette-fleet update; when no newer omelette-fleet of yours wrote it, inspect it, then `omelette-fleet rules --agents --force` replaces it'], what);
+    const out = lines.filter((l) => !l.startsWith('next ')).join('\n');
     assert.doesNotMatch(out, /rules --|run rules|omelette-fleet rules/, `${what}: ${out}`);
-    for (const label of ['rules ', 'agents ', 'skills ', 'hooks ', 'merge policy ', 'push policy ', ...(guards ? [] : ['guard '])]) {
+    for (const label of ['rules ', 'agents ', 'skills ', 'hooks ', 'merge policy ', 'push policy ']) {
       assert.match(out.split('\n').find((l) => l.startsWith(label)), /newer than this install/, `${what}: ${label}`);
     }
   }
-  rmSync(join(dir, 'guards.json'));
 
   const root = mkdtempSync(join(tmpdir(), 'omelette-npm-newer-'));
   writePkg(root, '0.2.0');
@@ -3953,5 +3956,15 @@ test('a scope with one newer file among older ones and one missing gets no refre
   const line = (label) => out.split('\n').find((l) => l.startsWith(label));
   assert.match(line('agents '), /project: partial \(4\/5\) \[v99\.1\.0 is newer than this install\] · global/);
   assert.match(line('rules '), /project: v0\.0\.1 \[run: omelette-fleet rules\]/, 'the other kinds as before');
-  assert.equal(line('next '), 'next          a managed file is newer than this install (see the rules/agents/skills/hooks lines) — bring this install up to it first: omelette-fleet update');
+  assert.equal(line('next '), 'next          a managed file is newer than this install (see the rules/agents/skills/hooks lines) — run omelette-fleet update; when no newer omelette-fleet of yours wrote it, inspect it, then `omelette-fleet rules --agents --force` replaces it');
+  // A file of nobody's beside the newer one hides neither, and `next` names it when its command would take it too.
+  const next = () => cliIn(proj, dir, ['doctor']).out.split('\n').find((l) => l.startsWith('next '));
+  const both = 'inspect it and the file with no omelette-fleet marker, then `omelette-fleet rules --agents --force` replaces both';
+  plantManaged(proj, { 'agents/omelette-coder.md': 'mine\n' });
+  assert.match(cliIn(proj, dir, ['doctor']).out, /^agents +project: foreign \(no marker\) \[v99\.1\.0 is newer than this install\] · global/m);
+  assert.ok(next().endsWith(both), next());
+  plantManaged(proj, { 'agents/omelette-coder.md': files['agents/omelette-coder.md'], 'rules/omelette-fleet.md': 'mine\n' });
+  assert.ok(next().endsWith(both), next());
+  plantManaged(proj, { 'rules/omelette-fleet.md': files['rules/omelette-fleet.md'], 'hooks/omelette-guard.mjs': 'mine\n' });
+  assert.ok(next().endsWith('inspect it, then `omelette-fleet rules --agents --force` replaces it'), `not the guard's: ${next()}`);
 });

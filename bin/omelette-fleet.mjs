@@ -2466,8 +2466,18 @@ function unsafeManagedPath(path, top = dirname(dirname(path))) {
   return null;
 }
 
-/** Whether a managed file at `version` was rendered by a release newer than `current`. */
+/** Whether `version` is a release newer than `current`. */
 const isNewer = (version, current) => compareSemver(version, current) > 0;
+/**
+ * Whether the managed file at `path`, whose marker says `version`, is taken for
+ * a newer release's and left alone without --force. A cloned repository can write
+ * any version in a marker. For the guard guards.json is the proof: a newer install
+ * of this machine recorded its bytes, and one it does not hold is refreshed like
+ * any marked file. The other kinds have no record, and the marker stands.
+ */
+const keptAsNewer = (kind, path, version, current) => isNewer(version, current) && (kind !== 'hooks' || guardRecordState(path) === 'recorded');
+/** What ends the refusal of a file marked newer, whichever install wrote it. */
+const NEWER_CURE = 'run omelette-fleet update; when no newer omelette-fleet of yours wrote it,';
 
 /**
  * ONE implementation for every file `rules` manages — the rules file and each
@@ -2478,17 +2488,18 @@ const isNewer = (version, current) => compareSemver(version, current) > 0;
  * out of is someone's own work: it is never written over (only --force does
  * that, explicitly) and never removed. Absent is not foreign — an ENOENT is
  * "write it", any other read error is a refusal rather than a guess. A file of
- * ours that a NEWER release rendered is not written over without --force either:
- * another install of this package keeps it, and this one would take it back.
+ * ours that a NEWER release rendered (keptAsNewer) is not written over without
+ * --force either: another install of this package keeps it, and this one would
+ * take it back.
  *
  * The write is tmp + rename: a half-written rules file is a file Claude Code
  * would happily load on the next session start.
  *
- * @param {{path:string, next:string, parse:(t:string)=>string|null, marker:string,
+ * @param {{kind:string, path:string, next:string, parse:(t:string)=>string|null, marker:string,
  *          version:string, top?:string, force?:boolean, dryRun?:boolean, remove?:boolean}} o
  * @returns {{code:number, line:string|null, error:string|null}} `line` → stdout, `error` → stderr.
  */
-function syncManagedFile({ path, next, parse, marker, version, top, force = false, dryRun = false, remove = false }) {
+function syncManagedFile({ kind, path, next, parse, marker, version, top, force = false, dryRun = false, remove = false }) {
   // FIRST, before the file is even read — a symlink must not be read through,
   // and a FIFO at the target would block readFileSync forever. Also ahead of
   // the --force decision: --force replaces a foreign FILE, never a link.
@@ -2515,7 +2526,7 @@ function syncManagedFile({ path, next, parse, marker, version, top, force = fals
   }
 
   if (foreign && !force) return { code: 1, line: null, error: `omelette-fleet rules: ${path} exists and is not managed by omelette-fleet (${marker}) — leaving it alone; use --force to replace it` };
-  if (existing !== null && isNewer(existing, version) && !force) return { code: 1, line: null, error: `omelette-fleet rules: ${path} is v${existing}, newer than this install (v${version}) — leaving it alone; use --force to replace it` };
+  if (existing !== null && !force && keptAsNewer(kind, path, existing, version)) return { code: 1, line: null, error: `omelette-fleet rules: ${path} is v${existing}, newer than this install (v${version}) — leaving it alone: ${NEWER_CURE} use --force to replace it` };
   if (existing !== null && text === next) return { code: 0, line: `up to date — ${path} (v${existing})`, error: null };
   const was = text === null ? 'absent' : (foreign ? 'foreign' : existing);
   if (dryRun) return { code: 0, line: `would write ${path} (v${version}, was ${was})`, error: null };
@@ -2764,7 +2775,7 @@ async function cmdRules(argv) {
   const toWire = []; // the guard scripts that are in place (or would be)
   for (const f of files) {
     const r = syncManagedFile({
-      path: f.path, next: f.next, parse: f.parse, marker: f.marker, top: f.top, version: PKG.version,
+      kind: f.kind, path: f.path, next: f.next, parse: f.parse, marker: f.marker, top: f.top, version: PKG.version,
       force: !!flags.force, dryRun: !!flags.dryRun, remove: !!flags.remove,
     });
     if (r.line) out(r.line);
@@ -2883,15 +2894,16 @@ function dirState({ kind, current, global = false, cwd = process.cwd(), env = pr
     // Bounded and non-blocking (readSettingsFile): a FIFO or a device under a
     // managed name reads as absent — as the rules file does — instead of
     // holding doctor and update.
-    const text = readSettingsFile(join(dir, ...name.split('/')));
+    const path = join(dir, ...name.split('/'));
+    const text = readSettingsFile(path);
     if (text === null || text === UNREADABLE) return { name, state: 'absent', version: null };
     const version = spec.parse(text);
-    return version ? { name, state: 'ours', version } : { name, state: 'foreign', version: null };
+    return version ? { name, state: 'ours', version, kept: keptAsNewer(kind, path, version, current) } : { name, state: 'foreign', version: null };
   });
   const ours = found.filter((f) => f.state === 'ours');
   const oldest = ours.reduce((a, f) => (a === null || compareSemver(f.version, a) < 0 ? f.version : a), null);
   // The newest of the files a newer release rendered: with one of them the refresh would be refused, so none is offered.
-  const newer = ours.map((f) => f.version).filter((v) => isNewer(v, current)).reduce((a, v) => (a === null || isNewer(v, a) ? v : a), null);
+  const newer = ours.filter((f) => f.kept).map((f) => f.version).reduce((a, v) => (a === null || isNewer(v, a) ? v : a), null);
   const state = found.some((f) => f.state === 'foreign') ? 'foreign'
     : !ours.length ? 'absent'
       : ours.length < spec.files.length ? 'partial' : 'ours';
@@ -2924,7 +2936,7 @@ const refreshCommand = (kind, scope) => [
 /** One scope's files of one kind in the same line: how many are ours, at which version. */
 const dirLabel = (r) => (
   r.state === 'absent' ? 'absent'
-    : r.state === 'foreign' ? 'foreign (no marker)'
+    : r.state === 'foreign' ? `foreign (no marker)${r.newer ? ageNote(r, r.kind) : ''}`
       : `${r.state === 'partial' ? `partial (${r.present}/${r.total})` : `v${r.version} (${r.present})`}${ageNote(r, r.kind)}`);
 
 /** Both scopes of one kind, for doctor's one-line summary and update's hint. */
@@ -3342,30 +3354,22 @@ function guardDirs(cwd, home) {
  * recorded copy — the mod passes over the others on its way to it — and
  * 'unrecorded' when only unrecorded ones are there; `home` is the copy in
  * `$HOME/.claude/hooks/` (the mod reads HOME, never CLAUDE_CONFIG_DIR). `root`,
- * the last of those directories, is set when it is not `cwd` itself. `newer`:
- * the copies a newer release rendered, which `rules --hooks` would refuse.
+ * the last of those directories, is set when it is not `cwd` itself.
  */
 function guardCopies({ cwd, home }) {
   const at = (dir) => join(dir, '.claude', 'hooks', HOOK_FILES[0]);
   const stateIn = (dir) => guardRecordState(at(dir));
-  const newerIn = (dir) => {
-    const text = readSettingsFile(at(dir));
-    const version = text === null || text === UNREADABLE ? null : KINDS.hooks.parse(text);
-    return version !== null && isNewer(version, PKG.version);
-  };
   const dirs = guardDirs(cwd, home);
   const states = dirs.map(stateIn);
   return {
     project: ['recorded', 'unrecorded'].find((state) => states.includes(state)) || 'absent',
     home: stateIn(home),
     root: dirs.length > 1 ? dirs[dirs.length - 1] : undefined,
-    newer: { project: dirs.some(newerIn), home: newerIn(home) },
   };
 }
 
 /** The guard line's note on a project guard the mod will not run (spec T7), and on the home one (`$HOME/.claude/hooks/`), 1.16.0. */
-const guardUnrecorded = (which, newer) => `${which} guard not recorded by this install — the mod will not run it: ${
-  newer ? 'it is newer than this install' : `run omelette-fleet rules ${which === 'home' ? '--global ' : ''}--hooks`}`;
+const guardUnrecorded = (which) => `${which} guard not recorded by this install — the mod will not run it: run omelette-fleet rules ${which === 'home' ? '--global ' : ''}--hooks`;
 
 /** `off: …` when `disableAllHooks: true` holds in the settings — the project's value, true or false, before the user's — else null. */
 function hooksOffLine(wiring) {
@@ -3425,8 +3429,8 @@ function guardLine(wiring, mod, version, copies, fault = null, off = null) {
   if (fault) {
     halves.push(`${visible(fault)}, so which guards this install recorded is not known: ${guardsCure(copies)}`);
   } else {
-    if (copies.project === 'unrecorded') halves.push(guardUnrecorded('project', copies.newer.project));
-    if (copies.home === 'unrecorded') halves.push(guardUnrecorded('home', copies.newer.home));
+    if (copies.project === 'unrecorded') halves.push(guardUnrecorded('project'));
+    if (copies.home === 'unrecorded') halves.push(guardUnrecorded('home'));
   }
   const line = halves.join(' · ');
   return copies.root ? line.replaceAll('run omelette-fleet rules --hooks', (advice) => `${advice} in ${visible(copies.root)}`) : line;
@@ -3551,7 +3555,7 @@ function hookImportLines({ cwd = process.cwd(), env = process.env } = {}) {
     if (root === null) continue;
     const modulePath = join(root, 'core', 'ledger.mjs');
     if (existsSync(modulePath)) continue;
-    const cure = isNewer(KINDS.hooks.parse(text), PKG.version) ? 'the guard is newer than this install' : `run ${refreshCommand('hooks', global ? 'global' : 'project')}`;
+    const cure = keptAsNewer('hooks', join(dir, HOOK_FILES[0]), KINDS.hooks.parse(text), PKG.version) ? 'the guard is newer than this install' : `run ${refreshCommand('hooks', global ? 'global' : 'project')}`;
     lines.push(`              hook imports ${visible(modulePath)} — not found: ${cure}`);
   }
   return lines;
@@ -3660,15 +3664,14 @@ function configCure(env = process.env) {
 /**
  * What ends a guards.json that does not read, for the guard `copies` that are
  * there: `rules --hooks` records nothing in it and exits 1, so it is no advice
- * until the file is mended or gone. `where` follows the project's command. A
- * copy that is newer than this install gets none: `rules --hooks` refuses it.
+ * until the file is mended or gone. `where` follows the project's command.
  */
 function guardsCure(copies, where = '') {
   const runs = [
-    ...((copies.project !== 'absent' || copies.home === 'absent') && !copies.newer.project ? [`omelette-fleet rules --hooks${where}`] : []),
-    ...(copies.home !== 'absent' && !copies.newer.home ? ['omelette-fleet rules --global --hooks'] : []),
+    ...(copies.project !== 'absent' || copies.home === 'absent' ? [`omelette-fleet rules --hooks${where}`] : []),
+    ...(copies.home !== 'absent' ? ['omelette-fleet rules --global --hooks'] : []),
   ];
-  return `fix the file, or remove it${runs.length ? ` and run ${runs.join(' and ')}` : ''}`;
+  return `fix the file, or remove it and run ${runs.join(' and ')}`;
 }
 
 /**
@@ -3711,9 +3714,15 @@ function nextStep({ prefix, refused, registeredHere, shadowing, copies, hooksOff
   // rules file and no guard script has not finished this step either.
   const kinds = [rulesReport(PKG.version)[0], ...DIR_KINDS.map((kind) => dirState({ kind, current: PKG.version }))];
   const states = kinds.map((k) => k.state);
-  // The command below would refuse a file a newer release rendered.
-  if (kinds.some((k) => k.newer) && states.some((state) => state !== 'ours')) {
-    return 'a managed file is newer than this install (see the rules/agents/skills/hooks lines) — bring this install up to it first: omelette-fleet update';
+  // The command below would refuse a file a newer release rendered. A guard is one only by the record a newer
+  // install made; of the others the marker alone says it, and a cloned project writes its own: also with every file there.
+  const claims = kinds.filter((k) => k.newer && k.kind !== 'hooks');
+  if (claims.length || (kinds.some((k) => k.newer) && states.some((state) => state !== 'ours'))) {
+    const agents = claims.some((k) => k.kind);
+    // The command takes every file it covers, one with no marker too.
+    const unmarked = kinds.some((k) => k.state === 'foreign' && k.kind !== 'hooks' && (agents || !k.kind));
+    const force = `inspect it${unmarked ? ' and the file with no omelette-fleet marker' : ''}, then \`omelette-fleet rules${agents ? ' --agents' : ''} --force\` replaces ${unmarked ? 'both' : 'it'}`;
+    return `a managed file is newer than this install (see the rules/agents/skills/hooks lines) — ${claims.length ? `${NEWER_CURE} ${force}` : 'run omelette-fleet update'}`;
   }
   // A file at one of those paths without our marker is not ours to replace, and
   // `rules --agents --hooks` would refuse it — sending the operator into a

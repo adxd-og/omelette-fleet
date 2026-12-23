@@ -179,3 +179,27 @@ test('rules --hooks --remove: a script that is not ours keeps its record, and a 
   assert.ok(r.stderr.includes(`omelette-fleet rules: cannot drop the record of ${f.P}: ${f.G} is not valid JSON`), r.stderr);
   assert.equal(readFileSync(f.G, 'utf8'), '{');
 });
+
+test('a guard whose marker names a newer release is left alone only while guards.json records it: one a clone brought is replaced', () => {
+  const f = fixture();
+  ok(f.cli('rules', '--hooks'));
+  const planted = readFileSync(f.P, 'utf8').replaceAll(PKG_VERSION, '99.1.0');
+  writeFileSync(f.P, planted);
+  const hooks = () => f.cli('doctor').stdout.split('\n').find((line) => line.startsWith('hooks '));
+  assert.match(hooks(), /project: v99\.1\.0 .*\[run: omelette-fleet rules --hooks\]/);
+  f.wire();
+  assert.ok(f.guardLine().endsWith(NOTE), f.guardLine());
+  ok(f.cli('rules', '--hooks'));
+  assert.deepEqual(records(f.G), { [f.P]: { sha256: sha(f.P), version: PKG_VERSION } });
+  assert.doesNotMatch(readFileSync(f.P, 'utf8'), /99\.1\.0/);
+
+  // The same bytes, recorded by the newer install that rendered them.
+  writeFileSync(f.P, planted);
+  writeFileSync(f.G, JSON.stringify({ [f.P]: { sha256: sha(f.P), version: '99.1.0' } }));
+  const refused = f.cli('rules', '--hooks');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /is v99\.1\.0, newer than this install/);
+  assert.equal(readFileSync(f.P, 'utf8'), planted);
+  assert.match(hooks(), /newer than this install/);
+  assert.doesNotMatch(f.guardLine(), /not recorded/);
+});

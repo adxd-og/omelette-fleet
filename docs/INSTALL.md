@@ -194,7 +194,7 @@ next          edit <path>: the entries of our names there point at another place
 next          omelette-fleet install
 next          <fleet home>/guards.json is not valid JSON: fix the file, or remove it and run omelette-fleet rules --hooks in each project
 next          <path> is a symlink — omelette-fleet refuses to manage it; remove the link, then rules --agents --hooks
-next          a managed file is newer than this install (see the rules/agents/skills/hooks lines) — bring this install up to it first: omelette-fleet update
+next          a managed file is newer than this install (see the rules/agents/skills/hooks lines) — run omelette-fleet update; when no newer omelette-fleet of yours wrote it, inspect it, then `omelette-fleet rules --agents --force` replaces it
 next          a managed file has no omelette-fleet marker (see the rules/agents/skills/hooks lines) — inspect it, then `omelette-fleet rules --agents --hooks --force` replaces it
 next          omelette-fleet rules --agents --hooks
 next          merge the hooks snippet into .claude/settings.json (rules --hooks prints it)
