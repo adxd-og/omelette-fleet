@@ -65,7 +65,8 @@ test('substitution: a word holding one where git, an option or the subcommand go
     // The program word's substitution prints the subcommand, which the shell splits off as a word of its own.
     ["git$(printf ' commit') -m x", 2, UNREAD('omelette-reviewer')],
     // A quoted word is read again as a command: `sh -c "git $(echo) commit -m x"` commits.
-    ['echo "git $(echo) commit"', 2, UNREAD('omelette-reviewer')],
+    ['sh -c "git $(echo) commit"', 2, UNREAD('omelette-reviewer')],
+    ['echo "git $(echo) commit"', 0, ''], // …where a shell may run it (1.19.0)
     // A write named behind a substituted value is refused as that write (test/hooks.test.mjs pins the text).
     ['git -C $(pwd) commit -m x', 2, REFUSAL('omelette-reviewer')],
     // The accepted over-refusal: a read-only subcommand behind a substituted option value.
@@ -461,9 +462,9 @@ test('final round (escaped quote): `\'\\\'\'` re-reads as the quote it stands fo
     ["sh -c 'sh -c '\\''git status'\\'''", 0, ''],
     // A backslash inside the word comes off, as both shells take it off (1.16.0, re-pinned: both run the commit).
     ['g\\it commit -m x', 2, REFUSAL('omelette-reviewer')],
-    // bash runs echo with the literal words `'git` and `commit'`: no quoted word holds a command. A quoted one is re-read.
+    // bash runs echo with the literal words `'git` and `commit'`: no quoted word holds a command. A quoted one is text (1.19.0).
     ["echo \\'git commit\\'", 0, ''],
-    ["echo 'git commit'", 2, REFUSAL('omelette-reviewer')],
+    ["echo 'git commit'", 0, ''],
   ]);
 });
 

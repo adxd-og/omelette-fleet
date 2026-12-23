@@ -336,11 +336,11 @@ test('T1c, C2 through a pipe: the bash that reads what zsh wrote drops the NUL, 
   ]);
 });
 
-test('T1c, its accepted cost: a word is read as each reader would read it, so three commands that commit or stash in neither shell are refused', () => {
+test('T1c, its accepted cost: a word is read as each reader would read it, so two commands that commit in neither shell are refused', () => {
   rows([
     ["sh -c $'echo \\0`git commit -m x`'", 2], //       `sh` is handed `echo `: the guard does not know that `sh` is a program
     ["eval $'echo \\0\\'`git commit -m x`\\''", 2], //  the backquotes stand in '…', and a quoted word is read as a line of its own
-    ["echo $'git sta\\0sh'", 2], //                     nothing reads what this `echo` writes
+    ["echo $'git sta\\0sh'", 0], //                     nothing reads what this `echo` writes (text since 1.19.0)
   ]);
 });
 

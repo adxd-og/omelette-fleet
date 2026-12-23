@@ -46,9 +46,9 @@ test('a word a shell reads again is read with the first shell\'s quote removal: 
     ["sh -c 'git'\\ commit\\ -m\\ x", 2],
     // the character stays and is live to the inner shell: `\#` there opens a comment, and nothing runs
     ['sh -c echo\\ \\#\\ git\\ commit\\ -m\\ x', 0],
-    // an escaped word is read wherever its quoted spelling is: nothing runs here, but `echo "git commit"` is
-    // refused, and so is this (an accepted over-refusal: the same text piped into `sh` commits)
-    ['echo git\\ commit', 2],
+    // an escaped word is read where its quoted spelling is: text to a program that runs nothing (1.19.0), a command to a shell
+    ['echo git\\ commit', 0],
+    ['sh -c git\\ commit', 2],
     ['ls my\\ file.txt', 0],
     ['grep -r foo\\ bar src', 0],
   ]);

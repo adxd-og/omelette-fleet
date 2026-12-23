@@ -794,10 +794,12 @@ function heredocDelimiter(command, from) {
  * `#` or a `$$(` of the script hides none of it. With no `spans`
  * (substitutionEnd) a body is only stepped over. A heredoc that carries `lines`
  * (tokenize's `inputs`, 1.17.0) gets each of its body's lines, as read here.
+ * `scripts`, where the line hands the bodies to an interpreter alone, gets the
+ * index of each body's span — not of what the outer shell expands in it.
  *
  * @returns {number} the index just past the last terminator line
  */
-function skipHeredocBodies(command, pos, heredocs, spans, shell = false) {
+function skipHeredocBodies(command, pos, heredocs, spans, shell = false, scripts = null) {
   for (const { word, quoted, stripTabs, lines } of heredocs) {
     let body = '';
     while (pos < command.length) {
@@ -827,6 +829,7 @@ function skipHeredocBodies(command, pos, heredocs, spans, shell = false) {
       if (lines) lines.push(line);
       if (!quoted || shell) body += `${line}\n`;
     }
+    if (shell && scripts && (quoted || !shellExpands(body, true))) scripts.add(spans.length);
     if (shell && spans) spans.push(quoted ? body : expandedBody(body));
     if (quoted || !spans) continue;
     // What the outer shell runs in an unquoted body, whatever reads the body afterwards (1.17.0 for a script's):
@@ -942,7 +945,12 @@ function opaqueEnd(command, start, kind, budget, scan = {}) {
  * `awk` and `sed` are out of the set (1.10.1): each runs what it reads — `awk -f -` and `sed -f /dev/stdin` take the
  * body as their program, and `awk 'BEGIN{system("sh")}' <<'EOF'` hands it to a shell through the stdin it inherits,
  * with no `-f` on the line, so no flag separates the forms. `tar` and `cpio` are out too (1.16.0): bsdtar hands the
- * body to whatever `--use-compress-program` names, and a list of such options per flavour is not kept here.
+ * body to whatever `--use-compress-program` names, and a list of such options per flavour is not kept here. `rg`, `ls`
+ * and `cd` are in (1.19.0), `rg` without the two options that name a program of its own (runsNothing).
+ *
+ * A QUOTED WORD IS READ BY THE SAME RULE (1.19.0; tokenize's endLine): `grep -rn "git commit" docs` and `echo "do not git
+ * push"` hand their words to programs that run nothing, so those words are text. Until 1.19.0 every quoted word was
+ * read as a command, wherever it stood.
  *
  * A name is compared as written, never folded: `CAT` is cat on a case-insensitive volume and anything on Linux, and
  * outside the set it fails closed.
@@ -951,8 +959,15 @@ const NON_EXEC = new Set([
   'cat', 'tee', 'head', 'tail', 'less', 'more', 'wc', 'grep', 'egrep', 'fgrep', 'sort', 'uniq', 'cut', 'tr',
   'base64', 'xxd', 'od', 'hexdump', 'md5', 'md5sum', 'shasum', 'sha256sum', 'diff', 'cmp', 'jq', 'yq', 'column', 'fold',
   'paste', 'tac', 'rev', 'nl', 'expand', 'fmt', 'pr', 'gzip', 'bzip2', 'xz', 'zstd', 'echo', 'printf',
-  'true', ':',
+  'true', ':', 'rg', 'ls', 'cd',
 ]);
+/** ripgrep's options that name a program it runs: the preprocessor each file goes through, and the one that prints the host's name. */
+const RG_RUNS = /^--(?:pre|hostname-bin)(?:=|$)/;
+/**
+ * The interpreters whose text is no shell's (1.19.0): what one is handed is read for a git write it spells, and a git word
+ * whose subcommand the guard cannot read is none — `` `${a} git ${b}` `` is a template of JavaScript's (forbidden's `script`).
+ */
+const INTERPRETERS = new Set(['node', 'deno', 'bun', 'python', 'python3', 'ruby', 'perl']);
 
 /**
  * The program a word names, for NON_EXEC: its quotes, a subshell's parentheses and its path off. The parentheses
@@ -969,6 +984,32 @@ const programName = (text) => {
   return name.slice(name.lastIndexOf('/') + 1);
 };
 
+/** Does the program `name`, the word at `at`, run nothing it is handed: one of NON_EXEC, and no `rg` told to run a program? */
+function runsNothing(name, tokens, at) {
+  if (!NON_EXEC.has(name)) return false;
+  if (name === 'rg') for (let k = at + 1; k < tokens.length && !tokens[k].separator; k++) if (RG_RUNS.test(unquote(tokens[k].text, true))) return false;
+  return true;
+}
+
+/** An assignment that may hold a command: a quote, an escape, a substitution or an array behind its `=` (`x='git commit'`, `x=$(echo …)`; not `LC_ALL=C`). */
+function keepsText(word) {
+  const eq = word.indexOf('=');
+  return eq >= 0 && /['"\\`(]/.test(word.slice(eq));
+}
+
+/**
+ * A word that lets a later line run what this one prints (1.19.0): a function's header (`f()` + newline + `{ echo '…'; }` +
+ * newline + `f | sh`), or a builtin that redirects, renames or watches what follows (`exec > >(sh)`, `alias echo=eval`,
+ * `hash -p /bin/sh cat`, `trap 'eval "$_"' DEBUG`), the shells' tables of names among them (`functions[echo]=…`,
+ * `commands+=(cat /bin/sh)`). Looked for wherever it stands, its quotes and escapes off (`\exec`, `'alias'`): behind
+ * one, every quoted word of the command is read, as it always was.
+ */
+const REACHES_LATER_LINES = /^\(*(?:(?:function|exec|alias|coproc|hash|trap|eval)$|(?:functions|[gs]?aliases|commands|BASH_CMDS|BASH_ALIASES)(?:\[|\+?=\())/;
+/** …and `$_`, the last word of the line before, wherever the command uses it: `echo "git commit"` + newline + `$_`. */
+const USES_LAST_WORD = /\$\{?_(?!\w)/;
+/** …a header's `()`, glued or spaced, on the word it ends: no `$()`, `<()` or `>()`, which stand for a substitution. */
+const isHeader = (word) => word.endsWith('()') && !'$<>'.includes(word.at(-3) ?? ' ');
+
 /**
  * How a text is read when a shell runs what it prints (tokenize, forbidden). `subs`: its substitutions' output is
  * run — a quoted word of a line that feeds a shell, `eval "$(…)"` — so they are read FEEDS_ALL; `bodies`: it is such a
@@ -980,11 +1021,17 @@ const NOT_FED = Object.freeze({ subs: false, bodies: false });
 const FEEDS_SUBS = Object.freeze({ subs: true, bodies: false });
 const FEEDS_ALL = Object.freeze({ subs: true, bodies: true });
 /**
- * …and a quoted word of a line whose programs are all NON_EXEC, re-read in case it is a script: nothing in it runs
- * but its substitutions, whose output that program consumes (`echo "$(cat <<'EOF' … EOF)"` prints the body), so
- * its lines feed nothing (`word`, lineFeeds is not asked).
+ * …and what a line whose programs are all NON_EXEC holds, where a shell may still run it (`words`, 1.19.0): the line hands
+ * its output on (`> >(sh)`, `> $OUT`) or keeps the word in a variable (lineFeeds), or the text is a script whose own output
+ * is not followed (a heredoc body, what an unquoted body expands, an `env -S` line). QUOTED_WORD is a quoted word there,
+ * re-read in case it is a script: nothing in it runs but its substitutions, whose output that program consumes (`echo
+ * "$(cat <<'EOF' … EOF)"` prints the body), so its lines feed nothing (`word`, lineFeeds is not asked). WORDS_READ is any
+ * other text there. Every quoted word inside either is read too.
  */
-const QUOTED_WORD = Object.freeze({ subs: false, bodies: false, word: true });
+const QUOTED_WORD = Object.freeze({ subs: false, bodies: false, word: true, words: true });
+const WORDS_READ = Object.freeze({ subs: false, bodies: false, words: true });
+/** …and a quoted word of any other such line: text, and never read (1.19.0). What its substitutions run is a span of its own. */
+const TEXT = Object.freeze({ text: true });
 
 /**
  * A word whose program is not known until the shell expands it: an expansion or a substitution, a brace group
@@ -1007,18 +1054,35 @@ const mayBeAnyProgram = (text) => SUBSTITUTED.test(text) || text.includes('\\') 
  *     so (`echo $HOME <<'EOF'` passes), and a substitution of such a line is not run: `echo "$(cat <<'EOF' … EOF)"`
  *     prints its body.
  *   - Neither otherwise: `cat > f <<'EOF'`, `grep x <<'EOF'`, `sort <<'EOF'`.
+ * `kept` (1.19.0) holds the index of each word that the line may keep for a later one to run: an assignment ahead of a
+ * program or alone (keepsText: `x='git commit'` + newline + `$x`, `LESSOPEN='|…' less f`), and the words of `printf -v`.
+ * `interpreted` (1.19.0) goes with both where they are answered for INTERPRETERS alone: every other program is NON_EXEC, and
+ * the output is handed to nothing that may run it. Such a line's kept words are no interpreter's (`c="git $x"; node -v`).
  * A line inside a group still open at its end is fed whatever this answers (tokenize, A GROUP STILL OPEN).
  */
 function lineFeeds(tokens, from, targets, procSub) {
   const [before, last] = tokens.slice(-2);
   if (last && last.text === '\n' && tokens.length - 2 >= from && before.separator && (before.text === '|' || before.text === '&')) return { bodies: true, subs: true };
+  let interpreted = false;
+  const kept = new Set();
   for (let k = from; k < tokens.length; k++) {
-    k = programWord(tokens, k);
-    if (k < tokens.length && !tokens[k].separator && !NON_EXEC.has(programName(tokens[k].text))) return { bodies: true, subs: true };
-    while (k < tokens.length && !tokens[k].separator) k++;
+    const first = k;
+    const at = programWord(tokens, k);
+    for (; k < at; k++) if (keepsText(tokens[k].text)) kept.add(k);
+    let printsTo = false; // `printf -v`: its words go into a variable
+    if (k < tokens.length && !tokens[k].separator) {
+      const name = programName(tokens[k].text);
+      if (INTERPRETERS.has(name)) {
+        interpreted = true;
+        for (let own = first; own < at; own++) kept.delete(own); // set for the interpreter alone, gone when it ends
+      } else if (!runsNothing(name, tokens, k)) return { bodies: true, subs: true };
+      else if (name === 'printf' && k + 1 < tokens.length) printsTo = unquote(tokens[k + 1].text, true).startsWith('-v');
+    }
+    for (; k < tokens.length && !tokens[k].separator; k++) if (printsTo) kept.add(k);
   }
   // A program word the shell must expand to name never spells a NON_EXEC name, so the loop above has fed it already.
-  return { bodies: procSub || targets.some(mayBeAnyProgram), subs: false };
+  const handsOn = procSub || targets.some(mayBeAnyProgram);
+  return interpreted ? { bodies: true, subs: true, interpreted: !handsOn, kept } : { bodies: handsOn, subs: false, kept };
 }
 
 /** Words after which bash is still at command position: the reserved words that open a command, `(` and `!` included. */
@@ -1204,7 +1268,8 @@ const LONGEST_RESERVED = 7;
  *     UNREAD_GROUP, which nothing closes. Every later heredoc is then in a
  *     group: an over-refusal, never a depth counted too low.
  * A quoted word of a NON_EXEC program (QUOTED_WORD) is text whatever group it
- * names: its heredocs stay bodies.
+ * names: its heredocs stay bodies. Since 1.19.0 it is read at all only where a
+ * shell may still run it (endLine), and is TEXT anywhere else.
  *
  * WHERE A TEXT'S END IS NOT KNOWN (1.16.0), THE LINE FEEDS A SHELL. The guard
  * does not know where a text ends when a shell may end a nested one elsewhere
@@ -1271,9 +1336,10 @@ const LONGEST_RESERVED = 7;
  * instead, whose `)` closes nothing (`git -C (x)y commit -m x` commits in zsh in a directory `xy`, run 2026-12-17) —
  * save right behind a `case` header's `in`, where bash reads the `(` of a pattern.
  *
- * @returns {object} `{ tokens, spans, feeds, others, unjoined, targets, closers, zshTargets, bashJoins, subs, inputs, unread }`: each
+ * @returns {object} `{ tokens, spans, feeds, scripts, others, unjoined, targets, closers, zshTargets, bashJoins, subs, inputs, unread }`: each
  *   token `{ text, quoted, separator, shut }`, each span a text to read again as a command — a quoted
  *   word with its quotes off, or what a command or process substitution runs —
+ *   `scripts` the index of each span handed only to an interpreter (INTERPRETERS),
  *   each target `{ path, raw, op, at }` with `op` one of WRITE_REDIRECTS, and `unread`
  *   the index from which the command is unread, -1 when all of it is read; plus
  *   `exhausted: true`, and nothing read past that point, when the brackets spent
@@ -1285,7 +1351,12 @@ function tokenize(command, fed = NOT_FED, asZsh = false, piped = false) {
   // Per span pushed here: 'word' (a word that held a quote or an escape, or eval's joined words) or 'sub' (what a
   // substitution runs); a body has none.
   const kinds = [];
-  const feeds = []; // per span: how forbidden reads it (endLine), NOT_FED when unset
+  const feeds = []; // per span: how forbidden reads it (endLine), WORDS_READ when unset
+  const scripts = new Set(); // the index of each span that is handed only to an interpreter (INTERPRETERS)
+  let interpreted = false; //   …and whether the line just read hands its heredoc bodies to one (endLine)
+  const wordOf = []; //         the token each span that is a word's text was read off
+  const live = new Set(); //    …and the index of each such span the shell expands something in before it hands it on
+  let reaches = USES_LAST_WORD.test(command); // may a later line run what one prints: `$_`, or a word read so far (REACHES_LATER_LINES)
   const targets = [];
   const closers = []; // each redirection's word, write or not, that ends in `)`: `{ raw, at }` (A WORD THAT ENDS A SUBSHELL)
   const zshTargets = []; // the index of each token that is a word to bash and zsh's target: the word after `>! `, `>>! `, …
@@ -1375,6 +1446,7 @@ function tokenize(command, fed = NOT_FED, asZsh = false, piped = false) {
   const span = (text, kind) => {
     spans.push(text);
     kinds.push(kind);
+    wordOf[spans.length - 1] = tokens.length - 1;
     if (kind === 'sub') subs.push({ text, at: tokens.length });
   };
   const others = []; // the index of each span that is another reading of a text read here: of the line in the span before it (otherLines), of a string zsh does not join
@@ -1448,16 +1520,25 @@ function tokenize(command, fed = NOT_FED, asZsh = false, piped = false) {
   };
   // The line just read: are its heredoc bodies commands, and is what its substitutions print run (lineFeeds, or this
   // text is one whose output runs)? Then the line's substitutions are read with FEEDS_ALL — the heredoc bodies of the
-  // commands inside them are commands too — and its quoted words with FEEDS_SUBS; otherwise its quoted words with
-  // QUOTED_WORD. A line inside a group still open at its end is read as one that feeds both.
+  // commands inside them are commands too — and its quoted words with FEEDS_SUBS. Otherwise its quoted words are TEXT and
+  // its substitutions are commands like any other (NOT_FED) — save where a shell may still run what the line holds
+  // (`words`: this text or a word before says so, or the line's output is handed on or kept), where they are QUOTED_WORD
+  // and WORDS_READ.
+  // A line inside a group still open at its end is read as one that feeds both.
   const endLine = () => {
+    interpreted = false;
     if (spans.length === lineSpans && !pendingHeredocs.length) return false;
     const open = !fed.word && groups.length > 0;
     const line = fed.word || open ? { bodies: open, subs: open } : lineFeeds(tokens, lineStart, lineTargets, lineProcSub);
     const subs = fed.bodies || fed.subs || line.subs;
+    const read = fed.words || reaches;
+    const words = read || line.bodies || line.kept?.size > 0;
+    interpreted = Boolean(line.interpreted) && !(fed.bodies || fed.subs || read);
     for (let k = lineSpans; k < spans.length; k++) {
       if (subs) feeds[k] = kinds[k] === 'sub' ? FEEDS_ALL : FEEDS_SUBS;
-      else if (kinds[k] === 'word') feeds[k] = QUOTED_WORD;
+      else if (kinds[k] === 'word') feeds[k] = words ? QUOTED_WORD : TEXT;
+      else feeds[k] = words ? WORDS_READ : NOT_FED;
+      if (interpreted && kinds[k] === 'word' && !live.has(k) && !line.kept.has(wordOf[k])) scripts.add(k);
     }
     return fed.bodies || line.bodies;
   };
@@ -1491,6 +1572,7 @@ function tokenize(command, fed = NOT_FED, asZsh = false, piped = false) {
         }
         tokens.push({ text, quoted, separator: false, shut });
       }
+      reaches ||= REACHES_LATER_LINES.test(unquote(text, true)) || isHeader(tokens[tokens.length - 1].text);
       behindCloser = shut > 0;
       if (bangNext) {
         targets.push({ path: unquote(text, true), raw: text, op: bangNext, at: tokens.length - 1 });
@@ -1538,6 +1620,7 @@ function tokenize(command, fed = NOT_FED, asZsh = false, piped = false) {
       const first = spans.length;
       lineSpan([text]);
       if (!redirect) for (let k = first; k < spans.length; k++) wordSpans.push([tokens.length - 1, k]);
+      if (shellExpands(text)) for (let k = first; k < spans.length; k++) live.add(k);
     }
     text = '';
     wordSubs = subs.length;
@@ -1800,8 +1883,8 @@ function tokenize(command, fed = NOT_FED, asZsh = false, piped = false) {
       boundary = c;
       if (c === '\n') {
         const shell = endLine();
-        // A body is a script or text of its own: its spans are read as any command is (no kind, NOT_FED).
-        if (pendingHeredocs.length) i = skipHeredocBodies(command, i + 1, pendingHeredocs.splice(0), spans, shell) - 1;
+        // A body is a script or text of its own: its spans are read as any command is (no kind, WORDS_READ).
+        if (pendingHeredocs.length) i = skipHeredocBodies(command, i + 1, pendingHeredocs.splice(0), spans, shell, interpreted ? scripts : null) - 1;
         kinds.length = spans.length;
         lineStart = tokens.length;
         lineSpans = spans.length;
@@ -1857,7 +1940,7 @@ function tokenize(command, fed = NOT_FED, asZsh = false, piped = false) {
   push(); // a quote the command never closed runs to its end, inside the last word
   endCommand();
   endLine();
-  return { tokens, spans, feeds, others, unjoined, targets, closers, zshTargets, bashJoins, subs, inputs, unread: unreadFrom };
+  return { tokens, spans, feeds, scripts, others, unjoined, targets, closers, zshTargets, bashJoins, subs, inputs, unread: unreadFrom };
 }
 
 /**
@@ -1907,6 +1990,24 @@ const UNQUOTED_MARK = '\u0000';
 const QUOTED_MARK = '\u0001';
 const LITERAL_MARK = '\u0002';
 const MARKS = /[\u0000-\u0002]/g;
+
+/**
+ * Does the shell expand anything in this text before it hands it on (1.19.0)? A word as written, or with `body` an
+ * unquoted heredoc's body, where a quote is a character like any other. A `$` or a backquote in single quotes or behind
+ * a backslash is the text's own: `node -e 'x(`git ${a}`)'` hands node its template, and `"git $x"` hands on `git commit`.
+ */
+function shellExpands(text, body = false) {
+  let double = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\\') i++;
+    else if (c === '"') double = !double;
+    else if (c === "'" && !double && !body) { i = text.indexOf("'", i + 1); if (i < 0) return false; }
+    else if (c === '$' && text[i + 1] === "'" && !double && !body) i = ansiC(text, i + 2).end;
+    else if ((c === '$' || c === '`') && expansionEnd(text, i) >= 0) return true;
+  }
+  return false;
+}
 
 /**
  * The parameter expansions that stay ONE word inside double quotes in bash and in zsh: `$name`, `${name}`, `$*`
@@ -3791,6 +3892,16 @@ function notRead({ handed, what, args }) {
   return unreadKind(what || (args.find(({ text }) => SUBSTITUTED.test(text) || braceScan(text) !== null)?.text ?? ''));
 }
 
+/**
+ * Is a write spelled behind the word an unread call left unread (1.19.0)? Asked of an interpreter's text alone, where the
+ * unread word is let through: `` `git ${a} commit -m x` `` commits with `a` empty. The first argument that names a
+ * subcommand is read as it, the rest as its arguments.
+ */
+function writesBehind({ args }) {
+  const at = args.findIndex((arg) => subcommandOf(arg) !== null);
+  return at >= 0 && Boolean(writeOf({ name: subcommandOf(args[at]), args: args.slice(at + 1) }));
+}
+
 /** What quotes a character in a shell: a quote or a backslash — and a backslash-newline, which goes whole. In an unread text it quotes nothing and is no character of a word. */
 const QUOTING = /\\\n|[\\'"]/g;
 /** What groups a text, nests one in it, redirects it or makes a comment of it: in an unread text, a blank. */
@@ -3862,19 +3973,21 @@ class TooWide extends TooDeep {}
  * `git -c checkout -b config`, which git rejects (an unknown option, nothing written). Passed on 1.10.0 and refused
  * now: `git --bogus config a.b c`.
  *
- * `later.what` names what an unread verdict did not read (notRead, 1.19.0).
+ * A TEXT HANDED ONLY TO AN INTERPRETER (`script`, 1.19.0; tokenize's `scripts`), and every text inside it, is no shell's: a
+ * git word whose subcommand is not read there refuses nothing, a write it spells refuses as anywhere — behind the word that
+ * is not read too (writesBehind). `later.what` names what an unread verdict did not read (notRead).
  *
  * @returns {string|symbol|false} false when it may run; the class of the write it read (HISTORY, CONFIG, TREE), whose
  *   sentence REFUSALS holds; UNREAD_SUBCOMMAND when none does but one has a substitution where git or its subcommand
  *   goes (subcommandAt), or a `git config` positional or `-c` key it cannot read — its refusal says so
  */
-const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false, others: OTHER_READINGS_BUDGET }, asZsh = false) => {
+const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false, others: OTHER_READINGS_BUDGET }, asZsh = false, script = false) => {
   if (depth === 0) { braceSpent = { groups: 0, words: 0 }; later.ownNul = raw.includes('\0'); }
   // A pipe or a redirection, here or in a text read before this one — the texts around it are: what zsh's `echo`
   // writes can reach a bash, which drops the NULs zsh kept (otherLines). Or what a shell may make a pipe of before a
   // text is read again (MAY_MAKE_A_PIPE): an expansion among eval's words, or in a string another shell is handed.
   later.piped ||= PIPES_OR_REDIRECTS.test(raw) || MAY_MAKE_A_PIPE.test(raw);
-  const { tokens: asRead, spans, feeds, others, unjoined, exhausted, unread: unreadFrom, zshTargets, bashJoins } = tokenize(raw, fed, asZsh, later.piped);
+  const { tokens: asRead, spans, feeds, scripts, others, unjoined, exhausted, unread: unreadFrom, zshTargets, bashJoins } = tokenize(raw, fed, asZsh, later.piped);
   if (exhausted) throw new TooDeep();
   // A word a program is handed ends at its NUL: zsh's, standing in a line it reads on (otherLines). A command that
   // holds a NUL of its own, which no shell is handed, is read first with them standing, as 1.16.0 read it.
@@ -3895,7 +4008,7 @@ const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false, othe
   if (/env/i.test(raw)) for (const c of simpleCommands(tokens)) if (c.line !== undefined) spans.push(c.line);
   const writes = calls.map(writeOf);
   if (unreadFrom >= 0) for (const write of namedWrites(raw.slice(unreadFrom))) writes.push(write);
-  const unreadCall = ({ name, unread }) => unread || name === UNREAD_SUBCOMMAND;
+  const unreadCall = (call) => (call.unread || call.name === UNREAD_SUBCOMMAND) && (!script || (call.name === UNREAD_SUBCOMMAND && writesBehind(call)));
   // The verdict of these calls: a history write, then one that is not read; the first of a later class is kept.
   const answer = (made, verdicts) => {
     if (verdicts.includes(HISTORY)) return HISTORY;
@@ -3957,15 +4070,18 @@ const forbidden = (raw, depth = 0, fed = NOT_FED, later = { verdict: false, othe
   if (partedAnswer) return partedAnswer;
   const otherAt = new Set(others);
   for (let k = 0; k < spans.length; k++) {
+    if (feeds[k] === TEXT) continue; // a quoted word of a line that feeds nothing
     if (otherAt.has(k) && (later.others -= spans[k].length) < 0) throw new TooDeep(); // no partial reading: refused whole
+    const isScript = script || scripts.has(k);
     if (depth < QUOTE_DEPTH) {
-      const verdict = forbidden(spans[k], depth + 1, feeds[k], later, asZsh || k === unjoined);
+      const verdict = forbidden(spans[k], depth + 1, feeds[k] ?? WORDS_READ, later, asZsh || k === unjoined, isScript);
       if (verdict) return verdict;
       continue;
     }
     const verdict = pastDepth(spans[k]);
+    if (!verdict || (isScript && verdict === UNREAD_SUBCOMMAND)) continue;
     if (verdict === UNREAD_SUBCOMMAND) later.what = unreadKind(spans[k]);
-    if (verdict) return verdict;
+    return verdict;
   }
   return depth === 0 && later.verdict;
 };

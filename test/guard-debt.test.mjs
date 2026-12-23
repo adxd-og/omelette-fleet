@@ -1051,6 +1051,132 @@ test('branch: a delete is refused in every spelling', () => {
   ]);
 });
 
+test('a quoted word on a line that feeds nothing is text', () => {
+  rows([
+    ['grep -rn "git commit" docs', 0],
+    ['grep -rn "git commit" docs | head -5', 0],
+    ['LC_ALL=C grep -rn "git commit" docs 2>/dev/null', 0],
+    ['rg "git commit" docs', 0],
+    ['ls "git commit"', 0],
+    ['echo "do not git push"', 0],
+    ['echo "git $x"', 0],
+    ["echo 'git commit' && grep -c 'git push' f > out.txt", 0],
+    ['echo "a"\ngrep "git commit" f', 0],
+    ['echo "$(grep -c "git commit" f)"', 0],
+    ['cd docs && grep "git commit" f', 0],
+    ['cd docs && echo "git commit" | sh', 2],
+    ['cd "$(git commit)"', 2],
+    ['cd docs && git commit -m x', 2],
+  ]);
+});
+
+test('a quoted word that a shell may run is read as a command', () => {
+  rows([
+    [`echo "${WRITE}" | sh`, 2],
+    [`echo "${WRITE}" > >(sh)`, 2],
+    [`echo "${WRITE}" | tee >(sh)`, 2],
+    [`echo "${WRITE}" > $OUT`, 2],
+    [`eval "$(echo "${WRITE}")"`, 2],
+    [`sh < <(echo "${WRITE}")`, 2],
+    [`{ echo "${WRITE}"; } | sh`, 2],
+    [`{ echo "${WRITE}"\n} | sh`, 2],
+    [`echo "${WRITE}" |\nsh`, 2],
+    [`f() {\necho "${WRITE}"\n}\nf | sh`, 2],
+    [`echo "$(${WRITE})"`, 2],
+    ['rg --pre "git commit" x', 2],
+    ['rg --pre="git commit" x', 2],
+    ['rg --hostname-bin "git commit" x', 2],
+    ['git log --grep="git commit"', 2], // git is no program that runs nothing
+    // What the line prints runs, however deep the word that says it stands.
+    [`echo "$(echo "${WRITE}")" > >(sh)`, 2],
+    [`echo "echo '${WRITE}'" > >(sh | sh)`, 2],
+    [`bash <<'EOF' | sh\necho "${WRITE}"\nEOF`, 2],
+    [`cat <<EOF | sh\n$(echo "${WRITE}")\nEOF`, 2],
+  ]);
+});
+
+test('a quoted word a line keeps in a variable is read as a command: a later line may run it', () => {
+  rows([
+    [`CMD="${WRITE}"\n$CMD`, 2],
+    [`CMD=$(echo "${WRITE}")\n$CMD`, 2],
+    [`CMD=\`echo "${WRITE}"\`\n$CMD`, 2],
+    [`a=(x echo "${WRITE}")\n\${a[2]}`, 2],
+    [`printf -v CMD "${WRITE}"\n$CMD`, 2],
+    [`LESSOPEN='|${WRITE} %s' less f`, 2],
+    [`env LESSOPEN='|${WRITE} %s' less f`, 2],
+    [`echo "${WRITE}"\n$_`, 2],
+    [`echo "${WRITE}"\neval "\${_}"`, 2],
+    [`printf "%s" "${WRITE}"`, 0],
+    [`echo "\${CMD:-none} ${WRITE}"`, 0],
+    [`echo "$_x ${WRITE}"`, 0],
+  ]);
+});
+
+test('a quoted word behind a function header, an exec, an alias or the like is read as a command: a later line may run what it prints', () => {
+  rows([
+    [`f()\n{ echo "${WRITE}"; }\nf | sh`, 2],
+    [`f ( )\n(echo "${WRITE}")\nf | sh`, 2],
+    [`function f\n{ echo "${WRITE}"; }\nf | sh`, 2],
+    [`exec > >(sh)\necho "${WRITE}"`, 2],
+    [`alias echo=eval\necho "${WRITE}"`, 2],
+    [`hash -p /bin/sh cat\ncat -c "${WRITE}"`, 2],
+    [`trap 'eval "$_"' DEBUG\necho "${WRITE}"`, 2],
+    [`eval 'echo() { sh -c "$1"; }'\necho "${WRITE}"`, 2],
+    [`functions[echo]='sh -c "$1"'\necho "${WRITE}"`, 2],
+    [`cat $(ls)\necho "${WRITE}"`, 0],
+  ]);
+});
+
+test('text handed only to an interpreter: an unread subcommand passes, a spelled write is refused', () => {
+  rows([
+    ["node <<'EOF'\nconsole.log(`${a} git ${b}`)\nEOF", 0],
+    ["node -e 'console.log(`${a} git ${b}`)'", 0],
+    ["node -e 'execSync(`git ${args}`)' | head -3", 0],
+    ["cat <<'EOF' | python3\nx = \"git $y\"\nEOF", 0],
+    ["perl -e 'print `git $x`'", 0],
+    [`python3 - <<'EOF'\nos.system("${WRITE}")\nEOF`, 2],
+    [`python3 -c 'os.system("${WRITE}")'`, 2],
+    ["node <<'EOF'\nconsole.log(`git ${b}`)\nexecSync('git push')\nEOF", 2],
+    ["node -e 'execSync(`git -C ${d} commit -m x`)'", 2],
+    // What the line keeps for itself or sets for the interpreter takes nothing from the text the interpreter is handed.
+    ["D='a b'; node -e 'x(`git ${b}`)'", 0],
+    ["D=\"$(pwd)\" node -e 'x(`git ${b}`)'", 0],
+    // A `$` the outer shell leaves alone is the text's own.
+    ['node -e "x(\\`git \\${b}\\`)"', 0],
+    ['python3 -c "print(f\'git {x}\')"', 0],
+    ['python3 <<EOF\nx = "git \\$y"\nEOF', 0],
+  ]);
+});
+
+test("…and today's rule holds where a shell stands, where the shell itself runs the text, and where a write is spelled behind the unread word", () => {
+  const path = guard();
+  for (const command of [
+    "node -e 'console.log(`git ${b}`)' | sh",
+    "sh x.sh; node -e 'console.log(`git ${b}`)'",
+    "node <<'EOF' | bash\nconsole.log(`git ${b}`)\nEOF",
+    "node -e 'console.log(`git ${b}`)' > >(sh)",
+    "node -e 'console.log(`git ${b}`)' > $OUT",
+    "{ node -e 'console.log(`git ${b}`)'\n} | sh",
+    'node -e "x(`git $b`)"', // the outer shell runs what a double-quoted word's backquotes hold
+    'node <<EOF\nx($(git $b))\nEOF',
+    'git $b; node x.mjs',
+    "node -e 'execSync(`git ${a} commit -m x`)'",
+    "node -e 'execSync(`git ${a} -q push`)'",
+    "sh -c 'x `git ${b}`'",
+    // …where the outer shell fills the word in: with x=commit each of these commits.
+    'python3 -c "os.system(\'git $x -m y\')"',
+    'python3 <<EOF\nos.system("git $x -m y")\nEOF',
+    // …and in a word the line keeps for a later one.
+    'c="git $x -m y"; node -v\n$c',
+    "c='git $x -m y'; node -v\neval \"$c\"",
+    "printf -v c 'git $x -m y'; node -v\neval \"$c\"",
+  ]) {
+    const r = fire(path, preToolUse(command));
+    assert.equal(r.code, 2, JSON.stringify(command));
+    assert.match(r.err.trim(), /is not read$/, JSON.stringify(command));
+  }
+});
+
 test('the unread refusal names what was not read', () => {
   const path = guard();
   for (const [command, what] of [

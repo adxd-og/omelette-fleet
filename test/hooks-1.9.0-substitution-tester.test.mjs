@@ -16,8 +16,10 @@ import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
 
 const AGENT = 'omelette-reviewer';
-const REFUSAL = `${AGENT} never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead`;
-const UNREAD = `${REFUSAL} — a command substitution where git or its subcommand goes is not read`;
+const REFUSAL = `${AGENT} never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead`;
+const UNREAD = `${REFUSAL} — a command substitution where git, its subcommand or a deciding argument goes is not read`;
+/** The unread sentence with one name for whatever it says was not read (1.19.0): what it names is guard-debt.test.mjs's to pin. */
+const unnamed = (err) => err.replace(/ — (?:a variable|a glob|a brace expansion|a word|what xargs hands over) where git,/, ' — a command substitution where git,');
 
 const dir = mkdtempSync(join(tmpdir(), 'omelette-guard-st-'));
 const guard = join(dir, 'omelette-guard.mjs');
@@ -35,7 +37,7 @@ function check(rows) {
   for (const [command, code, err] of rows) {
     const r = run(command);
     assert.equal(r.code, code, `${JSON.stringify(command)} should exit ${code}, exited ${r.code}: ${r.err}`);
-    assert.equal(r.err, err, JSON.stringify(command));
+    assert.equal(unnamed(r.err), err, JSON.stringify(command));
   }
 }
 

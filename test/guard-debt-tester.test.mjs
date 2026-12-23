@@ -137,9 +137,11 @@ test('open group: a compound command glued to the `)` of a function header opens
 });
 
 // ---- 1.10.1 T2 (section 3, config), second set ------------------------------------------------------------
-const HISTORY_SENTENCE = (agent = 'omelette-coder') => `${agent} never commits, merges, rebases, pushes, stashes, tags, branches or opens worktrees; report instead`;
+const HISTORY_SENTENCE = (agent = 'omelette-coder') => `${agent} never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead`;
 const CONFIG_SENTENCE = (agent = 'omelette-coder') => `${agent} never writes git config (a git config write, or an alias or include set with -c or --config-env); report instead`;
-const UNREAD_SENTENCE = `${HISTORY_SENTENCE()} — a command substitution where git or its subcommand goes is not read`;
+const UNREAD_SENTENCE = `${HISTORY_SENTENCE()} — a command substitution where git, its subcommand or a deciding argument goes is not read`;
+/** The unread sentence with one name for whatever it says was not read (1.19.0): what it names is guard-debt.test.mjs's to pin. */
+const unnamed = (err) => err.replace(/ — (?:a variable|a glob|a brace expansion|a word|what xargs hands over) where git,/, ' — a command substitution where git,');
 
 /** Each row `[command, sentence]`: refused with exactly that sentence on stderr, or passing in silence where it is ''. */
 function said(list, agent = 'omelette-coder') {
@@ -151,7 +153,7 @@ function said(list, agent = 'omelette-coder') {
     });
     assert.equal(r.signal, null, `the guard hung on ${JSON.stringify(command)}`);
     assert.equal(r.status, sentence ? 2 : 0, `${JSON.stringify(command)} → ${r.status} ${r.stderr}`);
-    assert.equal((r.stderr || '').trim(), sentence, JSON.stringify(command));
+    assert.equal(unnamed((r.stderr || '').trim()), sentence, JSON.stringify(command));
   }
 }
 

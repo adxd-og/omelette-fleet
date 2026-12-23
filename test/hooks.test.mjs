@@ -1506,8 +1506,9 @@ test('PreToolUse: quoted git word — quotes hide neither the git word nor the s
     ["'git commit'", 2],
     // A quoted action flag is data, so this rebase writes.
     ['git rebase "--abort"', 2],
-    // A `git` word anywhere starts an invocation; `sh -c 'git commit'` depends on it.
-    ['echo "git commit"', 2],
+    // A `git` word anywhere starts an invocation; a quoted one is text where nothing runs it (1.19.0).
+    ['echo "git commit"', 0],
+    ["sh -c 'git commit'", 2],
     ['echo git commit', 2],
     // A quoted global option is stepped over like the bare one.
     ['git "-C" /x commit', 2],
