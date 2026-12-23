@@ -2,7 +2,8 @@
  * omelette-fleet :: test/hooks-fence-1.16.0.test.mjs
  * 1.16.0 T6 (spec .omelette/specs/2026-12-13-guard-pass-design.md): the reviewer's fence refuses a path holding a NUL
  * or a `..` component before any resolution, and — on the operator's word (backlog line 163) — a Bash write that
- * lands inside the project and is not the report. Driven through the rendered guard as a child process.
+ * lands inside the project and is not the report. Driven through the rendered guard: the events of a table share one
+ * process (fixtures/guard-batch.mjs), and the read budget's row starts a guard of its own.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,6 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, unlinkSy
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const FENCE = 'omelette-reviewer writes nothing but .omelette/reports/<name>-review.md';
 const BASH_CURATED = (file) => `${file} is appended to, never rewritten; to replace it on purpose, move it first`;
@@ -38,39 +40,37 @@ function project() {
   return { dir, outside };
 }
 
-function fire(cwd, { agent = 'omelette-reviewer', tool, input }) {
-  const event = { hook_event_name: 'PreToolUse', tool_name: tool, cwd, tool_input: input, ...(agent ? { agent_type: agent } : {}) };
-  const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd, timeout: 20000 });
-  assert.equal(r.signal, null, 'the guard hung');
-  return { code: r.status, err: (r.stderr || '').trim() };
-}
-const write = (cwd, file_path, agent) => fire(cwd, { agent, tool: 'Write', input: { file_path, content: 'x' } });
-const bash = (cwd, command, agent) => fire(cwd, { agent, tool: 'Bash', input: { command } });
+const eventOf = (cwd, { agent = 'omelette-reviewer', tool = 'Bash', input }) =>
+  ({ hook_event_name: 'PreToolUse', tool_name: tool, cwd, tool_input: input, ...(agent ? { agent_type: agent } : {}) });
+/** The answers to `calls` from `cwd`, in their order; a call's `agent` is the reviewer unless it names one, null the main thread. */
+const fire = (cwd, calls) => guardBatch(guardPath, calls.map((call) => eventOf(cwd, call)), { cwd }).map((r) => ({ code: r.status, err: r.stderr.trim() }));
+/** Each path or command beside its answer. */
+const write = (cwd, paths, agent) => fire(cwd, paths.map((file_path) => ({ agent, tool: 'Write', input: { file_path, content: 'x' } }))).map((r, i) => [paths[i], r]);
+const bash = (cwd, commands, agent) => fire(cwd, commands.map((command) => ({ agent, input: { command } }))).map((r, i) => [commands[i], r]);
 
 test('fence: a path holding a NUL or a `..` component is refused for the reviewer before it is resolved', () => {
   const { dir } = project();
-  for (const path of [
+  for (const [path, r] of write(dir, [
     `${dir}/lnk/../.omelette/reports/x-review.md`,
     '.omelette/reports/sub/../x-review.md',
     '.omelette/reports/../reports/x-review.md',
     `${dir}/.omelette/reports/x\u0000-review.md`,
-  ]) {
-    const r = write(dir, path);
+  ])) {
     assert.equal(r.code, 2, `${JSON.stringify(path)}: ${r.err}`);
     assert.equal(r.err, FENCE);
   }
-  const notebook = fire(dir, { tool: 'NotebookEdit', input: { notebook_path: '.omelette/reports/../reports/x-review.md' } });
+  const [notebook] = fire(dir, [{ tool: 'NotebookEdit', input: { notebook_path: '.omelette/reports/../reports/x-review.md' } }]);
   assert.equal(notebook.code, 2, notebook.err);
   assert.equal(notebook.err, FENCE);
-  for (const path of ['.omelette/reports/x-review.md', `${dir}/.omelette/reports/x-review.md`, '.omelette/reports/x..y-review.md']) {
-    assert.equal(write(dir, path).code, 0, path);
+  for (const [path, r] of write(dir, ['.omelette/reports/x-review.md', `${dir}/.omelette/reports/x-review.md`, '.omelette/reports/x..y-review.md'])) {
+    assert.equal(r.code, 0, path);
   }
-  for (const agent of [null, 'omelette-coder']) assert.equal(write(dir, 'src/../src/b.js', agent).code, 0, `${agent ?? 'main thread'}`);
+  for (const agent of [null, 'omelette-coder']) for (const [path, r] of write(dir, ['src/../src/b.js'], agent)) assert.equal(r.code, 0, `${agent ?? 'main thread'}: ${path}`);
 });
 
 test('fence (backlog 163): a reviewer\'s Bash write inside the project is refused; outside it, under /dev/, or the report passes', () => {
   const { dir, outside } = project();
-  for (const [command, code, err] of [
+  const rows = [
     ['echo x > src/a.js', 2, FENCE],
     ['echo x >> notes.md', 2, FENCE],
     ['echo x | tee src/b.js', 2, FENCE],
@@ -88,13 +88,14 @@ test('fence (backlog 163): a reviewer\'s Bash write inside the project is refuse
     ['cd .omelette/reports && echo x > x-review.md', 0, ''],
     ['cat src/a.js', 0, ''],
     ['git status', 0, ''],
-  ]) {
-    const r = bash(dir, command);
+  ];
+  for (const [i, [command, r]] of bash(dir, rows.map(([c]) => c)).entries()) {
+    const [, code, err] = rows[i];
     assert.equal(r.code, code, `${command}: ${r.err}`);
     assert.equal(r.err, err, command);
   }
   for (const agent of [null, 'omelette-coder', 'omelette-tester']) {
-    assert.equal(bash(dir, 'echo x > src/a.js', agent).code, 0, `the fence is the reviewer's alone: ${agent ?? 'main thread'}`);
+    for (const [command, r] of bash(dir, ['echo x > src/a.js'], agent)) assert.equal(r.code, 0, `the fence is the reviewer's alone: ${agent ?? 'main thread'}: ${command}`);
   }
 });
 
@@ -102,8 +103,7 @@ test('fence (backlog 163): the project is the one the cwd names and its realpath
   const { dir } = project();
   const via = join(realpathSync(mkdtempSync(join(tmpdir(), 'omelette-fence116-via-'))), 'proj');
   symlinkSync(dir, via);
-  for (const command of [`echo x > ${join(dir, 'src', 'a.js')}`, `echo x > ${join(via, 'src', 'a.js')}`, 'echo x > src/a.js']) {
-    const r = bash(via, command);
+  for (const [command, r] of bash(via, [`echo x > ${join(dir, 'src', 'a.js')}`, `echo x > ${join(via, 'src', 'a.js')}`, 'echo x > src/a.js'])) {
     assert.equal(r.code, 2, `${command} from the linked cwd: ${r.err}`);
     assert.equal(r.err, FENCE);
   }
@@ -118,25 +118,23 @@ test('fence: a reviewer\'s Bash write lands where the shell puts it — a glob f
   const { dir, outside } = project();
   unlinkSync(join(dir, '.omelette', 'backlog.md')); // the curated rule would answer `rm -rf <parent>` first
   const globbed = join(dirname(dir), `${basename(dir).slice(0, -1)}?`);
-  for (const command of [
+  for (const [command, r] of bash(dir, [
     `echo x > ${join(globbed, 'src', 'a.js')}`,
     `rm ${join(globbed, 'src', 'a.js')}`,
     'find .. -name a.js -delete',
     `rm -rf ${dirname(dir)}`,
     'echo x > .omelette/reports/back/../x-review.md',
     'echo x > .omelette/reports/../reports/x-review.md',
-  ]) {
-    const r = bash(dir, command);
+  ])) {
     assert.equal(r.code, 2, `${command}: ${r.err}`);
     assert.equal(r.err, FENCE, command);
   }
-  for (const command of [
+  for (const [command, r] of bash(dir, [
     `echo x > ${join(outside, '*.txt')}`,
     `find ${outside} -name '*.tmp' -delete`,
     `rm -rf ${join(outside, 'sub')}`,
     'echo x > ../out.txt',
-  ]) {
-    const r = bash(dir, command);
+  ])) {
     assert.equal(r.code, 0, `${command}: ${r.err}`);
   }
 });
@@ -148,15 +146,16 @@ test('fence: a reviewer\'s Bash write whose globs spend the event\'s read budget
   const wide = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-fence116-wide-')));
   for (let k = 0; k < 1024; k++) mkdirSync(join(wide, `d${k}`));
   const command = Array.from({ length: 70 }, (_, k) => `echo x >> ${join(wide, '*', `x${k}`)}`).join('; ');
-  const r = bash(dir, command);
-  assert.equal(r.code, 2, r.err);
-  assert.equal(r.err, "omelette-reviewer: too much to read — the command's globs, recursive writes and finds would read over 65536 directories; split it");
+  const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(eventOf(dir, { input: { command } })), encoding: 'utf8', cwd: dir, timeout: 30000 });
+  assert.equal(r.signal, null, 'the guard hung');
+  assert.equal(r.status, 2, r.stderr);
+  assert.equal(r.stderr.trim(), "omelette-reviewer: too much to read — the command's globs, recursive writes and finds would read over 65536 directories; split it");
 });
 
 /** Each row `[command, code]` as the reviewer from `cwd`: exit `code`, and the fence's sentence on a refusal. */
 function fenceRows(cwd, rows) {
-  for (const [command, code] of rows) {
-    const r = bash(cwd, command);
+  for (const [i, [command, r]] of bash(cwd, rows.map(([c]) => c)).entries()) {
+    const [, code] = rows[i];
     assert.equal(r.code, code, `${command}: ${r.err}`);
     assert.equal(r.err, code === 2 ? FENCE : '', command);
   }
@@ -218,8 +217,7 @@ test('fence: the reviewer\'s find that removes empty directories in the project 
     [`find ${outside} -type d -empty -delete`, 0], ['find src -type f -exec cp {} /tmp/ \\;', 0],
   ]);
   for (const agent of [null, 'omelette-coder']) {
-    for (const command of ['find src -type d -empty -delete', 'find .omelette -type d -delete']) {
-      const r = bash(dir, command, agent);
+    for (const [command, r] of bash(dir, ['find src -type d -empty -delete', 'find .omelette -type d -delete'], agent)) {
       assert.equal(r.code, 0, `${agent ?? 'main thread'}: ${command}: ${r.err}`);
     }
   }
@@ -239,8 +237,7 @@ test('fence: the reviewer\'s mv of a file that lies in the project is refused; i
     [`mv src/nothere.js ${outside}/`, 0], [`cp src/a.js ${outside}/`, 0], [`mv ${join(outside, 'x')} ${join(outside, 'y')}`, 0],
   ]);
   for (const agent of [null, 'omelette-coder', 'omelette-tester']) {
-    for (const command of [`mv .omelette/backlog.md ${outside}/`, `mv src/a.js ${outside}/`]) {
-      const r = bash(dir, command, agent);
+    for (const [command, r] of bash(dir, [`mv .omelette/backlog.md ${outside}/`, `mv src/a.js ${outside}/`], agent)) {
       assert.equal(r.code, 0, `${agent ?? 'main thread'}: ${command}: ${r.err}`);
     }
   }

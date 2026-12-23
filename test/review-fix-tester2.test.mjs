@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 import unit from '../units/mistral/adapter.mjs';
 import { createUnitRuntime } from '../core/unit.mjs';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 import { ensureHome } from '../units/mistral/home.mjs';
 import { NODEUP_NONE, clearRun, fixModes, nodeEnv, nodeReach, nodeUp, prepareClone, readEnv, regexLiteral, removeRun, runsRoot } from '../units/mistral/repro.mjs';
 
@@ -272,13 +273,12 @@ const guardFile = (() => {
   return path;
 })();
 
-/** The guard on `input` (the event's JSON text): `{ status, stderr, ms }`. */
+/** The guard on `input` (the event's JSON text), started as a process: `{ status, stderr }`. */
 function fire(input) {
-  const t = process.hrtime.bigint();
   const r = spawnSync(process.execPath, [guardFile], { input, encoding: 'utf8', timeout: 30_000, maxBuffer: 1 << 24 });
   if (r.error && r.error.code !== 'EPIPE') throw r.error; // an early exit on an oversized stdin closes the pipe under the writer
   assert.equal(r.signal, null, 'the guard hung');
-  return { status: r.status, stderr: r.stderr, ms: Number(process.hrtime.bigint() - t) / 1e6 };
+  return { status: r.status, stderr: r.stderr };
 }
 const bashEvent = (command, agent = 'omelette-reviewer') => {
   const e = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } };
@@ -354,7 +354,7 @@ test('guard stdin cap: exactly 8 MiB is read whole; one byte more is refused unr
   assert.equal(commit.status, REFUSED);
   assert.match(commit.stderr, /never commits/);
   // One byte past it, a commit, the main thread, a non-guarded agent, another tool: all the same line.
-  for (const [what, text] of [
+  const past = [
     ['reviewer commit', sized(`git ${C} -m x`, 8 * MiB + 1)],
     ['reviewer status', sized('git status', 8 * MiB + 1)],
     ['main thread status', sized('git status', 8 * MiB + 1, null)],
@@ -363,11 +363,15 @@ test('guard stdin cap: exactly 8 MiB is read whole; one byte more is refused unr
     ['Write tool', JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: join(BASE, 'w'), content: 'x'.repeat(8 * MiB + 1) } })],
     ['SessionStart', JSON.stringify({ hook_event_name: 'SessionStart', pad: 'x'.repeat(8 * MiB + 1) })],
     ['not JSON at all', 'x'.repeat(9 * MiB)],
-  ]) {
-    const r = fire(text);
-    assert.equal(r.status, REFUSED, what);
-    assert.equal(r.stderr.trim(), OVERSIZED_LINE, what);
-    assert.ok(r.ms < 2000, `${what} took ${r.ms.toFixed(0)} ms`);
+  ];
+  // Each from a real stdin, whose pipe the guard leaves before its end; then what each costs.
+  const costs = guardBatch(guardFile, past.map(([, text]) => text));
+  for (const [i, [what, text]] of past.entries()) {
+    for (const r of [fire(text), costs[i]]) {
+      assert.equal(r.status, REFUSED, what);
+      assert.equal(r.stderr.trim(), OVERSIZED_LINE, what);
+    }
+    assert.ok(costs[i].cpuMs < 2000, `${what} took ${costs[i].cpuMs.toFixed(0)} ms of CPU`);
   }
   // Under the cap, anything that is not an event is still no business of the guard: silent exit 0.
   for (const junk of ['{not json', '', '[1,2]', 'null']) {
@@ -381,14 +385,14 @@ test('guard time: an event just under the cap made of plain words or lines, or a
   // Linear, measured against the machine it runs on (orchestrator's ruling after CI, 2026-12-14): shared runners took
   // 10.5 s and 13.7 s for the lines where this machine takes 1.2 s, so the bound is relative — no shape more than six
   // times the fastest one (2.5 here; a quadratic reading of 2 million lines would be thousands) — and under a minute.
-  const times = [];
-  for (const command of [`echo ${'word '.repeat(Math.floor(under / 5))}`, `echo ${'x'.repeat(4 * MiB)}`, `echo ${'a\n'.repeat(Math.floor(under / 4))}`]) {
-    const r = fire(bashEvent(command));
+  const commands = [`echo ${'word '.repeat(Math.floor(under / 5))}`, `echo ${'x'.repeat(4 * MiB)}`, `echo ${'a\n'.repeat(Math.floor(under / 4))}`];
+  const answers = guardBatch(guardFile, commands.map((command) => bashEvent(command)), { timeout: 180_000 });
+  for (const [i, r] of answers.entries()) {
     assert.equal(r.status, ALLOWED);
-    assert.ok(r.ms < 60000, `${command.slice(0, 20).replace(/\n/g, '\\n')}… took ${r.ms.toFixed(0)} ms`);
-    times.push(r.ms);
+    assert.ok(r.cpuMs < 60000, `${commands[i].slice(0, 20).replace(/\n/g, '\\n')}… took ${r.cpuMs.toFixed(0)} ms of CPU`);
   }
-  assert.ok(Math.max(...times) < 6 * Math.min(...times), `the three shapes took ${times.map((ms) => ms.toFixed(0)).join(', ')} ms`);
+  const times = answers.map((r) => r.cpuMs);
+  assert.ok(Math.max(...times) < 6 * Math.min(...times), `the three shapes took ${times.map((ms) => ms.toFixed(0)).join(', ')} ms of CPU`);
 });
 
 test('guard D4: a heredoc inside a substitution inside a heredoc body that bash runs is read as a command when eval/bash -c runs what it prints, and is text when echo does', () => {

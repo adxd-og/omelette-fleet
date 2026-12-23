@@ -20,6 +20,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const guardPath = (() => {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-guard-fixr2-'));
@@ -40,11 +41,11 @@ function project() {
   return { parent, dir };
 }
 
-function fire(cwd, command, agent, timeout = 20000) {
-  const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) };
-  const t = Date.now();
-  const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd, timeout, maxBuffer: 1 << 26 });
-  return { code: r.status, signal: r.signal, err: (r.stderr || '').trim(), ms: Date.now() - t };
+const eventOf = (cwd, command, agent) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) });
+
+function fire(cwd, command, agent) {
+  const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(eventOf(cwd, command, agent)), encoding: 'utf8', cwd, timeout: 20000, maxBuffer: 1 << 26 });
+  return { code: r.status, err: (r.stderr || '').trim() };
 }
 
 test('a glob word in 65 536 spellings (16 glob characters, 3.3 MB) over a directory of 20 000 names costs under ten times a letter-only control that spends the same budget (or is refused), never a pass past that', () => {
@@ -53,8 +54,7 @@ test('a glob word in 65 536 spellings (16 glob characters, 3.3 MB) over a direct
   for (let i = 0; i < 20000; i++) writeFileSync(join(dir, 'big', `f${i}.txt`), 'x');
   // The local control (guard pass 2, T5: a bound is relative to a control of the same run, never an absolute figure):
   // 1 024 distinct words of `*` and four letters over the same names spend the whole match budget and are refused.
-  const control = fire(dir, `rm ${Array.from({ length: 1024 }, (_, k) => `big/*${String.fromCharCode(97 + (k % 26), 97 + (Math.floor(k / 26) % 26), 97 + (Math.floor(k / 676) % 26), 97)}`).join(' ')}`, undefined, 30000);
-  assert.equal(control.code, 2, `the letter-only control spends the budget: ${control.err}`);
+  const plain = `rm ${Array.from({ length: 1024 }, (_, k) => `big/*${String.fromCharCode(97 + (k % 26), 97 + (Math.floor(k / 26) % 26), 97 + (Math.floor(k / 676) % 26), 97)}`).join(' ')}`;
   // 16 glob characters, each quoted or not: 2^16 = 65 536 spellings of one word, 3.3 MB of command.
   const base = 'big/f**0**1**2**3**4**5**6**7.txt';
   const at = [...base].map((c, i) => (c === '*' ? i : -1)).filter((i) => i >= 0);
@@ -64,10 +64,10 @@ test('a glob word in 65 536 spellings (16 glob characters, 3.3 MB) over a direct
     for (let i = 0; i < base.length; i++) { const b = at.indexOf(i); s += b >= 0 && ((m >> b) & 1) ? `'*'` : base[i]; }
     words.push(s);
   }
-  const r = fire(dir, `rm ${words.join(' ')}`, undefined, 30000);
-  assert.equal(r.signal, null, 'the guard was killed');
-  assert.notEqual(r.code, 1, `exit 1 is a fail-open: ${r.err}`);
-  assert.ok(r.code === 2 || r.ms <= 10 * control.ms, `a pass after ${r.ms} ms, the letter-only control after ${control.ms} ms: the matching is not bounded by the event's read budget`);
+  const [control, r] = guardBatch(guardPath, [plain, `rm ${words.join(' ')}`].map((command) => eventOf(dir, command)), { cwd: dir });
+  assert.equal(control.status, 2, `the letter-only control spends the budget: ${control.stderr}`);
+  assert.notEqual(r.status, 1, `exit 1 is a fail-open: ${r.stderr}`);
+  assert.ok(r.status === 2 || r.cpuMs <= 10 * control.cpuMs, `a pass after ${r.cpuMs} ms of CPU, the letter-only control after ${control.cpuMs} ms: the matching is not bounded by the event's read budget`);
 });
 
 test('a quoted, escaped or ANSI-C quoted star beside a real glob is a character: nothing is matched, nothing is refused', () => {

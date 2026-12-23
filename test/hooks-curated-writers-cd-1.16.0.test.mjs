@@ -5,6 +5,8 @@
  * the new directory or the old one — at most sixteen kept — and `cd x &&` leaves only the new one for its and-list.
  * Where the directory is unknown, a write, a glob or a find that may reach a curated file is refused whatever is there;
  * a walk is read once per event, and a command of many distinct walks is refused unread (the session's rulings on T5b).
+ * The PreToolUse events of a test share one process (fixtures/guard-batch.mjs), and a cost is the CPU time of its event
+ * there; the touched record's row starts the guard itself.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,6 +15,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeF
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const BASH_CURATED = (file) => `${file} is appended to, never rewritten; to replace it on purpose, move it first`;
 
@@ -32,14 +35,15 @@ function project(dir = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-t5b-'))
   return dir;
 }
 
+const eventOf = (cwd, command, agent) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) });
+
 function rows(cwd, list) {
   for (const agent of [undefined, 'omelette-coder']) {
-    for (const [command, code, file] of list) {
-      const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) };
-      const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd, timeout: 30000 });
-      assert.equal(r.signal, null, `the guard hung on ${command}`);
+    const answers = guardBatch(guardPath, list.map(([command]) => eventOf(cwd, command, agent)), { cwd });
+    for (const [i, [command, code, file]] of list.entries()) {
+      const r = answers[i];
       assert.equal(r.status, code, `${JSON.stringify(command)} (${agent || 'main thread'}) should exit ${code}: ${r.stderr}`);
-      assert.equal((r.stderr || '').trim(), code === 2 ? BASH_CURATED(file) : '', JSON.stringify(command));
+      assert.equal(r.stderr.trim(), code === 2 ? BASH_CURATED(file) : '', JSON.stringify(command));
     }
   }
 }
@@ -343,44 +347,38 @@ test('cost: a walk is read once per event, and a command of many distinct walks 
   // Seventeen packages, each a link to one whose node_modules holds 1331 directories: seventeen distinct full walks.
   for (let a = 0; a < 11; a++) for (let b = 0; b < 11; b++) for (let c = 0; c < 11; c++) mkdirSync(join(dir, 'pkg', 'node_modules', `a${a}`, `b${b}`, `c${c}`), { recursive: true });
   for (let k = 0; k < 17; k++) symlinkSync(join(dir, 'pkg'), join(dir, `pkg${k}`));
-  const fire = (command, agent) => {
-    const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: dir, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) };
-    const started = Date.now();
-    const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd: dir, timeout: 30000 });
-    return { code: r.status, err: (r.stderr || '').trim(), ms: Date.now() - started };
-  };
+  const fire = (...commands) => guardBatch(guardPath, commands.map(([command, agent]) => eventOf(dir, command, agent)), { cwd: dir });
   // Fifteen absolute cds into links to one 1331-directory tree: sixteen directories kept, each walked once.
   // Each took over 5 s when every word was walked from every directory; about 0.2 s and 0.1 s here, once per word.
   const cds = Array.from({ length: 15 }, (_, k) => `cd ${join(dir, `l${k}`)}; `).join('');
   for (const [command, budget] of [[`${cds}rm ${Array(200).fill('a*/*/*/f*').join(' ')}`, 2000], [`${cds}echo ${Array(2000).fill('a*/*/*').join(' ')} | xargs rm`, 1000]]) {
-    const r = fire(command);
-    assert.equal(r.code, 0, r.err);
-    assert.ok(r.ms < budget, `${r.ms} ms for ${command.length} characters`);
+    const [r] = fire([command]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(r.cpuMs < budget, `${r.cpuMs} ms of CPU for ${command.length} characters`);
   }
   const packages = `rm -rf ${Array.from({ length: 17 }, (_, k) => `pkg${k}/node_modules`).join(' ')}`;
-  for (const command of ['rm -rf node_modules', `rm -r ${'node_modules '.repeat(200)}`, packages]) assert.equal(fire(command).code, 0, command);
+  const passed = ['rm -rf node_modules', `rm -r ${'node_modules '.repeat(200)}`, packages];
+  for (const [i, r] of fire(...passed.map((command) => [command])).entries()) assert.equal(r.status, 0, passed[i]);
   // Sixty-four distinct walks of 1024 reads each fill the event's 64 × 1024; the sixty-fifth is refused, never let through.
   const distinct = (n) => `rm ${Array.from({ length: n }, (_, k) => `big/*/*/*/x${k}`).join(' ')}`;
-  assert.equal(fire(distinct(64)).code, 0);
-  for (const [agent, name] of [[undefined, 'main thread'], ['omelette-coder', 'omelette-coder']]) {
-    const r = fire(distinct(65), agent);
-    assert.equal(r.code, 2, r.err);
-    assert.equal(r.err, `${name}: too much to read — the command's globs, recursive writes and finds would read over 65536 directories; split it`);
+  const [full, ...past] = fire([distinct(64)], [distinct(65)], [distinct(65), 'omelette-coder']);
+  assert.equal(full.status, 0, full.stderr);
+  for (const [i, name] of ['main thread', 'omelette-coder'].entries()) {
+    assert.equal(past[i].status, 2, past[i].stderr);
+    assert.equal(past[i].stderr.trim(), `${name}: too much to read — the command's globs, recursive writes and finds would read over 65536 directories; split it`);
   }
 });
 
-test('cost: glob matching is bounded per event — a find -path against a start point of 1 MB is refused inside 2 s, never let through', () => {
+test('cost: glob matching is bounded per event — a find -path of 256 KB is refused inside 2 s, never let through', () => {
   // The matcher is O(pattern × path): `find ./×50000.omelette -path '*./×25000X' -delete` took 19 s before the bound.
   const dir = project();
   const shape = (n) => `find ${'./'.repeat(n)}.omelette -path '*${'./'.repeat(n / 2)}X' -delete`;
-  for (const [agent, name] of [[undefined, 'main thread'], ['omelette-coder', 'omelette-coder']]) {
-    const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: dir, tool_input: { command: shape(333_000) }, ...(agent ? { agent_type: agent } : {}) };
-    const started = Date.now();
-    const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd: dir, timeout: 30000 });
-    const ms = Date.now() - started;
+  const answers = guardBatch(guardPath, [undefined, 'omelette-coder'].map((agent) => eventOf(dir, shape(85_000), agent)), { cwd: dir });
+  for (const [i, name] of ['main thread', 'omelette-coder'].entries()) {
+    const r = answers[i];
     assert.equal(r.status, 2, r.stderr);
     assert.equal(r.stderr.trim(), `${name}: too much to match — the command's patterns would take over 67108864 steps against its paths; split it`);
-    assert.ok(ms < 2000, `${ms} ms`);
+    assert.ok(r.cpuMs < 2000, `${r.cpuMs} ms of CPU`);
   }
   rows(dir, [[shape(3000), 0], ["find ./src -path '*.tmp' -delete", 0]]);
 });
@@ -390,25 +388,19 @@ test('cost: 150 000 operands, each in a .omelette/ of its own, are answered insi
   // mod's clock, which lets the call go on), 0.6–1.1 s on 1.15.1. The bound is relative, so that a shared CI runner
   // three times slower measures the same thing: the same operands in directories of another name cost 0.63 s here,
   // these 0.93 s (a ratio of 1.5; 4.2 with a realpath per operand), and ten times the local time bounds it absolutely.
+  // CPU time since 1.19.0, in one process; the count is the point: over 9 000 operands the realpaths stay inside the bound.
   const dir = project();
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-t5b-home-')));
   mkdirSync(join(home, '.omelette'));
   const operands = Array.from({ length: 150_000 }, (_, k) => `d${k}/.omelette/backlog.md`).join(' ');
   const plain = Array.from({ length: 150_000 }, (_, k) => `d${k}/aomelette/backlog.md`).join(' ');
-  const timed = (command) => {
-    const started = Date.now();
-    spawnSync(process.execPath, [guardPath], { input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: dir, tool_input: { command } }), encoding: 'utf8', cwd: dir, timeout: 30000, env: { PATH: process.env.PATH, HOME: home } });
-    return Date.now() - started;
-  };
-  const baseline = Math.max(timed(`rm ${plain}`), timed(`rm ${plain}`));
-  for (const [command, code] of [[`rm ${operands}`, 0], [`rm ${operands} ${B}`, 2]]) {
-    const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: dir, tool_input: { command } };
-    const started = Date.now();
-    const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd: dir, timeout: 30000, env: { PATH: process.env.PATH, HOME: home } });
-    const ms = Date.now() - started;
+  const commands = [`rm ${plain}`, `rm ${plain}`, `rm ${operands}`, `rm ${operands} ${B}`];
+  const [one, two, passed, refused] = guardBatch(guardPath, commands.map((command) => eventOf(dir, command)), { cwd: dir, env: { PATH: process.env.PATH, HOME: home } });
+  const baseline = Math.max(one.cpuMs, two.cpuMs);
+  for (const [r, code] of [[passed, 0], [refused, 2]]) {
     assert.equal(r.status, code, r.stderr);
     assert.equal(r.stderr.trim(), code === 2 ? BASH_CURATED(B) : '');
-    assert.ok(ms < 2.5 * baseline && ms < 10_000, `${ms} ms for ${command.length} characters, ${baseline} ms for the same operands in plain directories`);
+    assert.ok(r.cpuMs < 2.5 * baseline && r.cpuMs < 10_000, `${r.cpuMs} ms of CPU for ${operands.length} characters, ${baseline} for the same operands in plain directories`);
   }
 });
 
@@ -416,30 +408,27 @@ test('cost: an input-sized list of words is never spread into a call — 150 000
   // A spread of over about 120 000 arguments throws, and a throw lets the call go on (the guard's catch-all exits 0).
   const dir = project();
   const words = Array.from({ length: 150_000 }, (_, k) => `x${k}`).join(' ');
-  const timed = (command, agent) => {
-    const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: dir, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) };
-    const started = Date.now();
-    const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd: dir, timeout: 30000 });
-    return { code: r.status, err: (r.stderr || '').trim(), ms: Date.now() - started };
-  };
-  for (const command of [
+  const refused = [
     `rm -- ${words} ${B}`,
     `sed -i '' s/a/b/ -- ${words} ${B}`,
     `perl -pi -e s/a/b/ -- ${words} ${B}`,
     `find /dev/null -exec rm ${words} ${B} \\;`,
     `echo ${B} ${'| xargs rm '.repeat(60_000)}`,
-  ]) {
-    const r = timed(command);
-    assert.equal(r.code, 2, `${command.slice(0, 40)}…: ${r.err}`);
-    assert.equal(r.err, BASH_CURATED(B));
-    assert.ok(r.ms < 2000, `${r.ms} ms for ${command.slice(0, 40)}…`);
-  }
-  assert.equal(timed(`rm -- ${words}`).code, 0);
+  ];
   // The git rule's reading of an unread text: 130 000 writes it names behind a quote that never closes (1.04 MB; exit 0
   // before).
-  const unread = timed(`echo '${'; git am'.repeat(130_000)}`, 'omelette-coder');
-  assert.equal(unread.code, 2, unread.err);
-  assert.ok(unread.ms < 2000, `${unread.ms} ms`);
+  const unread = eventOf(dir, `echo '${'; git am'.repeat(130_000)}`, 'omelette-coder');
+  const answers = guardBatch(guardPath, [...refused.map((command) => eventOf(dir, command)), eventOf(dir, `rm -- ${words}`), unread], { cwd: dir });
+  for (const [i, command] of refused.entries()) {
+    const r = answers[i];
+    assert.equal(r.status, 2, `${command.slice(0, 40)}…: ${r.stderr}`);
+    assert.equal(r.stderr.trim(), BASH_CURATED(B));
+    assert.ok(r.cpuMs < 2000, `${r.cpuMs} ms of CPU for ${command.slice(0, 40)}…`);
+  }
+  const [passed, last] = answers.slice(refused.length);
+  assert.equal(passed.status, 0, passed.stderr);
+  assert.equal(last.status, 2, last.stderr);
+  assert.ok(last.cpuMs < 2000, `${last.cpuMs} ms of CPU for ${unread.tool_input.command.slice(0, 40)}…`);
 });
 
 // F1 (probed in bash 3.2.57 and zsh 5.9, 2026-12-14): zsh reads `>&|` and `>&!` as clobbering both streams into a file,

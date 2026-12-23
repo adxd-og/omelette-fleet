@@ -39,10 +39,17 @@ function sandbox() {
   return { guard, proj, env: { PATH: process.env.PATH, HOME: join(root, 'home') } };
 }
 
+/** The guard started as a process for each event, as Claude Code starts it: the rows of one test go this way, the rest to one process. */
+const started = (path, events, options) => events.map((event) => {
+  const r = spawnSync(process.execPath, [path], { input: JSON.stringify(event), encoding: 'utf8', timeout: 30000, ...options });
+  assert.equal(r.signal, null, `the guard hung: ${r.stdout}${r.stderr}`);
+  return r;
+});
+
 /** Each row `[command, sentence]` fired from the project as `agent` (none: the main session): '' passes in silence. */
-function rows(s, agent, list) {
+function rows(s, agent, list, answer = guardBatch) {
   const events = list.map(([command]) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: s.proj, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) }));
-  const answers = guardBatch(s.guard, events, { cwd: s.proj, env: s.env });
+  const answers = answer(s.guard, events, { cwd: s.proj, env: s.env });
   for (const [i, [command, sentence]] of list.entries()) {
     const r = answers[i];
     assert.equal(r.status, sentence ? 2 : 0, `${JSON.stringify(command)} (${agent || 'main session'}) → ${r.status} ${r.stderr}`);
@@ -373,23 +380,17 @@ test('fix round 1, its accepted cost: a path behind the name is written under ev
     [String.raw`find . -type d -exec rm -f {}/.DS_Store \;`, CURATED(B)], // both shells leave the backlog
     ['find . -type d | xargs -I{} rm -f {}/.DS_Store', CURATED(B)],
     [String.raw`find src -type d -exec rm -f {}/.DS_Store \;`, ''],
-  ]);
+  ], started);
 });
 
 // Fix round 2 of the release fix, B: inputs whose cost grew faster than the command (round2-clock-base.txt,
-// round2-clock-new.txt; run 2026-12-17). A guard past its clock or its heap lets the command run, so each row is timed
-// against a control of plain words as long as it, on the machine the test runs on, or against itself at half the size.
-/** The guard's answer to one command from the project as the main session, with the time it took. */
-function timed(s, command) {
-  const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: s.proj, tool_input: { command } };
-  const started = process.hrtime.bigint();
-  const r = spawnSync(process.execPath, [s.guard], { input: JSON.stringify(event), encoding: 'utf8', cwd: s.proj, timeout: 30000, env: s.env });
-  const ms = Number(process.hrtime.bigint() - started) / 1e6;
-  assert.equal(r.signal, null, `the guard ran past 30 s or out of heap: ${command.slice(0, 60)}…`);
-  return { status: r.status, err: (r.stderr || '').trim(), ms };
-}
+// round2-clock-new.txt; run 2026-12-17). A guard past its clock or its heap lets the command run, so the CPU time of each
+// row is held against a control of plain words as long as it, or against the row itself at half the size, in one process.
+/** The guard's answers to `commands` from the project as the main session, with the CPU time each took. */
+const timed = (s, commands) => guardBatch(s.guard, commands.map((command) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: s.proj, tool_input: { command } })), { cwd: s.proj, env: s.env })
+  .map((r) => ({ status: r.status, err: r.stderr.trim(), ms: r.cpuMs }));
 /** Plain words as long as `command`, then the same write: what reading that much text costs here. */
-const control = (s, command) => timed(s, `echo ${'a '.repeat(command.length >> 1)}; rm ${B}`);
+const control = (command) => `echo ${'a '.repeat(command.length >> 1)}; rm ${B}`;
 const seq = (n, f, sep = ' ') => Array.from({ length: n }, (_, i) => f(i)).join(sep);
 const TOO_DEEP = 'main thread: command too deep to read (over 1 MiB of bracket scanning) — split it, or write the file with Write';
 
@@ -401,11 +402,10 @@ test('fix round 2, B: a heredoc behind one the guard cannot end, a positional br
     `xargs rm <<< 'a${' '.repeat(80000)}a'; rm ${B}`, //                              2.6 s
     `find /dev/null -exec sh -c${'c'.repeat(60000)}1 \\; ; rm ${B}`, //              0.6 s at 40 000, four times 20 000's
   ]) {
-    const plain = control(s, command);
-    const r = timed(s, command);
+    const [plain, r] = timed(s, [control(command), command]);
     assert.equal(r.status, 2, r.err);
     assert.equal(r.err, CURATED(B));
-    assert.ok(r.ms < 10 * plain.ms, `${r.ms.toFixed(0)} ms against the control's ${plain.ms.toFixed(0)} ms: ${command.slice(0, 50)}…`);
+    assert.ok(r.ms < 10 * plain.ms, `${r.ms.toFixed(0)} ms of CPU against the control's ${plain.ms.toFixed(0)} ms: ${command.slice(0, 50)}…`);
   }
 });
 
@@ -417,10 +417,9 @@ test('fix round 2, B: the names a heredoc behind one the guard cannot end hands 
     (n) => `echo ${seq(n, (i) => `a${i}`)} | xargs -I{} rm ${seq(n, (i) => `{}${i}`)}; rm ${B}`, //            out of heap, main's too
   ];
   for (const row of rows) {
-    const half = timed(s, row(750));
-    const r = timed(s, row(1500));
+    const [half, r] = timed(s, [row(750), row(1500)]);
     for (const answer of [half, r]) assert.equal(answer.err, TOO_DEEP);
-    assert.ok(r.ms < 3 * half.ms, `${r.ms.toFixed(0)} ms against ${half.ms.toFixed(0)} ms at half the size: ${row(2).slice(0, 50)}…`);
+    assert.ok(r.ms < 3 * half.ms, `${r.ms.toFixed(0)} ms of CPU against ${half.ms.toFixed(0)} ms at half the size: ${row(2).slice(0, 50)}…`);
   }
 });
 
@@ -436,10 +435,9 @@ test('fix round 3: a name built of many placeholders is spent as long as it is, 
     [(n) => `find /dev/null -exec sh -c 'echo x | xargs ${seq(n, (i) => `-Ia${i}`)} rm ${seq(n, (i) => `b${i}`)} "$1"' _ {} \\; ; rm ${B}`, CURATED(B)], // 2.4 s at 6 000
   ];
   for (const [form, sentence] of forms) {
-    const half = timed(s, form(3000));
-    const r = timed(s, form(6000));
+    const [half, r] = timed(s, [form(3000), form(6000)]);
     for (const answer of [half, r]) assert.equal(answer.err, sentence);
-    assert.ok(r.ms < 3 * half.ms, `${r.ms.toFixed(0)} ms against ${half.ms.toFixed(0)} ms at half the size: ${form(2).slice(0, 50)}…`);
+    assert.ok(r.ms < 3 * half.ms, `${r.ms.toFixed(0)} ms of CPU against ${half.ms.toFixed(0)} ms at half the size: ${form(2).slice(0, 50)}…`);
   }
 });
 

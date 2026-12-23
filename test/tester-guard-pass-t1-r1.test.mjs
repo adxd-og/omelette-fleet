@@ -13,6 +13,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 function guard() {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-guard-pass-t1-r1-'));
@@ -102,13 +103,10 @@ test('eval joins its words behind a glued `(` wherever a command starts, not onl
 });
 
 test('a long run of words that each start a command is read once, not once per start: 50 000 `! ` words and 20 000 `time ` words answer in a fraction of a second, and the quadratic walk does not', () => {
-  const path = guard();
-  for (const command of ['! '.repeat(50000) + 'echo a', 'time '.repeat(20000) + 'echo a', '( '.repeat(50000) + 'eval a', 'case x in ' + 'x) '.repeat(30000) + 'echo a']) {
-    const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', agent_type: 'omelette-coder', tool_input: { command } };
-    const t0 = Date.now();
-    const r = spawnSync(process.execPath, [path], { input: JSON.stringify(event), encoding: 'utf8', timeout: 8000 });
-    assert.equal(r.signal, null, `the guard did not answer in 8 s: ${command.slice(0, 20)}`);
+  const commands = ['! '.repeat(50000) + 'echo a', 'time '.repeat(20000) + 'echo a', '( '.repeat(50000) + 'eval a', 'case x in ' + 'x) '.repeat(30000) + 'echo a'];
+  const answers = guardBatch(guard(), commands.map((command) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', agent_type: 'omelette-coder', tool_input: { command } })));
+  for (const [i, r] of answers.entries()) {
     assert.equal(r.status, 0, r.stderr);
-    assert.ok(Date.now() - t0 < 4000, `${Date.now() - t0} ms for ${command.length} bytes`);
+    assert.ok(r.cpuMs < 4000, `${r.cpuMs} ms of CPU for ${commands[i].length} bytes: ${commands[i].slice(0, 20)}`);
   }
 });

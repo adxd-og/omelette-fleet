@@ -14,6 +14,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const REFUSAL = 'omelette-coder never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead';
 const G = 'git ' + 'commit -m y';
@@ -26,13 +27,12 @@ const proj = join(dir, 'proj');
 mkdirSync(join(proj, '.omelette'), { recursive: true });
 writeFileSync(join(proj, '.omelette', 'backlog.md'), 'KEEP\n');
 
-function fire(command, { agent = 'omelette-coder', cwd = dir } = {}) {
-  const event = { hook_event_name: 'PreToolUse', session_id: 's', cwd, tool_name: 'Bash', tool_input: { command } };
-  if (agent) event.agent_type = agent;
-  const started = Date.now();
-  const r = spawnSync(process.execPath, [script], { input: JSON.stringify(event), encoding: 'utf8', timeout: 60000, maxBuffer: 1 << 26 });
+const eventOf = (command, { agent = 'omelette-coder', cwd = dir } = {}) => ({ hook_event_name: 'PreToolUse', session_id: 's', cwd, tool_name: 'Bash', tool_input: { command }, ...(agent ? { agent_type: agent } : {}) });
+
+function fire(command, who) {
+  const r = spawnSync(process.execPath, [script], { input: JSON.stringify(eventOf(command, who)), encoding: 'utf8', timeout: 60000, maxBuffer: 1 << 26 });
   assert.equal(r.signal, null, 'the guard hung');
-  return { code: r.status, err: (r.stderr || '').trim(), ms: Date.now() - started };
+  return { code: r.status, err: (r.stderr || '').trim() };
 }
 
 function check(rows) {
@@ -132,9 +132,9 @@ test('release (G3): an ANSI-C escape the guard cannot decode, in a git word or a
 // a long word of `a[a[a[…` was flattened and scanned once per `[`: 192 KB 1.8 s, 384 KB 8.6 s,
 // 512 KB 15.3 s, and the 8 MiB stdin cap an hour. Linear it is a fraction of a second.
 test('release (budget): a long `a[a[a[…` word is read in linear time', () => {
-  const r = fire('a' + '[a'.repeat(160000));
-  assert.equal(r.code, 0, r.err);
-  assert.ok(r.ms < 4000, `320 KB of a[a[… took ${r.ms} ms`);
+  const [r] = guardBatch(script, [eventOf('a' + '[a'.repeat(160000))]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.cpuMs < 4000, `320 KB of a[a[… took ${r.cpuMs} ms of CPU`);
 });
 
 // Round 3: the array-assignment rule is the assignment's alone. A `#` glued to a SUBSHELL's or an

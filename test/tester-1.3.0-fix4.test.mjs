@@ -22,6 +22,7 @@ import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 /** The refusal names the agent it caught (hooks/omelette-guard.mjs, GUARDED_AGENTS). */
 const REFUSAL = (agent) => `${agent} never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead`;
@@ -161,13 +162,13 @@ test('G5: `--column` and `--color` take a value only ATTACHED — the word behin
 // ---------------------------------------------------------------------------
 // (4) G7 — the scan stays linear in the command's length however many `git`
 // invocations it holds. Behaviours to hold, item 4. A bound against blow-up
-// (5 s), not a benchmark: the base commit is expected to blow this bound, by
-// timeout or by SIGABRT, on the very first case (fire() asserts r.signal is
-// null, which is itself how a heap-exhaustion SIGABRT is caught).
+// (5 s of CPU), not a benchmark: the base commit is expected to blow this bound,
+// by timeout or by SIGABRT, on the very first case (guardBatch fails on either
+// and names the case).
 // ---------------------------------------------------------------------------
 test('G7: 32 000 invocations in one separator-free command are answered in linear time', () => {
   const g = guard();
-  for (const [command, code, label] of [
+  const rows = [
     ['git tag -l '.repeat(32000), 0, 'git tag -l ×32000'],
     ['git branch -l '.repeat(32000), 0, 'git branch -l ×32000'],
     // 1.10.1: `git checkout x git checkout x …` is a tree-ish and paths, refused since; `switch` takes no paths and keeps the row's point.
@@ -176,12 +177,11 @@ test('G7: 32 000 invocations in one separator-free command are answered in linea
     [`echo ${'git tag x '.repeat(32000)}; git tag v1`, 2, 'echo …git tag x×32000; git tag v1'],
     [`echo ${'git checkout x '.repeat(32000)}; git checkout -b v1`, 2, 'echo …git checkout x×32000; git checkout -b v1'],
     [`echo ${'git branch -l '.repeat(32000)}; git branch v1`, 2, 'echo …git branch -l×32000; git branch v1'],
-  ]) {
-    const started = Date.now();
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
-    const ms = Date.now() - started;
-    assert.equal(r.code, code, `${label} (${command.length} chars): ${r.err.slice(0, 200)}`);
-    assert.ok(ms < 5000, `${label}: ${ms} ms for ${command.length} characters — the scan is not linear`);
+  ];
+  for (const [i, r] of guardBatch(g.path, rows.map(([command]) => preToolUse({ tool_input: { command } }))).entries()) {
+    const [command, code, label] = rows[i];
+    assert.equal(r.status, code, `${label} (${command.length} chars): ${r.stderr.slice(0, 200)}`);
+    assert.ok(r.cpuMs < 5000, `${label}: ${r.cpuMs} ms of CPU for ${command.length} characters — the scan is not linear`);
   }
 });
 

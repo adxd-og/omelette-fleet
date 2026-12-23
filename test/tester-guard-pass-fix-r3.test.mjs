@@ -12,7 +12,8 @@
  *   - the `chars` cache (an entry's code points) has no row here: every mutant of it was caught by eight or more files.
  * No pair here is a spelling of one pattern: where two spellings compile to one walk the answer is the same either way
  * (the guard's own tests pin that), so none is asserted.
- * The events of a table share one process (fixtures/guard-batch.mjs); every other row starts a guard of its own.
+ * The events of a table share one process (fixtures/guard-batch.mjs), and so do a cost and its control, whose CPU times
+ * are compared; the first two rows of the table start a guard each.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -41,10 +42,12 @@ function project() {
 
 const eventOf = (cwd, command, agent) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) });
 
-function fire(cwd, command, agent) {
-  const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(eventOf(cwd, command, agent)), encoding: 'utf8', cwd, timeout: 10000 });
-  return { code: r.status, err: (r.stderr || '').trim() };
-}
+/** The guard started as a process for each event, as Claude Code starts it. */
+const started = (path, events, { cwd }) => events.map((event) => {
+  const r = spawnSync(process.execPath, [path], { input: JSON.stringify(event), encoding: 'utf8', cwd, timeout: 10000 });
+  assert.equal(r.signal, null, `the guard hung: ${r.stdout}${r.stderr}`);
+  return r;
+});
 
 // `hit` names a curated file in bash 3.2 or zsh 5.9 (run 2026-12-14), `miss` names none, and both compile to one
 // bash reading or to one walk but for the part named.
@@ -67,7 +70,8 @@ test('the walk cache keeps apart words that compile alike but name different fil
       [`rm ${hit}`, 2, `${who}, ${part}: ${hit} alone names a curated file`],
       ...[`rm ${miss} ${hit}`, `rm ${hit} ${miss}`, `rm -rf ${miss} ${hit}`, `echo x > ${miss} > ${hit}`].map((command) => [command, 2, `${who}, ${part}: ${command} should be refused`]),
     ]);
-    const answers = guardBatch(guardPath, rows.map(([command]) => eventOf(dir, command, agent)), { cwd: dir });
+    const events = rows.map(([command]) => eventOf(dir, command, agent));
+    const answers = [...started(guardPath, events.slice(0, 2), { cwd: dir }), ...guardBatch(guardPath, events.slice(2), { cwd: dir })];
     for (const [i, [, code, what]] of rows.entries()) assert.equal(answers[i].status, code, `${what}: ${answers[i].stderr}`);
   }
 });
@@ -94,18 +98,12 @@ test('65 536 spellings of one glob over 20 000 names are refused as too much to 
   for (const agent of [undefined, 'omelette-reviewer']) {
     for (const [make, shown] of [[(w) => `rm ${w.join(' ')}`, 'rm'], [(w) => `mv ${w.join(' ')} out/`, 'mv']]) {
       const who = agent ?? 'main thread';
-      const timed = (command) => {
-        const t = Date.now();
-        const r = fire(dir, command, agent);
-        return { ...r, ms: Date.now() - t };
-      };
-      const control = timed(make(plain));
-      assert.equal(control.code, 2, `${who}: the letter-only ${shown} control spends the budget: ${control.err}`);
-      assert.match(control.err, /too much to match/, `${who}: the control's refusal names the budget`);
-      const r = timed(make(words));
-      assert.equal(r.code, 2, `${who}: ${shown} of the spellings: exit ${r.code}: ${r.err}`);
-      assert.match(r.err, /too much to match/, `${who}: the refusal names the budget`);
-      assert.ok(r.ms <= 10 * control.ms, `${who}: ${shown} refused after ${r.ms} ms, the letter-only control after ${control.ms} ms: past ten times`);
+      const [control, r] = guardBatch(guardPath, [plain, words].map((w) => eventOf(dir, make(w), agent)), { cwd: dir });
+      assert.equal(control.status, 2, `${who}: the letter-only ${shown} control spends the budget: ${control.stderr}`);
+      assert.match(control.stderr, /too much to match/, `${who}: the control's refusal names the budget`);
+      assert.equal(r.status, 2, `${who}: ${shown} of the spellings: exit ${r.status}: ${r.stderr}`);
+      assert.match(r.stderr, /too much to match/, `${who}: the refusal names the budget`);
+      assert.ok(r.cpuMs <= 10 * control.cpuMs, `${who}: ${shown} refused after ${r.cpuMs} ms of CPU, the letter-only control after ${control.cpuMs} ms: past ten times`);
     }
   }
 });

@@ -43,16 +43,17 @@ function project() {
 const env = { PATH: process.env.PATH, HOME: dirname(guardPath) };
 const eventOf = (command, cwd, agent) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) });
 
-function fire(command, cwd, agent) {
-  const t0 = Date.now();
-  const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(eventOf(command, cwd, agent)), encoding: 'utf8', cwd, timeout: 30000, env });
-  return { code: r.status, signal: r.signal, err: (r.stderr || '').trim(), ms: Date.now() - t0 };
-}
+/** The guard started as a process for each event, as Claude Code starts it: the rows of one test go this way, the rest to one process. */
+const started = (path, events, options) => events.map((event) => {
+  const r = spawnSync(process.execPath, [path], { input: JSON.stringify(event), encoding: 'utf8', timeout: 30000, ...options });
+  assert.equal(r.signal, null, `the guard hung: ${r.stdout}${r.stderr}`);
+  return r;
+});
 
 /** Every row [command, exit] from `cwd`; the answer is the list of rows that did not exit as said, so the report names them all. */
-function wrong(cwd, rows) {
+function wrong(cwd, rows, answer = guardBatch) {
   const bad = [];
-  const answers = guardBatch(guardPath, rows.map(([command, , agent]) => eventOf(command, cwd, agent)), { cwd, env });
+  const answers = answer(guardPath, rows.map(([command, , agent]) => eventOf(command, cwd, agent)), { cwd, env });
   for (const [i, [command, code]] of rows.entries()) {
     const r = { code: answers[i].status, err: answers[i].stderr.trim() };
     if (r.code !== code) bad.push(`exit ${r.code} (wanted ${code}) for ${JSON.stringify(command.length > 120 ? command.slice(0, 120) + '...' : command)}${r.err ? ': ' + r.err.slice(0, 90) : ''}`);
@@ -189,19 +190,18 @@ test('rm -r: the scan reaches a .omelette/ three directories below the operand, 
 test('DEFECT rm -r: a symbolic link operand is removed alone (a link is never followed), so a link to a project passes', () => {
   const dir = project();
   symlinkSync(dir, join(dir, 'lnk'));
-  assert.deepEqual(wrong(dir, [['rm -rf lnk', 0], ['rm -r out lnk', 0]]), []);
+  assert.deepEqual(wrong(dir, [['rm -rf lnk', 0], ['rm -r out lnk', 0]], started), []);
 });
 
 test('DEFECT cost: 200 `rm -r` operands naming one big tree answer inside 2 s, as one operand does', () => {
   const dir = project();
   for (let i = 0; i < 1500; i++) mkdirSync(join(dir, 'big', 'd' + String(i).padStart(4, '0'), 'x'), { recursive: true });
-  const one = fire('rm -r big', dir);
-  assert.equal(one.code, 0);
-  for (const command of [`rm -r ${'big '.repeat(200)}`, 'rm -rf big; '.repeat(200)]) {
-    const r = fire(command, dir);
-    assert.equal(r.signal, null, `the guard did not answer in time (${one.ms} ms for one operand)`);
-    assert.equal(r.code, 0, r.err);
-    assert.ok(r.ms < 2000, `${r.ms} ms for ${command.length} characters; one operand took ${one.ms} ms`);
+  const many = [`rm -r ${'big '.repeat(200)}`, 'rm -rf big; '.repeat(200)];
+  const [one, ...answers] = guardBatch(guardPath, ['rm -r big', ...many].map((command) => eventOf(command, dir)), { cwd: dir, env });
+  assert.equal(one.status, 0, one.stderr);
+  for (const [i, r] of answers.entries()) {
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(r.cpuMs < 2000, `${r.cpuMs} ms of CPU for ${many[i].length} characters; one operand took ${one.cpuMs} ms`);
   }
 });
 
@@ -212,9 +212,9 @@ test('cost: a hundred-kilobyte glob word, forty wildcards in every spelling and 
     [`rm ${'*'.repeat(100000)}`, 0], [`rm .omelette/${'*a'.repeat(50000)}`, 0], [`rm ${'[a]'.repeat(30000)}`, 0], [`rm ${'['.repeat(100000)}`, 0], [`rm -r ${'a/'.repeat(30000)}`, 0],
     [`rm -r ${'../'.repeat(30000)}`, 2], [`rm ${'.omelette/b* '.repeat(2000)}`, 2],
   ];
-  for (const [command, code] of rows) {
-    const r = fire(command, dir);
-    assert.equal(r.code, code, `${command.slice(0, 60)}...: ${r.err}`);
-    assert.ok(r.ms < 2000, `${r.ms} ms for ${command.length} characters`);
+  for (const [i, r] of guardBatch(guardPath, rows.map(([command]) => eventOf(command, dir)), { cwd: dir, env }).entries()) {
+    const [command, code] = rows[i];
+    assert.equal(r.status, code, `${command.slice(0, 60)}...: ${r.stderr}`);
+    assert.ok(r.cpuMs < 2000, `${command.slice(0, 60)}...: ${r.cpuMs} ms of CPU for ${command.length} characters`);
   }
 });

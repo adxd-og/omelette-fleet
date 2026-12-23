@@ -14,6 +14,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const AGENT = 'omelette-reviewer';
 const REFUSAL = `${AGENT} never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead`;
@@ -25,12 +26,12 @@ const dir = mkdtempSync(join(tmpdir(), 'omelette-guard-st-'));
 const guard = join(dir, 'omelette-guard.mjs');
 writeFileSync(guard, renderHookFile(HOOK_FILES[0], '1.9.0'));
 
+const eventOf = (command) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', agent_type: AGENT, tool_input: { command } });
+
 function run(command) {
-  const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', agent_type: AGENT, tool_input: { command } };
-  const started = Date.now();
-  const r = spawnSync(process.execPath, [guard], { input: JSON.stringify(event), encoding: 'utf8', timeout: 20000, maxBuffer: 1 << 26 });
+  const r = spawnSync(process.execPath, [guard], { input: JSON.stringify(eventOf(command)), encoding: 'utf8', timeout: 20000, maxBuffer: 1 << 26 });
   assert.equal(r.signal, null, 'the guard hung');
-  return { code: r.status, err: (r.stderr || '').trim(), ms: Date.now() - started };
+  return { code: r.status, err: (r.stderr || '').trim() };
 }
 
 function check(rows) {
@@ -182,9 +183,9 @@ test('substitution: the scan stays linear on the new path (1 MB in well under a 
     [`echo ${rep('$(a)')}`, 0],
     [`git status ${rep('$(a) ')}`, 0],
   ];
-  for (const [command, code] of rows) {
-    const r = run(command);
-    assert.equal(r.code, code, `${command.slice(0, 24)}…`);
-    assert.ok(r.ms < 4000, `${command.slice(0, 24)}… took ${r.ms} ms`);
+  for (const [i, r] of guardBatch(guard, rows.map(([command]) => eventOf(command))).entries()) {
+    const [command, code] = rows[i];
+    assert.equal(r.status, code, `${command.slice(0, 24)}…`);
+    assert.ok(r.cpuMs < 4000, `${command.slice(0, 24)}… took ${r.cpuMs} ms of CPU`);
   }
 });

@@ -3,6 +3,8 @@
  * 1.16.0 T5 rules 1–3 (spec .omelette/specs/2026-12-13-guard-pass-design.md): `timeout`, `stdbuf`, `sudo -h` and
  * `env -S` run the writer behind them; a writer's operand holding an unquoted glob names the curated files it
  * matches; `rm -r` of a directory holding a curated file is refused, naming the first. Each refusal beside a control.
+ * The events of a test share one process (fixtures/guard-batch.mjs), and a cost is the CPU time of its event there;
+ * one test starts a guard for each of its events (`started`).
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,6 +13,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const BASH_CURATED = (file) => `${file} is appended to, never rewritten; to replace it on purpose, move it first`;
 
@@ -34,15 +37,23 @@ function project() {
   return dir;
 }
 
+const eventOf = (cwd, command, agent) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) });
+
+/** The guard started as a process for each event, as Claude Code starts it: the rows of one test go this way, the rest to one process. */
+const started = (path, events, { cwd }) => events.map((event) => {
+  const r = spawnSync(process.execPath, [path], { input: JSON.stringify(event), encoding: 'utf8', cwd, timeout: 30000 });
+  assert.equal(r.signal, null, `the guard hung on ${event.tool_input.command}`);
+  return r;
+});
+
 /** Each row as the main thread and as omelette-coder: [command, exit, the file the refusal names]. */
-function rows(cwd, list) {
+function rows(cwd, list, answer = guardBatch) {
   for (const agent of [undefined, 'omelette-coder']) {
-    for (const [command, code, file] of list) {
-      const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) };
-      const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd, timeout: 30000 });
-      assert.equal(r.signal, null, `the guard hung on ${command}`);
+    const answers = answer(guardPath, list.map(([command]) => eventOf(cwd, command, agent)), { cwd });
+    for (const [i, [command, code, file]] of list.entries()) {
+      const r = answers[i];
       assert.equal(r.status, code, `${JSON.stringify(command)} (${agent || 'main thread'}) should exit ${code}: ${r.stderr}`);
-      assert.equal((r.stderr || '').trim(), code === 2 ? BASH_CURATED(file) : '', JSON.stringify(command));
+      assert.equal(r.stderr.trim(), code === 2 ? BASH_CURATED(file) : '', JSON.stringify(command));
     }
   }
 }
@@ -93,7 +104,7 @@ test('a wrapper written with its path is that wrapper (run, bash 3.2 and zsh 5.9
     [`/usr/bin/nice rm ${B}`, 2, B],
     [`/usr/bin/env -i rm ${B}`, 2, B],
     [`/usr/bin/env cat ${B}`, 0],
-  ]);
+  ], started);
 });
 
 test('a program name in another case is that program on a case-insensitive volume (run, macOS: each removes or rewrites the backlog)', () => {
@@ -239,12 +250,9 @@ test('cost: a glob word in 65 536 spellings that compile to one pattern is walke
   for (let i = 0; i < 20000; i++) writeFileSync(join(dir, 'big', `f${i}.txt`), 'x');
   const spelling = (n) => `big/f${Array.from({ length: 16 }, (_, bit) => ((n >> bit) & 1 ? "'-'" : '-') + bit.toString(16)).join('')}*`;
   const command = `rm ${Array.from({ length: 1 << 16 }, (_, n) => spelling(n)).join(' ')}`;
-  const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: dir, tool_input: { command } };
-  const started = Date.now();
-  const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd: dir, timeout: 30000, maxBuffer: 1 << 26 });
-  const ms = Date.now() - started;
+  const [r] = guardBatch(guardPath, [eventOf(dir, command)], { cwd: dir });
   assert.equal(r.status, 0, r.stderr);
-  assert.ok(ms < 6000, `${ms} ms`);
+  assert.ok(r.cpuMs < 6000, `${r.cpuMs} ms of CPU`);
 });
 
 test('rm reads a prefix of --recursive as it (GNU rm); env -S expands no glob in its string', () => {

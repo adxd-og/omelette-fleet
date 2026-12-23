@@ -6,7 +6,7 @@
  * clock is read. Pinned by step count: words that charge exactly MATCH_STEPS_MAX pass and one step more is refused,
  * where the same words with a letter in place of the bracket, or matching no name, pass. And by one relative bound: the
  * held shapes of 1.16.0 (1 024 words of `[0-9]`, and of `[[:digit:]]`, over 20 000 names) are refused within ten times
- * the local time of a letter-only shape that spends the same budget. Driven through the rendered guard as a child
+ * the CPU time of a letter-only shape that spends the same budget, in one process with it. Driven through the rendered guard as a child
  * process; the sizes are built from the costs pinned below (COSTS), never read from the guard's text: a cost changed
  * there moves the boundary off the rows, and they fail.
  */
@@ -17,6 +17,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const guardPath = (() => {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-guard-t5-'));
@@ -70,11 +71,11 @@ const dir = (() => {
 })();
 const elsewhere = project(join(parent, 'other'));
 
-function fire(command, { cwd = dir, agent } = {}) {
-  const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) };
-  const started = Date.now();
-  const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd, timeout: 30000 });
-  return { code: r.status, err: (r.stderr || '').trim(), ms: Date.now() - started };
+const eventOf = (command, { cwd = dir, agent } = {}) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) });
+
+function fire(command, who = {}) {
+  const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(eventOf(command, who)), encoding: 'utf8', cwd: who.cwd ?? dir, timeout: 30000 });
+  return { code: r.status, err: (r.stderr || '').trim() };
 }
 
 /** `width` lowercase letters spelling k, so that words built from distinct k are distinct walks. */
@@ -168,19 +169,20 @@ test('a hit is charged what it costs, per walk push and per path each reader tak
   });
 });
 
-test('the held shapes, 1 024 words of [0-9] and of [[:digit:]] over 20 000 names, are refused within ten times the local time of a letter-only shape that spends the same budget', () => {
+test('the held shapes, 1 024 words of [0-9] and of [[:digit:]] over 20 000 names, are refused within ten times the CPU time of a letter-only shape that spends the same budget', () => {
   const tails = ['.txt', '.tx?', '.t?t', '.?xt', '[.]txt', '.txt*', '*.txt', '.t[t]t'];
   const shape = (set, other) => (m) => 'big/f' + Array.from({ length: 5 }, (_, i) => ((m >> i) & 1 ? set : other)).join('') + tails[(m >> 5) & 7] + '?'.repeat((m >> 8) & 3);
   // `*` and four letters: each name a restart per character, about twelve steps, and no hit; some 280 words spend the budget.
   const plain = Array.from({ length: 1024 }, (_, k) => `big/*${letters(k, 4)}`);
-  const control = fire(`rm ${plain.join(' ')}`);
-  assert.equal(control.code, 2, `the letter-only shape spends the budget: ${control.err}`);
-  assert.equal(control.err, tooMuch('main thread'));
-  for (const [set, other] of [['[0-9]', '[0-8]'], ['[[:digit:]]', '[[:digit:]8]']]) {
-    const held = [...new Set(Array.from({ length: 1024 }, (_, m) => shape(set, other)(m)))];
-    const r = fire(`rm ${held.join(' ')}`);
-    assert.equal(r.code, 2, `the held shape of ${set} is refused: ${r.err}`);
-    assert.equal(r.err, tooMuch('main thread'));
-    assert.ok(r.ms <= 10 * control.ms, `${held.length} words of ${set} refused after ${r.ms} ms, the letter-only shape after ${control.ms} ms: past ten times`);
+  const sets = [['[0-9]', '[0-8]'], ['[[:digit:]]', '[[:digit:]8]']];
+  const held = sets.map(([set, other]) => [...new Set(Array.from({ length: 1024 }, (_, m) => shape(set, other)(m)))]);
+  const [control, ...answers] = guardBatch(guardPath, [plain, ...held].map((words) => eventOf(`rm ${words.join(' ')}`)), { cwd: dir });
+  assert.equal(control.status, 2, `the letter-only shape spends the budget: ${control.stderr}`);
+  assert.equal(control.stderr.trim(), tooMuch('main thread'));
+  for (const [i, [set]] of sets.entries()) {
+    const r = answers[i];
+    assert.equal(r.status, 2, `the held shape of ${set} is refused: ${r.stderr}`);
+    assert.equal(r.stderr.trim(), tooMuch('main thread'));
+    assert.ok(r.cpuMs <= 10 * control.cpuMs, `${held[i].length} words of ${set} refused after ${r.cpuMs} ms of CPU, the letter-only shape after ${control.cpuMs} ms: past ten times`);
   }
 });

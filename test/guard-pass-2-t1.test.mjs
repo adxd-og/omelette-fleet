@@ -48,11 +48,9 @@ const JOINED = '$\\\n(';
 
 const eventOf = (command) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', agent_type: 'omelette-coder', tool_input: { command } });
 
-/** The guard's answer to one Bash command of `omelette-coder`, from a process of its own, with the time it took. */
+/** The guard's answer to one Bash command of `omelette-coder`, from a process of its own. */
 function fire(path, command) {
-  const started = process.hrtime.bigint();
   const r = spawnSync(process.execPath, [path], { input: JSON.stringify(eventOf(command)), encoding: 'utf8', timeout: 20000 });
-  r.ms = Number(process.hrtime.bigint() - started) / 1e6;
   assert.equal(r.signal, null, `the guard hung: ${r.stdout}${r.stderr}`);
   return r;
 }
@@ -547,15 +545,14 @@ test('the second readings of one command share an allowance: past it the command
   // the same four levels ending in zsh's NUL (`\C@`) in place of `\x` are past it from 1 135 characters, against 3 375
   // here (measured 2026-12-17).
   // Measured 2026-12-16 on 195 KB: 0.23 s with the allowance, 2.8 s reading every one, 0.17 s for the control, which
-  // holds no such escape. The bound is relative to that control on the machine the test runs on.
+  // holds no such escape. The bound is relative to that control, in the CPU time each takes in one process.
   const path = guard();
   const small = fire(path, nested(4, 'echo abc; '.repeat(100), '; echo a\\xgb c'));
   assert.equal(small.status, 0, small.stderr);
   assert.equal((small.stderr || '').trim(), '');
-  const control = fire(path, nested(4, 'echo abc; '.repeat(20000), '; echo axgb c'));
+  const [control, large] = guardBatch(path, ['; echo axgb c', '; echo a\\xgb c'].map((tail) => eventOf(nested(4, 'echo abc; '.repeat(20000), tail))));
   assert.equal(control.status, 0, control.stderr);
-  const large = fire(path, nested(4, 'echo abc; '.repeat(20000), '; echo a\\xgb c'));
   assert.equal(large.status, 2, large.stderr);
   assert.equal((large.stderr || '').trim(), TOO_DEEP);
-  assert.ok(large.ms < 6 * control.ms, `${large.ms.toFixed(0)} ms against the control's ${control.ms.toFixed(0)} ms`);
+  assert.ok(large.cpuMs < 6 * control.cpuMs, `${large.cpuMs.toFixed(0)} ms of CPU against the control's ${control.cpuMs.toFixed(0)} ms`);
 });

@@ -9,9 +9,10 @@
  * template carries `{{marker}}` on line 1 and is not runnable until `rules
  * --hooks` renders it, which is exactly what these tests do.
  *
- * The tables of PreToolUse rows go to one process per table (fireRows); what is
- * about the process itself — stdin, the exit, a clock, an environment, a working
- * directory that is gone — and every other event starts one of its own.
+ * The tables of PreToolUse rows go to one process per table (fireRows), and a cost
+ * is the CPU time of its event there; what is about the process itself — stdin, the
+ * exit, a clock, an environment, a working directory that is gone — and every other
+ * event starts one of its own.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -51,7 +52,7 @@ function fire(path, input, cwd, env) {
  */
 function fireRows(path, rows, eventOf, cwd) {
   const answers = guardBatch(path, rows.map((row) => eventOf(row)), { cwd });
-  return rows.map((row, i) => [row, { code: answers[i].status, out: answers[i].stdout, err: answers[i].stderr }]);
+  return rows.map((row, i) => [row, { code: answers[i].status, out: answers[i].stdout, err: answers[i].stderr, cpuMs: answers[i].cpuMs }]);
 }
 
 /**
@@ -1515,19 +1516,16 @@ test('PreToolUse: brackets that spend the scan budget are refused whole, fast, a
   const g = guard();
   // `$[` unclosed, over and over (until the 1.8.0 release fix `a[`, when any word's `[` opened a scan).
   const spend = '$['.repeat(100000);
-  for (const command of [
+  for (const [command, r] of fireRows(g.path, [
     spend, // no git word at all: the refusal is for the depth, not for git
     `${spend}; x=\${y:-1<<2}\ngit commit -m x\n`,
     `${'${'.repeat(100000)}; git commit -m x`,
     `${'(( '.repeat(60000)}; git commit -m x`,
-  ]) {
-    const started = Date.now();
-    const r = fire(g.path, preToolUse({ tool_input: { command } }));
-    const ms = Date.now() - started;
+  ], (command) => preToolUse({ tool_input: { command } }))) {
     const name = `${command.slice(0, 6)}…${command.slice(-30)}`;
     assert.equal(r.code, 2, `${name} should be blocked: ${r.out}${r.err}`);
     assert.match(r.err, /^omelette-coder: command too deep to read/, name);
-    assert.ok(ms < 2000, `${name} took ${ms} ms`);
+    assert.ok(r.cpuMs < 2000, `${name} took ${r.cpuMs} ms of CPU`);
   }
   // Closed regions scan only to their close: hundreds of them never spend it.
   const command = `echo ${'${x:-a} b[1] '.repeat(300)}`;
@@ -1953,10 +1951,9 @@ test('PreToolUse: heredoc (1b) — a CRLF terminator ends its body exactly where
   ], ([command]) => preToolUse({ tool_input: { command } }))) {
     assert.equal(r.code, code, `${JSON.stringify(command)} should exit ${code}: ${r.out}${r.err}`);
   }
-  const started = Date.now();
-  const r = fire(g.path, preToolUse({ tool_input: { command: `cat <<EOF\n${'x\\\n'.repeat(600_000)}y\nEOF\ngit commit -m x\n` } }));
-  assert.equal(r.code, 2);
-  assert.ok(Date.now() - started < 5000, `${Date.now() - started} ms for a 1.2 MB continued body (was 17.9 s)`);
+  const [r] = guardBatch(g.path, [preToolUse({ tool_input: { command: `cat <<EOF\n${'x\\\n'.repeat(600_000)}y\nEOF\ngit commit -m x\n` } })]);
+  assert.equal(r.status, 2);
+  assert.ok(r.cpuMs < 5000, `${r.cpuMs} ms of CPU for a 1.8 MB continued body (was 17.9 s)`);
 });
 
 /*
@@ -2143,12 +2140,10 @@ test('release review (1.8.0, round 2): a `$\'…\'` delimiter is read only where
 
 test('release review (1.8.0, round 2): a long `a[a[a[…` word is read in linear time; the budget rows are unchanged', () => {
   const g = guard();
-  const started = Date.now();
   // One scan, from the first `[` (a name at command position), and under the 1 MiB budget: no git word, exit 0.
-  const r = fire(g.path, preToolUse({ tool_input: { command: 'a['.repeat(500000) } }));
-  const ms = Date.now() - started;
-  assert.equal(r.code, 0, r.err);
-  assert.ok(ms < 2500, `1 MB of a[ took ${ms} ms`);
+  const [r] = guardBatch(g.path, [preToolUse({ tool_input: { command: 'a['.repeat(500000) } })]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.cpuMs < 2500, `1 MB of a[ took ${r.cpuMs} ms of CPU`);
 });
 
 /*
@@ -2170,12 +2165,10 @@ test('release review (1.8.0, round 3): a `cd` chain is followed in one linear pa
   const { dir } = curatedProject();
   const chain = 'cd a && '.repeat(32 * 1024);
   // Past CD_PATH_MAX the directory is unknown, so the bare name is compared: backlog.md is curated, out.txt is not.
-  for (const [command, code] of [[`${chain}echo x > backlog.md`, 2], [`${chain}echo x > out.txt`, 0]]) {
-    const started = Date.now();
-    const r = fire(g.path, preToolUse({ agent_type: undefined, cwd: dir, tool_input: { command } }), dir);
-    const ms = Date.now() - started;
+  for (const [[, code], r] of fireRows(g.path, [[`${chain}echo x > backlog.md`, 2], [`${chain}echo x > out.txt`, 0]],
+    ([command]) => preToolUse({ agent_type: undefined, cwd: dir, tool_input: { command } }), dir)) {
     assert.equal(r.code, code, r.err);
     assert.equal(r.err.trim(), code === 2 ? BASH_CURATED('backlog.md') : '');
-    assert.ok(ms < 2500, `256 KB of cd a && took ${ms} ms`);
+    assert.ok(r.cpuMs < 2500, `256 KB of cd a && took ${r.cpuMs} ms of CPU`);
   }
 });

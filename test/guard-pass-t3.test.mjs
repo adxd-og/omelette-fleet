@@ -164,14 +164,10 @@ test('T9: the git rule answers Bash alone — a Write event that carries a comma
 test('T9: a subshell\'s parentheses come off a program word by counting from the ends — 100 000 `)` read in linear time', () => {
   // Measured on 2026-12-14: 80 ms with the count, 6.5 s with the regexp (the mutant guard-program-name-quadratic). The
   // budget is ten times the first, under a fifth of the second (docs/DECISIONS.md, 2026-11-11).
-  const path = guard();
   const command = `"${')'.repeat(100000)}x" <<'EOF'\nhi\nEOF`;
-  const started = Date.now();
-  const r = fire(path, bash(command, 'omelette-coder'));
-  const ms = Date.now() - started;
-  assert.equal(r.signal, null, 'the guard hung');
+  const [r] = guardBatch(guard(), [bash(command, 'omelette-coder')]);
   assert.equal(r.status, 0, r.stderr);
-  assert.ok(ms < 800, `${ms} ms for a program word of 100 000 \`)\``);
+  assert.ok(r.cpuMs < 800, `${r.cpuMs} ms of CPU for a program word of 100 000 \`)\``);
 });
 
 test('D7: the git word, its global options and the subcommand are compared after quote removal, as the shell hands them to git', () => {

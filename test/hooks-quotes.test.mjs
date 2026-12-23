@@ -9,6 +9,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const REFUSAL = (agent) => `${agent} never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead`;
 
@@ -19,14 +20,12 @@ function guardPath() {
   return path;
 }
 
+const eventOf = (command) => ({ hook_event_name: 'PreToolUse', agent_type: 'omelette-coder', tool_name: 'Bash', tool_input: { command } });
+
 function run(path, command) {
-  const started = Date.now();
-  const r = spawnSync(process.execPath, [path], {
-    input: JSON.stringify({ hook_event_name: 'PreToolUse', agent_type: 'omelette-coder', tool_name: 'Bash', tool_input: { command } }),
-    encoding: 'utf8', timeout: 20000,
-  });
+  const r = spawnSync(process.execPath, [path], { input: JSON.stringify(eventOf(command)), encoding: 'utf8', timeout: 20000 });
   assert.equal(r.signal, null, `the guard hung on ${command.slice(0, 40)}`);
-  return { code: r.status, err: r.stderr || '', ms: Date.now() - started };
+  return { code: r.status, err: r.stderr || '' };
 }
 
 function check(rows) {
@@ -79,16 +78,16 @@ test('quotes: a quoted global option does not hide the subcommand behind it', ()
 });
 
 test('quotes: git -c repeated 4 000 times is still read in one pass', () => {
-  const path = guardPath();
-  for (const [command, code] of [
+  const rows = [
     [`${'git -c '.repeat(4000)}log`, 0],
     [`${'git -c '.repeat(4000)}; git commit -m x`, 2],
     [`${'git -c "commit x" '.repeat(4000)}log`, 0], // 1.8.0 release fix F6: `commit x` is no subcommand
     [`${'git -c "commit" '.repeat(4000)}log`, 2],
-  ]) {
-    const r = run(path, command);
-    assert.equal(r.code, code, `${command.slice(0, 30)}… exited ${r.code}: ${r.err}`);
-    assert.ok(r.ms < 2000, `${command.slice(0, 30)}… took ${r.ms} ms`);
+  ];
+  for (const [i, r] of guardBatch(guardPath(), rows.map(([command]) => eventOf(command))).entries()) {
+    const [command, code] = rows[i];
+    assert.equal(r.status, code, `${command.slice(0, 30)}… exited ${r.status}: ${r.stderr}`);
+    assert.ok(r.cpuMs < 2000, `${command.slice(0, 30)}… took ${r.cpuMs} ms of CPU`);
   }
 });
 

@@ -44,25 +44,29 @@ function fire(event, cwd, env) {
   return { code: r.status, out: r.stdout || '', err: (r.stderr || '').trim() };
 }
 
+/** fire() for one event of a batch: its answer, and the CPU time it took. */
+function costed(event, cwd, env) {
+  const [r] = guardBatch(guardPath, [event], { cwd, env });
+  return { code: r.status, out: r.stdout, err: r.stderr.trim(), cpuMs: r.cpuMs };
+}
+
 /** The answers to `commands` as `agent`, in their order, from one process (fixtures/guard-batch.mjs). */
 const bash = (commands, agent, s) => guardBatch(guardPath, commands.map((command) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', agent_type: agent, cwd: s.proj, tool_input: { command } })), { cwd: s.proj, env: s.env })
   .map((r) => ({ code: r.status, err: r.stderr.trim() }));
 
 const use = (id, name, input) => JSON.stringify({ type: 'assistant', isSidechain: true, agentId: ID, message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
 
-/** The record the guard writes for a transcript made of these tool uses: its text, and how the run went. */
-function recordOf(uses, agent = 'omelette-coder') {
+/** The record the guard writes for a transcript made of these tool uses: its text, and how the run went; `answer` is fire or costed. */
+function recordOf(uses, agent = 'omelette-coder', answer = fire) {
   const s = sandbox();
   const transcript = join(s.subagents, `agent-${ID}.jsonl`);
   writeFileSync(transcript, `${uses.map((u, k) => (typeof u === 'string' ? use(`t${k}`, 'Bash', { command: u }) : use(`t${k}`, u.name, u.input))).join('\n')}\n`);
-  const started = Date.now();
-  const r = fire({ hook_event_name: 'SubagentStop', cwd: s.proj, agent_id: ID, agent_type: agent, agent_transcript_path: transcript }, s.proj, s.env);
-  const ms = Date.now() - started;
+  const r = answer({ hook_event_name: 'SubagentStop', cwd: s.proj, agent_id: ID, agent_type: agent, agent_transcript_path: transcript }, s.proj, s.env);
   assert.equal(r.code, 0, r.err);
   assert.equal(r.out, '');
   assert.equal(r.err, '');
   const text = readFileSync(join(s.proj, '.omelette', 'reports', `touched-${agent}-${ID.slice(0, 8)}.md`), 'utf8');
-  return { text, ms, lines: text.split('\n').filter((l) => l.startsWith('- (')) };
+  return { text, cpuMs: r.cpuMs, lines: text.split('\n').filter((l) => l.startsWith('- (')) };
 }
 const programs = (r) => r.lines.map((l) => /^- \((.*) ran inline code: files it wrote are not listed — compare git status\)$/s.exec(l)?.[1]);
 
@@ -180,8 +184,8 @@ test('touched (T8.2): a program name with a control character is cleaned — no 
 test('touched (T8.2): 500 distinct calls — inside 2 s, no exit 1, every program once', () => {
   const calls = [];
   for (let i = 0; i < 500; i++) calls.push(i % 3 === 0 ? `python3.${i} -c "print(${i})"` : i % 3 === 1 ? `node -e "console.log(${i})" > f${i}.txt` : `echo ${i} > g${i}.txt`);
-  const r = recordOf(calls);
-  assert.ok(r.ms < 2000, `${r.ms} ms`);
+  const r = recordOf(calls, 'omelette-coder', costed);
+  assert.ok(r.cpuMs < 2000, `${r.cpuMs} ms of CPU`);
   assert.equal(programs(r).filter((p) => p === 'node').length, 1);
   assert.equal(programs(r).filter((p) => p.startsWith('python3.')).length, 167);
   assert.ok(r.text.endsWith('tool calls: 500 (Bash: 500)\n'));

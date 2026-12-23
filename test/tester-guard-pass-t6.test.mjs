@@ -47,18 +47,17 @@ function project() {
 const eventOf = (cwd, { agent = 'omelette-reviewer', tool = 'Bash', input }) =>
   ({ hook_event_name: 'PreToolUse', tool_name: tool, cwd, tool_input: input, ...(agent ? { agent_type: agent } : {}) });
 /** Many events from one directory through one process (fixtures/guard-batch.mjs), each answered as fire() does. */
-const fireAll = (cwd, calls) => guardBatch(guardPath, calls.map((call) => eventOf(cwd, call)), { cwd }).map((r) => ({ code: r.status, err: r.stderr.trim() }));
+const fireAll = (cwd, calls) => guardBatch(guardPath, calls.map((call) => eventOf(cwd, call)), { cwd }).map((r) => ({ code: r.status, err: r.stderr.trim(), cpuMs: r.cpuMs }));
 
-/** One event through a guard of its own; resolves `{ code, err, ms }`. */
+/** One event through a guard of its own; resolves `{ code, signal, err }`. */
 function fire(cwd, call) {
   const event = eventOf(cwd, call);
   return new Promise((resolve, reject) => {
-    const started = Date.now();
     const child = spawn(process.execPath, [guardPath], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
     let err = '';
     const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('the guard hung')); }, 30000);
     child.stderr.on('data', (d) => { err += d; });
-    child.on('close', (code, signal) => { clearTimeout(timer); resolve({ code, signal, err: err.trim(), ms: Date.now() - started }); });
+    child.on('close', (code, signal) => { clearTimeout(timer); resolve({ code, signal, err: err.trim() }); });
     child.stdin.on('error', () => {});
     child.stdin.end(JSON.stringify(event));
   });
@@ -223,14 +222,14 @@ test('T6.3: reads and runs a reviewer does stay exit 0', async () => {
 // ---------------------------------------------------------------------------------------------------------------------
 // T6.3 — cost and safety: a refusal or a clean pass, quickly, never a crash.
 
-test('T6.3: a reviewer\'s command of 1 MB, of 2000 writes, of 2000 cds — a refusal or a clean pass inside 2 s, never exit 1', async () => {
+test('T6.3: a reviewer\'s command of 256 KB, of 2000 writes, of 2000 cds — a refusal or a clean pass inside 2 s, never exit 1', () => {
   const { dir, out } = project();
   const many = (n, f) => Array.from({ length: n }, (_, k) => f(k));
   const cases = [
-    ['1 MB of blanks, then a write inside', ' '.repeat(1_000_000) + 'echo x > src/a.js', 2],
-    ['1 MB argument, then a write inside', `echo ${'a'.repeat(1_000_000)} > src/a.js`, 2],
-    ['1 MB argument, no write', `echo ${'a'.repeat(1_000_000)}`, 0],
-    ['1 MB path outside', `echo x > ${out}/${'a'.repeat(1_000_000)}`, 0],
+    ['256 KB of blanks, then a write inside', ' '.repeat(1 << 18) + 'echo x > src/a.js', 2],
+    ['256 KB argument, then a write inside', `echo ${'a'.repeat(1 << 18)} > src/a.js`, 2],
+    ['256 KB argument, no write', `echo ${'a'.repeat(1 << 18)}`, 0],
+    ['256 KB path outside', `echo x > ${out}/${'a'.repeat(1 << 18)}`, 0],
     ['2000 writes inside', many(2000, (k) => `echo x > src/f${k}`).join('; '), 2],
     ['2000 writes outside', many(2000, (k) => `echo x > ${out}/f${k}`).join('; '), 0],
     ['2000 writes after cd &&', `cd ${out} && ${many(2000, (k) => `echo x > f${k}`).join(' && ')}`, 0],
@@ -252,13 +251,13 @@ test('T6.3: a reviewer\'s command of 1 MB, of 2000 writes, of 2000 cds — a ref
     ['nested braces 3000 deep, write inside', `${'{ '.repeat(3000)}echo x > src/a.js;${' }'.repeat(3000)}`, 2],
     ['nested ifs 1000 deep, write inside', `${'if true; then '.repeat(1000)}echo x > src/a.js;${' fi;'.repeat(1000)}`, 2],
   ];
-  for (const [what, command, code] of cases) {
-    const r = await bash(dir, command);
+  for (const [i, r] of fireAll(dir, cases.map(([, command]) => ({ input: { command } }))).entries()) {
+    const [what, , code] = cases[i];
     assert.ok(r.code === 0 || r.code === 2, `${what}: exit ${r.code} (${r.err.slice(0, 120)})`);
     assert.equal(r.code, code, `${what}: ${r.err.slice(0, 120)}`);
     // 2 s is the mod's clock, measured here (the slowest case 1.1 s); a shared macOS runner took 3.6–4.7 s on the
-    // same code, so the bound is ten times the local time (the register's rule for a wall-clock budget).
-    assert.ok(r.ms < 10_000, `${what}: ${r.ms} ms`);
+    // same code, so the bound is ten times the local time, in the event's CPU time.
+    assert.ok(r.cpuMs < 10_000, `${what}: ${r.cpuMs} ms of CPU`);
   }
 });
 

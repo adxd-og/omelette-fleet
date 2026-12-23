@@ -17,7 +17,8 @@
  *   - a ceiling, the brief of this task: a single plain word over 50 000 names passes, for the main session and a
  *     coder (rm, rm -r, cp, mv, find, a bracket range). The reviewer outside its project is a row of its own: its fence
  *     charges 2 390 steps a hit, so a word of 20 000 paths passes and one of 50 000 is refused (ruled 2026-12-17).
- * Driven through the rendered guard as a child process; the one time bound is relative to a control of the same run.
+ * Driven through the rendered guard as a child process; the one time bound is CPU time against a control of the same
+ * process (fixtures/guard-batch.mjs).
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,6 +27,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 const guardPath = (() => {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-guard-t5t-'));
@@ -58,9 +60,10 @@ names(join(dir, 'huge'), 50000);
 names(join(dir, 'dirs'), 20000, true);
 const elsewhere = project(join(parent, 'other'));
 
-function fire(command, { cwd = dir, agent } = {}) {
-  const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) };
-  const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(event), encoding: 'utf8', cwd, timeout: 30000 });
+const eventOf = (command, { cwd = dir, agent } = {}) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) });
+
+function fire(command, who = {}) {
+  const r = spawnSync(process.execPath, [guardPath], { input: JSON.stringify(eventOf(command, who)), encoding: 'utf8', cwd: who.cwd ?? dir, timeout: 30000 });
   return { code: r.status, err: (r.stderr || '').trim() };
 }
 const MAX = 1 << 26;
@@ -128,17 +131,13 @@ test('boundary: a budget met exactly by the last step, a bracket\'s or a letter\
 // all and pass after 15 to 25 times the letter-only control (1.16.0: 2.6 s), charged what they cost they are refused in less.
 test('a bracket of eight ranges, read in two orders, is charged what it costs: 1 024 words that reach no hit are refused within ten times a letter-only control', () => {
   const plain = Array.from({ length: 1024 }, (_, k) => `big/*${letters(k).slice(0, 4)}`);
-  const t0 = Date.now();
-  const control = { ...fire(`rm ${plain.join(' ')}`), ms: Date.now() - t0 };
-  assert.equal(control.code, 2, `the letter-only control spends the budget: ${control.err}`);
-  const started = Date.now();
   const eight = 'a-bc-de-fg-hi-jk-lm-no-p';
   const words = Array.from({ length: 1024 }, (_, k) => `big/f[${eight}]${letters(k).slice(0, 4)}`);
-  const r = fire(`rm ${words.join(' ')}`);
-  const ms = Date.now() - started;
-  assert.equal(r.code, 2, `1 024 words of eight ranges spend the budget: ${r.err}`);
-  assert.equal(r.err, tooMuch('main thread'));
-  assert.ok(ms <= 10 * control.ms, `refused after ${ms} ms, the letter-only control after ${control.ms} ms: past ten times`);
+  const [control, r] = guardBatch(guardPath, [plain, words].map((w) => eventOf(`rm ${w.join(' ')}`)), { cwd: dir });
+  assert.equal(control.status, 2, `the letter-only control spends the budget: ${control.stderr}`);
+  assert.equal(r.status, 2, `1 024 words of eight ranges spend the budget: ${r.stderr}`);
+  assert.equal(r.stderr.trim(), tooMuch('main thread'));
+  assert.ok(r.cpuMs <= 10 * control.cpuMs, `refused after ${r.cpuMs} ms of CPU, the letter-only control after ${control.cpuMs} ms: past ten times`);
 });
 
 test('floor: twelve words that each match all of 20 000 names are refused as too much to match, for every reader', () => {
