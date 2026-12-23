@@ -1152,7 +1152,7 @@ export default defineUnit({
         // agy's words in an error with no file do not send the caller to a directory that is gone. By real path first,
         // because the other spelling can end it.
         const dirs = [realpathSync(cwd), cwd];
-        const unlocated = (s) => dirs.reduce((t, d) => t.replaceAll(d, '<run directory>'), s);
+        const unlocated = (s) => dirs.reduce((t, d) => t.replaceAll(`file://${d}`, d).replaceAll(d, '<run directory>'), s);
         let out;
         let res;
         try {

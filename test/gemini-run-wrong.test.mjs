@@ -216,8 +216,8 @@ test('gemini_image with no file does not name its directory, whoever does', asyn
   const missed = await image(rig((o) => { cwd = o.cwd; return said(`I meant ${o.cwd}/a.png`); }));
   assert.match(missed.text, /^Error: gemini_image finished without a saved image on disk\. Raw output: I meant /);
   assert.ok(!missed.text.includes(cwd), missed.text);
-  const failed = await image(rig((o) => { cwd = o.cwd; return res({ stderr: `cannot write ${o.cwd}/a.png`, code: 1 }); }));
-  assert.match(failed.text, /agy exited 1: cannot write /);
+  const failed = await image(rig((o) => { cwd = o.cwd; return res({ stderr: `cannot write ${o.cwd}/a.png nor file://${o.cwd}/b.png`, code: 1 }); }));
+  assert.match(failed.text, /agy exited 1: cannot write <run directory>\/a\.png nor <run directory>\/b\.png/);
   assert.ok(!failed.text.includes(cwd), failed.text);
 });
 
