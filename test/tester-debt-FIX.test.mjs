@@ -45,3 +45,9 @@ test('doctor: a node named by a path doctor does not expand is not verified, in 
     assert.match(hooksLine(hook), /\(wired, not verified: PreToolUse, PreCompact, SessionStart, SubagentStop/, JSON.stringify(hook));
   }
 });
+
+test('a stderr past its cap that is one line with its newline is not thrown away', async () => {
+  const code = "process.stderr.write('word '.repeat(2000) + 'the reason\\n')";
+  const { stderr } = await runProcess({ bin: process.execPath, args: ['-e', code] });
+  assert.ok(stderr.endsWith('word the reason\n'), `kept: ${JSON.stringify(stderr.slice(-40))}`);
+});
