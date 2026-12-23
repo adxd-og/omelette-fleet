@@ -870,6 +870,7 @@ export default defineUnit({
   bin: { env: 'VIBE_BIN', default: 'vibe' },
   // The vibe version this release's live gate ran on (docs/MEASUREMENTS.md; a test compares): doctor notes a newer one.
   measured: '3.2.7',
+  floor: { version: '3.1.4', need: 'the approval policy (--approval-policy) every review passes' },
   riskEnv: ['MISTRAL_API_KEY'],
   envPassthrough: [],
   envMap: { model: 'MISTRAL_DEFAULT_MODEL', effort: 'MISTRAL_EFFORT', timeoutS: 'MISTRAL_TIMEOUT_S' },

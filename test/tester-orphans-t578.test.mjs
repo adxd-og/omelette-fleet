@@ -22,7 +22,7 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const NOTE = (m) => ` · newer than measured ${m}: read its changelog for changed defaults`;
 const bump = (v, i, d) => v.split('.').map(Number).map((n, k) => (k === i ? n + d : k > i ? 0 : n)).join('.');
 
-test('real descriptors: equal to measured is silent, above it is the exact note, below it silent; only agy has a floor', () => {
+test('real descriptors: equal to measured is silent, above it is the exact note, below it silent; agy and vibe have a floor', () => {
   const units = [
     [gemini, 'agy', (v) => `agy ${v}`],
     [grok, 'grok', (v) => `grok ${v} (abc123)`],
@@ -37,8 +37,8 @@ test('real descriptors: equal to measured is silent, above it is the exact note,
     assert.equal(cliVersionMarks(say(bump(u.measured, 0, 1)), o).note, NOTE(u.measured), `${cli} major above`);
     assert.equal(cliVersionMarks(say(bump(u.measured, 2, -1)), o).note, '', `${cli} patch below`);
   }
-  assert.deepEqual([grok.floor, codex.floor, mistral.floor], [null, null, null]);
-  assert.deepEqual(gemini.floor.version, '1.5.14');
+  assert.deepEqual([grok.floor, codex.floor], [null, null]);
+  assert.deepEqual([gemini.floor.version, mistral.floor.version], ['1.5.14', '3.1.4']);
 });
 
 test('cliVersionMarks compares numbers, not strings, and reads the first x.y.z of the line', () => {

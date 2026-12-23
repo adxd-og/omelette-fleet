@@ -50,9 +50,9 @@ test('cliVersionMarks: newer than measured is a note, below the floor a problem,
 });
 
 const BIN = join(ROOT, 'bin', 'omelette-fleet.mjs');
-/** A fake agy whose --version prints `version` and whose `models` lists one line. */
-function fakeAgy(dir, version) {
-  const p = join(dir, 'fake-agy');
+/** A fake CLI whose --version prints `version` and whose `models` lists one line. */
+function fakeCli(dir, version) {
+  const p = join(dir, 'fake-cli');
   writeFileSync(p, [
     `#!${process.execPath}`,
     'const a = process.argv.slice(2);',
@@ -70,7 +70,7 @@ function doctorWith(version) {
   const gone = join(dir, 'no-such-cli');
   const r = spawnSync(process.execPath, [BIN, 'doctor'], {
     cwd: dir, encoding: 'utf8', timeout: 30_000,
-    env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', AGY_BIN: fakeAgy(dir, version), GROK_BIN: gone, CODEX_BIN: gone, VIBE_BIN: gone },
+    env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', AGY_BIN: fakeCli(dir, version), GROK_BIN: gone, CODEX_BIN: gone, VIBE_BIN: gone },
   });
   const out = r.stdout || '';
   return { code: r.status, out, gemini: out.slice(out.indexOf('── gemini ('), out.indexOf('── grok (')) };
@@ -91,4 +91,20 @@ test('doctor: a newer agy is a note on its version line; one below the floor is 
   r = doctorWith('agy nightly');
   assert.equal(r.code, 0, r.out);
   assert.match(r.gemini, /^ {2}version {5}agy nightly$/m);
+});
+
+// Debt U6.5: a vibe without --approval-policy fails every review; doctor names the cause.
+test('doctor: a vibe below the floor is a FAULT of a registered mistral, one at the floor is not', { timeout: 60_000 }, () => {
+  for (const [version, code] of [['3.1.3', 1], ['3.1.4', 0]]) {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-cli-versions-')));
+    writeFileSync(join(dir, '.claude.json'), JSON.stringify({ mcpServers: { 'omelette-mistral': { command: 'node', args: [join(ROOT, 'servers', 'mistral.mjs')] } } }));
+    const gone = join(dir, 'no-such-cli');
+    const r = spawnSync(process.execPath, [BIN, 'doctor'], {
+      cwd: dir, encoding: 'utf8', timeout: 30_000,
+      env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', AGY_BIN: gone, GROK_BIN: gone, CODEX_BIN: gone, VIBE_BIN: fakeCli(dir, `vibe ${version}`) },
+    });
+    assert.equal(r.status, code, r.stdout);
+    const fault = '  FAULT       enabled and registered, but: vibe older than 3.1.4: the approval policy (--approval-policy) every review passes';
+    assert.equal(r.stdout.split('\n').includes(fault), code === 1, r.stdout);
+  }
 });
