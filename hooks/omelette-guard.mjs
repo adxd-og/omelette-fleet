@@ -4454,8 +4454,8 @@ function repositoryTops(line) {
  * `repeat 1 cd`) or a pipe, whose last command zsh runs in the shell itself; not to an option, `-` or a home.
  */
 const CD_READ = /(?=cd[ \t])(?<=(?:^|[;({\n]|(?<!\|)&|\|\|)[ \t]*)cd[ \t]+(?:"(?![-~])[^"$`\\\n]+"|'(?![-~])[^'\n]+'|(?![-~])[\w./+@%:,=-]+)(?=\s*(?:$|[;&|()\n]))/g;
-/** …and every other way a line may change its directory, the text of an `eval` and a sourced file among them; a `.` with no file behind it is a directory (`git add . && …`). */
-const MOVES_UNREAD = /(?<![\w.\/-])(?:cd|chdir|pushd|popd|eval|source|trap|alias|CDPATH)(?![\w.\/-])|(?:^|[\s;&|(){])\.[ \t]+(?!$|[\s;&|)]|[<>](?!\()|-(?!-\s))/;
+/** …and every other way a line may change its directory, the text of an `eval` and a sourced file among them; a `.` with nothing behind it, or an option it has not, is a directory (`git add . && …`). */
+const MOVES_UNREAD = /(?<![\w.\/-])(?:cd|chdir|pushd|popd|eval|source|trap|alias|CDPATH)(?![\w.\/-])|(?:^|[\s;&|(){])\.[ \t]+(?!$|[\s;|)]|&(?!>)|-(?!-\s|p[\s\/.~$]))/;
 /** …and a function's definition, whose body the walk does not read. */
 const FUNCTION_DEFINED = /\(\s*\)|\bfunction\b/;
 /**

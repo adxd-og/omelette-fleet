@@ -207,7 +207,7 @@ test('a form of git that takes the whole repository is read as before where git 
   // A change of directory that is no `cd` to a path written out, anywhere in the command: the first form is read wide too.
   answers([`cd ${inner} && git stash -a && cd - && git stash -a`, `cd . && git stash -a; popd; git clean -fdx :/`, `cd . && . ./env.sh; git stash -a`, `CDPATH=${outer} cd src; git stash -a`]
     .map((command) => [inner, command, BASH_CURATED('backlog.md')]));
-  answers(['source env.sh; git clean -fdx :/', '. ./env.sh && git stash -a'].map((command) => [inner, command, BASH_CURATED(file)]));
+  answers(['source env.sh; git clean -fdx :/', '. ./env.sh && git stash -a', ...['>/dev/null', '&>/dev/null', '</dev/null', '2>&1', '--', '-p /x'].map((first) => `. ${first} ./env.sh; git stash -a`)].map((command) => [inner, command, BASH_CURATED(file)]));
   answers([`cd ${outer} && git stash -a`, `cd ${outer}/src && git clean -fdx :/`, `case x in x) cd ${outer};; esac; git stash -a`].map((command) => [inner, command, BASH_CURATED('backlog.md')]));
   // A link named .git is none that is counted, nor is a cwd that is a link into another repository.
   const linked = join(outer, 'linked');
