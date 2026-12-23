@@ -58,9 +58,9 @@ test('a claude that fails on stdout alone, past the output cap, does not print t
   assert.equal(out.includes(TOKEN.slice(-32)), false, out.split('\n').find((l) => l.includes('FAILED'))?.slice(0, 300));
 });
 
-test('over a bare entry a claude message past either cap is shown as before', { skip: !posix && 'a shebang' }, () => {
+test('over a bare entry a claude message past either cap is shown, from its first whole word or line on', { skip: !posix && 'a shebang' }, () => {
   // Past the stderr cap, then past the output cap on stdout alone.
-  assert.match(failedAdd(null, `() => 'E'.repeat(9000) + ' the end'`), /FAILED \(exit 1\): E+ the end$/m);
+  assert.match(failedAdd(null, `() => 'E'.repeat(9000) + ' the end'`), /FAILED \(exit 1\): the end$/m);
   assert.match(failedAdd(null, `() => { process.stdout.write('z\\n'.repeat(210000)); return ''; }`), /FAILED \(exit 1\): z$/m);
 });
 

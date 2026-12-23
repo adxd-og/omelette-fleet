@@ -76,6 +76,8 @@ import { makeLog } from './log.mjs';
 
 export const OUTPUT_CAP = 400000;
 export const STDERR_CAP = 8192;
+/** The tail of a stderr that was cut, from its first whole line, or word where it is one line: a cut path is one nobody knows for the home's (1.19.0). */
+const wholeLines = (tail) => { const at = tail.includes('\n') ? tail.indexOf('\n') : tail.search(/\s/); return at < 0 ? '' : tail.slice(at + 1); };
 /** settle 'exit': how long the pipes get to close after the child's own exit before they are destroyed (1.14.7). */
 export const SETTLE_PIPE_WAIT_MS = 1000;
 /** settle 'close': how long the pipes get to close after the hard kill or the abort before they are destroyed (1.15.1). */
@@ -387,6 +389,7 @@ export function runProcess({
     // while there is a cap to drop against.
     const capping = outputCap > 0;
     let errBuf = '';
+    let errCut = false;
     let capped = false;
     // With `outFd` both streams go to that file and there is no pipe to read.
     if (child.stdout) {
@@ -403,7 +406,7 @@ export function runProcess({
     }
     if (child.stderr) {
       child.stderr.setEncoding('utf8');
-      child.stderr.on('data', (c) => { errBuf = (errBuf + c).slice(-STDERR_CAP); });
+      child.stderr.on('data', (c) => { errBuf += c; errCut ||= errBuf.length > STDERR_CAP; errBuf = errBuf.slice(-STDERR_CAP); });
       child.stderr.on('error', () => {});
     }
     if (stdinText != null) {
@@ -518,7 +521,7 @@ export function runProcess({
       if (capping && total > outputCap) chunks[0] = chunks[0].slice(total - outputCap);
       const out = chunks.join('');
       log(`exit ${bin} · code=${code} · signal=${sig || '-'}${killed ? ' · HARD-KILLED' : ''}${cancelled ? ' · CANCELLED' : ''}${pipesHeld ? ' · PIPES-HELD' : ''}${capped ? ` · OUTPUT-CAPPED at ${outputCap}` : ''}`);
-      resolve({ stdout: out, stderr: errBuf, code, signal: sig, killed: killed && (cancelled || !endedCleanly || !out.trim()), capped, cancelled });
+      resolve({ stdout: out, stderr: errCut ? wholeLines(errBuf) : errBuf, code, signal: sig, killed: killed && (cancelled || !endedCleanly || !out.trim()), capped, cancelled });
     };
     if (settle === 'exit') {
       child.on('exit', (code, sig) => {

@@ -382,3 +382,11 @@ test('outFd: a hard kill still kills the group', async () => {
   } finally { closeSync(fd); }
   assert.ok(Date.now() - t0 < 3000);
 });
+
+test('a stderr past its cap is kept from its first whole line, or word, on: no cut path opens it', async () => {
+  const errOf = async (code) => (await runProcess({ bin: node, args: ['-e', code] })).stderr;
+  assert.equal(await errOf("process.stderr.write('/home/operator/x'.repeat(600) + ' one\\nlast line\\n')"), 'last line\n');
+  assert.equal(await errOf("process.stderr.write('/home/operator/x'.repeat(600) + ' last word')"), 'last word');
+  assert.equal(await errOf("process.stderr.write('/home/operator/x'.repeat(600))"), '');
+  assert.equal((await errOf("process.stderr.write('/home/operator/x\\n'.repeat(10))")).length, 170, 'under the cap: whole');
+});
