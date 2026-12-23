@@ -20,20 +20,49 @@ export const EXHAUSTED_PATTERNS = [
 /** The hard kill sits this far above `--print-timeout`, so agy reports its own timeout first. */
 export const HARD_KILL_GRACE_MS = 60000;
 
+/** The JSON object `text` is, whole, or null. */
+function objectIn(text) {
+  if (text[0] !== '{') return null;
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+/** Is this object, found among other lines, agy's own? It has one of agy's words (SUCCESS, ERROR, TIMEOUT) as its `status`, and an answer or a conversation beside it: a reply a plain text quotes (`{"status":"OK"}`) and a log line have not. */
+const isEnvelope = (o) => !!o && typeof o.status === 'string' && /^[A-Z][A-Z_]*$/.test(o.status) && ['response', 'conversation_id'].some((k) => typeof o[k] === 'string');
+
+/** The most objects looked at, from the end: each look may read the rest of the output. */
+const OPENERS_MAX = 100;
+
 /**
- * Parse agy's `--output-format json` payload, or null when stdout is not that.
- * The output cap keeps the TAIL, so an over-cap run arrives front-truncated and
- * fails the `{` check. Null therefore means one of two things, and only the
- * run's `capped` flag tells them apart: a CLI that printed plain text (fail
- * open to it) or an envelope the cap cut open (throw — see interpretAgy).
+ * Parse agy's `--output-format json` payload, or null when stdout holds none.
+ * An object that is the whole output is the envelope. Among other lines (a
+ * notice before it or after it) it is the LAST one that starts a line and ends
+ * one: on that line, at the next line that starts with `}` (a pretty print), or
+ * at the end. Only an unindented line starts one, and agy escapes the line
+ * breaks of its answer, so an object nested in the envelope or quoted in its
+ * `response` is never taken for it; nor is one in a Markdown code block of a
+ * plain text.
+ * The output cap keeps the TAIL, so an over-cap run arrives with the envelope's
+ * start cut off. Null therefore means one of two things, and only the run's
+ * `capped` flag tells them apart: a CLI that printed plain text (fail open to
+ * it) or an envelope the cap cut open (throw — see interpretAgy).
  */
 export function parseAgyResult(out) {
   const s = String(out || '').trim();
-  if (!s || s[0] !== '{') return null;
-  try {
-    const o = JSON.parse(s);
-    return o && typeof o === 'object' && !Array.isArray(o) ? o : null;
-  } catch {
-    return null;
+  const whole = objectIn(s);
+  if (whole) return whole;
+  const lines = s.split('\n');
+  const openers = [];
+  let fenced = false;
+  lines.forEach((l, i) => {
+    if (/^ {0,3}(?:```|~~~)/.test(l)) fenced = !fenced;
+    else if (!fenced && l[0] === '{') openers.push(i);
+  });
+  for (const i of openers.slice(-OPENERS_MAX).reverse()) {
+    const close = lines.findIndex((l, k) => k > i && l[0] === '}');
+    for (const end of [i, close, lines.length - 1]) {
+      const o = end < i ? null : objectIn(lines.slice(i, end + 1).join('\n'));
+      if (isEnvelope(o)) return o;
+    }
   }
+  return null;
 }

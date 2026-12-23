@@ -11,7 +11,8 @@
  * OUTPUT — every spawn runs with `--output-format json`, so a turn's outcome is
  * read from an explicit `status` field instead of guessed from how much text
  * came back. Guessing is what let the sibling grok bridge return narration as
- * if it were an answer. Non-JSON stdout falls open to the raw text (runAgy).
+ * if it were an answer. A notice before or after the envelope does not hide it
+ * (parseAgyResult); stdout with no envelope falls open to the raw text (runAgy).
  * A non-zero exit or a non-SUCCESS status that STILL produced text keeps the
  * text under a visible marker (`[gemini: CLI exited N — treat the answer as
  * partial]`); only a text-less failure throws.
