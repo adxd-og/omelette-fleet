@@ -618,9 +618,11 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
 
     const finish = (text, isError = false, extra) => {
       clearProgress();
-      // shutdown() already closed this call's feed entry as `cancelled`: it is
-      // not closed twice, and nothing is spooled — the server is on its way out.
-      if (token && !openTokens.delete(token)) return isError ? { text, isError: true } : { text };
+      // A call the shutdown ended: shutdown() closed its feed entry as
+      // `cancelled`, or the feed is off and it had none. It is not closed twice,
+      // and nothing is spooled — the server is on its way out.
+      const open = openTokens.delete(token);
+      if (stopped && !open) return isError ? { text, isError: true } : { text };
       const aborted = !!(call.signal && call.signal.aborted);
       const cancelled = aborted && cancelMode === 'kill';
       const detached = aborted && !cancelled;

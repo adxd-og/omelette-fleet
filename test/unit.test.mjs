@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { closeSync, existsSync, mkdtempSync, openSync, readdirSync, writeFileSync, readFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1053,6 +1053,49 @@ test('after shutdown a call still unwinding starts no other process: a pipeline\
   const r = await rt.callTool('fake_one', {});
   assert.equal(existsSync(second), false, 'the second stage ran');
   assert.equal(r.isError, true);
+});
+
+test('a call the server\'s shutdown ends is not spooled as an answer, with the status feed off as with it on', { timeout: 30_000 }, async () => {
+  for (const status of [true, false]) {
+    const { dir, env: e } = env({ units: { fake: { status } } }, { OMELETTE_UPDATE_CHECK: '0' });
+    const hung = join(dir, 'hung');
+    const script = join(dir, 'server.mjs');
+    writeFileSync(script, [
+      `import { defineUnit, startUnit } from ${JSON.stringify(new URL('../core/unit.mjs', import.meta.url).href)};`,
+      `import { makeCatalog } from ${JSON.stringify(new URL('../core/catalog.mjs', import.meta.url).href)};`,
+      "const tool = (name, run) => ({ name, kind: 'research', description: 'd', inputSchema: { type: 'object', properties: {} }, run });",
+      'startUnit(defineUnit({',
+      "  name: 'fake', label: 'Fake', bin: process.execPath, catalog: makeCatalog({ models: [{ id: 'm' }] }),",
+      '  tools: [',
+      "    tool('fake_big', async () => 'x'.repeat(4_000_000)),",
+      `    tool('fake_hang', async (_a, ctx) => (await ctx.spawn({ args: ['-e', ${JSON.stringify(`require('fs').writeFileSync(${JSON.stringify(hung)}, ''); setTimeout(() => {}, 5000)`)}] })).stdout),`,
+      '  ],',
+      '}));',
+    ].join('\n'));
+    const server = spawn(node, [script], { cwd: dir, env: e, stdio: ['pipe', 'pipe', 'ignore'] });
+    const kill = setTimeout(() => server.kill('SIGKILL'), 5000);
+    const exited = new Promise((r) => { server.on('exit', (code, signal) => r({ code, signal })); });
+    const until = async (check, what) => {
+      for (const end = Date.now() + 5000; !check();) {
+        assert.ok(Date.now() < end, what);
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    };
+    try {
+      const call = (id, name) => server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: {} } })}\n`);
+      server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } } })}\n`);
+      call(1, 'fake_big'); // never read from the pipe: the server's exit waits for it up to a second, and the ended call unwinds meanwhile
+      call(2, 'fake_hang');
+      await until(() => existsSync(hung) && spooled(dir).length === 1, 'the first answer spooled and the second call running');
+      server.kill('SIGTERM');
+      assert.deepEqual(await exited, { code: 0, signal: null });
+    } finally {
+      clearTimeout(kill);
+      server.kill('SIGKILL');
+      server.stdout.destroy();
+    }
+    assert.deepEqual(spooled(dir).map((n) => readSpooled(dir, n).header.tool), ['fake_big'], `status: ${status}`);
+  }
 });
 
 test('the warning for a configured model outside the catalog names what runs instead', async () => {
