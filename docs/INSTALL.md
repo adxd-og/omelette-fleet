@@ -141,6 +141,7 @@ No faults in units that are both enabled and registered.
 A registration counts as ours by **where it points**, not by what it is called: the command is `node`, and its argument is exactly this clone's `servers/<unit>.mjs`.
 
 - If you registered the units under your own prefix, `doctor` finds them anyway. It prints `prefix        orion (found on the registrations)` and reports under that name. A default install prints no `prefix` line.
+- When other entries stand before every server of ours under one such prefix, `doctor` still reports under it, so the `mcp` lines name those entries.
 - Two different prefixes are ambiguous. `doctor` names both, keeps `omelette`, and leaves the choice to `--prefix`.
 - A server of ours by name that points at another clone is "registered elsewhere".
 - A project-scope entry counts only for the project you are standing in.

@@ -265,10 +265,28 @@ test('doctor: the install it prints for a unit that is not registered carries th
   assert.match(doctor(s).out, /orion-codex not registered — run: omelette-fleet install --units codex --prefix orion$/m);
   assert.match(doctor(s, ['--prefix', 'omelette']).out, /omelette-codex not registered — run: omelette-fleet install --units codex$/m);
 
-  // A name a checked-in .mcp.json chose is pasted as one word.
+  // A prefix `install` would refuse is in no command: the entry a checked-in .mcp.json holds is named instead.
   writeClaudeJson(s, {});
-  writeFileSync(join(s.proj, '.mcp.json'), JSON.stringify({ mcpServers: { 'x; touch y #-grok': grok } }));
-  assert.match(doctor(s).out, /install --units codex --prefix 'x; touch y #'$/m);
+  const mcp = join(realpathSync(s.proj), '.mcp.json');
+  writeFileSync(mcp, JSON.stringify({ mcpServers: { 'x; touch y #\u202e-grok': grok } }));
+  const { out } = doctor(s);
+  assert.doesNotMatch(out, /--prefix '|\u202e/);
+  assert.ok(out.includes(`-codex not registered — install takes no such prefix: rename the entry x; touch y #\\u202e-grok in ${mcp} to letters, digits, dot, dash or underscore\n`), out);
+});
+
+test('doctor: our servers shadowed under one other prefix still give that prefix, and the entries before them are named', () => {
+  const s = sandbox();
+  const mcp = join(realpathSync(s.proj), '.mcp.json');
+  writeClaudeJson(s, { mcpServers: ours('orion') });
+  writeFileSync(mcp, JSON.stringify({ mcpServers: Object.fromEntries(UNITS.map((u) => [`orion-${u}`, { command: 'node', args: [`/elsewhere/servers/${u}.mjs`] }])) }));
+  const { out } = doctor(s);
+  assert.match(line(out, 'prefix'), /^prefix {8}orion /);
+  assert.match(out, /orion-codex registered elsewhere \(\.mcp\.json\) /);
+  assert.doesNotMatch(out, /omelette-codex/);
+  assert.deepEqual(nextLines(out), [`next          edit ${mcp}: the entries of our names there point at another place, and install does not change them`]);
+  // One of ours in force is the prefix, whatever is hidden elsewhere.
+  writeClaudeJson(s, { mcpServers: { ...ours('orion'), 'omelette-codex': ours('omelette')['omelette-codex'] } });
+  assert.match(doctor(s).out, /omelette-codex registered \(user\)/);
 });
 
 test('doctor: an entry of another clone that `install` cannot change is sent to the file it stands in', () => {

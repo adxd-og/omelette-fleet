@@ -505,11 +505,17 @@ function selectUnits(raw, errors) {
 }
 
 /** The prefix becomes an MCP server name; keep it to what a name may contain. */
+const PREFIX_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 function selectPrefix(raw, errors) {
   const p = raw === undefined ? DEFAULT_PREFIX : String(raw).trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(p)) errors.push(`--prefix "${p}" must be letters, digits, dot, dash or underscore`);
+  if (!PREFIX_SHAPE.test(p)) errors.push(`--prefix "${p}" must be letters, digits, dot, dash or underscore`);
   return p;
 }
+
+/** The `install` this CLI prints for a prefix it read off a registration, one shell word of the pasted line; null for one `install` would refuse. */
+const installCommand = (prefix, units = '') => (PREFIX_SHAPE.test(prefix)
+  ? `omelette-fleet install${units && ` --units ${units}`}${prefix === DEFAULT_PREFIX ? '' : ` --prefix ${shellWord(prefix)}`}`
+  : null);
 
 // ─── machine probes ──────────────────────────────────────────────────────────
 
@@ -875,7 +881,8 @@ function registrationBuckets(config, mcpJson, cwd) {
  * @param {object} unitPaths { <unit>: <this checkout's server path> }
  * @returns {{unit:string, name:string, prefix:string|null, scope:string,
  *            ours:boolean, entry:object, command:string, target:string,
- *            exists:boolean}[]}
+ *            exists:boolean, hidesOurs?:true}[]} `hidesOurs`: a server of ours
+ *   stands further down under the name of an entry that is not.
  */
 function findOurRegistrations(config, mcpJson, unitPaths, { cwd = process.cwd() } = {}) {
   const samePath = (a, b) => {
@@ -892,7 +899,8 @@ function findOurRegistrations(config, mcpJson, unitPaths, { cwd = process.cwd() 
   const seen = new Set();
   for (const [scope, servers] of registrationBuckets(config, mcpJson, cwd)) {
     for (const [name, entry] of Object.entries(servers)) {
-      if (seen.has(name)) continue;
+      const above = found.find((r) => r.name === name);
+      if (seen.has(name) && !above) continue;
       seen.add(name);
       if (!isObj(entry)) continue;
       const args = Array.isArray(entry.args) ? entry.args.map(String) : [];
@@ -900,6 +908,7 @@ function findOurRegistrations(config, mcpJson, unitPaths, { cwd = process.cwd() 
       const command = typeof entry.command === 'string' ? entry.command : '';
       const isNode = command === process.execPath || /^node(\.exe)?$/i.test(basename(command));
       const byPath = UNIT_ORDER.find((u) => isNode && samePath(target, unitPaths[u]));
+      if (above) { if (byPath && !above.ours) above.hidesOurs = true; continue; }
       const byName = UNIT_ORDER.find((u) => prefixOf(name, u) !== null);
       const unit = byPath || byName;
       if (!unit) continue;
@@ -920,14 +929,17 @@ function findOurRegistrations(config, mcpJson, unitPaths, { cwd = process.cwd() 
  * machine actually runs — reporting `omelette-* not registered` about a working
  * install is a lie that ends in a pointless `install`. Two prefixes are
  * ambiguous, so doctor names both and keeps the default rather than guessing
- * which install the operator meant.
+ * which install the operator meant. With none of ours in force, the prefix of
+ * those that other entries stand before (`hidesOurs`) is it: those entries are
+ * then the ones doctor names.
  *
  * @param {string|null} asked the value of --prefix, or null when it was omitted.
  * @returns {{prefix:string, line:string|null}} `line` is the report line's body.
  */
 function adoptPrefix(asked, found) {
   if (asked) return { prefix: asked, line: null };
-  const prefixes = [...new Set(found.filter((r) => r.ours && r.prefix).map((r) => r.prefix))].sort();
+  const worn = (which) => [...new Set(found.filter((r) => r[which] && r.prefix).map((r) => r.prefix))].sort();
+  const prefixes = worn('ours').length ? worn('ours') : worn('hidesOurs');
   if (!prefixes.length) return { prefix: DEFAULT_PREFIX, line: null };
   if (prefixes.length === 1) {
     return prefixes[0] === DEFAULT_PREFIX
@@ -3644,9 +3656,11 @@ function guardsCure(copies, where = '') {
  * write; an operator who installed globally chose that and knows it.
  *
  * `shadowing`: the files whose entries of our names keep `install` from changing
- * what runs, for every unit it writes; empty when it would change one. `copies`: guardCopies.
+ * what runs, for every unit it writes; empty when it would change one. `refused`:
+ * refusedPrefix. `copies`: guardCopies. `hooksOff`: the file whose
+ * `disableAllHooks` is in force, null for none.
  */
-function nextStep(prefix, registeredHere, shadowing, copies) {
+function nextStep({ prefix, refused, registeredHere, shadowing, copies, hooksOff }) {
   // `registeredHere` is decided by findOurRegistrations: OURS, not merely
   // present — a name registered against another clone runs that clone's
   // servers, and `install` here is exactly what repoints it.
@@ -3654,7 +3668,7 @@ function nextStep(prefix, registeredHere, shadowing, copies) {
   // register: plain `install` would create `omelette-*` and leave the names
   // this run went looking for exactly as missing as it found them.
   if (!registeredHere && shadowing.length) return `edit ${shadowing.map(visible).join(' and ')}: the entries of our names there point at another place, and install does not change them`;
-  if (!registeredHere) return `omelette-fleet install${prefix === DEFAULT_PREFIX ? '' : ` --prefix ${visible(prefix)}`}`;
+  if (!registeredHere) return refused || installCommand(prefix);
   // `rules --hooks` records nothing in a guards.json that does not read and exits 1, so the file comes first.
   const fault = guardsFault();
   if (fault) return `${visible(fault)}: ${guardsCure(copies, ' in each project')}`;
@@ -4024,6 +4038,17 @@ async function probeUnit(unit, { cfg, env = process.env, log = () => {} }) {
 // terminal does nothing with doctor's, show's or rules' output (1.4.0 P3, D-2).
 
 /**
+ * An adopted prefix comes out of a file, .mcp.json included, and may be none
+ * `install` takes: what to do then, naming the entry it was read from and its
+ * file, in place of a command that would refuse. Null for any other prefix.
+ */
+function refusedPrefix(prefix, found, files) {
+  if (PREFIX_SHAPE.test(prefix)) return null;
+  const from = found.find((r) => (r.ours || r.hidesOurs) && r.prefix === prefix);
+  return `install takes no such prefix: rename the entry ${visible(from.name)} in ${visible(files[from.scope])} to letters, digits, dot, dash or underscore`;
+}
+
+/**
  * What the registry says about this unit — and whether it is even ours (see
  * findRegistration). A registration is called by the name it actually WEARS:
  * `<prefix>-<unit>` is what doctor went looking for, but a server of ours found
@@ -4034,11 +4059,11 @@ async function probeUnit(unit, { cfg, env = process.env, log = () => {} }) {
  * entry of another scope is sent to its file, which `files` holds by scope. An
  * entry that is not ours can hold a token anywhere in it: of that one the
  * command's file name is printed and how many arguments it has, never one of them.
+ * `refused` is refusedPrefix.
  */
-function mcpLine(name, prefix, reg, expected, files) {
+function mcpLine(name, prefix, reg, expected, files, refused) {
   const server = visible(reg ? reg.name : `${prefix}-${name}`);
-  // An adopted prefix comes out of a file, .mcp.json included: one word of the pasted command, whatever it holds.
-  if (!reg) return `${server} not registered — run: omelette-fleet install --units ${name}${prefix === DEFAULT_PREFIX ? '' : ` --prefix ${visible(shellWord(prefix))}`}`;
+  if (!reg) return `${server} not registered — ${refused || `run: ${installCommand(prefix, name)}`}`;
   const there = reg.exists ? '[file exists]' : '[FILE MISSING]';
   const file = files[reg.scope];
   if (reg.ours) return `${server} registered (${visible(reg.scope)}) → ${visible(reg.command)} ${visible(reg.target)} ${there}`;
@@ -4116,6 +4141,7 @@ async function cmdDoctor(argv) {
   // Where an entry `install` does not write stands, by scope: it writes the user's alone, and for no unit whose
   // vendor CLI is not found; with none found, every unit is asked about.
   const scopeFiles = { project: claude.path, '.mcp.json': mcpJson.path };
+  const refused = refusedPrefix(effective, found, { ...scopeFiles, user: claude.path });
   const installs = UNIT_ORDER.filter((n) => whichBin(resolveBin(UNITS[n])));
   const inTheWay = (installs.length ? installs : UNIT_ORDER).map((n) => { const r = regFor(n); return r && !r.ours ? scopeFiles[r.scope] : undefined; });
   const shadowing = inTheWay.every(Boolean) ? [...new Set(inTheWay)] : [];
@@ -4250,7 +4276,7 @@ async function cmdDoctor(argv) {
   // So does a registry that cannot be read: `install` refuses on that one.
   const next = refusal ? `${configCure()}, then run doctor again`
     : claude.unreadable ? `fix ${visible(claude.path)}, then run doctor again`
-      : nextStep(effective, registeredHere, shadowing, copies) || walls.next;
+      : nextStep({ prefix: effective, refused, registeredHere, shadowing, copies, hooksOff }) || walls.next;
   if (next) out(`next          ${next}`);
   out();
 
@@ -4336,7 +4362,7 @@ async function cmdDoctor(argv) {
     // A registration whose server file is gone cannot start at all — that is a
     // fault in its own right, however healthy the vendor CLI looks.
     if (reg && !reg.exists) problems.push(`the registered server file is missing${reg.ours ? ` (${visible(reg.target)})` : ''}`);
-    out(`  mcp         ${!reg && claude.unreadable ? `${visible(`${effective}-${name}`)} not known — ${visible(claude.path)} cannot be read` : mcpLine(name, effective, reg, server, scopeFiles)}`);
+    out(`  mcp         ${!reg && claude.unreadable ? `${visible(`${effective}-${name}`)} not known — ${visible(claude.path)} cannot be read` : mcpLine(name, effective, reg, server, scopeFiles, refused)}`);
     out(`  status feed ${cfg.values.status ? '' : '(disabled in config) '}${home.writable ? `${home.dir} is writable` : `${home.dir} is NOT writable — ${home.error}`}`);
     if (!refusal) out(`  results     ${cfg.values.results
       ? `${join(cfg.home, 'results', name)} · keep ${cfg.values.resultsKeep} · max ${fmtBytes(cfg.values.resultsMaxBytes)}`
