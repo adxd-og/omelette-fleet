@@ -131,7 +131,7 @@ test("a strike closed and joined to `superseded by` with the register's own sepa
     return p.read('.omelette/decisions.md').split('\n').length - 1;
   };
   const struck = R.replace(': ', ': ~~');
-  for (const held of [`${struck}~~ · superseded by B`, `${struck}~~ • Superseded by: B`, `${struck}~~ — superseded by B`, `${struck}~~ → superseded by B`, `${struck}~~: **superseded by B**`]) assert.equal(sweep(`- 2026-11-01 · lane · ${held}`), 1, held);
+  for (const held of [`${struck}~~ · superseded by B`, `${struck}~~ • Superseded by: B`, `${struck}~~ — superseded by B`, `${struck}~~ → superseded by B`, `${struck}~~: **superseded by B**`, `${struck}~~ -> [superseded by B]`]) assert.equal(sweep(`- 2026-11-01 · lane · ${held}`), 1, held);
   // Another word before it, or a strike over a part of the ruling, is no strike of it.
   for (const live of [`${struck}~~ · now superseded by B`, `${R.replace('old', '~~old~~ · new')}`]) assert.equal(sweep(`- 2026-11-01 · lane · ${live}`), 2, live);
 });
