@@ -279,7 +279,7 @@ Without `claude` in `PATH`, `uninstall` prints its commands and changes nothing;
 
 ```bash
 omelette-fleet update          # fast-forward this checkout
-omelette-fleet update --check  # report only; exit 3 = an update is available
+omelette-fleet update --check  # report only; exit 3 = an update is available, 0 = none or the check is off, 1 = it cannot tell
 ```
 
 - **Restart Claude Code afterwards.** The unit servers are spawned per session and there is no daemon. A running session keeps the code it started with until you restart it.

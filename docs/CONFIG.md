@@ -710,7 +710,7 @@ The answer is cached in `<home>/update-check.json`, written atomically with mode
 
 Precedence is deliberately asymmetric. The environment variable is the hard switch, set on the machine outside every project, and it can only *disable*; the config key is the soft one. So `"updateCheck": false` in the file turns the check off everywhere, and `OMELETTE_UPDATE_CHECK=0` turns it off even where the file says `true` — but `OMELETTE_UPDATE_CHECK=1` does not turn a disabled config back on.
 
-With the check off, `doctor` prints `latest check disabled` and `omelette-fleet update` still works: the release number is advisory, and it is `git` that decides whether a checkout can be fast-forwarded.
+With the check off, `doctor` prints `latest check disabled` (on a config that cannot be read, which may switch it off, it asks nobody and prints `latest check skipped — the fleet config cannot be read`) and `omelette-fleet update` still works: the release number is advisory, and it is `git` that decides whether a checkout can be fast-forwarded.
 
 ## The fleet pane mod
 

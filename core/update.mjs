@@ -29,7 +29,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { closeSync, existsSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fleetHome, fleetSettings } from './config.mjs';
 import { makeFleetHome, readRegularFile } from './status.mjs';
@@ -230,7 +230,8 @@ function writeCache(file, data) {
  * the previous answer and returns it, with `error` beside it — a rate limit at
  * 09:00 must not cost the answer that was already good at 08:00. `ttlMs` 0 asks
  * every time and wants the live answer: its failure is `latest: null`, and
- * leaves the file alone.
+ * leaves the file alone. Under a home that is not an absolute path there is no
+ * cache to read or write: it would lie in whatever directory this was started in.
  *
  * @param {{home?:string, current:string, ttlMs?:number, fetchImpl?:Function,
  *          now?:(()=>number)|number, timeoutMs?:number, userAgent?:string}} o
@@ -242,12 +243,12 @@ export async function cachedCheck({
 } = {}) {
   try {
     const dir = home || fleetHome();
-    const file = join(dir, CHECK_FILE);
+    const file = isAbsolute(dir) ? join(dir, CHECK_FILE) : null;
     const at = typeof now === 'function' ? Number(now()) : (Number.isFinite(now) ? Number(now) : Date.now());
     const stamp = Number.isFinite(at) ? at : Date.now();
     const ttl = Number.isFinite(Number(ttlMs)) ? Number(ttlMs) : DEFAULT_TTL_MS;
 
-    const cached = readCache(file);
+    const cached = file && readCache(file);
     // A cache stamped in the future (a clock that moved) is stale, not eternal.
     const within = (since, ms) => since !== null && stamp >= since && stamp - since < ms;
     const answer = (held) => ({
@@ -266,7 +267,7 @@ export async function cachedCheck({
     try {
       fresh = await checkLatest({ current, fetchImpl, timeoutMs, userAgent });
     } catch (e) {
-      if (!(ttl > 0)) throw e;
+      if (!(ttl > 0) || !file) throw e;
       // Read again: another server may have got its answer while this one waited.
       const held = readCache(file);
       if (held && within(held.checkedAt, ttl)) return answer(held);
@@ -275,7 +276,7 @@ export async function cachedCheck({
       if (!held || !held.latest) throw e;
       return { ...answer(held), error: (e && e.message) || String(e) };
     }
-    writeCache(file, { checkedAt: stamp, latest: fresh.latest, url: fresh.url });
+    if (file) writeCache(file, { checkedAt: stamp, latest: fresh.latest, url: fresh.url });
     return { ...fresh, cached: false };
   } catch (e) {
     return { current, latest: null, behind: false, error: (e && e.message) || String(e) };

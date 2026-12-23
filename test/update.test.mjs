@@ -7,7 +7,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -300,4 +300,25 @@ test('cachedCheck: a failure does not replace the answer another process wrote w
   const r = await cachedCheck({ home: dir, current: '0.1.0', now: DAY, fetchImpl: async () => { writeFileSync(cacheFile(dir), good); throw new Error('offline'); } });
   assert.equal(r.latest, '5.0.0');
   assert.equal(readFileSync(cacheFile(dir), 'utf8'), good);
+});
+
+test('under a home that is not an absolute path nothing is cached: no file is read or written in the directory the check runs in', async () => {
+  const dir = home();
+  const planted = JSON.stringify({ checkedAt: Date.now(), latest: '0.0.1' });
+  mkdirSync(join(dir, 'fleet'));
+  writeFileSync(cacheFile(join(dir, 'fleet')), planted);
+  const cwd = process.cwd();
+  process.chdir(dir);
+  try {
+    for (const rel of ['fleet', '~/.omelette']) {
+      for (const ttlMs of [0, undefined]) {
+        assert.equal((await cachedCheck({ home: rel, current: '1.0.0', ttlMs, fetchImpl: fakeFetch() })).latest, '9.9.9', rel);
+        assert.equal((await cachedCheck({ home: rel, current: '1.0.0', ttlMs, fetchImpl: async () => { throw new Error('offline'); } })).error, 'offline');
+      }
+    }
+    assert.deepEqual(readdirSync(dir, { recursive: true }).sort(), ['fleet', join('fleet', 'update-check.json')]);
+    assert.equal(readFileSync(cacheFile(join(dir, 'fleet')), 'utf8'), planted);
+  } finally {
+    process.chdir(cwd);
+  }
 });

@@ -2265,8 +2265,9 @@ async function cmdUpdate(argv) {
     const seen = new Set();
     for (const r of rulesReport(version)) {
       const key = realOrSelf(r.path);
-      if (r.state !== 'ours' || !r.behind || seen.has(key)) continue;
+      if (r.state !== 'ours' || !(r.behind || r.newer) || seen.has(key)) continue;
       seen.add(key);
+      if (r.newer) { out(`rules file ${r.path} is v${r.newer}, newer than this install (v${version})`); continue; }
       out(`rules file ${r.path} is v${r.version} (this install is v${version}) — refresh: ${refreshCommand('rules', r.scope)}`);
     }
     // One line per SCOPE and kind, not per file: the files of a kind are
@@ -2282,8 +2283,9 @@ async function cmdUpdate(argv) {
       for (const r of dirReport(kind, version)) {
         const key = realOrSelf(r.dir);
         const partial = r.state === 'partial';
-        if (!(partial || (r.state === 'ours' && r.behind)) || seen.has(key)) continue;
+        if (!(partial || (r.state === 'ours' && (r.behind || r.newer))) || seen.has(key)) continue;
         seen.add(key);
+        if (r.newer) { out(`${KINDS[kind].noun} files under ${r.dir}: v${r.newer}, newer than this install (v${version})`); continue; }
         const missing = partial ? ` (${r.total - r.present} of ${r.total} missing)` : '';
         out(`${KINDS[kind].noun} files under ${r.dir} are v${r.version} (this install is v${version}) — refresh: ${refreshCommand(kind, r.scope)}${missing}`);
       }
@@ -2300,7 +2302,9 @@ async function cmdUpdate(argv) {
     out(' find nothing there. A git clone updates itself with this command.)');
     if (!checkOnly) rulesHints(current);
     out('Restart Claude Code afterwards to load the new servers.');
-    return checkOnly && remote && remote.behind ? 3 : 0;
+    // The release is all --check has to go by here: with no answer, 0 would say there is no update.
+    if (!checkOnly || !remote) return 0;
+    return !remote.latest ? 1 : remote.behind ? 3 : 0;
   }
 
   const gitBin = whichBin('git');
@@ -2331,14 +2335,19 @@ async function cmdUpdate(argv) {
     err(`omelette-fleet update: git fetch origin failed (exit ${fetched.code}): ${lastLine(fetched) || 'no output'}`);
     return 1;
   }
-  const counted = await runGit(gitBin, root, ['rev-list', '--count', `HEAD..origin/${branch}`]);
-  const behind = Number(firstLine(counted.stdout));
-  if (counted.code !== 0 || !Number.isFinite(behind)) {
-    err(`omelette-fleet update: git rev-list HEAD..origin/${branch} failed (exit ${counted.code}): ${lastLine(counted) || 'no output'}`);
-    return 1;
-  }
+  /** How many commits `range` holds, or null with git's own words said. */
+  const commitsIn = async (range) => {
+    const counted = await runGit(gitBin, root, ['rev-list', '--count', range]);
+    const n = Number(firstLine(counted.stdout));
+    if (counted.code === 0 && Number.isFinite(n)) return n;
+    err(`omelette-fleet update: git rev-list ${range} failed (exit ${counted.code}): ${lastLine(counted) || 'no output'}`);
+    return null;
+  };
+  const behind = await commitsIn(`HEAD..origin/${branch}`);
+  const own = behind === null ? null : await commitsIn(`origin/${branch}..HEAD`);
+  if (own === null) return 1;
   if (behind === 0) {
-    out(`already up to date — HEAD matches origin/${branch}.`);
+    out(`already up to date — ${own === 0 ? `HEAD matches origin/${branch}` : `not behind origin/${branch}, ${own} commit(s) of its own`}.`);
     if (!checkOnly) rulesHints(current);
     return 0;
   }
@@ -2352,6 +2361,8 @@ async function cmdUpdate(argv) {
   const pull = await runGit(gitBin, root, ['pull', '--ff-only', 'origin', branch]);
   if (pull.code !== 0) {
     err(`omelette-fleet update: git pull --ff-only origin ${branch} failed (exit ${pull.code}): ${lastLine(pull) || 'no output'}`);
+    // Without commits of its own the branch can be fast-forwarded: a lock, a full disk or a hook stopped it, and git's line says which.
+    if (own === 0) { err('nothing was changed.'); return 1; }
     err(`This checkout has diverged from origin/${branch} — a fast-forward is not possible, and`);
     err('nothing was changed. Inspect it and reconcile by hand:');
     err(`  git -C ${root} log --oneline HEAD...origin/${branch}`);
@@ -2363,12 +2374,15 @@ async function cmdUpdate(argv) {
   out(`pulled        ${current} → ${after}${after === current ? ' (version unchanged)' : ''}`);
   // Registrations are absolute paths that a pull does not move — the only thing
   // worth saying is when one of them no longer points at a file that exists.
-  const claude = readClaudeConfig();
-  const missing = UNIT_ORDER.filter((n) => {
-    const reg = findRegistration(claude.config, `${DEFAULT_PREFIX}-${n}`, join(root, 'servers', `${n}.mjs`));
-    return reg && !reg.exists;
-  });
-  if (missing.length) out(`The registered server file is missing for: ${missing.join(', ')} — run \`omelette-fleet install\`.`);
+  // Found by where they point, as doctor finds them: any prefix.
+  const missing = findOurRegistrations(
+    readClaudeConfig().config, readProjectMcp().config,
+    Object.fromEntries(UNIT_ORDER.map((n) => [n, join(root, 'servers', `${n}.mjs`)])),
+  ).filter((r) => r.ours && !r.exists);
+  if (missing.length) {
+    const runs = new Set(missing.map(({ prefix }) => `\`omelette-fleet install${!prefix || prefix === DEFAULT_PREFIX ? '' : ` --prefix ${visible(prefix)}`}\``));
+    out(`The registered server file is missing for: ${missing.map((r) => visible(r.name)).join(', ')} — run ${[...runs].join(' and ')}.`);
+  }
   // The pull may have brought a newer rules text with it — compare against what
   // is installed NOW, not against the version this command started at.
   rulesHints(after);

@@ -3733,6 +3733,65 @@ test('a name an object inherits is an unknown unit or command: the usual error, 
   assert.equal(cli(['help', 'set'], { dir }).out, cli(['set', '--help'], { dir }).out);
 });
 
+function npmRoot(version, answer) {
+  const root = mkdtempSync(join(tmpdir(), 'omelette-npm-'));
+  writePkg(root, version);
+  const preload = join(root, 'fetch.mjs');
+  writeFileSync(preload, `globalThis.fetch = async () => { ${answer}; };\n`);
+  return { OMELETTE_PKG_ROOT: root, OMELETTE_UPDATE_CHECK: '1', NODE_OPTIONS: `--import=${preload}` };
+}
+
+test('update --check (npm): exit 1 while the latest release is unknown, 3 and 0 once it is known, 0 with the check switched off', () => {
+  const dir = home();
+  const release = (v) => `return { ok: true, status: 200, json: async () => ({ tag_name: 'v${v}' }) }`;
+  const code = (args, env) => cli(['update', ...args], { dir, env }).code;
+  const unknown = npmRoot('0.1.0', "throw new Error('no network')");
+  assert.match(cli(['update', '--check'], { dir, env: unknown }).out, /^latest {8}unknown \(no network\)$/m);
+  assert.equal(code(['--check'], unknown), 1);
+  assert.equal(code([], unknown), 0, 'without --check nobody asked for the answer by exit code');
+  assert.equal(code(['--check'], { ...unknown, OMELETTE_UPDATE_CHECK: '0' }), 0);
+  assert.equal(code(['--check'], npmRoot('0.1.0', release('0.2.0'))), 3);
+  assert.equal(code(['--check'], npmRoot('0.2.0', release('0.2.0'))), 0);
+});
+
+test('update (git): a checkout with commits of its own is not said to match, and a pull that fails without them is not said to have diverged', { skip: !gitAvailable && 'git is not installed' }, () => {
+  const fx = gitFixture();
+  const dir = home();
+  const env = { OMELETTE_PKG_ROOT: fx.clone };
+  writeFileSync(join(fx.clone, 'servers', 'codex.mjs'), '// a local fix\n');
+  git(fx.clone, ['commit', '-am', 'local work']);
+  const ahead = cli(['update'], { dir, env });
+  assert.equal(ahead.code, 0, ahead.err);
+  assert.match(ahead.out, /^already up to date — not behind origin\/main, 1 commit\(s\) of its own\.$/m);
+  assert.doesNotMatch(ahead.out, /HEAD matches/);
+
+  const other = gitFixture();
+  bump(other.work, '0.2.0');
+  writeFileSync(join(other.clone, '.git', 'index.lock'), '');
+  const locked = cli(['update'], { dir, env: { OMELETTE_PKG_ROOT: other.clone } });
+  assert.equal(locked.code, 1, locked.out);
+  assert.match(locked.err, /git pull --ff-only origin main failed \(exit \d+\): \S/);
+  assert.match(locked.err, /^nothing was changed\.$/m);
+  assert.doesNotMatch(locked.err, /diverged|reconcile/);
+  assert.equal(pkgVersion(other.clone), '0.1.0');
+});
+
+test('update (git): after the pull, a registration of ours whose server file went away is named under any prefix, with the command that registers it', { skip: !gitAvailable && 'git is not installed' }, () => {
+  const fx = gitFixture();
+  const dir = home();
+  writeFileSync(join(dir, '.claude.json'), JSON.stringify({ mcpServers: {
+    'orion-codex': { command: 'node', args: [join(fx.clone, 'servers', 'codex.mjs')] },
+    'omelette-grok': { command: 'node', args: ['/elsewhere/servers/grok.mjs'] },
+  } }));
+  rmSync(join(fx.work, 'servers', 'codex.mjs'));
+  bump(fx.work, '0.2.0');
+  const r = cli(['update'], { dir, env: { OMELETTE_PKG_ROOT: fx.clone } });
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(r.out.split('\n').filter((l) => l.includes('server file is missing')),
+    ['The registered server file is missing for: orion-codex — run `omelette-fleet install --prefix orion`.']);
+});
+
+/** Every managed file of a project at `version`, by path under `.claude`. */
 const managedAt = (version) => ({
   'rules/omelette-fleet.md': MARKED_RULES(version, 'theirs\n'),
   ...Object.fromEntries(['omelette-coder', 'omelette-coder-medium', 'omelette-coder-hard', 'omelette-tester', 'omelette-reviewer'].map((n) => [`agents/${n}.md`, MARKED_AGENT(version, n)])),
