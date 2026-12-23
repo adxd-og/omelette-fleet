@@ -765,7 +765,7 @@ async function reproOnce(ctx, { prompt, cwd, requested }) {
     clear = () => clearRun({ wrapper, env: childEnv, paths: [run.clone, run.tmp] });
     // The commands' PATH: the server's own holds entries the profile does not read, and npm's search for `sh` ends at one.
     // Vibe's alone: the helpers above run on childEnv's.
-    const commandPath = pathEnv({ home, tmproot: realpathSync(tmpdir()) });
+    const commandPath = pathEnv({ home, tmproot: realpathSync(tmpdir()), denied: [run.top, ctx.home] });
     // A process a command backgrounded must not outlive the call and wait for the next run.
     const res = await ctx.spawn({ args, cwd: run.clone, extraEnv: { ...extraEnv, ...commandPath }, hardKillMs: ctx.cfg.reproTimeoutS * 1000, killGroupOnExit: true });
     // A command that swapped the clone or tmp for a link would point the adapter's chmod and git at the operator's files.

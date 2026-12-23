@@ -6,11 +6,17 @@
  */
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { sandboxPath } from '../core/seatbelt.mjs';
+import { createUnitRuntime } from '../core/unit.mjs';
 import { pathWithoutDenied, testPath } from '../units/gemini/test-run.mjs';
+import mistral from '../units/mistral/adapter.mjs';
 
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const BASE = realpathSync(mkdtempSync(join(tmpdir(), 'honest-path-')));
 after(() => rmSync(BASE, { recursive: true, force: true }));
 
@@ -65,4 +71,67 @@ test('an entry in another per-user temp area is left off both PATHs, by its spel
   const inherited = [tools, viaVar, '/usr/sbin'].join(':');
   assert.equal(pathWithoutDenied(inherited, { tmproot: T, home }), '/usr/sbin');
   assert.equal(testPath({ program: '/usr/bin/true', home, inherited, tmproot: T }), '/usr/bin:/usr/sbin:/bin');
+});
+
+// The release review of 1.19.0: a link in a denied directory spelled through another link, and the two places both profiles deny besides.
+test('sandboxPath and pathWithoutDenied drop an entry whose directory resolves into a denied place, though its spelling and its own target lie in none', { skip: process.platform !== 'darwin' }, () => {
+  const shared = mkdtempSync('/private/tmp/honest-path-');
+  after(() => rmSync(shared, { recursive: true, force: true }));
+  symlinkSync('/usr/sbin', join(shared, 'tools'));
+  const viaTmp = join(shared, 'tools').replace(/^\/private/, '');
+  assert.equal(sandboxPath({ dirs: [], home: join(BASE, 'no-home'), inherited: [viaTmp, '/usr/libexec'].join(':'), tmproot: join(BASE, 'no-T') }), '/usr/libexec:/usr/bin:/bin');
+  assert.equal(pathWithoutDenied([viaTmp, '/usr/libexec'].join(':'), { tmproot: join(BASE, 'no-T'), home: join(BASE, 'no-home') }), '/usr/libexec');
+  // The home itself in such a place, spelled through /tmp: its own directories stay.
+  const home = join(shared, 'home');
+  mkdirSync(join(home, 'bin'), { recursive: true });
+  const homeBin = join(home, 'bin').replace(/^\/private/, '');
+  assert.equal(pathWithoutDenied(homeBin, { tmproot: join(BASE, 'no-T'), home }), homeBin);
+});
+
+test('sandboxPath drops an entry in a directory of `denied`, given or resolved; its own `dirs` stay', () => {
+  const D = join(BASE, 'denied');
+  mkdirSync(D);
+  symlinkSync('/usr/share', join(D, 'out'));
+  // BASE is a denied place itself, so what these rows prove is told by system directories alone.
+  const path = (denied, inherited, dirs = []) => sandboxPath({ dirs, home: join(BASE, 'no-home'), inherited: inherited.join(':'), tmproot: join(BASE, 'no-T'), denied });
+  assert.equal(path(['/usr/share'], ['/usr/share', '/usr/share/man', '/usr/lib'], ['/usr/share/x']), '/usr/share/x:/usr/lib:/usr/bin:/bin');
+  assert.equal(path([join(D, 'out')], ['/usr/share', '/usr/lib']), '/usr/lib:/usr/bin:/bin', 'a denied directory given through a link');
+  assert.equal(path([], ['/usr/share', '/usr/lib']), '/usr/share:/usr/lib:/usr/bin:/bin');
+});
+
+const inDeniedPlace = ['/private/tmp', '/private/var/', '/Volumes', '/Users/Shared', realpathSync(tmpdir())].some((d) => realpathSync(ROOT).startsWith(d));
+test('mistral_security_repro keeps the reviewed work tree and the fleet home off the commands\' PATH', { skip: (process.platform !== 'darwin' && 'macOS only') || (inDeniedPlace && 'the checkout lies in a place the profile denies whole'), timeout: 30_000 }, async () => {
+  // Every temp directory is a denied place already: these two lie in the checkout, in the directory it ignores.
+  const own = join(ROOT, '.omelette');
+  mkdirSync(own, { recursive: true });
+  const here = realpathSync(mkdtempSync(join(own, 'honest-path-')));
+  try {
+    const [work, fleet, kept] = ['work', 'fleet', 'kept'].map((n) => join(here, n));
+    for (const d of [join(work, 'bin'), join(fleet, 'bin'), kept]) mkdirSync(d, { recursive: true });
+    const inWork = (...args) => execFileSync('/usr/bin/git', ['-c', 'user.email=t@example.invalid', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd: work, timeout: 5_000 });
+    writeFileSync(join(work, 'README.md'), 'one\n');
+    inWork('init', '-q');
+    inWork('add', '-A');
+    inWork('commit', '-qm', 'one');
+    let seen = null;
+    const stopped = {
+      ...mistral,
+      tools: mistral.tools.map((t) => (t.run ? { ...t, run: (a, ctx) => t.run(a, { ...ctx, spawnSync: () => ({ status: 0, stderr: '' }), spawn: async (o) => { seen = o; throw new Error('stopped here'); } }) } : t)),
+    };
+    const put = { OMELETTE_ALLOW_REPRO: '1', HOME: '/private/etc', PATH: [join(work, 'bin'), join(fleet, 'bin'), kept, '/usr/bin', '/bin'].join(':') };
+    const saved = Object.fromEntries(Object.keys(put).map((k) => [k, process.env[k]]));
+    const rt = createUnitRuntime(stopped, { env: { PATH: put.PATH, HOME: put.HOME, OMELETTE_HOME: fleet, VIBE_BIN: '/usr/bin/true' }, onResult: () => {} });
+    Object.assign(process.env, put);
+    let r;
+    try {
+      r = await rt.callTool('mistral_security_repro', { prompt: 'reproduce', cwd: work });
+    } finally {
+      for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    }
+    assert.ok(seen, r.text);
+    assert.equal(seen.extraEnv.OMELETTE_REPRO_PATH, [dirname(realpathSync(process.execPath)), kept, '/usr/bin', '/bin'].join(':'));
+  } finally {
+    rmSync(here, { recursive: true, force: true });
+    try { rmdirSync(own); } catch { /* not empty: the checkout's own */ }
+  }
 });

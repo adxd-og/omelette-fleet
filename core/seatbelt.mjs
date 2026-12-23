@@ -25,7 +25,7 @@
  */
 import { accessSync, constants, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 
 /** The Seatbelt front end a unit runs a command under a profile with. */
 export const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
@@ -171,24 +171,29 @@ export function deniedPlace(path, tmproot) {
  * (npm's spawn of `sh` failed with the operator's own PATH), and a same-named file in a denied place shadows the one
  * after it. In order, duplicates dropped (the first wins): each of `dirs` as given, even under the home — what the
  * profile re-allows there is the caller's to know; each entry of `inherited` that is absolute and resolves, kept as
- * spelled only when neither its spelling nor its real path is the home (as given and resolved) or under it, nor in a
- * denied place (deniedPlace); then `/usr/bin` and `/bin`. A convenience, never a permission: the profile alone decides
- * what is read.
- * @param {{dirs: string[], home: string, inherited?: string, tmproot?: string}} o
+ * spelled only when none of its spelling, its real path and its own name in its real directory (`/tmp/<link>` is
+ * `/private/tmp/<link>`, wherever that link leads) is the home or a directory of `denied` (each as given and resolved),
+ * under one, or in a denied place (deniedPlace); then `/usr/bin` and `/bin`. `denied` is what else the caller's profile
+ * denies reading: the reviewed work tree and the fleet home. A convenience, never a permission: the profile alone
+ * decides what is read.
+ * @param {{dirs: string[], home: string, inherited?: string, tmproot?: string, denied?: string[]}} o
  * @returns {string}
  */
-export function sandboxPath({ dirs, home, inherited = process.env.PATH || '', tmproot = realpathSync(tmpdir()) }) {
-  const homes = [home];
-  try { homes.push(realpathSync(home)); } catch { /* the spelling alone */ }
-  const unread = (p) => homes.some((h) => within(p, h)) || deniedPlace(p, tmproot) !== null;
+export function sandboxPath({ dirs, home, inherited = process.env.PATH || '', tmproot = realpathSync(tmpdir()), denied = [] }) {
+  const closed = [];
+  for (const d of [home, ...denied]) {
+    closed.push(d);
+    try { closed.push(realpathSync(d)); } catch { /* the spelling alone */ }
+  }
+  const unread = (p) => closed.some((d) => within(p, d)) || deniedPlace(p, tmproot) !== null;
   const path = [];
   const add = (d) => { if (!path.includes(d)) path.push(d); };
   for (const d of dirs) add(d);
   for (const entry of String(inherited).split(':')) {
     if (!entry || !isAbsolute(entry)) continue;
-    let real;
-    try { real = realpathSync(entry); } catch { continue; }
-    if (!unread(entry) && !unread(real)) add(entry);
+    let resolved;
+    try { resolved = [realpathSync(entry), join(realpathSync(dirname(entry)), basename(entry))]; } catch { continue; }
+    if (![entry, ...resolved].some(unread)) add(entry);
   }
   add('/usr/bin');
   add('/bin');
@@ -199,8 +204,8 @@ export function sandboxPath({ dirs, home, inherited = process.env.PATH || '', tm
  * The wrapper's OMELETTE_REPRO_PATH: sandboxPath with the real directory of the server's node first (by default the node
  * this process runs on, as nodeEnv's), which NODE re-allows wherever it lies.
  */
-export function pathEnv({ home, tmproot, inherited, binary = realpathSync(process.execPath) }) {
-  return { OMELETTE_REPRO_PATH: sandboxPath({ dirs: [dirname(binary)], home, inherited, tmproot }) };
+export function pathEnv({ home, tmproot, inherited, binary = realpathSync(process.execPath), denied }) {
+  return { OMELETTE_REPRO_PATH: sandboxPath({ dirs: [dirname(binary)], home, inherited, tmproot, denied }) };
 }
 
 /**

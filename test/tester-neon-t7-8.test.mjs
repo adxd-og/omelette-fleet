@@ -444,6 +444,18 @@ test('runTestCommand hands ctx.spawn the run\'s clone as cwd, its tmp as HOME an
   } finally { w.done(); }
 });
 
+test('runTestCommand keeps the reviewed work tree and the fleet home off the test command\'s PATH', async () => {
+  const w = pureWorld();
+  const saved = process.env.PATH;
+  try {
+    const ctx = fakeCtx();
+    // System directories stand in for both: a temp one is a denied place already.
+    process.env.PATH = '/usr/share:/usr/lib:/usr/sbin';
+    await runTestCommand(ctx, { ...w.run, top: '/usr/share' }, { args: [node(), 'x.mjs'], round: 1, timeoutMs: 4321, reach: w.reach, home: w.home, fleet: '/usr/lib' });
+    assert.equal(ctx.seen.extraEnv.PATH, `${dirname(node())}:/usr/sbin:/usr/bin:/bin`);
+  } finally { process.env.PATH = saved; w.done(); }
+});
+
 test('profileBArgs: a -D for each parameter profile B reads, every path resolved, then -p the text of repro.sb read at start', () => {
   const w = pureWorld();
   try {

@@ -668,9 +668,11 @@ export function pathWithoutDenied(inherited, { tmproot = realpathSync(tmpdir()),
   return String(inherited ?? '').split(':').filter((entry) => {
     if (!entry || !isAbsolute(entry)) return true;
     let real;
-    try { real = realpathSync(entry); } catch { return !under(entry); }
-    if (home !== null && within(real, realHome) && (spelledInHome(entry) || !under(entry))) return true;
-    return !under(entry) && !under(real);
+    let own; // its own name in its real directory: `/tmp/<link>` is `/private/tmp/<link>`, wherever that link leads
+    try { [real, own] = [realpathSync(entry), join(realpathSync(dirname(entry)), basename(entry))]; } catch { return !under(entry); }
+    const spelledUnder = under(entry) || (under(own) && !spelledInHome(own));
+    if (home !== null && within(real, realHome) && (spelledInHome(entry) || !spelledUnder)) return true;
+    return !spelledUnder && !under(real);
   }).join(':');
 }
 
@@ -680,13 +682,13 @@ export function pathWithoutDenied(inherited, { tmproot = realpathSync(tmpdir()),
  * — programDirs' resolved directories the program needs (node's `bin` for
  * nvm's npm), taken even under the home: the reach re-allows them; the entries
  * of `inherited` that lie neither under the home nor in a place the test
- * profile denies reading; then `/usr/bin` and `/bin`. Nothing else under the
- * home is searched.
- * @param {{program: string, home: string, inherited?: string, extra?: string[], tmproot?: string}} o `program` the absolute path the runner executes
+ * profile denies reading, `denied` (the work tree, the fleet home) among them;
+ * then `/usr/bin` and `/bin`. Nothing else under the home is searched.
+ * @param {{program: string, home: string, inherited?: string, extra?: string[], tmproot?: string, denied?: string[]}} o `program` the absolute path the runner executes
  * @returns {string}
  */
-export function testPath({ program, home, inherited, extra = [], tmproot }) {
-  return sandboxPath({ dirs: [dirname(program), ...extra], home, inherited, tmproot });
+export function testPath({ program, home, inherited, extra = [], tmproot, denied }) {
+  return sandboxPath({ dirs: [dirname(program), ...extra], home, inherited, tmproot, denied });
 }
 
 const INVISIBLE_ALL = new RegExp(INVISIBLE_CHARS.source, 'gu');
@@ -814,7 +816,7 @@ export async function runTestCommand(ctx, run, { args, round, timeoutMs, reach, 
     r = await ctx.spawn({
       args,
       cwd: run.clone,
-      extraEnv: { ...NO_XDG, HOME: run.tmp, TMPDIR: run.tmp, PATH: testPath({ program: args[0], home, extra: pathDirs }) },
+      extraEnv: { ...NO_XDG, HOME: run.tmp, TMPDIR: run.tmp, PATH: testPath({ program: args[0], home, extra: pathDirs, denied: [run.top, fleet] }) },
       hardKillMs: timeoutMs,
       killGroupOnExit: true,
       outFd,
