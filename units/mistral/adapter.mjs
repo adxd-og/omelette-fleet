@@ -485,7 +485,7 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
   else if (res.killed) r = withPartial(r, partialMark('mistral', 'killed', { after: timeoutS ?? '?', ...key }));
   else if (exp.outcome === 'deadline') {
     r = withPartial(r, partialMark('mistral', 'deadline', { limit: timeoutS - 15, ...key }));
-  } else if (res.code !== 0) r = withPartial(r, partialMark('mistral', 'exited', { code: res.code }));
+  } else if (res.code !== 0) r = withPartial(r, partialMark('mistral', 'exited', res));
   if (res.capped) r = withPartial(r, partialMark('mistral', 'capped', { outputCap }));
 
   const refusal = (message, how, status) => {

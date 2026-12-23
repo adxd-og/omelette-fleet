@@ -282,7 +282,7 @@ import { statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { defineUnit } from '../../core/unit.mjs';
-import { releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
+import { endingOf, releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
 import { makeCatalog } from '../../core/catalog.mjs';
 import { artifactMiss, extractImagePath, newestImage, unfinishedRun } from '../../core/artifact.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
@@ -669,11 +669,9 @@ function grokAnswer({ stdout, code, killed }, jsonMode) {
   return { text, stop: printable(error ? s.stopReason || 'error' : s.stopReason), parsed: true, error: null, reported: error, usage: s.usage };
 }
 
-/** How a run that was not killed ended, for its error: the exit code, or the signal that ended it from outside. */
-const ending = ({ code, signal }) => (code === null && signal ? `grok was ended by ${signal}` : `grok exited ${code}`);
 /** The same with the last line of stderr, where the CLI says why. */
 const exitNote = (res) =>
-  `${ending(res)}: ${visible(String(res.stderr || '').trim().split('\n').at(-1).trim().slice(-500)) || '(no stderr)'}`;
+  `${endingOf('grok', res)}: ${visible(String(res.stderr || '').trim().split('\n').at(-1).trim().slice(-500)) || '(no stderr)'}`;
 
 /** A bare string when the text is all there is to say; the object shape when usage travels with it. */
 const answer = (text, usage) => (usage ? { text, usage } : text);
@@ -739,11 +737,9 @@ export function interpretGrok(res, { jsonMode, timeoutS, outputCap = GROK_OUTPUT
   if (code !== 0 && !out.trim()) throw new Error(exitNote(res));
   // A non-zero exit that still produced text: keep the text — the run is paid
   // for and it is usually the useful part — but mark it, in every mode, so it
-  // can never be read as a completed answer. A run an outside signal ended has
-  // no exit code: the signal's name is its stop reason.
+  // can never be read as a completed answer.
   // Marker order: text, early stop, exit, cap — as since 0.3.x.
-  const exitMarker = code === null && signal ? partialMark('grok', 'early', { stopReason: signal }) : partialMark('grok', 'exited', { code });
-  const exited = (r) => (code !== 0 ? withPartial(r, exitMarker) : r);
+  const exited = (r) => (code !== 0 ? withPartial(r, partialMark('grok', 'exited', { code, signal })) : r);
   if (a.error) throw new Error(`grok CLI error: ${a.error} — ${exitNote(res)}`);
   // Exit 0 with nothing on stdout: a silent run is a failed one, never an empty success.
   if (!a.parsed && !a.text) throw new Error(`grok produced no answer — ${exitNote(res)}`);

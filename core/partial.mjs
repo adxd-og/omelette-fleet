@@ -20,7 +20,8 @@ const KINDS = {
   deadline: ({ unit, limit, key = 'timeoutS' }) => `stopped at the ${limit}s time limit — treat the answer as partial; raise ${unit}.${key} in the fleet config`,
   // grok appends what the CLI had reported instead of the standard tail (adapter.mjs `cancelTail`).
   cancelled: ({ tail } = {}) => `cancelled by the client${tail || ' — treat the answer as partial'}`,
-  exited: ({ code }) => `CLI exited ${code} — treat the answer as partial`,
+  // A run an outside signal ended has no exit code: the signal is its stop reason.
+  exited: ({ code, signal }) => (code === null && signal ? KINDS.early({ stopReason: signal }) : `CLI exited ${code} — treat the answer as partial`),
   // gemini_test: a round's CLI failed (sign-in, quota, no envelope) after round 1, or in a round 1 that left files.
   stopped: ({ n }) => `CLI failed in round ${n} — treat the answer as partial`,
   early: ({ stopReason }) => `run ended early — stopReason=${stopReason}`,
@@ -44,7 +45,7 @@ export function partialMark(unit, kind, detail = {}) {
  * cancellation notes are prose, not markers; the flag on a cancelled deep
  * research report comes from the `cancelled` marker appended after its note).
  * `after` may be `?` (codex with no timeoutS) and `code` may be `null` (a
- * vendor child that died by an outside signal). A hard-kill or deadline marker
+ * vendor child that died by a signal the result does not name). A hard-kill or deadline marker
  * names a config key of the unit its prefix names (`\1`).
  */
 export const PARTIAL_MARK_RE = new RegExp(

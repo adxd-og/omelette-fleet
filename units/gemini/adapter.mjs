@@ -225,7 +225,7 @@
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { OUTPUT_CAP, releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
+import { OUTPUT_CAP, endingOf, releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
 // agy has no cwd flag of its own, so a caller's `cwd` reaches the run as the
 // SPAWN cwd alone — validated the way every other tool in the fleet does it.
 import { checkCwd } from '../../core/cwd.mjs';
@@ -601,7 +601,7 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
   if (fragmentOnly) {
     throw new Error(`agy output exceeded the ${outputCap} char cap and the answer envelope was lost — raise gemini.outputCap or narrow the task`);
   }
-  if (code !== 0 && !answer) throw new Error(`agy exited ${code}: ${stderrShown(safeErr) || '(no stderr)'}${ownListNote(safeErr, allow, acceptEdits)}`);
+  if (code !== 0 && !answer) throw new Error(`${endingOf('agy', res)}: ${stderrShown(safeErr) || '(no stderr)'}${ownListNote(safeErr, allow, acceptEdits)}`);
   // agy says the run did not finish cleanly (status) and/or the CLI exited
   // non-zero with text. Partial text is often the useful part, so keep it —
   // but never let the caller read it as a whole answer. Both are markers with
@@ -612,7 +612,7 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
     if (!answer) throw new Error(`agy run ended with no answer (status=${status})`);
     r = withPartial(r, partialMark('gemini', 'status', { status }));
   }
-  if (code !== 0 && answer) r = withPartial(r, partialMark('gemini', 'exited', { code }));
+  if (code !== 0 && answer) r = withPartial(r, partialMark('gemini', 'exited', res));
   // Exit 0 and SUCCESS, with the empty bucket in an error field: neither marker
   // above says the text is partial, so this one does, by the reason.
   if (r === result && result.exhausted) r = withPartial(r, partialMark('gemini', 'status', { status: 'quota exhausted' }));

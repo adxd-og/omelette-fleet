@@ -181,6 +181,9 @@ export function removeWorkDirs() {
   return n;
 }
 
+/** How a run of `cli` that was not killed ended, for its error: the exit code, or the signal that ended it from outside. */
+export const endingOf = (cli, { code, signal }) => (code === null && signal ? `${cli} was ended by ${signal}` : `${cli} exited ${code}`);
+
 /** Fleet-wide operator extension of the allowlist. */
 export const ENV_PASSTHROUGH_VAR = 'OMELETTE_ENV_PASSTHROUGH';
 

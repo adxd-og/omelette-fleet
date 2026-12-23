@@ -84,7 +84,7 @@ A run that had already produced text is **not** an error — except a codex turn
 | How the run ended | Text captured | `status` | `partial` | `detached` | Marker appended | Response sent |
 |---|---|---|---|---|---|---|
 | Clean end | yes | `"ok"` | — | — | none | yes |
-| Non-zero exit (not Gemini's quota message on stdout, with no envelope and at most 2048 bytes: that is the error) | yes | `"ok"` | `true` | — | `[<unit>: CLI exited <N> — treat the answer as partial]`; a Grok run ended by an outside signal: `[grok: run ended early — stopReason=<signal>]` | yes |
+| Non-zero exit (not Gemini's quota message on stdout, with no envelope and at most 2048 bytes: that is the error) | yes | `"ok"` | `true` | — | `[<unit>: CLI exited <N> — treat the answer as partial]`; a run ended by an outside signal: `[<unit>: run ended early — stopReason=<signal>]` | yes |
 | Non-zero exit, or any other failed run | none | `"error"` | — | — | none: the error text | yes, as an error |
 | Grok: exit 0 with no output | none | `"error"` | — | — | none: the error is `grok produced no answer — grok exited 0: <stderr's last line>` | yes, as an error |
 | Codex `turn.failed`, text or none — the vendor declared the turn failed and names the cause (a rejected model, an HTTP 400) | discarded | `"error"` | — | — | none: the error is `codex turn failed: <cause>` | yes, as an error |

@@ -97,6 +97,7 @@ import { checkCwd } from '../../core/cwd.mjs';
 import { PROFILE_NOT_LOADED, SANDBOX_EXEC, assertNodeReach, profileNotLoaded, profileRefusal, sandboxExecFound } from '../../core/seatbelt.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { endRun, sweepRuns } from '../../core/runs.mjs';
+import { endingOf } from '../../core/spawn.mjs';
 import { HARD_KILL_GRACE_MS, errorFieldsOf, holdsSignInUrl, isMessage, parseAgyResult, saysExhausted, saysSignIn } from './agy.mjs';
 import { slugOf } from './models.js';
 import {
@@ -460,7 +461,7 @@ export function readRound(res) {
     if (res.killed) return { ...none, end: 'hard-killed' };
     if (quota()) return { ...none, end: 'quota exhausted' };
     if (res.capped) return { ...none, end: CAPPED_FAILED };
-    return { ...none, end: `failed — agy exited ${res.code}: ${lastErrorLine(stderr)}` };
+    return { ...none, end: `failed — ${endingOf('agy', res)}: ${lastErrorLine(stderr)}` };
   }
   const id = typeof parsed.conversation_id === 'string' && CONVERSATION_ID.test(parsed.conversation_id) ? parsed.conversation_id : null;
   const got = { ...none, text: String(parsed.response ?? '').trim(), conversationId: id, denied: deniedNames(parsed.denied_actions) };

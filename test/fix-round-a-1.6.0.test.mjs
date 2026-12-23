@@ -211,6 +211,20 @@ test('A2: a vendor child killed by an outside signal (code null, killed false) â
   }
 });
 
+test('a run an outside signal ended names the signal, with an answer and without', () => {
+  const base = { stderr: '', code: null, signal: 'SIGTERM', killed: false, capped: false, cancelled: false };
+  const item = JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'answer' } });
+  const done = JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
+  const codex = extractResult({ ...base, stdout: `${item}\n${done}` }, { timeoutS: 600 });
+  const agy = interpretAgy({ ...base, stdout: JSON.stringify({ status: 'SUCCESS', response: 'answer' }) }, { timeoutS: 300 });
+  for (const [unit, r] of [['gemini', agy], ['codex', codex]]) {
+    assert.equal(r.text, `answer\n\n[${unit}: run ended early â€” stopReason=SIGTERM]`);
+    assert.equal(PARTIAL_MARK_RE.test(r.text), true, unit);
+  }
+  assert.throws(() => interpretAgy({ ...base, stdout: '' }, { timeoutS: 300 }), /agy was ended by SIGTERM: \(no stderr\)/);
+  assert.throws(() => extractResult({ ...base, stdout: '' }, { timeoutS: 600 }), /codex was ended by SIGTERM: \(no stderr\)/);
+});
+
 test('A3: the cancel alternative ends where the marker does', () => {
   assert.equal(PARTIAL_MARK_RE.test('[gemini: cancelled by the clientish]'), false);
   assert.equal(PARTIAL_MARK_RE.test('[gemini: cancelled by the client]'), true);

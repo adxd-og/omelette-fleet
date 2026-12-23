@@ -155,7 +155,7 @@ import { statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineUnit } from '../../core/unit.mjs';
-import { releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
+import { endingOf, releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
 import { makeCatalog } from '../../core/catalog.mjs';
 import { artifactMiss, extractImagePath, newestImage, unfinishedRun } from '../../core/artifact.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
@@ -347,14 +347,14 @@ export function extractResult(res, { timeoutS, capped = res.capped, outputCap = 
     // and "produced no answer" would send the operator after the wrong thing.
     if (capped) throw new Error(`codex output exceeded the ${outputCap} char cap and the final message was lost — raise codex.outputCap or narrow the task`);
     const tail = errors.at(-1) || res.stderr.trim().slice(-500) || '(no stderr)';
-    throw new Error(res.code === 0 ? `codex produced no answer: ${tail}` : `codex exited ${res.code}: ${tail}`);
+    throw new Error(res.code === 0 ? `codex produced no answer: ${tail}` : `${endingOf('codex', res)}: ${tail}`);
   }
   // The final agent_message is the answer; earlier ones are narration.
   let r = { text: messages.at(-1), usage, searches };
   if (!completed) r = withPartial(r, partialMark('codex', 'unfinished'));
   // A non-zero exit WITH an answer: keep the answer (the run is paid for and
   // the text is usually the useful part) but never let it read as a clean one.
-  if (res.code !== 0) r = withPartial(r, partialMark('codex', 'exited', { code: res.code }));
+  if (res.code !== 0) r = withPartial(r, partialMark('codex', 'exited', res));
   return cap(r);
 }
 
