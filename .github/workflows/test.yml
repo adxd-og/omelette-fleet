@@ -63,7 +63,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - run: npm install --global @anthropic-ai/claude-code@2.1.356
+      - run: npm install --global @anthropic-ai/claude-code@2.1.357
       - run: claude plugin test mods/omelette-fleet
         env:
           DISABLE_AUTOUPDATER: '1'
