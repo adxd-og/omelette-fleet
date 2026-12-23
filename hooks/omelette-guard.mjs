@@ -4211,7 +4211,7 @@ const LEDGER_NAME = /^ledger-.*\.md$/;
 const CURATED_BASH = (file) => `${file} is appended to, never rewritten; to replace it on purpose, move it first`;
 const CURATED_WRITE = (file) => `${file} is appended to, never rewritten: Edit for an in-place change (the harness checks it has not moved since your read), append otherwise; to replace it on purpose, move it first`;
 /** …of a git command that names one (NAMED_PATHS, 1.19.0): what git puts in its place, or takes away, is the committed file. */
-const CURATED_GIT = (file) => `${file} is appended to, never rewritten: its uncommitted lines would be lost — use Edit, or move it first`;
+const CURATED_GIT = (file) => `${file} is appended to, never rewritten: its uncommitted lines would be lost — commit them or use Edit, or move it first`;
 /** What a guard without core/ledger.mjs curates, said once on stderr. */
 const REGISTER_UNREAD = 'its register: redirect is not read, .omelette/decisions.md is curated alone';
 

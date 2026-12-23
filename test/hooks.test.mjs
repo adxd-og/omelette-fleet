@@ -1555,7 +1555,7 @@ function curatedProject() {
 const BASH_CURATED = (file) => `${file} is appended to, never rewritten; to replace it on purpose, move it first`;
 const WRITE_CURATED = (file) => `${file} is appended to, never rewritten: Edit for an in-place change (the harness checks it has not moved since your read), append otherwise; to replace it on purpose, move it first`;
 
-const GIT_CURATED = (file) => `${file} is appended to, never rewritten: its uncommitted lines would be lost — use Edit, or move it first`;
+const GIT_CURATED = (file) => `${file} is appended to, never rewritten: its uncommitted lines would be lost — commit them or use Edit, or move it first`;
 
 /** The main thread (no agent_type), a guarded role and a role nobody guards: the curated rule holds for all three. */
 const EVERY_AGENT = [undefined, 'omelette-coder', 'general-purpose'];
