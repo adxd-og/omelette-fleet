@@ -984,6 +984,11 @@ export const register: Register = (on, options) => {
   on('classic.SessionStart', async ($, e, next) => {
     const result = await next(e)
 
+    // A cleared conversation starts with no hold: the one before it was held for work that is gone from it.
+    if (options.handoffGate === true && e.source === 'clear' && e.agent_id === undefined) {
+      await endHold($, holdOf((await $.state.get(handoffHold)).value), await $.clock.now()).catch(() => undefined)
+    }
+
     if (e.agent_id !== undefined || result.additionalContext?.some(entry => entry.startsWith(HANDOFF_MARKER))) {
       return result
     }

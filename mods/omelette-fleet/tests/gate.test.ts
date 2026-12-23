@@ -486,6 +486,24 @@ describe('a plugin\'s compaction of the main conversation', () => {
   })
 })
 
+describe('a cleared conversation', () => {
+  test('it starts with no hold: a clear ends the one that stood; another start and a sub-agent\'s own leave it', GATE, async ($, on) => {
+    const session = mock.session(on)
+    world(on, { 'ledger-x.md': { text: ledger('main', STALE) } })
+    on('classic.SessionStart', () => ({}))
+    const start = (more: Record<string, unknown>) => $.classic.SessionStart({ cwd: CWD, ...more } as never)
+
+    for (let i = 0; i < 3; i += 1) expect(await $.session.compact(compact('auto'))).toEqual(SKIP)
+    await start({ source: 'resume' })
+    await start({ source: 'clear', agent_id: 'agent-c1', agent_type: 'omelette-coder' })
+    expect(await $.session.compact(compact('precompute')), 'the hold stands').toEqual(SKIP)
+    await start({ source: 'clear' })
+    expect(await $.session.compact(compact('precompute')), 'no hold').toEqual(COMPACTED)
+    expect(await $.session.compact(compact('auto')), 'a hold of its own, not the fourth attempt of the old one').toEqual(SKIP)
+    expect(told(session)).toHaveLength(2)
+  })
+})
+
 describe('the note names the ledgers git tracks', () => {
   /** What the model is told with the session's own stale ledger beside tracked ones of these names, the first the newest. */
   const toldBeside = async ($: { session: { compact: (e: never) => Promise<unknown> } }, on: On, theirs: string[]): Promise<string[]> => {
