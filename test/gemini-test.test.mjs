@@ -1368,6 +1368,64 @@ test('the quota is read off stderr, the envelope\'s error fields and a short std
   }
 });
 
+// Debt U5: what a removal before any sandboxed spawn leaves is one log line, and a run removed for a failed copy is not «kept».
+test('a dependency copy that fails removes the run, under testKeep too, and says «run kept» of none; what the removal leaves is one log line', STUB_ROW, async () => {
+  for (const testKeep of [false, true]) {
+    for (const stuck of [false, true]) {
+      const before = runs();
+      const w = toolWorld({ config: { testKeep }, ignored: ['node_modules'], untracked: { 'node_modules/shut.js': '1\n' }, stub: () => { throw new Error('no spawn may happen'); } });
+      chmodSync(join(w.work, 'node_modules', 'shut.js'), 0);
+      // The clone's own log line comes before the copy: a flagged file put there then is one no removal can take.
+      let held = null;
+      w.logs.push = (l) => {
+        const run = runs().find((d) => !before.includes(d));
+        if (stuck && run && !held) {
+          held = join(RUNS, run, 'clone', 'README.md');
+          execFileSync('/usr/bin/chflags', ['uchg', held], { timeout: 5_000 });
+        }
+        return Array.prototype.push.call(w.logs, l);
+      };
+      try {
+        const r = await w.call({ deps: ['node_modules'] });
+        assert.equal(r.isError, true);
+        assert.match(r.text, /^Gemini error: gemini: copying deps entry "node_modules" failed: .*Permission denied$/, `testKeep ${testKeep}`);
+        const left = runs().filter((d) => !before.includes(d));
+        assert.equal(left.length, stuck ? 1 : 0);
+        const lines = w.logs.filter((l) => l.includes('not removed'));
+        assert.equal(lines.length, left.length, lines.join('\n'));
+        if (stuck) assert.ok(lines[0].startsWith(`gemini_test run dir not removed: ${join(RUNS, left[0])} — `), lines[0]);
+      } finally {
+        if (held) {
+          execFileSync('/usr/bin/chflags', ['nouchg', held], { timeout: 5_000 });
+          rmSync(dirname(dirname(held)), { recursive: true, force: true });
+        }
+      }
+    }
+  }
+});
+
+// Debt U5: profile B's arguments name the clone and tmp by their real paths, so one of them gone stopped the other's removal.
+test('the removal clears what is left when the clone or tmp is already gone', STUB_ROW, async () => {
+  for (const gone of ['clone', 'tmp']) {
+    const before = runs();
+    const w = toolWorld({
+      stub: scripted({
+        agy: [agyOk()],
+        test: [(o) => {
+          const run = dirname(o.cwd);
+          for (const d of ['tmp', 'home']) writeFileSync(join(run, d, 'left'), 'x\n');
+          rmSync(join(run, gone), { recursive: true });
+          return { code: 0 };
+        }],
+      }),
+    });
+    const r = await w.call();
+    assert.match(r.text, /was replaced during the run — the answer is withheld$/, gone);
+    assert.deepEqual(w.logs.filter((l) => /not removed|for the cleanup/.test(l)), [], gone);
+    assert.deepEqual(runs(), before, gone);
+  }
+});
+
 // ─── honest-runs A (spec git show 376fc0a:docs/superpowers/specs/2026-12-09-honest-runs-design.md) ───────────────────────────
 // A round needs agy's kill grace and thirty seconds (MIN_ROUND_MS, 90 s); a budget below it is refused before the copy.
 

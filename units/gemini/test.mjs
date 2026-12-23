@@ -540,19 +540,28 @@ function underA(run, cmd, timeout = CHMOD_RM_MS) {
  * the clone and tmp under profile B and over the scratch home under profile A
  * (plainly, `PATH=/usr/bin:/bin` its only variable, when no profile A was written: nothing sandboxed ran agy there);
  * rm exits 1 on each directory itself, whose unlink the profile denies — the
- * directories are emptied, and removeRun removes them outside the sandbox. A
- * profile that cannot be built leaves its directories as they are, logged.
+ * directories are emptied, and removeRun removes them outside the sandbox. Of
+ * the clone and tmp only what still stands is named, to the profile too, whose
+ * arguments are real paths: one of them gone (removeRun's second pass) does not
+ * keep the other's removal from running. A profile that cannot be built leaves
+ * its directories as they are, logged.
  * Every step ends by `endBy`, the tail's deadline: one with nothing left is not
  * run, and what it would have removed stays, in removeRun's one log line.
  */
 function removeSandboxedRun(run, o, log, endBy) {
+  const onCopy = (...cmd) => {
+    const standing = [run.clone, run.tmp].filter((d) => existsSync(d));
+    if (!standing.length) return;
+    const [clone, tmp = clone] = standing;
+    underB({ ...run, clone, tmp }, o, [...cmd, ...standing], spawnSync, 'ignore', boundBy(CHMOD_RM_MS, endBy));
+  };
   const chmodAll = () => {
-    try { underB(run, o, ['/bin/chmod', '-R', 'u+rwX', run.clone, run.tmp], spawnSync, 'ignore', boundBy(CHMOD_RM_MS, endBy)); } catch (e) { log(`gemini_test: profile B for the cleanup: ${messageOf(e)}`); }
+    try { onCopy('/bin/chmod', '-R', 'u+rwX'); } catch (e) { log(`gemini_test: profile B for the cleanup: ${messageOf(e)}`); }
     if (run.profileA) underA(run, ['/bin/chmod', '-R', 'u+rwX', run.home], boundBy(CHMOD_RM_MS, endBy));
   };
   const clear = () => {
     chmodAll();
-    try { underB(run, o, ['/bin/rm', '-rf', run.clone, run.tmp], spawnSync, 'ignore', boundBy(CHMOD_RM_MS, endBy)); } catch { /* logged by chmodAll */ }
+    try { onCopy('/bin/rm', '-rf'); } catch { /* logged by chmodAll */ }
     if (run.profileA) underA(run, ['/bin/rm', '-rf', run.home], boundBy(CHMOD_RM_MS, endBy));
     else {
       const ms = boundBy(CHMOD_RM_MS, endBy);
@@ -675,11 +684,15 @@ async function testCall(args, ctx) {
   const fleet = ctx.home;
   const keep = ctx.cfg.testKeep === true;
   const run = prepareTestRun({ cwd: c.cwd, patch: args.patch, home, log: ctx.log, kept: keep });
+  // A failed copy removes the run itself, kept or not: nothing of it is named or removed again below.
+  try { copyDeps(run, deps, { log: ctx.log }); } catch (e) {
+    endRun(run.runDir);
+    throw e;
+  }
   let reach = null;
   // The tail's end (ONE DEADLINE AFTER THE BUDGET): set once the rounds end; the removal in `finally` keeps to it.
   let tailEnd = null;
   try {
-    copyDeps(run, deps, { log: ctx.log });
     // The program, its PATH directories and its reach: once, with one env, before agy first runs.
     // The lookup leaves out what the test profile cannot read: a same-named program there would shadow the one after it.
     const env = { ...process.env, PATH: pathWithoutDenied(process.env.PATH || '', { home }) };
@@ -893,7 +906,7 @@ async function testCall(args, ctx) {
         // A call that threw before the rounds ended still keeps to a tail counted from now or the budget's end.
         const endBy = tailEnd ?? Math.min(Date.now(), deadline) + TAIL_MS;
         if (run.sandboxed) removeSandboxedRun(run, { home, fleet, reach: reach || toolchainReach({ home, binaries: [] }) }, ctx.log, endBy);
-        else discardRun(run);
+        else discardRun(run, { log: ctx.log });
       }
     } finally {
       // The call is over: what its own removal left says so, and so does a kept run, which no pass ever takes. After

@@ -3,7 +3,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { prepareClone } from '../units/mistral/repro.mjs';
@@ -120,6 +120,29 @@ test('an async setup is refused and leaves no run', () => {
   const before = runs();
   assert.throws(() => open(src, { setup: async () => { throw new Error('late'); } }), /setup must be synchronous/);
   assert.deepEqual(runs(), before);
+});
+
+// Debt U5: a copy that could not be made is removed, and what that removal leaves was said nowhere.
+test('a copy that failed and cannot be removed is one log line naming the run and the tool', { skip: process.getuid?.() === 0 && 'root removes it' }, () => {
+  const logs = [];
+  let shut;
+  try {
+    assert.throws(() => open(committed(), {
+      log: (l) => logs.push(l),
+      setup: ({ clone }) => {
+        shut = join(clone, 'shut');
+        mkdirSync(shut);
+        writeFileSync(join(shut, 'a.txt'), 'a\n');
+        chmodSync(shut, 0o500);
+        throw new Error('the patch does not apply');
+      },
+    }), { message: 'the patch does not apply' });
+    assert.equal(logs.length, 1, logs.join('\n'));
+    assert.ok(logs[0].startsWith(`gemini_test run dir not removed: ${dirname(dirname(shut))} — `), logs[0]);
+  } finally {
+    chmodSync(shut, 0o700);
+    rmSync(dirname(dirname(shut)), { recursive: true, force: true });
+  }
 });
 
 test('cloneDiff with indexFile: a lock or a link left at the scratch path neither stops nor redirects the next diff', () => {

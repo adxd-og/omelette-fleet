@@ -168,7 +168,7 @@ export function prepareTestRun({ cwd, patch, home, log = () => {}, kept = false 
     mkdirSync(join(run.home, 'Library'), { mode: 0o700 });
     symlinkSync(join(home, 'Library', 'Keychains'), join(run.home, 'Library', 'Keychains'));
   } catch (e) {
-    removeRun(run.runDir);
+    removeRun(run.runDir, { log, tool: 'gemini_test' });
     throw e;
   }
   return { runDir: run.runDir, clone: run.clone, tmp: run.tmp, home: run.home, out: run.out, top: run.top, head, ids: run.ids, links: run.links, agentFiles: run.agentFiles, deps: [] };
@@ -183,16 +183,18 @@ export function prepareTestRun({ cwd, patch, home, log = () => {}, kept = false 
  * u+rwX` on those three paths, no shell, `PATH=/usr/bin:/bin` its only variable, 60 s, errors ignored; `chmod -R`
  * follows no link, so the scratch home's Keychains link is not followed — and
  * the removal is tried once more.
+ * What still stands after it is one line to `log`, naming the run.
  * @param {{runDir: string}} run prepareTestRun's result
+ * @param {{log?: (line: string) => void}} [o]
  * @returns {boolean} true when the run dir is gone
  */
-export function discardRun(run) {
+export function discardRun(run, { log = () => {} } = {}) {
   const fix = () => {
     try {
       execFileSync('/bin/chmod', ['-R', 'u+rwX', join(run.runDir, 'clone'), join(run.runDir, 'tmp'), join(run.runDir, 'home')], { env: { PATH: '/usr/bin:/bin' }, timeout: 60_000, stdio: 'ignore' });
     } catch { /* what chmod could not reach, the second pass reports */ }
   };
-  return removeRun(run.runDir, { dirs: ['clone', 'tmp', 'home'], fix });
+  return removeRun(run.runDir, { log, dirs: ['clone', 'tmp', 'home'], fix, tool: 'gemini_test' });
 }
 
 /**
@@ -453,7 +455,7 @@ export function copyDeps(run, deps, { log = () => {} } = {}) {
       log(`gemini_test: deps entry ${q} copied (cp -c) in ${((Date.now() - t0) / 1000).toFixed(1)} s${venvNote}`);
     }
   } catch (e) {
-    discardRun(run);
+    discardRun(run, { log });
     throw e;
   }
 }

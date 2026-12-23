@@ -447,7 +447,7 @@ export function prepareClone({ cwd, log = () => {}, unit, tool, root, drop = [],
     log(`${tool} clone of ${top} at ${head}${dirty ? ' (the work tree had uncommitted changes, not in the clone)' : ''}: ${clone} — LFS files are pointers, not content`);
     return { runDir, clone, ...made, head, dirty, ids, top, prefix, ...taken };
   } catch (e) {
-    removeRun(runDir);
+    removeRun(runDir, { log, tool });
     throw e;
   }
 }
