@@ -149,10 +149,10 @@ const policyRefusal = (key, shown) => `mistral: the run did not carry the unit's
 const warningRefusal = (shown) => `mistral: Vibe reported a warning this unit does not know (${shown}) — the answer is withheld; a setting the unit passed may have been ignored, and the installed Vibe may be newer than this unit knows`;
 const withWarning = (message) => finished({ warnings: [{ message, source: null }] });
 
-test('vibeText, every BMP code unit: exactly C0, DEL, C1, U+2028/2029, U+202A-202E, U+2066-2069, U+200E/200F, U+061C and U+FEFF become a space; no other is touched', () => {
-  const unsafe = (c) => c <= 0x1f || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029 || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069)
-    // Amendment 3, fix D: the marks and the byte-order mark.
-    || c === 0x200e || c === 0x200f || c === 0x061c || c === 0xfeff;
+test('vibeText, every BMP code unit: exactly what core/log.mjs calls invisible becomes a space; no other is touched; an astral tag character does too', () => {
+  // Debt U6.4: the zero-width characters, the soft hyphen and the rest of INVISIBLE_CHARS with them.
+  const unsafe = (c) => c <= 0x1f || (c >= 0x7f && c <= 0x9f) || c === 0xad || c === 0x061c || c === 0x180e || (c >= 0x200b && c <= 0x200f)
+    || (c >= 0x2028 && c <= 0x202e) || (c >= 0x2060 && c <= 0x2064) || (c >= 0x2066 && c <= 0x2069) || c === 0xfeff || (c >= 0xfff9 && c <= 0xfffb);
   for (let from = 0; from < 0x10000; from += 190) {
     const units = [];
     for (let c = from; c < Math.min(from + 190, 0x10000); c++) units.push(c);
@@ -160,6 +160,7 @@ test('vibeText, every BMP code unit: exactly C0, DEL, C1, U+2028/2029, U+202A-20
     const want = 'm' + String.fromCharCode(...units.map((c) => (unsafe(c) ? 0x20 : c)));
     assert.throws(() => run(withWarning(sent)), { message: warningRefusal(want) }, `from U+${from.toString(16)}`);
   }
+  assert.throws(() => run(withWarning('a\u{e0041}b')), { message: warningRefusal('a b') });
 });
 
 test('vibeText: a message of exactly 200 units is printed whole, of 201 cut to 200; 10 MB is cut to 200 whether it is text, controls or an object holding it', () => {

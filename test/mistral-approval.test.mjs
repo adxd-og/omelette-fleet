@@ -577,8 +577,8 @@ test('the session record naming the plain id gets the own-entry text when the ex
 // wherever Vibe's text is printed: a refusal, the footer, a policy value.
 test('U+200E, U+200F, U+061C and U+FEFF become spaces in a warning refusal, the footer\'s outcome and a policy value; their neighbours are kept', () => {
   const marks = '\u{200e}\u{200f}\u{061c}\u{feff}';
-  assert.throws(() => run('review', exportOf('review', { warnings: [{ message: `a${marks}b\u{200d}\u{2065}\u{061b}\u{fefe}c`, source: null }] })),
-    { message: refusal('a    b\u{200d}\u{2065}\u{061b}\u{fefe}c') });
+  assert.throws(() => run('review', exportOf('review', { warnings: [{ message: `a${marks}b\u{2065}\u{061b}\u{fefe}c`, source: null }] })),
+    { message: refusal('a    b\u{2065}\u{061b}\u{fefe}c') });
   assert.equal(run('review', exportOf('review', { outcome: `fin${marks}ished` })).footer,
     `_(vibe: model=${REQUESTED} · outcome=fin    ished · steps=40 · est. $0.00 · export=${KEPT})_`);
   const exp = exportOf('review');

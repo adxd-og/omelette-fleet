@@ -123,6 +123,7 @@ import { makeCatalog } from '../../core/catalog.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { readRegularFile } from '../../core/status.mjs';
+import { INVISIBLE_CHARS } from '../../core/log.mjs';
 import { endRun, sweepRuns } from '../../core/runs.mjs';
 import { ensureHome, resolveAlias, vibeAlias } from './home.mjs';
 import { EFFORTS, GUIDE, MISTRAL_MODELS } from './models.js';
@@ -292,11 +293,8 @@ export function writeExport({ home, exportJson, keep = 50 }) {
   return path;
 }
 
-/**
- * What Vibe's text must not carry into a message, the footer or a log line: C0 and C1 controls (DEL among them),
- * U+2028, U+2029, the bidi controls, the left-to-right, right-to-left and Arabic letter marks, and the byte-order mark.
- */
-const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u{2028}\u{2029}\u{202a}-\u{202e}\u{2066}-\u{2069}\u{200e}\u{200f}\u{061c}\u{feff}]/gu;
+/** What Vibe's text must not carry into a message, the footer or a log line: every character core/log.mjs calls invisible. */
+const UNSAFE_TEXT = new RegExp(INVISIBLE_CHARS.source, 'gu');
 /** The most of Vibe's text one value prints. */
 const VIBE_TEXT_MAX = 200;
 const isHighSurrogate = (code) => code >= 0xd800 && code <= 0xdbff;
