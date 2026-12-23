@@ -512,7 +512,7 @@ function answerFrom(ctx, res, { outDir, requested, profile, timeoutS, wrapper })
   const got = readExport(outDir);
   if (!got.ok) {
     if (res.cancelled) throw new Error('mistral cancelled by the client');
-    const how = res.killed ? `hard-killed after ${timeoutS}s` : `exit ${exitOf(res)}`;
+    const how = res.killed ? `hard-killed after ${timeoutS}s` : res.code === null && res.signal ? `ended by ${res.signal}` : `exit ${res.code}`;
     // The last of what Vibe wrote, made safe: its own text, not the unit's.
     const tail = vibeText(String(res.stderr || '').trim(), { tail: true });
     throw new Error(`mistral: ${got.reason} (${how}) — the run left no record, so no answer is returned${tail ? `; stderr: ${tail}` : ''}`);

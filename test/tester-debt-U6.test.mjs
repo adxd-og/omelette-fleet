@@ -122,7 +122,7 @@ test('an export.json that is a directory, or may not be read, is named without t
 test('a run that died on a signal other than the kill prints that signal, in the refusal and on the line over repro\'s diff', async () => {
   const signalled = ran({ code: null, signal: 'SIGSEGV' });
   const { r } = await review(async () => signalled);
-  assert.ok(r.text.includes('mistral: Vibe wrote no export.json (exit signal SIGSEGV)'), r.text);
+  assert.ok(r.text.includes('mistral: Vibe wrote no export.json (ended by SIGSEGV)'), r.text);
   const wrapper = '/w/shell.sh';
   const exp = {
     outcome: 'finished', error: null,

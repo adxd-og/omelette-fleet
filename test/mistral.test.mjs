@@ -394,7 +394,7 @@ test('a run that died on a signal prints it where the exit code would stand: no 
   assert.ok(w.logs.some((l) => l.startsWith('vibe done · outcome=finished · exit=signal SIGKILL · ')), w.logs.join('\n'));
   const bare = world({ edit: (s) => { s.answer = ''; s.signal = 'SIGKILL'; s.export = null; s.meta = null; } });
   const none = await bare.review();
-  assert.ok(none.text.includes('mistral: Vibe wrote no export.json (exit signal SIGKILL)'), none.text);
+  assert.ok(none.text.includes('mistral: Vibe wrote no export.json (ended by SIGKILL)'), none.text);
 });
 
 test('a run killed after it wrote export.json returns its answer with the killed marker, once', async () => {
