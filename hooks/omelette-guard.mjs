@@ -1007,8 +1007,8 @@ function keepsText(word) {
  * one, every quoted word of the command is read, as it always was.
  */
 const REACHES_LATER_LINES = /^\(*(?:(?:function|exec|alias|coproc|hash|trap|eval)$|(?:functions|[gs]?aliases|commands|BASH_CMDS|BASH_ALIASES)(?:\[|\+?=\())/;
-/** …and `$_`, the last word of the line before, wherever the command uses it: `echo "git commit"` + newline + `$_`. */
-const USES_LAST_WORD = /\$\{?_(?!\w)/;
+/** …and `$_`, the last word of the line before, wherever the command uses it: `echo "git commit"` + newline + `$_`, or with zsh's flags, `${=_}`, `$=_`, `${(z)_}`. */
+const USES_LAST_WORD = /\$(?:\{(?:\([^()]*\))?)?[=~^]*_(?!\w)/;
 /** …a header's `()`, glued or spaced, on the word it ends: no `$()`, `<()` or `>()`, which stand for a substitution. */
 const isHeader = (word) => word.endsWith('()') && !'$<>'.includes(word.at(-3) ?? ' ');
 

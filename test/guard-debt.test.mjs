@@ -1109,10 +1109,12 @@ test('a quoted word a line keeps in a variable is read as a command: a later lin
     [`LESSOPEN='|${WRITE} %s' less f`, 2],
     [`env LESSOPEN='|${WRITE} %s' less f`, 2],
     [`echo "${WRITE}"\n$_`, 2],
+    ...['${=_}', '$=_', '${(z)_}', 'eval ${=_}'].map((word) => [`echo "${WRITE}"\n${word}`, 2]), // zsh's flags
     [`echo "${WRITE}"\neval "\${_}"`, 2],
     [`printf "%s" "${WRITE}"`, 0],
     [`echo "\${CMD:-none} ${WRITE}"`, 0],
     [`echo "$_x ${WRITE}"`, 0],
+    [`cp a "out_$(date +%s)_b"\necho "${WRITE}"`, 0], // a substitution in front of a `_`, no `$_`
   ]);
 });
 
