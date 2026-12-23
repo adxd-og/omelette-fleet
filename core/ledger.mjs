@@ -400,7 +400,7 @@ const DATE_SEGMENT = new RegExp(`${REGISTER_HEAD}\\d{4}-\\d{2}-\\d{2} · `);
 /** The `~~` that strikes a register line from its pointer or its date on. */
 const STRUCK_LINE = new RegExp(`${REGISTER_HEAD}~~`);
 /** The `~~` that opens a strike over the whole ruling after its marker, with or without a strike's words behind it. */
-const STRUCK_RULING = /(Ruling\(binding\): *)~~(?=[^~]+(?:~[^~]+)*~~(?:\s*$|[\s.,;(—–-]*superseded by))/i;
+const STRUCK_RULING = /(Ruling\(binding\): *)~~(?=[^~]+(?:~[^~]+)*~~(?:\s*$|[\s.,;:(·•…→|*_—–-]*superseded by))/i;
 const JOINS = /[\s.,;:·•…—–→\-([{~*_|`]/;
 
 /** `text` without its end: a full stop, or what joins a strike to the ruling before it. A sign that says something stays: `C++`, `10%`. */

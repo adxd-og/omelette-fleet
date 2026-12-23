@@ -1,0 +1,119 @@
+/**
+ * omelette-fleet :: test/guard-panel-1.19.0.test.mjs
+ * The guard half of the 1.19.0 panel: what each ruled finding lets through, and beside it what stays refused.
+ * Every git fact was run by argv on git 2.38.1 and 2.54.0 in throwaway repositories (2026-12-23). The rendered guard
+ * answers the events; nothing a row spells is run.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { sweepLedgers } from '../core/ledger.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
+import { ledger, project as ledgerProject } from './fixtures/ledger-1.7.3.mjs';
+
+const fresh = () => realpathSync(mkdtempSync(join(tmpdir(), 'omelette-panel-')));
+const GUARD = join(fresh(), 'omelette-guard.mjs');
+writeFileSync(GUARD, renderHookFile(HOOK_FILES[0], '1.2.3'));
+const ENV = { ...process.env, HOME: fresh() };
+
+const BASH_CURATED = (file) => `${file} is appended to, never rewritten; to replace it on purpose, move it first`;
+const GIT_CURATED = (file) => `${file} is appended to, never rewritten: its uncommitted lines would be lost — commit them or use Edit, or move it first`;
+const HISTORY = 'omelette-coder never commits, merges, rebases, bisects, pushes, stashes, tags, branches, deletes branches or opens worktrees; report instead';
+const FENCE = 'omelette-reviewer writes nothing but .omelette/reports/<name>-review.md';
+
+/** `path` with its directories, holding one line. */
+function put(path, text = '# a line\n') {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+  return path;
+}
+const backlog = (dir) => put(join(dir, '.omelette', 'backlog.md'));
+
+/** Each row `[cwd, command, sentence]`: refused with that sentence, or passing in silence where there is none. */
+function answers(rows, { agent, env = ENV } = {}) {
+  const events = rows.map(([cwd, command]) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command }, ...(agent ? { agent_type: agent } : {}) }));
+  guardBatch(GUARD, events, { env }).forEach(({ status, stderr }, i) => {
+    const [cwd, command, sentence = ''] = rows[i];
+    assert.deepEqual([status, stderr.trim()], [sentence ? 2 : 0, sentence], `${command} in ${cwd}`);
+  });
+}
+
+// ─── the reviewer's report from a linked worktree ────────────────────────────
+
+/** A main checkout with an `.omelette/`, and its linked worktree beside it with none; `recorded`: the main one names it back. */
+function checkout({ recorded = true } = {}) {
+  const root = fresh();
+  const [main, wt] = [join(root, 'main'), join(root, 'wt')];
+  const admin = join(main, '.git', 'worktrees', 'wt');
+  mkdirSync(join(main, '.omelette', 'reports'), { recursive: true });
+  mkdirSync(join(wt, 'src', 'deep'), { recursive: true });
+  put(join(admin, 'commondir'), '../..\n');
+  if (recorded) put(join(admin, 'gitdir'), `${join(wt, '.git')}\n`);
+  put(join(wt, '.git'), `gitdir: ${admin}\n`);
+  return { main, wt };
+}
+
+/** Each row `[cwd, where, code]`: the reviewer's Write of `<where>/.omelette/reports/x-review.md`. */
+function reports(rows) {
+  const at = (where) => join(where, '.omelette', 'reports', 'x-review.md');
+  const events = rows.map(([cwd, where]) => ({ hook_event_name: 'PreToolUse', tool_name: 'Write', agent_type: 'omelette-reviewer', cwd, tool_input: { file_path: at(where), content: 'x' } }));
+  guardBatch(GUARD, events, { env: ENV }).forEach(({ status, stderr }, i) => {
+    const [cwd, where, code] = rows[i];
+    assert.deepEqual([status, stderr.trim()], [code, code ? FENCE : ''], `a report in ${where} from ${cwd}`);
+  });
+}
+
+// ─── a throwaway project under /tmp ──────────────────────────────────────────
+
+// ─── a struck ruling ─────────────────────────────────────────────────────────
+
+test("a strike closed and joined to `superseded by` with the register's own separator holds its ruling", () => {
+  const R = 'Ruling(binding): old — why — cost';
+  const sweep = (line) => {
+    const p = ledgerProject({ git: false });
+    p.write('.omelette/ledger-lane.md', ledger('main', `- 2026-12-01 ${R}`));
+    p.write('.omelette/decisions.md', `${line}\n`);
+    sweepLedgers(p.dir, { now: new Date('2026-12-04T12:00:00.000Z'), hygiene: { touchedKeepDays: 14, reportsKeepDays: 60, laneMaxKB: 64 } });
+    return p.read('.omelette/decisions.md').split('\n').length - 1;
+  };
+  const struck = R.replace(': ', ': ~~');
+  for (const held of [`${struck}~~ · superseded by B`, `${struck}~~ • Superseded by: B`, `${struck}~~ — superseded by B`, `${struck}~~ → superseded by B`, `${struck}~~: **superseded by B**`]) assert.equal(sweep(`- 2026-11-01 · lane · ${held}`), 1, held);
+  // Another word before it, or a strike over a part of the ruling, is no strike of it.
+  for (const live of [`${struck}~~ · now superseded by B`, `${R.replace('old', '~~old~~ · new')}`]) assert.equal(sweep(`- 2026-11-01 · lane · ${live}`), 2, live);
+});
+
+// ─── the whole-repository forms of git ───────────────────────────────────────
+
+const WHOLE = ['git stash -a', 'git stash --all', 'git clean -fdx :/'];
+
+/** A repository's `.git` directory at `dir`, as far as git asks before it stops there. */
+function gitDirectory(dir) {
+  for (const name of ['refs', 'objects']) mkdirSync(join(dir, name), { recursive: true });
+  put(join(dir, 'HEAD'), 'ref: refs/heads/main\n');
+}
+
+/** An outer project and a repository `at` a place in it, each `.git` a directory, or the inner one's a file (a worktree's). */
+function nested(at, { file = false } = {}) {
+  const outer = fresh();
+  const inner = join(outer, at);
+  gitDirectory(join(outer, '.git'));
+  mkdirSync(join(outer, 'src'));
+  mkdirSync(join(inner, 'src'), { recursive: true });
+  mkdirSync(join(inner, 'lib'));
+  if (file) put(join(inner, '.git'), `gitdir: ${join(outer, '.git', 'worktrees', 'w')}\n`);
+  else gitDirectory(join(inner, '.git'));
+  backlog(outer);
+  return { outer, inner };
+}
+
+// ─── what a role may read ────────────────────────────────────────────────────
+
+// ─── git rm's dry run ────────────────────────────────────────────────────────
+
+// ─── the sentence of a find that follows links ───────────────────────────────
+
+// ─── characters nobody sees ──────────────────────────────────────────────────
