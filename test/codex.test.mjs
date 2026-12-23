@@ -4,7 +4,7 @@ import unit, { buildArgs, extractResult, catalog, CODEX_OUTPUT_CAP } from '../un
 import { ALLOWLIST, CODEX_MODELS, DEFAULT_MODEL } from '../units/codex/models.js';
 import { createUnitRuntime } from '../core/unit.mjs';
 import { parseResult } from '../core/results.mjs';
-import { mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -682,6 +682,33 @@ test('codex_image: an empty image.png is no image: another file answers, and wit
     if (want) assert.equal(r.text, join(argv[argv.indexOf('-C') + 1], want));
     else assert.match(r.text, /without a saved image on disk \(the image file it saved is empty \(0 bytes\)\)/);
     assert.equal(r.isError, want ? undefined : true);
+  }
+});
+
+// Debt FU, Neon 5: a link names a file this run did not write, and a file older than the run is not its work.
+test('codex_image: a link at image.png, or an image.png older than the run, is not the artifact', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'omelette-codex-img-link-'));
+  const elsewhere = join(dir, 'elsewhere.png');
+  writeFileSync(elsewhere, 'PNG');
+  writeFileSync(join(dir, 'fleet.config.json'), JSON.stringify({ units: { codex: { timeoutS: 30 } } }));
+  for (const plant of [
+    (p) => symlinkSync(elsewhere, p),
+    (p) => { writeFileSync(p, 'PNG'); utimesSync(p, 1_000_000, 1_000_000); },
+  ]) {
+    const spawn = async (o) => {
+      const image = join(o.args[o.args.indexOf('-C') + 1], 'image.png');
+      plant(image);
+      // The reply the prompt asks for: the path of the saved file.
+      const stdout = [{ type: 'item.completed', item: { type: 'agent_message', text: image } }, { type: 'turn.completed', usage: {} }].map((l) => JSON.stringify(l)).join('\n');
+      return { stdout, stderr: '', code: 0, signal: null, killed: false, capped: false, cancelled: false };
+    };
+    const rt = createUnitRuntime(
+      { ...unit, tools: unit.tools.map((t) => (t.run ? { ...t, run: (a, ctx) => t.run(a, { ...ctx, spawn }) } : t)) },
+      { env: { ...process.env, OMELETTE_HOME: dir, CODEX_BIN: process.execPath } },
+    );
+    const r = await rt.callTool('codex_image', { prompt: 'a cat' });
+    assert.equal(r.isError, true, r.text);
+    assert.match(r.text, /codex_image finished without a saved image on disk/);
   }
 });
 

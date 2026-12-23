@@ -151,13 +151,13 @@
  * signed-out run fails with a login hint on stderr and nothing on stdout,
  * which the runtime turns into an actionable message (never a retry).
  */
-import { statSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineUnit } from '../../core/unit.mjs';
 import { endingOf, releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
 import { makeCatalog } from '../../core/catalog.mjs';
-import { artifactMiss, extractImagePath, newestImage, unfinishedRun } from '../../core/artifact.mjs';
+import { MTIME_SKEW_MS, artifactMiss, extractImagePath, newestImage, unfinishedRun } from '../../core/artifact.mjs';
 import { checkCwd } from '../../core/cwd.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { CODEX_MODELS, EFFORTS, GUIDE } from './models.js';
@@ -579,10 +579,12 @@ export default defineUnit({
         const faults = [];
         const saved = (said = '') => {
           try {
-            const st = statSync(wanted);
-            if (st.isFile() && st.size > 0) return wanted;
+            // Not through a link, and not older than the run: neither is a file it saved.
+            const st = lstatSync(wanted);
+            if (st.isFile() && st.size > 0 && st.mtimeMs >= since - MTIME_SKEW_MS) return wanted;
           } catch { /* another name, or none */ }
-          return extractImagePath(said, '', since, faults) || newestImage(cwd, since, faults);
+          const named = extractImagePath(said, '', since, faults);
+          return named && !lstatSync(named).isSymbolicLink() ? named : newestImage(cwd, since, faults);
         };
         let out;
         let res;
