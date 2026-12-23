@@ -15,7 +15,7 @@ What has actually been measured on this project, how each number was taken, and 
 | Which effort should a Fable coder run at, and what does a step above the Opus coder cost? | [The hard coders: Fable 5.2 by effort on a public index](#the-hard-coders-fable-52-by-effort-on-a-public-index) |
 | Which effort should the tester run at, and does a second pass or an advisor buy more depth? | [The tester's effort, a second pass and an advisor](#the-testers-effort-a-second-pass-and-an-advisor) |
 | What did one release cost agent by agent, and what did each tester and each review find? | [One release, agent by agent: 1.14.7](#one-release-agent-by-agent-1147) |
-| What did the session itself spend on a release, beside its sub-agents? | [The session's row: 1.15.0](#the-sessions-row-1150), and one section each to 1.18.0 |
+| What did the session itself spend on a release, beside its sub-agents? | [The session's row: 1.15.0](#the-sessions-row-1150), and one section each to 1.19.0 |
 | Where do sub-agent tokens go, by role? | [Sub-agents by role](#sub-agents-by-role) |
 | What fills a sub-agent's context — reading, its own output, the harness? | [Where a sub-agent's context goes](#where-a-sub-agents-context-goes) |
 | Who runs past 200 k tokens, and doing what? | [Past 200 k](#past-200-k) |
@@ -115,8 +115,9 @@ Every release closes its ledger with one line: findings found, accepted, rejecte
 | 1.15.1 | 25 | 15 | 10 (wrong 2 / duplicate 1; 7 more to the backlog) | a group id signalled a second time after its kill; the image directory's check-then-recursive removal deleting a file written in between; a sweep pass spawning after the server's shutdown. Release stage only: the Opus review and re-review, two narrow Neon reads and one Mistral run (both of Mistral's own findings failed their probes); Codex is switched off, so no seat; the docs-drift agent's 5 findings are not in the count |
 | 1.16.0 | 70 | 28 | 42 (wrong 1 / intentional 4; 37 to the backlog or the open table) | `echo .omelette \| xargs stdbuf -o0 rm -rf` passing for everyone (the Opus review); a repository's `core.fsmonitor` run by the guard's own git at `PreCompact` (Mistral, confirmed by probe); three regressions of the branch found by Neon's two reads (a `cd` in a subshell closed on a redirect word, `pushd -n`, a quadratic `find -path`); the re-reviews catching one regression in each of the first two fix rounds; `find . -delete -name x` from the automated review of the push. Release stage only: the Opus review, two Neon reads, one Mistral run, four tester re-reviews, the push's automated review; Codex is switched off, so no final audit; the docs-drift agent's 9 findings are not in the count |
 | 1.17.0 | 223 | 110 | 113 (wrong 20 / intentional 22; 71 to the backlog or the open table) | five refusals loosened by the release's own fix dispatch, found by the re-review's reading and Neon after a tester's differential reported none (a 200 000-word list that threw and let the command through, `git -c a.b=x\) commit`, a glued `-f<file>` after an unlisted option); two cost regressions past 30 s in front of a write; four fix rounds, each closing its findings with a narrower neighbour beside them. Counted by finding group from the ledger: testers, re-tests, reviewers, Neon, Mistral, the automated commit reviews, the docs-drift pass |
+| 1.19.0 | 128 | 91 | 37 (wrong 9 / intentional 17 / didn't matter 11) | the git behind `check` and the sweep starting a program a partial clone names; a reviewer's report accepted under a worktree's subdirectory that holds no `.omelette/`; a guarded role let go when the guard itself crashed; `doctor` calling a hook wired whose exit code the shell drops. The testers' findings are not in the count |
 
-Across the 37 releases of the table, 1 446 findings and 973 accepted (473 rejected, not changed, duplicate or filed): the rows 0.3.4 to 1.9.0 give 669 and 560, the rows 1.10.0 to 1.17.0 give 777 and 413. Over the first 19 rows the reviewers are rarely wrong, and the rejected ones are mostly stricter readings of a brief than of the spec; from 1.10.0 the ledger lines split the rejected into wrong, intentional and didn't matter, as the 1.14.7 row shows. A docs-only release (1.0.0) still produced eight real defects.
+Across the 38 releases of the table, 1 574 findings and 1 064 accepted (510 rejected, not changed, duplicate or filed): the rows 0.3.4 to 1.9.0 give 669 and 560, the rows 1.10.0 to 1.19.0 give 905 and 504. Over the first 19 rows the reviewers are rarely wrong, and the rejected ones are mostly stricter readings of a brief than of the spec; from 1.10.0 the ledger lines split the rejected into wrong, intentional and didn't matter, as the 1.14.7 row shows. A docs-only release (1.0.0) still produced eight real defects.
 
 The chart shows the first eighteen rows, 0.3.4 to 1.8.0 (453 of 535 accepted); 1.9.0 and the rows after it are not drawn.
 
@@ -437,6 +438,25 @@ The window opens at 1.17.5's GitHub release (`2026-12-22T15:54:53Z`), not at the
 | 2026-12-22T15:54:53Z to 20:24:19Z | 283 | 224 008 | 374 539 | 1 540 703 | 61 853 051 | 343 870 |
 
 The 24 sub-agents together read 119.1 M tokens from the cache, the release's own 16 of them 88.2 M, the session 61.9 M over 283 requests. A tenth of 1.17.0's sub-agent read: six tasks in the units and the CLI, none in `hooks/omelette-guard.mjs`, and one fix round. The full suite: 4 348 tests; three wall-clock rows of the guard went red at a load of 165 to 290 from another project's builds and were green alone. It found the one defect every per-task run had missed, a rules file eight characters over its ceiling.
+
+### 1.19.0
+
+The window opens at 1.18.0's GitHub release (`2026-12-22T20:24:19Z`) and closes at this one's (`2026-12-23T07:21:05Z`): eleven hours, 93 sub-agents, 241 commits.
+
+| Role | Agents | Mean peak context (tokens) | Mean requests | Crossed 200k |
+|---|---:|---:|---:|---:|
+| triage (Opus 5.6): the backlog and the audit, six areas, each item reproduced or closed | 6 | 364 391 | 55 | 6 |
+| coder (Opus 5.6) | 38 | 263 595 | 28 | 28 |
+| tester (Sonnet 5.6) | 38 | 236 860 | 53 | 28 |
+| reviewer (Opus 5.6), the panel in four parts, a second read and the late commits | 7 | 343 180 | 40 | 7 |
+| docs (Sonnet 5.6), the drift check | 2 | 357 661 | 27 | 2 |
+| page readers (Haiku 5.5) | 2 | 118 712 | 6 | 0 |
+
+| The session (Opus 5.6) | Requests | Mean context | Peak context | Cache-write tokens Σ | Cache-read tokens Σ | Output tokens Σ |
+|---|---:|---:|---:|---:|---:|---:|
+| 2026-12-22T20:24:19Z to 2026-12-23T07:21:05Z | 1 107 | 249 257 | 378 378 | 6 791 380 | 269 133 787 | 1 216 157 |
+
+The 93 sub-agents together read 696.7 M tokens from the cache, the testers half of it (341.4 M), the session 269.1 M over 1 107 requests, its most in any release measured here. The full suite: 4 862 tests in 126 s (1.18.0 had 4 348). What the per-task runs missed and a later step found: a live call, that Grok 1.0.116 refused every image run (in 1.18.0 too); the full suite, two mutants that pointed at a line rewritten an hour before; macOS in CI, a loader that broke the engine's pipe on a long event.
 
 ## Sub-agents by role
 
