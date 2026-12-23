@@ -120,6 +120,8 @@ New here? Read [INSTALL](docs/INSTALL.md), then [ORCHESTRATION](docs/ORCHESTRATI
 | What this project has decided and still holds to | [docs/DECISIONS.md](docs/DECISIONS.md) |
 | How strong each unit's read-only enforcement actually is | [docs/SECURITY.md](docs/SECURITY.md) |
 | What the guard hook blocks | [SECURITY, The guard hook](docs/SECURITY.md#the-guard-hook) |
+| Which commands the guard refuses and misses, form by form | [docs/GUARD.md](docs/GUARD.md) |
+| How the tools that run model-written code are held | [docs/CONTAINMENT.md](docs/CONTAINMENT.md) |
 | Letting Gemini read local files (`gemini.allowRead`), and what it costs | [SECURITY, Recommended agy allow-rules](docs/SECURITY.md#recommended-agy-allow-rules) |
 | What the fleet sends over the network | [SECURITY, Network](docs/SECURITY.md#network) |
 | What the fleet writes to disk | [SECURITY, What the fleet writes down locally](docs/SECURITY.md#what-the-fleet-writes-down-locally) |
@@ -131,7 +133,9 @@ New here? Read [INSTALL](docs/INSTALL.md), then [ORCHESTRATION](docs/ORCHESTRATI
 | How to contribute: tests, the rules for a change | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | How to report a security issue | [SECURITY.md](SECURITY.md) |
 | What has been measured — planning cost, review yield, `check` before and after — and what has not | [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md) |
+| How the models are measured, and how to run a round | [evals/README.md](evals/README.md) |
 | What changed release to release | [CHANGELOG.md](CHANGELOG.md) |
+| Measurements, audits and changelog entries moved out of the way | [docs/archive/](docs/archive) |
 | The specs and plans of past releases | In git history up to 1.14.7 (`git show b9d9b6b:docs/superpowers/<path>`); an install keeps its own outside the repository |
 
 ## FAQ
