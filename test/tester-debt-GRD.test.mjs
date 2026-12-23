@@ -79,6 +79,7 @@ test('a directory change the walk did not follow is read wide after a followed c
     `cd . && f(){ cd ${outer}; }; f; git stash -a`,
     `cd . && function f { cd lnk; }; f; git clean -fdx :/`,
     `cd . && coproc cd ${outer}; git stash -a`,
+    ...['noglob cd lnk', 'noglob \\\ncd lnk', 'repeat 1 cd lnk', 'for i (1) cd lnk', 'true | cd lnk', "trap 'cd lnk;' DEBUG"].map((move) => `cd . && ${move}; git stash -a`), // zsh's, by a link
     `cd . ; eval cd ${outer}; git clean -fdx :/`,
   ].map((command) => [inner, command, CURATED.replace('.omelette/', '')])); // after a `cd` the bare name
 });

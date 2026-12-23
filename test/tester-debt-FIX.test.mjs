@@ -51,3 +51,47 @@ test('a stderr past its cap that is one line with its newline is not thrown away
   const { stderr } = await runProcess({ bin: process.execPath, args: ['-e', code] });
   assert.ok(stderr.endsWith('word the reason\n'), `kept: ${JSON.stringify(stderr.slice(-40))}`);
 });
+
+test('a .git whose HEAD has a blank git does not take is gone past: the project above is still read', () => {
+  const dir = fresh();
+  const guard = join(dir, 'omelette-guard.mjs');
+  writeFileSync(guard, renderHookFile(HOOK_FILES[0], '1.2.3'));
+  const outer = join(dir, 'outer');
+  const inner = join(outer, 'inner');
+  for (const at of [outer, inner]) for (const name of ['refs', 'objects']) mkdirSync(join(at, '.git', name), { recursive: true });
+  put(join(outer, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  put(join(outer, '.omelette', 'backlog.md'), '# backlog\n');
+  const answer = (head) => {
+    put(join(inner, '.git', 'HEAD'), head);
+    const r = spawnSync(process.execPath, [guard], {
+      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: inner, tool_input: { command: 'git stash -a' } }),
+      encoding: 'utf8', env: { ...process.env, HOME: dir }, timeout: 20000,
+    });
+    return r.status;
+  };
+  assert.equal(answer('ref: refs/heads/main\n'), 0, 'git stops here');
+  // git's blanks are the space, the tab, the CR and the newline (run on 2.54: past this .git, the outer backlog stashed).
+  assert.equal(answer('ref:\vrefs/heads/main\n'), 2);
+});
+
+test('a cd the walk does not follow, with no other cd beside it, leaves the wide reading', () => {
+  const dir = fresh();
+  const guard = join(dir, 'omelette-guard.mjs');
+  writeFileSync(guard, renderHookFile(HOOK_FILES[0], '1.2.3'));
+  const outer = join(dir, 'outer');
+  const inner = join(outer, 'inner');
+  for (const at of [outer, inner]) {
+    for (const name of ['refs', 'objects']) mkdirSync(join(at, '.git', name), { recursive: true });
+    put(join(at, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  }
+  put(join(outer, '.omelette', 'backlog.md'), '# backlog\n');
+  mkdirSync(join(outer, 'src'));
+  symlinkSync(join(outer, 'src'), join(inner, 'lnk')); // zsh takes both forms below into the outer repository
+  for (const command of ['noglob cd lnk; git stash -a', 'repeat 1 cd lnk; git clean -fdx :/']) {
+    const r = spawnSync(process.execPath, [guard], {
+      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: inner, tool_input: { command } }),
+      encoding: 'utf8', env: { ...process.env, HOME: dir }, timeout: 20000,
+    });
+    assert.equal(r.status, 2, command);
+  }
+});

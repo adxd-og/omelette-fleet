@@ -163,7 +163,7 @@ function nested(at, { file = false } = {}) {
 test('a form of git that takes the whole repository reaches nothing above its top, and all below it, from a subdirectory too', () => {
   for (const { outer, inner } of [nested('inner'), nested('.omelette/worktrees/w', { file: true })]) {
     const from = [inner, join(inner, 'src')];
-    const forms = [...WHOLE, "git clean -fdx '*.md'", `git -C ${inner} stash -a`, `cd ${inner} && git stash -a`, `(cd ${inner}/src; git clean -xf :/)`];
+    const forms = [...WHOLE, "git clean -fdx '*.md'", `git -C ${inner} stash -a`, `cd ${inner} && git stash -a`, `(cd ${inner}/src; git clean -xf :/)`, 'git add . && git stash -a', 'find . -name x; git clean -fdx :/'];
     answers(from.flatMap((cwd) => forms.map((command) => [cwd, command])));
     answers([[outer, `git -C ${inner} stash -a`], [outer, `cd ${inner} && git clean -fdx :/`]]);
     // The outer repository's own top and a subdirectory of it.

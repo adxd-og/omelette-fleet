@@ -4425,7 +4425,8 @@ const GOES_ELSEWHERE = /(?<![\w.])\.\.(?![\w.])|--work-tree|\bGIT_WORK_TREE\b|co
  * directory change that is no `cd` to a path written out anywhere in it (MOVES_UNREAD), one the walk did not follow
  * (`followed` is false), one a function may make, and one to a full path in another repository, wherever it stands.
  */
-function repositoryTops(command) {
+function repositoryTops(line) {
+  const command = line.replace(/\\\n/g, ' '); // a line that goes on is one to the shell
   const text = command.replace(/['"\\]/g, '');
   const moves = /\bcd\b/.test(text);
   const nearest = (from) => {
@@ -4448,17 +4449,20 @@ function repositoryTops(command) {
     return { top, sure: real !== null && nearest(real) === realOrNull(top) };
   };
 }
-/** A `cd` to a path written out, which the walk follows; not to an option, `-` or a home. */
-const CD_READ = /(?<![\w.$~\/-])cd[ \t]+(?:"(?![-~])[^"$`\\\n]+"|'(?![-~])[^'\n]+'|(?![-~])[\w./+@%:,=-]+)(?=\s*(?:$|[;&|()\n]))/g;
-/** …and every other way a line may change its directory, the text of an `eval` and a sourced file among them. */
-const MOVES_UNREAD = /(?<![\w.\/-])(?:cd|chdir|pushd|popd|eval|source|CDPATH)(?![\w.\/-])|(?:^|[\s;&|(){])\.\s/;
+/**
+ * A `cd` to a path written out, which the walk follows, where a command starts: not behind a word (zsh's `noglob cd`,
+ * `repeat 1 cd`) or a pipe, whose last command zsh runs in the shell itself; not to an option, `-` or a home.
+ */
+const CD_READ = /(?=cd[ \t])(?<=(?:^|[;({\n]|(?<!\|)&|\|\|)[ \t]*)cd[ \t]+(?:"(?![-~])[^"$`\\\n]+"|'(?![-~])[^'\n]+'|(?![-~])[\w./+@%:,=-]+)(?=\s*(?:$|[;&|()\n]))/g;
+/** …and every other way a line may change its directory, the text of an `eval` and a sourced file among them; a `.` with no file behind it is a directory (`git add . && …`). */
+const MOVES_UNREAD = /(?<![\w.\/-])(?:cd|chdir|pushd|popd|eval|source|trap|alias|CDPATH)(?![\w.\/-])|(?:^|[\s;&|(){])\.[ \t]+(?!$|[\s;&|)]|[<>](?!\()|-(?!-\s))/;
 /** …and a function's definition, whose body the walk does not read. */
 const FUNCTION_DEFINED = /\(\s*\)|\bfunction\b/;
 /**
  * Is the directory `dir`, a `.git`, one git stops at, with its top the directory `dir` lies in? With `refs` and `objects`
  * it may search and a HEAD that names a ref or a commit; past any other git looks further up (run on 2.38.1 and 2.54:
- * past an empty one, one with a HEAD alone, one whose `objects` is closed). One with a `commondir`, or whose config names
- * a worktree, may have another top.
+ * past an empty one, one with a HEAD alone, one whose `objects` is closed). One with a `commondir`, or whose config sets
+ * a worktree or includes a file, which may (SETS_WORKTREE), may have another top.
  */
 function isGitDirectory(dir) {
   const small = (path) => {
@@ -4471,10 +4475,11 @@ function isGitDirectory(dir) {
       accessSync(join(dir, name), constants.X_OK);
     }
     const config = small(join(dir, 'config'));
-    return /^(?:ref:\s*refs\/|[0-9a-f]{40})/.test(small(join(dir, 'HEAD')) ?? '')
-      && config !== null && !/worktree/i.test(config) && lstatSync(join(dir, 'commondir'), { throwIfNoEntry: false }) === undefined;
+    return /^(?:ref:[ \t\r\n]*refs\/|[0-9a-fA-F]{40})/.test(small(join(dir, 'HEAD')) ?? '')
+      && config !== null && !SETS_WORKTREE.test(config) && lstatSync(join(dir, 'commondir'), { throwIfNoEntry: false }) === undefined;
   } catch { return false; }
 }
+const SETS_WORKTREE = /(?:^|\])[ \t]*worktree\w*[ \t\r]*(?:=|$|[#;])|\[[ \t]*include/im;
 /** …a command that runs git in a directory of its own (`env -C`, `sudo -D`, find's `-execdir`), or names a `.git`, which it may take away. */
 const RUNS_ELSEWHERE = /\b(?:env|sudo)\b|-(?:exec|ok)dir\b|\.git(?![\w.-])/i;
 
