@@ -5951,6 +5951,7 @@ const topFor = (word) => (/^[:/~]|[$`{]|(?:^|\/)\.\.(?:\/|$)/.test(word) || word
 /** Is `..` among what the glob `part` names? bash before 5.2 says so of `.?`, `.*` and `.[.]` (run on 3.2, 2026-12-23: `git clean -ndx -- .?/pkg-b` takes the directory beside), zsh never. */
 function mayGoUp(part) {
   const glob = part[0] === '.' && /[*?[]/.test(part) ? globPattern(part) : null;
+  if (glob !== null && /\[\.[a-z-]{2}/i.test(part)) return true; // a character by its name (`.[[.period.]]`), which globPattern does not read
   try { return glob !== null && globMatches(glob, '..'); } catch (e) {
     if (e instanceof TooMuchToRead) return true; // not told: it may. No event of 8 MB spent the budget here; a throw would let the call go on
     throw e;
