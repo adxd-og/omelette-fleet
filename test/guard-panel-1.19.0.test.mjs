@@ -136,6 +136,18 @@ test("a strike closed and joined to `superseded by` with the register's own sepa
   for (const live of [`${struck}~~ · now superseded by B`, `${R.replace('old', '~~old~~ · new')}`]) assert.equal(sweep(`- 2026-11-01 · lane · ${live}`), 2, live);
 });
 
+// ─── a bracket that names its characters ─────────────────────────────────────
+
+test('a bracket holding a class or a character by a name the guard does not know may hold any; `ascii` it knows', () => {
+  // bash 3.2 or zsh 5.9 expands each of the first list to the backlog (run 2026-12-23), neither any of the second.
+  const { inner } = nested('inner');
+  backlog(inner);
+  const at = (glob) => `rm .omelette/${glob}`;
+  answers(['b[[:ascii:]]cklog.md', 'b[[:word:]]cklog.md', 'b[[:IDENT:]]cklog.md', 'b[^[:word:]]cklog.md', 'backlog[[.period.]]md', 'backlog[--[.period.]]md', 'backlog[[.period.]-9]md', 'b[![:nosuch:]]cklog.md']
+    .map((glob) => [inner, at(glob), BASH_CURATED('.omelette/backlog.md')]));
+  answers(['b[^[:ascii:]]cklog.md', 'b[[:digit:]]cklog.md', 'b[[=x=]]cklog.md'].map((glob) => [inner, at(glob)]));
+});
+
 // ─── the whole-repository forms of git ───────────────────────────────────────
 
 const WHOLE = ['git stash -a', 'git stash --all', 'git clean -fdx :/'];
@@ -191,7 +203,7 @@ test('a glob pathspec takes what lies under the directory git runs in: a curated
   // A full path, or one that goes up, reaches the other directories (run on 2.38.1 and 2.54).
   const out = [`${b}/.omelette/*`, `${outer}/*`, '../pkg-b/.omelette/*', '../*/.omelette/*.md'];
   // bash 3.2 expands these to `..`.
-  answers(['.?/pkg-b', '.*/pkg-b/.omelette', '.[.]/pkg-b/*', '.[[.period.]]/pkg-b'].flatMap((word) => [`git clean -fdx -- ${word}`, `git stash push -a -- ${word}`])
+  answers(['.?/pkg-b', '.*/pkg-b/.omelette', '.[.]/pkg-b/*', '.[[.period.]]/pkg-b', '.[[:ascii:]]/pkg-b'].flatMap((word) => [`git clean -fdx -- ${word}`, `git stash push -a -- ${word}`])
     .map((command) => [a, command, BASH_CURATED(join(b, '.omelette', 'backlog.md'))]));
   answers(["git clean -fdx -- '.*.swp'", 'git clean -fdx -- .[a-z]*'].map((command) => [a, command]));
   answers(["git clean -fdx -- ~/'x/.omelette/*'", 'git stash push -a -- "$D/*"', 'git clean -fdx -- .{.,}/pkg-b/.omelette/*', 'git clean -fdx -- {..,x}/pkg-b/.omelette/*'].map((command) => [a, command, BASH_CURATED(join(b, '.omelette', 'backlog.md'))]));

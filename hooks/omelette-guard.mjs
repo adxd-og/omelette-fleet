@@ -4503,13 +4503,15 @@ function isPresent(path) {
 }
 
 /**
- * The character classes of a bracket expression (`[:alpha:]`), as a UTF-8 locale classes a code point. A name not
- * listed is a class nothing falls in, as zsh reads it (bash reads its letters as members).
+ * The character classes of a bracket expression (`[:alpha:]`) that bash 3.2 and zsh 5.9 both read, as a UTF-8 locale
+ * classes a code point. A name not listed is one shell's own (bash's `word`, zsh's `IDENT`) or none's: such a member is
+ * `named` and may hold any character (globReading).
  */
 const CHAR_CLASSES = new Map([
   ['alnum', /^[\p{L}0-9]$/u], ['alpha', /^\p{L}$/u], ['blank', /^[ \t]$/], ['cntrl', /^\p{Cc}$/u],
   ['digit', /^[0-9]$/], ['graph', /^[^\p{Cc}\p{Z}\s]$/u], ['lower', /^\p{Ll}$/u], ['print', /^\P{Cc}$/u],
   ['punct', /^[\p{P}\p{S}]$/u], ['space', /^\s$/u], ['upper', /^\p{Lu}$/u], ['xdigit', /^[0-9A-Fa-f]$/],
+  ['ascii', /^[\0-\x7f]$/],
 ]);
 /** The longest name read between `[:` and `:]` (or `[=` `=]`, `[.` `.]`); past it the `[` is a member. */
 const CLASS_NAME_MAX = 32;
@@ -4522,8 +4524,9 @@ const ANY_RUN = Object.freeze({ run: true });
  * reads them), a range `a-z`, or one character — and where the next one starts. A range runs from a character, an
  * escaped one or a collating symbol to any of those but a bare `]` (1.16.0, run in bash 3.2: `[]-[.a.]]` is `]` to
  * `a`, `[[.a.]-z]` and `[a-[.z.]]` are `a` to `z`); `[=c=]` and `[:class:]` start none (`[[=a=]-z]` holds `a`, `-` and
- * `z`) and `[=` ends none (`[a-[=z=]]` is `a` to `[`, then `=`, `z`, `=`). A collating symbol of more than one
- * character is none the guard names: it, and a range it starts or ends, hold nothing. With `escapes` (a shell word's
+ * `z`) and `[=` ends none (`[a-[=z=]]` is `a` to `[`, then `=`, `z`, `=`). A collating symbol named by a word
+ * (`[.period.]`, a dot in bash 3.2, run) is one the guard does not know: it, and a range it starts or ends, are `named`,
+ * and may hold any character (globReading). With `escapes` (a shell word's
  * pattern, globPattern), a backslash makes the character after it a member or a range's end, never the close (run,
  * both shells: `[a\]]` holds `a` and `]`, `[a\-z]` holds `a`, `-` and `z`). With `zsh`, as zsh 5.9 reads them
  * (1.16.0): `[=` and `[.` open nothing, their characters are members (run: `[]-[.a.]]` holds `[`, `.` and `a` and
@@ -4538,8 +4541,8 @@ function bracketItem(chars, j, zsh = false, escapes = false) {
     next = j + 2;
   } else if (kind === ':' || (!zsh && (kind === '=' || kind === '.'))) {
     const symbol = symbolAt(chars, j);
-    if (symbol && kind === ':') return { item: { cls: CHAR_CLASSES.get(symbol.name) ?? null }, next: symbol.next };
-    if (symbol && kind === '=') return { item: symbol.single ? { c: symbol.name } : { cls: null }, next: symbol.next };
+    if (symbol && kind === ':') return { item: CHAR_CLASSES.has(symbol.name) ? { cls: CHAR_CLASSES.get(symbol.name) } : { cls: null, named: true }, next: symbol.next };
+    if (symbol && kind === '=') return { item: symbol.single ? { c: symbol.name } : { cls: null, named: true }, next: symbol.next };
     if (symbol) {
       lo = symbol.single ? symbol.name : null;
       next = symbol.next;
@@ -4547,9 +4550,9 @@ function bracketItem(chars, j, zsh = false, escapes = false) {
   }
   if (chars[next] === '-' && next + 1 < chars.length && chars[next + 1] !== ']') {
     const end = rangeEnd(chars, next + 1, zsh, escapes);
-    return { item: lo === null || end.hi === null ? { cls: null } : { lo, hi: end.hi }, range: true, next: end.next };
+    return { item: lo === null || end.hi === null ? { cls: null, named: true } : { lo, hi: end.hi }, range: true, next: end.next };
   }
-  return { item: lo === null ? { cls: null } : { c: lo }, next };
+  return { item: lo === null ? { cls: null, named: true } : { c: lo }, next };
 }
 
 /** The `[:name:]`, `[=name=]` or `[.name.]` at `j` — its name, `single` when that is one character, and where the next member starts — or null. */
@@ -4708,7 +4711,7 @@ function globReading(chars, closeFrom, zsh, escapes) {
             j = member.next;
           }
           set.cost = bracketCost(set);
-          tokens.push(set);
+          tokens.push(set.items.some(({ named }) => named) ? ANY_ONE : set); // refused rather than missed
           min++;
           i = end;
           continue;
@@ -5951,7 +5954,6 @@ const topFor = (word) => (/^[:/~]|[$`{]|(?:^|\/)\.\.(?:\/|$)/.test(word) || word
 /** Is `..` among what the glob `part` names? bash before 5.2 says so of `.?`, `.*` and `.[.]` (run on 3.2, 2026-12-23: `git clean -ndx -- .?/pkg-b` takes the directory beside), zsh never. */
 function mayGoUp(part) {
   const glob = part[0] === '.' && /[*?[]/.test(part) ? globPattern(part) : null;
-  if (glob !== null && /\[\.[a-z-]{2}/i.test(part)) return true; // a character by its name (`.[[.period.]]`), which globPattern does not read
   try { return glob !== null && globMatches(glob, '..'); } catch (e) {
     if (e instanceof TooMuchToRead) return true; // not told: it may. No event of 8 MB spent the budget here; a throw would let the call go on
     throw e;
