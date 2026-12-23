@@ -66,6 +66,14 @@ test('extractImagePath: a path with a space is found as the whole line, after a 
   assert.equal(extractImagePath(P, '', Date.now()), '');
 });
 
+// Measured 2026-12-23: a lone CR behind 50 000 paths took 4 s, and the output cap is over twice that.
+test('extractImagePath: a long line of paths with a lone carriage return is read in linear time', () => {
+  const started = process.cpuUsage();
+  assert.equal(extractImagePath(`${' /a'.repeat(130_000)}\rx`), '');
+  const { user } = process.cpuUsage(started);
+  assert.ok(user < 2_000_000, `${user / 1000} ms`);
+});
+
 test("extractImagePath: an edit's source is recognised by its real-path spelling", () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-artifact-')));
   mkdirSync(join(dir, 'real'));

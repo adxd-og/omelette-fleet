@@ -102,7 +102,7 @@ const PATH_TEXT_MAX = 4096;
 function pathsNamedIn(line) {
   const found = [];
   const add = (at, raw) => { if (raw.length <= PATH_TEXT_MAX) found.push({ at, end: at + raw.length, raw }); };
-  const rest = /(?:^|[\s*_~<>|])((?:file:\/\/)?\/.*)$/.exec(line);
+  const rest = /(?:^|[\s*_~<>|])((?:file:\/\/)?\/[^]*)$/.exec(line); // `[^]`, not `.`: a lone CR would send it to look again from every `/`
   if (rest) add(line.length - rest[1].length, rest[1]);
   for (const m of line.matchAll(/(["'`])((?:file:\/\/)?\/.*?)\1/g)) add(m.index + 1, m[2]);
   for (const m of line.matchAll(/\]\(((?:file:\/\/)?\/[^()]*)\)/g)) add(m.index + 2, m[1]);
