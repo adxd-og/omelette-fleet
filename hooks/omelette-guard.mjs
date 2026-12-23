@@ -4325,8 +4325,9 @@ function isCurated(cwd, path) {
 /**
  * A THROWAWAY PROJECT'S CURATED FILES MAY BE DELETED (1.19.0): the answer to «may this command delete the curated file
  * at `path`?», for an event run in `cwd` with the scratchpad it names (`scratchpad_dir`, or ''). Yes in the `.omelette/`
- * of a project under the OS temp directory or that scratchpad, when the project the cwd lies in is elsewhere: a
- * tester's `rm -rf` of its own fixture. Elsewhere: another project, neither one inside the other. All by real path, so a
+ * of a project under the OS temp directory, `/tmp` (on macOS another place, and Claude Code's scratchpad lies in it: the
+ * event the mod builds names none) or that scratchpad, when the project the cwd lies in is elsewhere: a tester's `rm -rf`
+ * of its own fixture. Elsewhere: another project, neither one inside the other. All by real path, so a
  * link in the temp directory to a project's `.omelette/` is that project's; and no where the cwd is in no project or a
  * path does not resolve. A register's redirect is never one. No, too, for the whole of a `command` that may land
  * elsewhere than its words say (GOES_ELSEWHERE).
@@ -4336,11 +4337,11 @@ function throwaways(cwd, scratchpad, command) {
   if (GOES_ELSEWHERE.test(command.replace(/['"\\]/g, ''))) return NONE_SPARED;
   const answers = new Map(); // a `.omelette/` as spelled → whether it is a throwaway project's
   const under = (dir, path) => path !== dir && path.startsWith(dir.endsWith(sep) ? dir : dir + sep);
-  let places; //  the real paths of the two places, read with `own` at the first question
+  let places; //  the real paths of the three places, read with `own` at the first question
   let own; //     the real path of the project the cwd lies in, or null
   const read = (dir) => {
     if (places === undefined) {
-      places = [tmpdir(), scratchpad].filter((place) => isAbsolute(place)).map(realOrNull).filter((place) => place !== null);
+      places = [tmpdir(), '/tmp', scratchpad].filter((place) => isAbsolute(place)).map(realOrNull).filter((place) => place !== null);
       const here = realOrNull(cwd);
       const root = here === null ? undefined : projectRoots(here)[0];
       own = root === undefined ? null : realOrNull(root);

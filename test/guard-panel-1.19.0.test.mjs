@@ -92,6 +92,33 @@ test('the reviewer in a directory with no .omelette/ and no worktree: the direct
 
 // ─── a throwaway project under /tmp ──────────────────────────────────────────
 
+test('a project under /tmp is a throwaway one with no scratchpad in the event: it may be deleted from a project elsewhere, and only deleted', (t) => {
+  const spelled = mkdtempSync('/tmp/omelette-panel-');
+  t.after(() => rmSync(spelled, { recursive: true, force: true }));
+  const real = realpathSync(spelled);
+  const own = fresh();
+  mkdirSync(join(own, 'src'));
+  backlog(own);
+  const env = { ...ENV, TMPDIR: join(own, 'no-such-temp') };
+  const fixture = join(real, 'fixture');
+  const B = backlog(fixture);
+  mkdirSync(join(real, 'linked'));
+  symlinkSync(join(own, '.omelette'), join(real, 'linked', '.omelette'));
+  symlinkSync(join(own, 'src'), join(fixture, 'lnk'));
+  answers([
+    [own, `rm ${B}`], [own, `rm -rf ${real}/fixture`], [own, `rm -rf ${spelled}/fixture`], [own, `rm -rf "${spelled}/fixture/.omelette"`],
+    [own, `find ${spelled}/fixture -name '*.md' -delete`], [own, `git -C ${real}/fixture clean -fdx`], [own, `cd ${spelled}/fixture && rm -rf .omelette`],
+    // No delete; a `..`; a link to the project's own; what xargs is handed.
+    [own, `echo x > ${B}`, BASH_CURATED(B)], [own, `truncate -s 0 ${B}`, BASH_CURATED(B)], [own, `git rm ${B}`, GIT_CURATED(B)],
+    [own, `rm -rf ${fixture}/lnk/../.omelette`, BASH_CURATED(B)], [own, `rm ${real}/linked/.omelette/backlog.md`, BASH_CURATED(`${real}/linked/.omelette/backlog.md`)],
+    [own, `echo ${B} | xargs rm`, BASH_CURATED(B)],
+    [own, 'rm .omelette/backlog.md', BASH_CURATED('.omelette/backlog.md')],
+    // The project under /tmp is the session's own, or the cwd is in none.
+    [fixture, 'rm .omelette/backlog.md', BASH_CURATED('.omelette/backlog.md')], [join(fixture, '.omelette'), 'rm -rf ../.omelette', BASH_CURATED('.omelette/backlog.md')],
+    [real, `rm ${B}`, BASH_CURATED('fixture/.omelette/backlog.md')],
+  ], { env });
+});
+
 // ─── a struck ruling ─────────────────────────────────────────────────────────
 
 test("a strike closed and joined to `superseded by` with the register's own separator holds its ruling", () => {

@@ -11,9 +11,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
 
 // The guard line compares the installed mod with the package: the fixture installs the package's own version.
@@ -314,10 +314,13 @@ test("curated: git checkout, restore and rm are refused by the curated file they
   assert.equal(fire(g, bashEvent(dir, `git rm ${D}`, 'omelette-coder'), dir).err, `${GIT_CURATED(D)}\n`);
 });
 
-test("curated: a project under the temp directory or the event's scratchpad may be deleted from a project elsewhere, and only deleted (the debt plan's T5.4)", () => {
+test("curated: a project under the temp directory or the event's scratchpad may be deleted from a project elsewhere, and only deleted (the debt plan's T5.4)", (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-curated2-')));
+  // Neither under the temp directory nor under /tmp, which on Linux holds `root` too.
+  const away = realpathSync(mkdtempSync('/var/tmp/omelette-curated2-'));
+  t.after(() => rmSync(away, { recursive: true, force: true }));
   const at = (...parts) => {
-    const dir = join(root, ...parts);
+    const dir = resolve(root, ...parts);
     for (const sub of ['.omelette', 'src']) mkdirSync(join(dir, sub), { recursive: true });
     writeFileSync(join(dir, '.omelette', 'backlog.md'), '# backlog\n');
     return dir;
@@ -325,8 +328,8 @@ test("curated: a project under the temp directory or the event's scratchpad may 
   const own = at('own');
   const temp = at('temp', 'fixture');
   const inner = at('temp', 'fixture', 'inner');
-  const pad = at('pad', 'fixture');
-  const beside = at('beside');
+  const pad = at(away, 'pad', 'fixture');
+  const beside = at(away, 'beside');
   // Links in the throwaway project to the project itself: what is deleted through one is the project's.
   symlinkSync(join(own, 'src'), join(temp, 'lnk'));
   mkdirSync(join(root, 'temp', 'linked'));
@@ -350,7 +353,7 @@ test("curated: a project under the temp directory or the event's scratchpad may 
     [`rm ${B(beside)}`, B(beside)], [`rm ${B(pad)}`, B(pad)], // the event names no scratchpad
     [`rm ${temp}/lnk/../.omelette/backlog.md`, B(temp)], [`rm ${B(join(root, 'temp', 'linked'))}`, B(join(root, 'temp', 'linked'))],
   ], BASH_CURATED, { env });
-  rows(own, [[`rm -rf ${pad}`], [`rm ${B(beside)}`, B(beside)]], BASH_CURATED, { env, scratchpad_dir: join(root, 'pad') });
+  rows(own, [[`rm -rf ${pad}`], [`rm ${B(beside)}`, B(beside)]], BASH_CURATED, { env, scratchpad_dir: join(away, 'pad') });
   // The cwd's project is the one under the temp directory, one around it or one in it; or there is none.
   rows(temp, [['rm .omelette/backlog.md', '.omelette/backlog.md'], [`rm -rf ${inner}`, 'inner/.omelette/backlog.md']], BASH_CURATED, { env });
   rows(inner, [[`rm ${B(temp)}`, B(temp)]], BASH_CURATED, { env });
