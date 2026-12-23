@@ -94,7 +94,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter as PATH_DELIMITER, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -4210,6 +4210,8 @@ const CURATED_NAMES = ['backlog.md', 'decisions.md'];
 const LEDGER_NAME = /^ledger-.*\.md$/;
 const CURATED_BASH = (file) => `${file} is appended to, never rewritten; to replace it on purpose, move it first`;
 const CURATED_WRITE = (file) => `${file} is appended to, never rewritten: Edit for an in-place change (the harness checks it has not moved since your read), append otherwise; to replace it on purpose, move it first`;
+/** …of a git command that names one (NAMED_PATHS, 1.19.0): what git puts in its place, or takes away, is the committed file. */
+const CURATED_GIT = (file) => `${file} is appended to, never rewritten: its uncommitted lines would be lost — use Edit, or move it first`;
 /** What a guard without core/ledger.mjs curates, said once on stderr. */
 const REGISTER_UNREAD = 'its register: redirect is not read, .omelette/decisions.md is curated alone';
 
@@ -4319,6 +4321,54 @@ function isCurated(cwd, path) {
   const abs = resolve(cwd, path);
   return curatedByLocation(abs) || registerTargets(cwd).has(abs);
 }
+
+/**
+ * A THROWAWAY PROJECT'S CURATED FILES MAY BE DELETED (1.19.0): the answer to «may this command delete the curated file
+ * at `path`?», for an event run in `cwd` with the scratchpad it names (`scratchpad_dir`, or ''). Yes in the `.omelette/`
+ * of a project under the OS temp directory or that scratchpad, when the project the cwd lies in is elsewhere: a
+ * tester's `rm -rf` of its own fixture. Elsewhere: another project, neither one inside the other. All by real path, so a
+ * link in the temp directory to a project's `.omelette/` is that project's; and no where the cwd is in no project or a
+ * path does not resolve. A register's redirect is never one. No, too, for the whole of a `command` that may land
+ * elsewhere than its words say (GOES_ELSEWHERE).
+ * Each directory's answer is kept (150 000 operands in one `.omelette/` realpath it once).
+ */
+function throwaways(cwd, scratchpad, command) {
+  if (GOES_ELSEWHERE.test(command.replace(/['"\\]/g, ''))) return NONE_SPARED;
+  const answers = new Map(); // a `.omelette/` as spelled → whether it is a throwaway project's
+  const under = (dir, path) => path !== dir && path.startsWith(dir.endsWith(sep) ? dir : dir + sep);
+  let places; //  the real paths of the two places, read with `own` at the first question
+  let own; //     the real path of the project the cwd lies in, or null
+  const read = (dir) => {
+    if (places === undefined) {
+      places = [tmpdir(), scratchpad].filter((place) => isAbsolute(place)).map(realOrNull).filter((place) => place !== null);
+      const here = realOrNull(cwd);
+      const root = here === null ? undefined : projectRoots(here)[0];
+      own = root === undefined ? null : realOrNull(root);
+    }
+    const real = realOrNull(dir);
+    if (own === null || real === null || basename(real) !== '.omelette') return false;
+    const project = dirname(real);
+    const apart = project !== own && !under(project, own) && !under(own, project);
+    return apart && places.some((place) => under(place, project));
+  };
+  return (path) => {
+    if (!curatedByLocation(path)) return false;
+    const dir = dirname(path);
+    if (!answers.has(dir)) answers.set(dir, read(dir));
+    return answers.get(dir);
+  };
+}
+/** …where nothing is spared: a write that is no delete, or a command that GOES_ELSEWHERE. */
+const NONE_SPARED = () => false;
+/**
+ * A command whose delete may land elsewhere than its words say, its quotes and escapes off: one with a `..` for a
+ * directory anywhere in it, or that names git another work tree. Behind a link the kernel goes up from the link's
+ * target, which `git -C`, `cd -P` and a word of a brace expansion all do: with `lnk` -> <proj>/src in a throwaway
+ * directory, `rm -rf <there>/{x,lnk}/../.omelette` and `cd -P <there>/lnk/.. && git clean -fdx` take the project's files
+ * (run 2026-12-23). One rule for the class, not a reading of each spelling. A git directory named alone (`--git-dir`,
+ * `GIT_DIR`) leaves the work tree where git runs, so it is none of these.
+ */
+const GOES_ELSEWHERE = /(?<![\w.])\.\.(?![\w.])|--work-tree|\bGIT_WORK_TREE\b|core\.worktree/i;
 
 /** …and a bare name whose directory a `cd` made unknown: curated when it is a curated file's name or a register redirect's. */
 function isCuratedName(cwd, name) {
@@ -4956,16 +5006,16 @@ function scanForOmelette(roots) {
  * (omeletteDirsUnder), and in each project's `.omelette/` the cwd lies in that sits under one (`rm -rf .`, `rm -rf
  * ..`); every register redirect under one. An operand that is a symbolic link is removed alone, as rm removes it —
  * unless the word ends in `/` (`follow`): `rm -r lnk/` removes what the link points to (macOS rm, run). Only files
- * that are there, and only those `keep` keeps (a `find`'s patterns, findReaches).
+ * that are there, only those `keep` keeps (a `find`'s patterns, findReaches), and none that is `spared` (throwaways).
  */
-function curatedUnder(cwd, operands, follow, keep = null) {
+function curatedUnder(cwd, operands, follow, spared, keep = null) {
   const roots = operands.filter(({ link }) => follow || !link).map(({ path }) => path);
   const under = (p) => roots.some((abs) => p === abs || p.startsWith(abs.endsWith(sep) ? abs : abs + sep));
   const dirs = new Set([...omeletteDirsUnder(roots), ...projectRoots(cwd).map((root) => join(root, '.omelette')).filter(under)]);
   for (const abs of roots) if (basename(abs) === '.omelette') dirs.add(abs);
   const candidates = [...operands.map(({ path }) => path), ...[...registerTargets(cwd)].filter(under)];
   for (const dir of dirs) for (const path of curatedNamesIn(dir)) candidates.push(path);
-  return candidates.filter((p) => (keep === null || keep(p)) && rewritesCurated(cwd, p)).sort()[0] ?? null;
+  return candidates.filter((p) => (keep === null || keep(p)) && rewritesCurated(cwd, p) && !spared(p)).sort()[0] ?? null;
 }
 
 /** The paths a `.omelette/` may hold a curated file at: the two fixed names and each `ledger-*.md` it lists (readDir). */
@@ -4989,9 +5039,9 @@ const globText = (w) => w.pattern ?? w.rel;
  * the rest — and the `i` forms of those case-folded; under a recursive writer (`deep`) a file counts too when a
  * pattern matches a directory it lies in, from the start point down (`-name .omelette -exec rm -rf {} +`). A glob
  * start point is what it expands to (expandGlob), and a link one is not descended unless the word ends in `/`, as for
- * rm.
+ * rm. `spared`: what a delete may take (throwaways).
  */
-function findReaches(cwd, base, w) {
+function findReaches(cwd, base, w, spared) {
   const fold = (text) => text.toLowerCase();
   const compile = (list, as = (text) => text) => list.map((text) => globPattern(as(text), true));
   const names = compile(w.find.names);
@@ -5004,7 +5054,7 @@ function findReaches(cwd, base, w) {
   let hit = null;
   for (const start of starts) {
     let found;
-    if (w.find.all) found = curatedUnder(cwd, [start], w.rel.endsWith(sep));
+    if (w.find.all) found = curatedUnder(cwd, [start], w.rel.endsWith(sep), spared);
     else if (patterned) {
       const written = !w.glob ? w.rel : isAbsolute(w.rel) ? start.path : relative(base, start.path) || '.';
       const prefix = written.endsWith('/') ? written : `${written}/`;
@@ -5024,11 +5074,11 @@ function findReaches(cwd, base, w) {
         }
         return false;
       };
-      found = curatedUnder(cwd, [start], w.rel.endsWith(sep), matches);
+      found = curatedUnder(cwd, [start], w.rel.endsWith(sep), spared, matches);
     } else {
       const candidates = basename(start.path) === '.omelette' ? curatedNamesIn(start.path) : [];
       candidates.push(start.path);
-      found = candidates.filter((p) => rewritesCurated(cwd, p)).sort()[0] ?? null;
+      found = candidates.filter((p) => rewritesCurated(cwd, p) && !spared(p)).sort()[0] ?? null;
     }
     if (found !== null && (hit === null || found < hit)) hit = found;
   }
@@ -5596,7 +5646,7 @@ function nameSpelled(script, { tokens, subs, closers }) {
  * `deep`, as `rm -r` of it does (the session's ruling R3; run 2026-12-17: `find . -name d -exec sh -c 'find "$1"
  * -delete' _ {} \;` removes d/f).
  *
- * WHAT IT PRINTS (1.17.0, spec T3.2): with `printed` — `{ deep }`, the writer an xargs runs on this find's output
+ * WHAT IT PRINTS (1.17.0, spec T3.2): with `printed` — `{ deep, act }`, the writer an xargs runs on this find's output
  * (bashWrites) — the names it prints are written, as `-delete` writes them: each primary of FIND_PRINTS is an action
  * where it stands, and with none the implicit `-print` stands after every test (run: `find src -print -name a.js`
  * prints all of src). `deep`: the writer removes recursively (`| xargs rm -rf`); a `-type d` takes nothing away alone
@@ -5609,6 +5659,7 @@ function nameSpelled(script, { tokens, subs, closers }) {
  */
 function findWrites(args, intoDir, printed = null) {
   const starts = [];
+  let links = args.includes('-follow'); // it goes through links: what it reaches is not where its start says, and no delete of it is spared (throwaways)
   let k = 0;
   for (; k < args.length; k++) {
     const word = args[k];
@@ -5619,6 +5670,7 @@ function findWrites(args, intoDir, printed = null) {
       continue;
     }
     if (!FIND_LEADING.test(word)) break;
+    if (/[HL]/.test(word)) links = true;
   }
   for (; k < args.length && !/^[-()!,]/.test(args[k]); k++) starts.push(args[k]);
   const find = { names: [], inames: [], paths: [], ipaths: [], all: false, deep: printed !== null && printed.deep };
@@ -5629,11 +5681,13 @@ function findWrites(args, intoDir, printed = null) {
   let execWrites = printed !== null; // a command -exec and its kin run, or the one xargs runs (`printed`), writes the names found
   let shown = false; // `-delete`, or a write of a found name that is not curatedOnly (gitWrites): the fence reads this find
   let acted = false; // an action stood before this word
+  let act; //            the `act` of those writes (bashWrites) when it is one: `-delete`, an -exec'd rm; null when they differ
+  const acts = (one) => { act = act === undefined || act === one ? one ?? null : null; };
   let late = false; // a test after an action narrows nothing: `find . -delete -name x` deletes all (run, macOS find)
   let scripted = null; // a shell's `-c` script writes the names found (scriptWrites): `{ deep }`, its own reading
   for (; k < args.length; k++) {
     const word = args[k];
-    if (word === '-delete') { kind = 'write'; acted = true; shown = true; }
+    if (word === '-delete') { kind = 'write'; acted = true; shown = true; acts('delete'); }
     else if (FIND_EXEC.has(word)) {
       let end = k + 1;
       while (end < args.length && args[end] !== ';' && args[end] !== '+') end++;
@@ -5650,10 +5704,10 @@ function findWrites(args, intoDir, printed = null) {
         const part = fedPart(write);
         if (part === null) continue;
         shown ||= write.curatedOnly !== true;
-        if (write.kind === 'write') { kind = 'write'; execWrites = true; find.deep ||= write.recursive === true || part === 'under'; }
+        if (write.kind === 'write') { kind = 'write'; execWrites = true; acts(write.act); find.deep ||= write.recursive === true || part === 'under'; }
         else if (write.kind === 'away' && kind === null) kind = 'away';
       }
-      for (const write of scriptWrites(folded, runArgs, intoDir)) if (write.kind === 'write') scripted = { deep: scripted?.deep || write.recursive === true || write.find !== undefined };
+      for (const write of scriptWrites(folded, runArgs, intoDir)) if (write.kind === 'write') { scripted = { deep: scripted?.deep || write.recursive === true || write.find !== undefined }; acts(undefined); }
       k = end;
       acted = true;
     } else if (printed !== null && FIND_PRINTS.has(word)) { acted = true; k += FIND_PRINTS.get(word); }
@@ -5661,7 +5715,7 @@ function findWrites(args, intoDir, printed = null) {
     else if (FIND_NOT_PLAIN.has(word)) plain = false;
     else if (word === '-type' && args[k + 1] === 'd') { typeD = true; late ||= acted; k++; }
   }
-  if (printed !== null) kind = 'write'; // what it prints, at an action or at the implicit `-print` after every test
+  if (printed !== null) { kind = 'write'; acts(printed.act); } // what it prints, at an action or at the implicit `-print` after every test
   const points = starts.length ? starts : ['.'];
   const patterned = find.names.length + find.inames.length + find.paths.length + find.ipaths.length > 0;
   // The reading in which a shell's script writes the names found, the curated rule's alone: the other is as before.
@@ -5674,7 +5728,7 @@ function findWrites(args, intoDir, printed = null) {
     else find.all = true;
   }
   const covered = byScript === null || (kind === 'write' && find.all === byScript.all && find.deep === byScript.deep);
-  return [...own, ...points.map((word) => ({ word, kind, find, ...(shown ? {} : { curatedOnly: true }) })), ...(covered ? [] : scriptEntries())];
+  return [...own, ...points.map((word) => ({ word, kind, find, ...(act && !links ? { act } : {}), ...(shown ? {} : { curatedOnly: true }) })), ...(covered ? [] : scriptEntries())];
 }
 
 /** Is an `rm` option recursive: `-r`, `-R`, `--recursive`, or a prefix of it GNU rm reads as it (`--rec`, 1.16.0)? */
@@ -5682,12 +5736,13 @@ const recursiveOption = (name) => name === '-r' || name === '-R' || (name.length
 
 /**
  * `rm` and `truncate` write every file they are handed; under a recursive option (recursiveOption) an `rm` operand
- * is `recursive` (1.16.0): whatever curated file lies under it goes too (curatedUnder).
+ * is `recursive` (1.16.0): whatever curated file lies under it goes too (curatedUnder). An `rm` is a delete (`act`,
+ * bashWrites), `truncate` is none.
  */
 function removeWrites(args) {
   const { options, operands } = parseArgs(args);
   const recursive = options.some(({ name }) => recursiveOption(name));
-  return recursive ? operands.map((word) => ({ word, kind: 'write', recursive: true })) : writesOf(operands);
+  return operands.map((word) => ({ word, kind: 'write', act: 'delete', ...(recursive ? { recursive } : {}) }));
 }
 const truncateWrites = (args) => writesOf(parseArgs(args, 'rs', ['--reference', '--size']).operands);
 
@@ -5761,10 +5816,13 @@ function cleanRemovals(args) {
   if (!ignored || (dry && !undone)) return [];
   const reincluded = unexcluded || excludes.some((pattern) => pattern !== undefined && pattern.startsWith('!'));
   if (!onlyIgnored && !reincluded && excludes.some((pattern) => pattern === '.omelette' || pattern === '.omelette/')) return [];
-  return (pathspecs.length ? pathspecs : dirs ? ['.'] : []).map((word) => (UNPLACED_PATHSPEC.test(word)
-    ? { word: '.', kind: 'write', recursive: true, top: true }
-    : { word, kind: 'write', recursive: true, pathspec: pathspecs.length > 0 }));
+  return takenUnder(pathspecs.length ? pathspecs : dirs ? ['.'] : []).map((write) => ({ ...write, act: 'delete' }));
 }
+
+/** The writes of a git command that takes away what lies under each of `pathspecs`: one it cannot place is the top of the repository. */
+const takenUnder = (pathspecs) => pathspecs.map((word) => (UNPLACED_PATHSPEC.test(word)
+  ? { word: '.', kind: 'write', recursive: true, top: true }
+  : { word, kind: 'write', recursive: true, pathspec: true }));
 
 /** A `git clean` pathspec the guard cannot place (cleanRemovals): a magic one, which opens with `:`, or a glob, which holds one of git's glob characters `*`, `?`, `[`, `\`. */
 const UNPLACED_PATHSPEC = /^:|[*?[\\]/;
@@ -6575,7 +6633,7 @@ function cdStep(dirs, cd) {
  * that writes a file (`>`, `>|`, `>!`, `<>`, `&>`, zsh's `>&|` rewrite it; `>>`,
  * `&>>`, zsh's `>>&` append — WRITE_REDIRECTS), and the commands in WORD_RULES.
  * Each entry `{ path, name, dirs, rel, pattern, kind, glob, recursive, from,
- * into, find, xargs, curatedOnly, top }` — `kind` `write`, `append`, or `away` for a source `mv`
+ * into, find, xargs, curatedOnly, top, act }` — `kind` `write`, `append`, or `away` for a source `mv`
  * takes away (moveWrites) or a find that removes empty directories alone
  * (findWrites) — in the order the words come, `path` always resolved against `cwd`, `rel` the
  * path as written. `glob` (1.16.0): a command's word or a redirection target
@@ -6608,6 +6666,10 @@ function cdStep(dirs, cd) {
  * `-exec` of find runs (findWrites).
  * `top` (1.17.0): a `git clean` pathspec the guard cannot place (cleanRemovals),
  * `rel` the directory git runs in — it reaches the top of the repository.
+ * `act` (1.19.0): `delete` for a write that takes the file away and no more (rm,
+ * a find's `-delete`, `git clean`), which a throwaway project's file is spared
+ * (throwaways); `discard` for a file git takes back (NAMED_PATHS), which has a
+ * sentence of its own; undefined for every other, and for two at once.
  *
  * WHERE THE SHELL IS (1.16.0, spec T5.6). After a `cd`, `pushd` or `popd` at
  * command position, in any cwd, a relative path is written somewhere the event
@@ -6667,10 +6729,10 @@ function bashWrites(command, cwd, interpreters = null) {
   // pattern of `word` (an xargs candidate's template), read as a path as the word is (knownPath, tildeRest). A word
   // with several spellings, or a source with several, is read once per command: written many times, it is still one
   // entry per spelling, never one per spelling per time it is written.
-  const add = ({ word, kind, recursive = false, from, into, find, xargs = false, curatedOnly = false, top = false }, at, patterns = globWords.get(word), spell = asWritten) => {
+  const add = ({ word, kind, recursive = false, from, into, find, xargs = false, curatedOnly = false, top = false, act }, at, patterns = globWords.get(word), spell = asWritten) => {
     const sourceSpellings = from === undefined ? undefined : globWords.get(from);
     if ((patterns?.size ?? 0) > 1 || (sourceSpellings?.size ?? 0) > 1) {
-      const key = [at, word, kind, recursive, from, into, xargs, curatedOnly, top, find !== undefined].join('\0');
+      const key = [at, word, kind, recursive, from, into, xargs, curatedOnly, top, act, find !== undefined].join('\0');
       if (once.has(key)) return;
       once.add(key);
     }
@@ -6679,7 +6741,7 @@ function bashWrites(command, cwd, interpreters = null) {
     const elsewhere = path === null ? tildeRest(closed(word)) : null;
     if (elsewhere !== null) path = elsewhere;
     if (path === null) return;
-    const entry = { path: resolve(cwd, path), rel: path, kind, glob: patterns !== undefined, recursive, find, xargs, curatedOnly, top, at, elsewhere: elsewhere !== null };
+    const entry = { path: resolve(cwd, path), rel: path, kind, glob: patterns !== undefined, recursive, find, xargs, curatedOnly, top, act, at, elsewhere: elsewhere !== null };
     const intoPath = sourceSpellings === undefined ? null : knownPath(into);
     const sources = intoPath === null ? [] : [...sourceSpellings].map(knownPath).filter((source) => source !== null);
     for (const spelled of patterns ?? [null]) {
@@ -6722,7 +6784,7 @@ function bashWrites(command, cwd, interpreters = null) {
     // and `-J %` both run `printf '[%s]' -C .omelette clean` as three words). What that reading writes beside the first
     // is the curated rule's alone (`curatedOnly`): `xargs -I{} git -C {} clean -fdx` runs git in the directory handed.
     if (replace.length) {
-      const shape = (w) => [w.word, w.kind, w.recursive === true, w.from, w.into, w.top === true].join('\0');
+      const shape = (w) => [w.word, w.kind, w.recursive === true, w.from, w.into, w.top === true, w.act].join('\0');
       const known = new Set(literal.concat(fed).map(shape));
       const oneWord = fedWrites(runs, fedArgs(1), intoDir);
       for (const write of oneWord.literal) if (!known.has(shape(write))) literal.push({ ...write, curatedOnly: true });
@@ -6733,7 +6795,7 @@ function bashWrites(command, cwd, interpreters = null) {
     // a find's and a pathspec's apart from a plain one of the same name (release fix C2: `{ echo .omelette | xargs -I{}
     // find {} -delete; echo ok | xargs rm; }` removes the backlog, run 2026-12-17; the rm's entry took the find's place).
     if (fed.length && !fedBy.has(pipeline)) fedBy.set(pipeline, new Map());
-    for (const w of fed) fedBy.get(pipeline).set([w.word, w.kind, w.recursive === true, w.from, w.into, w.curatedOnly === true, w.top === true, w.pathspec === true, w.find === undefined ? '' : JSON.stringify(w.find)].join('\0'), w);
+    for (const w of fed) fedBy.get(pipeline).set([w.word, w.kind, w.recursive === true, w.from, w.into, w.curatedOnly === true, w.top === true, w.pathspec === true, w.act, w.find === undefined ? '' : JSON.stringify(w.find)].join('\0'), w);
   }
   // A name a FED source lands as in a directory is that name's last component there (copyLikeWrites); a glob word's
   // patterns land as the word does.
@@ -6758,8 +6820,8 @@ function bashWrites(command, cwd, interpreters = null) {
   // the word is one of the xargs command's own (`own`), which xargs does not hand on.
   const fedFurther = (word, w, at, own) => {
     const as = landing(w);
-    if (w.find !== undefined && w.kind === 'write') add({ word: as(word), kind: 'write', find: w.find, xargs: true, curatedOnly: true }, at, globWords.get(word), as);
-    if (w.pathspec === true && !own && UNPLACED_PATHSPEC.test(word)) add({ word: as('.'), kind: w.kind, recursive: true, xargs: true, curatedOnly: true, top: true }, at);
+    if (w.find !== undefined && w.kind === 'write') add({ word: as(word), kind: 'write', find: w.find, xargs: true, curatedOnly: true, act: w.act }, at, globWords.get(word), as);
+    if (w.pathspec === true && !own && UNPLACED_PATHSPEC.test(word)) add({ word: as('.'), kind: w.kind, recursive: true, xargs: true, curatedOnly: true, top: true, act: w.act }, at);
   };
   let nextSub = 0; // the first of tokenize's `subs` not yet given to a command
   let nextInput = 0; // …and of its `inputs`
@@ -6815,7 +6877,7 @@ function bashWrites(command, cwd, interpreters = null) {
       const writers = [...fedBy.get(pipeline).values()].filter((w) => fedPart(w) !== null && w.kind === 'write');
       const intoDir = (dest) => intoDirectory(dest, cwd, afterCd(at));
       const deep = writers.some((x) => x.recursive === true || x.find !== undefined || fedPart(x) === 'under');
-      if (writers.length) for (const w of findWrites(args, intoDir, { deep })) if (w.find) add({ ...w, curatedOnly: true }, at);
+      if (writers.length) for (const w of findWrites(args, intoDir, { deep, act: writers.every((x) => x.act === writers[0].act) ? writers[0].act : undefined })) if (w.find) add({ ...w, xargs: true, curatedOnly: true }, at);
     }
     // A find's words are where it looks and what it matches, not the list it prints (spec T5.5: that is not read).
     if (folded === 'find' || !fedBy.has(pipeline)) continue;
@@ -6827,9 +6889,9 @@ function bashWrites(command, cwd, interpreters = null) {
       for (const w of fedHere.values()) {
         spendPair(w, word);
         const as = landing(w);
-        add({ word: as(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: w.curatedOnly === true, top: w.top === true }, at, globWords.get(word), as);
+        add({ word: as(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: w.curatedOnly === true, top: w.top === true, act: w.act }, at, globWords.get(word), as);
         const zshAs = zshLanding(w, word);
-        if (zshAs !== null) add({ word: zshAs(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: w.curatedOnly === true, top: w.top === true }, at, globWords.get(word), zshAs);
+        if (zshAs !== null) add({ word: zshAs(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: w.curatedOnly === true, top: w.top === true, act: w.act }, at, globWords.get(word), zshAs);
         fedFurther(word, w, at, folded === 'xargs');
       }
     }
@@ -6840,7 +6902,7 @@ function bashWrites(command, cwd, interpreters = null) {
         // round 4: one in 2 048 spellings, built in 1 500 pipelines that each hand the name it is built of, took 5.6 s)
         const built = landing(w)(word);
         spendPairs((globWords.get(built)?.size ?? 0) * Math.ceil(built.length / FED_PAIR_LENGTH));
-        add({ word: built, kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: true, top: w.top === true }, at);
+        add({ word: built, kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: true, top: w.top === true, act: w.act }, at);
         fedFurther(word, w, at, false);
       }
     }
@@ -6858,11 +6920,11 @@ function bashWrites(command, cwd, interpreters = null) {
     const here = scope !== undefined ? scope : base;
     let dirs; // `here` as an array, made once per command
     for (; w < found.length && found[w].at <= c.end; w++) {
-      const { path, rel, pattern, kind, glob, recursive, from, into, find, xargs, curatedOnly, top, elsewhere } = found[w];
+      const { path, rel, pattern, kind, glob, recursive, from, into, find, xargs, curatedOnly, top, act, elsewhere } = found[w];
       const afterMove = moved && !isAbsolute(rel);
       if (afterMove && dirs === undefined) dirs = here === null ? null : [...here];
-      if (elsewhere) { writes.push({ path, name: basename(rel), dirs: null, rel, pattern, kind, glob, recursive, from, into, find, xargs, curatedOnly, top }); continue; }
-      writes.push({ path, name: afterMove ? basename(rel) : undefined, dirs: afterMove ? dirs : undefined, rel, pattern, kind, glob, recursive, from, into, find, xargs, curatedOnly, top });
+      if (elsewhere) { writes.push({ path, name: basename(rel), dirs: null, rel, pattern, kind, glob, recursive, from, into, find, xargs, curatedOnly, top, act }); continue; }
+      writes.push({ path, name: afterMove ? basename(rel) : undefined, dirs: afterMove ? dirs : undefined, rel, pattern, kind, glob, recursive, from, into, find, xargs, curatedOnly, top, act });
     }
     const { closes } = c; // a redirection's word that ends in `)` included (simpleCommands)
     if (CD_LIKE.has(c.name)) {
@@ -7043,7 +7105,7 @@ function findMayReachCurated(cwd, w) {
 }
 
 /**
- * The first curated file the command REWRITES, or null: bashWrites' `write`
+ * The first curated file the command REWRITES, as the refusal's sentence, or null: bashWrites' `write`
  * entries in word order, each read from a directory (hitAt): a path that is a
  * curated file that is there (rewritesCurated); a glob, by what it expands to
  * (expandGlob, 1.16.0); a recursive operand, by what lies under it and under
@@ -7066,14 +7128,19 @@ function findMayReachCurated(cwd, w) {
  * a `.omelette`, or of a glob naming one, is refused (`cd "$d" && rm -rf
  * .omelette`); a `find` that deletes, by what it may reach (findMayReachCurated).
  * A command whose walks spend the event's budget throws TooMuchToRead (spendRead)
- * for the caller to refuse. `found` is bashWrites' answer, when the caller has it.
+ * for the caller to refuse. `found` is bashWrites' answer. `throwaway` says which
+ * file a delete may take (throwaways, 1.19.0): asked of a write whose `act` is
+ * one, unless its word holds a `..`, its place is the top of a repository, or
+ * xargs hands it over: what `ls -A <there> | xargs rm -rf` removes lies where
+ * xargs runs, and so does what `(cd <there> && find .) | xargs rm` does.
  */
-function bashTruncates(command, cwd, found = bashWrites(command, cwd)) {
-  const firstPresent = (paths) => paths.filter((p) => rewritesCurated(cwd, p)).sort()[0] ?? null;
+function bashTruncates(cwd, found, throwaway) {
   const hitAt = (base, w) => {
     const abs = resolve(base, w.rel);
-    if (w.find !== undefined) return findReaches(cwd, base, w);
-    if (w.top) return curatedUnder(cwd, [abs, ...projectRoots(abs)].map((path) => ({ path, link: false })), true);
+    const spared = w.act === 'delete' && !w.xargs && !w.top && !w.rel.split(sep).includes('..') ? throwaway : NONE_SPARED;
+    const firstPresent = (paths) => paths.filter((p) => rewritesCurated(cwd, p) && !spared(p)).sort()[0] ?? null;
+    if (w.find !== undefined) return findReaches(cwd, base, w, spared);
+    if (w.top) return curatedUnder(cwd, [abs, ...projectRoots(abs)].map((path) => ({ path, link: false })), true, spared);
     if (w.from !== undefined) {
       const into = resolve(base, w.into);
       // A source whose bracket holds a `/` lands under zsh's last component of it, read as a pattern in the directory
@@ -7090,18 +7157,18 @@ function bashTruncates(command, cwd, found = bashWrites(command, cwd)) {
       return firstPresent(expandGlob(base, w.from, COPY_HIT_COST).map(({ path }) => join(into, basename(path))).concat(landed));
     }
     if (!w.recursive) {
-      if (rewritesCurated(cwd, abs)) return abs;
+      if (rewritesCurated(cwd, abs) && !spared(abs)) return abs;
       return w.glob ? firstPresent(expandGlob(base, globText(w), RM_HIT_COST).map(({ path }) => path)) : null;
     }
     const operands = [{ path: abs, link: isLink(abs) }, ...(w.glob ? expandGlob(base, globText(w), RECURSIVE_HIT_COST) : [])];
-    return curatedUnder(cwd, operands, w.rel.endsWith(sep));
+    return curatedUnder(cwd, operands, w.rel.endsWith(sep), spared);
   };
   // hitAt's answer for an entry read from a base, once per event (1.16.0): it depends on nothing else, and 2000 copies
   // of one word fed to xargs, read from sixteen directories, are sixteen answers. A find's depends on its patterns too.
   const answers = new Map();
   const hitOnce = (base, w) => {
     if (w.find !== undefined) return hitAt(base, w);
-    const key = [base, w.rel, w.pattern, w.glob, w.recursive, w.from, w.into, w.top].join('\0');
+    const key = [base, w.rel, w.pattern, w.glob, w.recursive, w.from, w.into, w.top, w.act, w.xargs].join('\0');
     if (!answers.has(key)) answers.set(key, hitAt(base, w));
     return answers.get(key);
   };
@@ -7118,16 +7185,16 @@ function bashTruncates(command, cwd, found = bashWrites(command, cwd)) {
     present = [...paths].filter((path) => rewritesCurated(cwd, path)).map((path) => ({ name: basename(path), dir: basename(dirname(path)) })).sort(byName);
     return present;
   };
-  for (const w of found) {
-    if (w.kind !== 'write') continue;
+  // The curated file one write rewrites, as the refusal names it, or null.
+  const reached = (w) => {
+    if (w.kind !== 'write') return null;
     if (w.name === undefined) {
       const hit = hitOnce(cwd, w);
       if (hit) return hit;
     } else if (w.dirs === null) {
       if (w.find !== undefined) {
         const reach = findMayReachCurated(cwd, w);
-        if (reach !== null) return reach;
-        continue;
+        return reach;
       }
       if (!w.glob && mayBeCuratedFile(cwd, w.rel)) return w.name;
       // A glob's last component and its directory, as each shell splits the word (lastComponents, spec T4); a glob
@@ -7149,6 +7216,11 @@ function bashTruncates(command, cwd, found = bashWrites(command, cwd)) {
         if (hit) return basename(hit);
       }
     }
+    return null;
+  };
+  for (const w of found) {
+    const file = reached(w);
+    if (file !== null) return (w.act === 'discard' ? CURATED_GIT : CURATED_BASH)(shown(cwd, file));
   }
   return null;
 }
@@ -7213,18 +7285,19 @@ async function curatedRefusal(event, input, cwd) {
     }
     if (!found.some(({ kind }) => kind === 'write')) return null;
     await loadLedgerModule(REGISTER_UNREAD);
+    const throwaway = throwaways(cwd, str(event.scratchpad_dir), command);
     const holds = GUARDED_AGENTS.has(str(event.agent_type)) && found.some((w) => w.curatedOnly);
     let hit;
-    try { hit = bashTruncates(command, cwd, holds ? found.filter((w) => !w.curatedOnly) : found); } catch (e) {
+    try { hit = bashTruncates(cwd, holds ? found.filter((w) => !w.curatedOnly) : found, throwaway); } catch (e) {
       if (e instanceof TooMuchToRead) return tooMuch(e, agent);
       throw e;
     }
-    if (hit || !holds) return hit ? CURATED_BASH(shown(cwd, hit)) : null;
-    try { hit = bashTruncates(command, cwd, found.filter((w) => w.curatedOnly)); } catch (e) {
+    if (hit || !holds) return hit;
+    try { hit = bashTruncates(cwd, found.filter((w) => w.curatedOnly), throwaway); } catch (e) {
       if (e instanceof TooMuchToRead) return { held: tooMuch(e, agent) };
       throw e;
     }
-    return hit ? { held: CURATED_BASH(shown(cwd, hit)) } : null;
+    return hit ? { held: hit } : null;
   }
   if (event.tool_name === 'Write' && str(input.file_path)) {
     await loadLedgerModule(REGISTER_UNREAD);

@@ -278,6 +278,49 @@ test("curated: BSD sed's -I rewrites as -i does, for every caller and for the re
   assert.match(fire(g, bashEvent(dir, "sed -I '' s/a/b/ outside.md", 'omelette-reviewer'), dir).err, /^omelette-reviewer writes nothing but /);
 });
 
+test("curated: a project under the temp directory or the event's scratchpad may be deleted from a project elsewhere, and only deleted (the debt plan's T5.4)", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-curated2-')));
+  const at = (...parts) => {
+    const dir = join(root, ...parts);
+    for (const sub of ['.omelette', 'src']) mkdirSync(join(dir, sub), { recursive: true });
+    writeFileSync(join(dir, '.omelette', 'backlog.md'), '# backlog\n');
+    return dir;
+  };
+  const own = at('own');
+  const temp = at('temp', 'fixture');
+  const inner = at('temp', 'fixture', 'inner');
+  const pad = at('pad', 'fixture');
+  const beside = at('beside');
+  // Links in the throwaway project to the project itself: what is deleted through one is the project's.
+  symlinkSync(join(own, 'src'), join(temp, 'lnk'));
+  mkdirSync(join(root, 'temp', 'linked'));
+  symlinkSync(join(own, '.omelette'), join(root, 'temp', 'linked', '.omelette'));
+  const env = { ...process.env, TMPDIR: join(root, 'temp') };
+  const B = (dir) => join(dir, '.omelette', 'backlog.md');
+  rows(own, [
+    [`rm ${B(temp)}`], [`rm -rf ${temp}`], [`rm -rf ${join(temp, '.omelette')}`], [`rm ${temp}/src/../.omelette/*.md`, B(temp)], // a `..` anywhere spares nothing
+    [`rm ${temp}/src/../.omelette/backlog.md`, B(temp)], [`find ${temp} -delete`], [`find ${temp} -name '*.md' -delete`], [`git -C ${temp} clean -fdx`],
+    [`find -L ${temp} -name '*.md' -delete`, B(temp)], [`find ${temp} -follow -name '*.md' -exec rm {} +`, B(temp)], // …through a link in it to the project
+    [`cd ${temp} && rm -rf .omelette`], [`git diff a..b HEAD~1..; rm -rf ${temp}`], // …no directory's `..`
+    [`unset GIT_DIR; echo "$legit_work_tree"; rm -rf ${temp}`], // no work tree of git's
+    [`cd ${temp} && git clean -fdx ':/'`, 'backlog.md'], // the top of whatever repository that is
+    // What xargs is handed counts from where xargs runs, a full path of the fixture's too.
+    [`ls -A ${temp} | xargs rm -rf`, B(temp)], [`find ${temp} -name '*.md' | xargs rm`, B(temp)], [`rm ${B(temp)}; echo ${B(temp)} | xargs rm`, B(temp)],
+    // Not a delete.
+    [`echo x > ${B(temp)}`, B(temp)], [`truncate -s 0 ${B(temp)}`, B(temp)], [`cp x ${B(temp)}`, B(temp)], [`git -C ${temp} stash -a`, B(temp)],
+    [`find ${temp}/.omelette -name '*.md' -exec sed -i '' s/a/b/ {} +`, B(temp)], [`{ echo ${B(temp)} | xargs sed -i '' s/a/b/; echo ok | xargs rm; }`, B(temp)],
+    // Not a throwaway project's.
+    ['rm .omelette/backlog.md', '.omelette/backlog.md'], [`rm -rf ${temp} .omelette`, '.omelette/backlog.md'], [`rm -rf ${own}`, '.omelette/backlog.md'],
+    [`rm ${B(beside)}`, B(beside)], [`rm ${B(pad)}`, B(pad)], // the event names no scratchpad
+    [`rm ${temp}/lnk/../.omelette/backlog.md`, B(temp)], [`rm ${B(join(root, 'temp', 'linked'))}`, B(join(root, 'temp', 'linked'))],
+  ], BASH_CURATED, { env });
+  rows(own, [[`rm -rf ${pad}`], [`rm ${B(beside)}`, B(beside)]], BASH_CURATED, { env, scratchpad_dir: join(root, 'pad') });
+  // The cwd's project is the one under the temp directory, one around it or one in it; or there is none.
+  rows(temp, [['rm .omelette/backlog.md', '.omelette/backlog.md'], [`rm -rf ${inner}`, 'inner/.omelette/backlog.md']], BASH_CURATED, { env });
+  rows(inner, [[`rm ${B(temp)}`, B(temp)]], BASH_CURATED, { env });
+  rows(root, [[`rm ${B(temp)}`, 'temp/fixture/.omelette/backlog.md']], BASH_CURATED, { env });
+});
+
 /**
  * `doctor`'s guard line beyond the three forms test/cli.test.mjs pins: the user
  * scope's two settings files (the local one read first, as the client reads
