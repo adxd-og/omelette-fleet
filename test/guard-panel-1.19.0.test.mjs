@@ -190,6 +190,10 @@ test('a glob pathspec takes what lies under the directory git runs in: a curated
   answers(globs.map((command) => [b, command, BASH_CURATED('.omelette/backlog.md')]));
   // A full path, or one that goes up, reaches the other directories (run on 2.38.1 and 2.54).
   const out = [`${b}/.omelette/*`, `${outer}/*`, '../pkg-b/.omelette/*', '../*/.omelette/*.md'];
+  // bash 3.2 expands the first three to `..`, git reads the last two under the directory.
+  answers(['.?/pkg-b', '.*/pkg-b/.omelette', '.[.]/pkg-b/*'].flatMap((word) => [`git clean -fdx -- ${word}`, `git stash push -a -- ${word}`])
+    .map((command) => [a, command, BASH_CURATED(join(b, '.omelette', 'backlog.md'))]));
+  answers(["git clean -fdx -- '.*.swp'", 'git clean -fdx -- .[a-z]*'].map((command) => [a, command]));
   answers(["git clean -fdx -- ~/'x/.omelette/*'", 'git stash push -a -- "$D/*"', 'git clean -fdx -- .{.,}/pkg-b/.omelette/*', 'git clean -fdx -- {..,x}/pkg-b/.omelette/*'].map((command) => [a, command, BASH_CURATED(join(b, '.omelette', 'backlog.md'))]));
   answers(out.flatMap((word) => [`git clean -fdx -- '${word}'`, `git stash push -a -- '${word}'`, `echo '${word}' | xargs git clean -fdx`])
     .map((command) => [a, command, BASH_CURATED(join(b, '.omelette', 'backlog.md'))]));

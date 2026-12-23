@@ -5938,7 +5938,8 @@ function cleanRemovals(args) {
  * The writes of a git command that takes away what lies under each of `pathspecs`: one it cannot place is the top of the
  * repository (`top`: true), but a glob with no magic matches under the directory git runs in alone, so the other
  * directories of the repository are not looked through for it ('glob') — unless it is a full path, goes up by a `..`
- * (each run on both gits) or holds an expansion, which may be either.
+ * (each run on both gits) or by a component the shell may read as one (mayGoUp), or holds an expansion, which may be
+ * either.
  */
 const takenUnder = (pathspecs) => pathspecs.map((word) => (UNPLACED_PATHSPEC.test(word)
   ? { word: '.', kind: 'write', recursive: true, top: topFor(word) }
@@ -5946,7 +5947,15 @@ const takenUnder = (pathspecs) => pathspecs.map((word) => (UNPLACED_PATHSPEC.tes
 
 /** A `git clean` pathspec the guard cannot place (cleanRemovals): a magic one, which opens with `:`, or a glob, which holds one of git's glob characters `*`, `?`, `[`, `\`. */
 const UNPLACED_PATHSPEC = /^:|[*?[\\]/;
-const topFor = (word) => (/^[:/~]|[$`{]|(?:^|\/)\.\.(?:\/|$)/.test(word) ? true : 'glob');
+const topFor = (word) => (/^[:/~]|[$`{]|(?:^|\/)\.\.(?:\/|$)/.test(word) || word.split('/').some(mayGoUp) ? true : 'glob');
+/** Is `..` among what the glob `part` names? bash before 5.2 says so of `.?`, `.*` and `.[.]` (run on 3.2, 2026-12-23: `git clean -ndx -- .?/pkg-b` takes the directory beside), zsh never. */
+function mayGoUp(part) {
+  const glob = part[0] === '.' && /[*?[]/.test(part) ? globPattern(part) : null;
+  try { return glob !== null && globMatches(glob, '..'); } catch (e) {
+    if (e instanceof TooMuchToRead) return true; // not told: it may. No event of 8 MB spent the budget here; a throw would let the call go on
+    throw e;
+  }
+}
 
 /** Words the shell has read already, as the tokens gitArguments reads: each quoted whole, so that none is an expansion or a glob. */
 const asTokens = (words) => words.map((word) => ({ text: `'${word.replaceAll("'", "'\\''")}'`, separator: false }));
