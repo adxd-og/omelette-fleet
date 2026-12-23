@@ -197,6 +197,25 @@ export function discardRun(run, { log = () => {} } = {}) {
   return removeRun(run.runDir, { log, dirs: ['clone', 'tmp', 'home'], fix, tool: 'gemini_test' });
 }
 
+/** The bound on each git call of copyFiles: its list is a help to the model, not worth a round's time. */
+const FILES_MS = 5_000;
+
+/**
+ * The files git tracks in the copy before any round, in git's order, relative to it: `changed`, those the patch commit
+ * changed, and `rest`; `touched` is every path that commit changed, a deleted one too. Read off the out-dir `.git`: what
+ * prepareClone took out is in neither list, nor is a submodule, which is no file.
+ * @param {{clone: string, out: string}} run prepareTestRun's result
+ * @returns {{changed: string[], rest: string[], touched: string[]}}
+ */
+export function copyFiles(run) {
+  const git = (...args) => gitRun([...CLONE_CONFIG, '--git-dir', join(run.out, 'git'), ...args], { cwd: run.clone, env: cloneGitEnv(), timeout: FILES_MS })
+    .text.split('\0').filter(Boolean);
+  const files = git('ls-files', '--stage', '-z').filter((e) => !e.startsWith('160000 ')).map((e) => e.slice(e.indexOf('\t') + 1));
+  const touched = git('diff-tree', '-r', '-z', '--name-only', '--no-renames', 'HEAD^', 'HEAD');
+  const inPatch = new Set(touched);
+  return { changed: files.filter((p) => inPatch.has(p)), rest: files.filter((p) => !inPatch.has(p)), touched };
+}
+
 /**
  * The run's diff: what the model wrote in the clone, taken by core's cloneDiff
  * against the out-dir `.git` with the run's scratch index (`<out>/diff.index`),

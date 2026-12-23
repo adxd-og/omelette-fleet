@@ -19,7 +19,7 @@ import { dirname, join } from 'node:path';
 import gemini from '../units/gemini/adapter.mjs';
 import { createUnitRuntime } from '../core/unit.mjs';
 import { PARTIAL_MARK_RE } from '../core/partial.mjs';
-import { SIGN_IN_FAILED, TEST_CLOSED, TEST_HEADING, isDone, readRound, testPreamble } from '../units/gemini/test.mjs';
+import { SIGN_IN_FAILED, TEST_CLOSED, TEST_HEADING, filesBlock, isDone, readRound, testPreamble } from '../units/gemini/test.mjs';
 
 const DARWIN = process.platform === 'darwin';
 // sandbox-exec cannot nest: inside a sandbox even an allow-everything profile fails, and the kernel rows skip.
@@ -606,7 +606,7 @@ test('the preamble of every first round is the printed one (the brief after it),
   const r = await w.call({ deps: ['node_modules'], rounds: 2 });
   assert.equal(r.isError, undefined, r.text);
   const [a] = w.spawns.filter(isAgy);
-  assert.equal(a.args[1], `${testPreamble({ argv: TEST_CMD, rounds: 2, deps: ['node_modules'] })}\n\nThe brief:\n\n${BRIEF}`);
+  assert.equal(a.args[1], `${testPreamble({ argv: TEST_CMD, rounds: 2, deps: ['node_modules'], files: filesBlock({ changed: ['README.md'], touched: ['README.md'], rest: ['.gitignore'] }) })}\n\nThe brief:\n\n${BRIEF}`);
   assert.ok(a.args[1].includes('The dependency directories node_modules are read-only'));
 });
 

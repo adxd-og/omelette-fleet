@@ -298,7 +298,7 @@ import { chmodSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import gemini from '../units/gemini/adapter.mjs';
 import { createUnitRuntime } from '../core/unit.mjs';
 import { SANDBOX_EXEC } from '../core/seatbelt.mjs';
-import { TEST_CLOSED, TEST_SETTINGS, buildRoundArgs, testPreamble } from '../units/gemini/test.mjs';
+import { TEST_CLOSED, TEST_SETTINGS, buildRoundArgs, filesBlock, testPreamble } from '../units/gemini/test.mjs';
 
 const DARWIN = process.platform === 'darwin';
 // sandbox-exec cannot nest: inside a sandbox even an allow-everything profile fails, and the kernel rows skip.
@@ -501,7 +501,7 @@ test('a Claude id and a testModel outside the catalog are refused', STUB_ROW, as
 });
 
 test('the preamble: the printed text, the deps sentence only with deps, then the brief', () => {
-  const head = 'You are a tester. The directory you are in is a disposable copy of a project at HEAD with a change applied and committed; nothing you write here reaches the real tree. Work from the files in this directory only; do not search the web. Write tests with your file tools only — create and edit files; run no command: you have no terminal. After you finish each message the unit runs the test command ["node","--test","t.mjs"] in this directory and sends you its output, for at most 3 rounds in all.\nThe rounds are for tests that run, not for green. Fix what keeps a test from running as intended: a syntax error, an import, a fixture, a wrong helper. A test that fails because the code does what the brief or the spec says it must not stays as it is: never weaken an assertion to match the code; name that test in your last message as a candidate defect, with the spec line it rests on. Do not edit the code under test; if you must change a file outside the tests, say which and why. ';
+  const head = 'You are a tester. The directory you are in is a disposable copy of a project at HEAD with a change applied and committed; nothing you write here reaches the real tree. Work from the files in this directory only; do not search the web. Write tests with your file tools only — create and edit files; run no command: you have no terminal. Start no sub-agent: your message ends before its answer comes. After you finish each message the unit runs the test command ["node","--test","t.mjs"] in this directory and sends you its output, for at most 3 rounds in all.\nThe rounds are for tests that run, not for green. Fix what keeps a test from running as intended: a syntax error, an import, a fixture, a wrong helper. A test that fails because the code does what the brief or the spec says it must not stays as it is: never weaken an assertion to match the code; name that test in your last message as a candidate defect, with the spec line it rests on. Do not edit the code under test; if you must change a file outside the tests, say which and why. ';
   const tail = 'Do not answer DONE before you have seen the output of a run. When the tests run and test what the brief asks, whatever their result, end your message with a last line that says DONE alone, after a short report: each test file, what it tests, and each candidate defect.';
   assert.equal(testPreamble({ argv: ['node', '--test', 't.mjs'], rounds: 3, deps: [] }), head + tail);
   assert.equal(testPreamble({ argv: ['node', '--test', 't.mjs'], rounds: 3, deps: ['node_modules', '.venv'] }), `${head}The dependency directories node_modules, .venv are read-only: read them, do not write them. ${tail}`);
@@ -520,7 +520,7 @@ test('round argv: the exact flags, the pinned settings, and no --sandbox, --dang
   assert.equal(r.isError, undefined, r.text);
   const [o] = w.spawns.filter(isAgy);
   assert.equal(TEST_SETTINGS, '{"toolPermission":"request-review","allowNonWorkspaceAccess":false,"permissions":{"allow":[]}}');
-  assert.deepEqual(o.args, ['-p', `${testPreamble({ argv: TEST_CMD, rounds: 3, deps: [] })}\n\nThe brief:\n\n${BRIEF}`, '--output-format', 'json', '--print-timeout', '300s', '--model', NEON_SLUG, '--disable-slash-commands', '--mode', 'accept-edits', '--settings', TEST_SETTINGS]);
+  assert.deepEqual(o.args, ['-p', `${testPreamble({ argv: TEST_CMD, rounds: 3, deps: [], files: filesBlock({ changed: ['README.md'], rest: [], touched: ['README.md'] }) })}\n\nThe brief:\n\n${BRIEF}`, '--output-format', 'json', '--print-timeout', '300s', '--model', NEON_SLUG, '--disable-slash-commands', '--mode', 'accept-edits', '--settings', TEST_SETTINGS]);
   assert.deepEqual(buildRoundArgs({ prompt: 'p', model: 'm', printS: 7, conversation: 'c-1' }).slice(-2), ['--conversation', 'c-1']);
   for (const bad of ['--sandbox', '--dangerously-skip-permissions', '--continue', 'auto']) assert.equal(o.args.includes(bad), false, bad);
   assert.equal(o.hardKillMs, 360_000);
@@ -1592,4 +1592,74 @@ test("the cleanup's plain rm of the scratch home runs with PATH=/usr/bin:/bin an
   const rm = calls.filter((c) => c.bin === '/bin/rm');
   assert.equal(rm.length, 1, JSON.stringify(calls.map((c) => c.bin)));
   assert.deepEqual(rm[0].env, { PATH: '/usr/bin:/bin' });
+});
+
+// Debt U11: no tool of agy's run lists a directory, so round 1 names the files (measured 2026-12-23, agy 1.6.2).
+/** The name lines of a prompt's file block, `* ` for a changed file and `- ` for another, and the line of what is not named. */
+const fileLines = (prompt) => prompt.split('\n').filter((l) => /^[*-] |^\(\d+ more /.test(l));
+const promptOf = (o) => o.args[o.args.indexOf('-p') + 1];
+
+test('round 1 names the copy\'s tracked files, what the patch changed and left first; round 2 does not', STUB_ROW, async () => {
+  const w = toolWorld({
+    files: { 'docs/x.md': 'x\n', 'src/a.mjs': 'a\n', 'src/gone.mjs': 'gone\n' }, ignored: ['node_modules'], untracked: { 'node_modules/m/i.js': '1\n', 'loose.txt': 'l\n' },
+    stub: scripted({ agy: [NO_DONE, agyOk()] }),
+  });
+  // A submodule is an entry of the index and no file.
+  mkdirSync(join(w.work, 'sub'));
+  gitIn(w.work, 'update-index', '--add', '--cacheinfo', `160000,${gitIn(w.work, 'rev-parse', 'HEAD').trim()},sub`);
+  gitIn(w.work, 'commit', '-qm', 'sub');
+  writeFileSync(join(w.work, 'src', 'new.mjs'), 'new\n');
+  unlinkSync(join(w.work, 'src', 'gone.mjs'));
+  gitIn(w.work, 'add', '-N', 'src/new.mjs');
+  const patch = join(BASE, 'u11.patch');
+  writeFileSync(patch, gitIn(w.work, 'diff', 'HEAD'));
+  const r = await w.call({ patch, deps: ['node_modules'] });
+  assert.equal(r.isError, undefined, r.text);
+  const [one, two] = w.spawns.filter(isAgy).map(promptOf);
+  assert.deepEqual(fileLines(one), ['* README.md', '* src/new.mjs', '- .gitignore', '- docs/x.md', '- src/a.mjs']);
+  assert.ok(one.indexOf('* README.md') < one.indexOf('The brief:'));
+  assert.deepEqual(fileLines(two), []);
+});
+
+test('the file block names at most 400 files in 16 KB: past it the directories the patch touched and the tests come first, and the last line counts the rest', () => {
+  const near = ['lib/near.mjs', 'spec/a.txt', 'src/b.test.mjs', 'src/c.mjs'];
+  const far = Array.from({ length: 397 }, (_, i) => `docs/n${i}.md`);
+  const of = (rest) => ({ changed: ['src/a.mjs'], touched: ['src/a.mjs', 'lib/gone.mjs'], rest });
+  const whole = [...far.slice(0, 395), ...near];
+  assert.deepEqual(fileLines(filesBlock(of(whole))), ['* src/a.mjs', ...whole.map((p) => `- ${p}`)], '400 files: git\'s order, nothing left out');
+  assert.deepEqual(fileLines(filesBlock(of([...far.slice(0, 396), ...near]))),
+    ['* src/a.mjs', ...near.map((p) => `- ${p}`), ...far.slice(0, 395).map((p) => `- ${p}`), '(1 more is not named)']);
+  const long = Array.from({ length: 300 }, (_, i) => `docs/${'x'.repeat(90)}${i}.md`);
+  const block = filesBlock(of([...long, ...near]));
+  const lines = fileLines(block);
+  assert.ok(Buffer.byteLength(block) <= 16 * 1024 && Buffer.byteLength(block) > 15 * 1024, String(Buffer.byteLength(block)));
+  assert.deepEqual(lines.slice(1, 5), near.map((p) => `- ${p}`));
+  assert.equal(lines.at(-1), `(${305 - (lines.length - 1)} more are not named)`);
+  assert.equal(filesBlock({ changed: [], touched: ['gone'], rest: [] }), '', 'no file, no block');
+});
+
+test('a file name that could break its line is a JSON string in the file block', () => {
+  const odd = ['a\n* b', 'c"d', "e'f", 'g\u{202e}h', 'i\u{200b}j', 'k\u001bl', 'm\u{e0041}n', 'o\u206ap', 'q\u3164r', 's\ufe0ft'];
+  const lines = fileLines(filesBlock({ changed: [], touched: [], rest: [...odd, 'plain name,1.md'] }));
+  assert.deepEqual(lines.slice(0, -1).map((l) => JSON.parse(l.slice(2))), odd);
+  for (const l of lines) assert.match(l, /^[\x20-\x7e]+$/);
+  assert.equal(lines.at(-1), '- plain name,1.md');
+});
+
+test('a file list git cannot give costs the call nothing: no block, one log line', STUB_ROW, async () => {
+  const { renameSync } = await import('node:fs');
+  let git = null;
+  const rounds = scripted({ agy: [agyOk()] });
+  const w = toolWorld({ stub: (o) => { if (existsSync(`${git}-away`)) renameSync(`${git}-away`, git); return rounds(o); } });
+  const before = runs();
+  w.logs.push = (l) => {
+    const run = runs().find((d) => !before.includes(d));
+    if (run && !git) { git = join(RUNS, run, 'out', 'git'); renameSync(git, `${git}-away`); }
+    return Array.prototype.push.call(w.logs, l);
+  };
+  const r = await w.call();
+  assert.equal(r.isError, undefined, r.text);
+  assert.ok(headerOf(r.text).includes('ended: DONE'), headerOf(r.text));
+  assert.equal(promptOf(w.spawns[0]), `${testPreamble({ argv: TEST_CMD, rounds: 3, deps: [] })}\n\nThe brief:\n\n${BRIEF}`);
+  assert.equal(w.logs.filter((l) => l.startsWith('gemini_test: the copy\'s files are not named to the model: ')).length, 1, w.logs.join('\n'));
 });

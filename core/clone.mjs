@@ -299,8 +299,8 @@ const TAKEN_MAX = 5;
 const TAKEN_NAME_MAX = 200;
 /** INVISIBLE_CHARS, and the letters and marks Unicode says print as nothing (a Hangul filler, a variation selector). */
 const UNSEEN = String.raw`${INVISIBLE_CHARS.source}|\p{Default_Ignorable_Code_Point}`;
-const UNSEEN_ANY = new RegExp(UNSEEN, 'u');
-const UNSEEN_ALL = new RegExp(UNSEEN, 'gu');
+export const UNSEEN_ANY = new RegExp(UNSEEN, 'u');
+export const UNSEEN_ALL = new RegExp(UNSEEN, 'gu');
 
 /**
  * A path of the repository's as one of the unit's own lines prints it: cut at TAKEN_NAME_MAX, and in quotes unless it is
