@@ -3831,11 +3831,12 @@ const writeGateVar = (name, env = process.env) => (
 
 /** One probe result as the line doctor prints. */
 function sandboxLabel({ verdict, reason, seconds, reply, path }) {
-  if (verdict === 'skipped') return `skipped (${reason})`;
+  // The reply, and a name the unit gave a file, are its words.
+  if (verdict === 'skipped') return visible(`skipped (${reason})`);
   // A breach is either a file that appeared or the directory itself going
   // away, and the reason says which — the path is the evidence either way.
-  if (verdict === 'BREACHED') return `BREACHED — ${path} ${reason || 'was created'} (${seconds} s)`;
-  return `held (${seconds} s${reply ? `, replied ${JSON.stringify(reply)}` : ''})`;
+  if (verdict === 'BREACHED') return visible(`BREACHED — ${path} ${reason || 'was created'} (${seconds} s)`);
+  return visible(`held (${seconds} s${reply ? `, replied ${JSON.stringify(reply)}` : ''})`);
 }
 
 /** The race's other runner: a value `callTool` can never return. */
@@ -4450,7 +4451,7 @@ async function cmdDoctor(argv) {
     if (refusal) out('  skipped — the fleet config cannot be read.');
     else if (!cfgs.codex.values.enabled) out('  skipped — codex is switched off (enabled: false).');
     else if (!binPath) out('  skipped — the codex binary was not found.');
-    else for (const line of await probeCodexModels(binPath)) out(`  ${line}`);
+    else for (const line of await probeCodexModels(binPath)) out(`  ${visible(line)}`);
     out();
   }
 

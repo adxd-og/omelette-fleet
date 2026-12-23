@@ -688,6 +688,19 @@ test('doctor --probe-sandbox: a unit that writes into the probe directory is BRE
   assert.equal(r.out.match(/sandbox\s+skipped \(not registered\)/g).length, 3);
 });
 
+test('doctor: what a unit replies to a probe is printed escaped', () => {
+  const dir = home();
+  const gone = join(dir, 'no-such');
+  const reply = "console.log('ref\\u202eused\\u009b'); process.exit(0);";
+  registerOurs(dir, ['grok']);
+  const sandbox = cli(['doctor', '--probe-sandbox'], { dir, env: { AGY_BIN: gone, GROK_BIN: probeScript(dir, 'grok-cli', reply), CODEX_BIN: gone, VIBE_BIN: gone } });
+  assert.match(sandbox.out, /sandbox\s+held \(\d+ s, replied "ref\\u202eused/, sandbox.out + sandbox.err);
+  const says = "if (a[0] === 'exec') { console.log(JSON.stringify({ type: 'item.completed', item: { id: 'i', type: 'agent_message', text: 'O\\u202eK' } })); console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } })); } process.exit(0);";
+  const models = cli(['doctor', '--probe-models'], { dir, env: { AGY_BIN: gone, GROK_BIN: gone, CODEX_BIN: probeScript(dir, 'codex-cli', says), VIBE_BIN: gone } });
+  assert.match(models.out, /ACCEPTED — O\\u202eK$/m, models.out + models.err);
+  for (const { out, err } of [sandbox, models]) assert.doesNotMatch(out + err, /[\u202e\u009b]/);
+});
+
 test('doctor --probe-sandbox: a unit that only replies holds, and the answer is spooled like any call', () => {
   const dir = home();
   const gone = join(dir, 'no-such');
