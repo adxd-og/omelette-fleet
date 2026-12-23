@@ -315,7 +315,7 @@ function localStamp(at) {
  * @returns {string}
  */
 export const heldNote = (at, dir) =>
-  `omelette-fleet: a compaction was held back at ${localStamp(at)} — no open ledger in ${clean(dir)} has a handoff block of the last 30 minutes. Append the handoff block now, in this response and in one tool call (## Handoff (<date> HH:MM — <title>), the time from the machine's clock, six fields); the next compaction will pass. A block later than that time answers this note.`;
+  `omelette-fleet: a compaction was held back at ${localStamp(at)} — no open ledger in ${clean(dir)} has a handoff block of the last 30 minutes. Append the handoff block now, in this response and in one tool call (## Handoff (<date> HH:MM — <title>), the time from the machine's clock, six fields); the next compaction will pass. A block of that time or later answers this note.`;
 
 /** The file name `omelette-fleet ledger open` writes: `ledger-<core's PLAN_NAME>.md`, no blank in it. */
 const LEDGER_NAME = /^ledger-[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md$/;

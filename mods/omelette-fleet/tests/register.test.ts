@@ -2951,7 +2951,7 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
   // ---- the model is told (gate-tells A)
 
   /** The gate's instruction for a compaction held at `at`. */
-  const tell = (at = NOON) => `omelette-fleet: a compaction was held back at ${stamp(at)} — no open ledger in ${OMELETTE} has a handoff block of the last 30 minutes. Append the handoff block now, in this response and in one tool call (## Handoff (<date> HH:MM — <title>), the time from the machine's clock, six fields); the next compaction will pass. A block later than that time answers this note.`
+  const tell = (at = NOON) => `omelette-fleet: a compaction was held back at ${stamp(at)} — no open ledger in ${OMELETTE} has a handoff block of the last 30 minutes. Append the handoff block now, in this response and in one tool call (## Handoff (<date> HH:MM — <title>), the time from the machine's clock, six fields); the next compaction will pass. A block of that time or later answers this note.`
   /** The rows the plugin appended, oldest first, as `<row type>: <its text>`. */
   const told = (session: ReturnType<typeof mock.session>) => session.appended().map(row => `${row.message.type}: ${row.message.content.map(block => String(block.text)).join('')}`)
 
