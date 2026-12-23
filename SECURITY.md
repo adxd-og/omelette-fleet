@@ -6,10 +6,10 @@ This package drives vendor CLIs that read your files and your web. The whole des
 
 | Version | Supported |
 |---|---|
-| 0.1.x | Yes |
-| < 0.1 | No |
+| The latest release | Yes |
+| Any older one | No |
 
-There is one release line. Fixes land on `main` and go out in the next 0.1.x.
+There is one release line. Fixes land on `main` and go out in the next release.
 
 ## Reporting a vulnerability
 

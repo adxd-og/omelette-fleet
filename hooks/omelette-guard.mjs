@@ -84,11 +84,11 @@
  *
  * IT NEVER THROWS AND IT NEVER BLOCKS ANYTHING ELSE. Malformed stdin, an
  * unknown event, a ledger it may not write, stdin that never closes: exit 0.
- * A hook that crashes is a session that stops working, and this one guards
- * exactly one thing. Two exceptions. Stdin past the 8 MiB cap (1.9.0) cannot
- * be read, so it cannot be let through: exit 2, refused unread, whatever the
- * event and the caller (MAX_STDIN). And a guarded role's PreToolUse call on
- * which the guard itself fails: exit 2, the error named.
+ * A hook that crashes is a session that stops working. What cannot be read
+ * cannot be let through, whoever calls: stdin past the 8 MiB cap (1.9.0,
+ * MAX_STDIN), whatever the event, and a command too deep, too wide, too much
+ * to read or too much to match: exit 2. So does a guarded role's PreToolUse
+ * call on which the guard itself fails, the error named.
  *
  * Zero dependencies, Node >= 20, ESM — it is spawned as `node <this file>`.
  */
@@ -129,7 +129,8 @@ const NONBLOCK = constants.O_NONBLOCK || 0;
  * redirections and command and process substitutions in one pass (tokenize),
  * and every `git … <subcommand>` in those words is found with its own
  * arguments (invocations). Then:
- *   - a subcommand in WRITES_HISTORY writes, whatever follows it;
+ *   - a subcommand in WRITES_HISTORY writes, whatever follows it but a lone
+ *     `-h`, its usage;
  *   - `branch`, `checkout`, `switch`, `tag`, `rebase`, `reset`,
  *     `symbolic-ref`, `config`, `restore`, `clean`, `stash` and, since 1.19.0,
  *     `worktree`, `bisect`, `notes`, `replace`, `subtree` and `fetch` are read
