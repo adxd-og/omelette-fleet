@@ -326,6 +326,10 @@ test('J: the PR-gate signals cover docs/, the repository root and the template d
     'docs/CODEOWNERS',
     'docs/PULL_REQUEST_TEMPLATE.md',
     'PULL_REQUEST_TEMPLATE.md',
+    // GitHub reads the lower-case name too; only a case-sensitive disk tells them apart.
+    'docs/pull_request_template.md',
+    'pull_request_template.md',
+    '.github/pull_request_template.md',
     '.github/PULL_REQUEST_TEMPLATE/bug.md',
     '.github/PULL_REQUEST_TEMPLATE/feature.md',
     // …and the three that already counted, so nothing was lost on the way.

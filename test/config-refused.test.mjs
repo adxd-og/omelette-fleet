@@ -226,6 +226,34 @@ for (const flag of ['--probe-sandbox', '--probe-models']) {
   });
 }
 
+/** A preload that notes each fetch in `asked` and answers none: the update check's request, with no network. */
+function noNetwork(p) {
+  const asked = join(p.dir, 'asked');
+  const preload = join(p.dir, 'no-network.mjs');
+  writeFileSync(preload, `import { appendFileSync } from 'node:fs';\nglobalThis.fetch = async (url) => { appendFileSync(${JSON.stringify(asked)}, url + '\\n'); throw new Error('no network'); };\n`);
+  return { asked, env: { NODE_OPTIONS: `--import=${preload}`, OMELETTE_UPDATE_CHECK: '1' } };
+}
+
+test('doctor on an unparsable config asks nobody for the latest release and says the check was skipped: the file may switch it off', () => {
+  const p = setup(BROKEN);
+  const { asked, env } = noNetwork(p);
+  const version = () => cli(p, ['doctor'], { env }).out.split('\n').find((l) => l.startsWith('version '));
+  assert.match(version(), / · latest check skipped — the fleet config cannot be read$/);
+  assert.equal(existsSync(asked), false, 'a request was sent');
+  writeFileSync(p.file, GOOD);
+  assert.match(version(), / · latest unknown$/);
+  assert.equal(existsSync(asked), true, 'the preload does see the request');
+});
+
+test('doctor --probe-models starts nothing for a codex that is switched off, and says so', { skip: !posix && 'a shebang' }, () => {
+  const p = setup({ units: { codex: { enabled: false } } });
+  const { ran, env } = registerFakeCodex(p);
+  const r = cli(p, ['doctor', '--probe-models'], { env });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^── codex model probe .*\n {2}skipped — codex is switched off \(enabled: false\)\.$/m);
+  assert.equal(existsSync(ran), false, 'the vendor CLI ran');
+});
+
 // ── a config path that is there and leads nowhere ─────────────────────────────
 
 for (const [what, skip, plant, reason] of [
@@ -252,6 +280,9 @@ for (const [what, skip, plant, reason] of [
     const d = cli(p, ['doctor'], { env });
     assert.equal(d.code, 1, d.out);
     assert.ok(d.out.includes(sentence), d.out);
+    const next = /^next +(.*), then run doctor again$/m.exec(d.out)[1];
+    const link = /dangling/.test(what) && (p.home ? sentence.match(/: (\S+) is a symbolic link/)[1] : p.file);
+    assert.equal(next, link ? `bring back what the link ${link} points at, or remove the link` : p.home ? `make ${p.home} a directory you can enter` : `fix or remove ${p.file}`);
     const shown = cli(p, ['show', 'codex'], { env });
     assert.equal(count(shown.out, sentence), 1, shown.out);
     for (const r of [d, shown]) assert.doesNotMatch(r.out, /built-in defaults in force/);
@@ -295,6 +326,8 @@ test('an OMELETTE_HOME that is not an absolute path is refused by name everywher
     assert.equal(d.code, 1, d.out);
     assert.equal(d.out.split('\n')[1], `FAULT         ${sentence}`);
     assert.equal(existsSync(ran), false, 'the vendor CLI ran');
+    assert.match(d.out, /^next {10}set OMELETTE_HOME to an absolute path, or unset it for ~\/\.omelette, then run doctor again$/m);
+    assert.deepEqual(readdirSync(p.proj), [], home);
   }
 });
 

@@ -114,7 +114,7 @@ test('a "timeout" value holding DEL in .mcp.json is escaped (JSON.stringify alon
   assert.match(r.out, /omelette-codex "timeout": "bad\\u007f" is not an integer/);
 });
 
-test('the "registered server file is missing" FAULT line escapes a control character in the target', () => {
+test('the "registered server file is missing" FAULT line prints no argument of an entry that is not ours, a control character in it included', () => {
   const s = sandbox();
   writeFileSync(join(s.dir, 'fleet.config.json'), JSON.stringify({
     version: 1, units: { gemini: { enabled: false }, grok: { enabled: false }, codex: { timeoutS: 600 }, mistral: { enabled: false } },
@@ -125,8 +125,8 @@ test('the "registered server file is missing" FAULT line escapes a control chara
   });
   const r = doctor(s, [], { CODEX_BIN: fakeBin(s.dir, 'fake-codex') });
   assertNoRawControlBytes(r.out);
-  assert.match(r.out, /FAULT {7}enabled and registered, but: the registered server file is missing \([^)]*\\u009bmissing[^)]*\)/);
-  assert.doesNotMatch(r.out, /FAULT[^\n]*\u009b/, 'the raw C1 byte must not appear on the FAULT line itself');
+  assert.match(r.out, /FAULT {7}enabled and registered, but: the registered server file is missing$/m);
+  assert.doesNotMatch(r.out, /u009bmissing/);
 });
 
 test('a .claude.json that does not parse is named with no byte of the file, raw or escaped', () => {

@@ -258,6 +258,77 @@ test('doctor calls a mixed install ambiguous even when one of the prefixes is om
   assert.match(r.out, /orion-codex registered \(user\) → /);
 });
 
+test('doctor: the install it prints for a unit that is not registered carries the prefix it reports on, as one shell word', () => {
+  const s = sandbox();
+  const { 'orion-grok': grok } = ours('orion');
+  writeClaudeJson(s, { mcpServers: { 'orion-grok': grok } });
+  assert.match(doctor(s).out, /orion-codex not registered — run: omelette-fleet install --units codex --prefix orion$/m);
+  assert.match(doctor(s, ['--prefix', 'omelette']).out, /omelette-codex not registered — run: omelette-fleet install --units codex$/m);
+
+  // A name a checked-in .mcp.json chose is pasted as one word.
+  writeClaudeJson(s, {});
+  writeFileSync(join(s.proj, '.mcp.json'), JSON.stringify({ mcpServers: { 'x; touch y #-grok': grok } }));
+  assert.match(doctor(s).out, /install --units codex --prefix 'x; touch y #'$/m);
+});
+
+test('doctor: an entry of another clone that `install` cannot change is sent to the file it stands in', () => {
+  const s = sandbox();
+  const elsewhere = { 'omelette-codex': { command: 'node', args: ['/elsewhere/servers/codex.mjs'] } };
+  const advice = () => doctor(s).out.split('\n').find((l) => l.includes('not this clone')).trim();
+  writeClaudeJson(s, { mcpServers: elsewhere });
+  assert.equal(advice(), `not this clone — install here would point it at ${server('codex')}`);
+  const mcp = join(realpathSync(s.proj), '.mcp.json');
+  writeFileSync(mcp, JSON.stringify({ mcpServers: elsewhere }));
+  assert.equal(advice(), `not this clone — install does not change this entry: edit ${mcp} to point it at ${server('codex')}`);
+  writeClaudeJson(s, { projects: { [realpathSync(s.proj)]: { mcpServers: elsewhere } } });
+  assert.equal(advice(), `not this clone — install does not change this entry: edit ${join(s.dir, '.claude.json')} to point it at ${server('codex')}`);
+});
+
+test('doctor: `next` names the file whose entries of our names shadow what `install` writes, and `install` as soon as it would change what runs', () => {
+  const s = sandbox();
+  const elsewhere = (units) => Object.fromEntries(units.map((u) => [`omelette-${u}`, { command: 'node', args: [`/elsewhere/servers/${u}.mjs`] }]));
+  const mcp = join(realpathSync(s.proj), '.mcp.json');
+  const next = () => nextLines(doctor(s).out);
+  const edit = (files) => [`next          edit ${files}: the entries of our names there point at another place, and install does not change them`];
+  writeFileSync(mcp, JSON.stringify({ mcpServers: elsewhere(UNITS) }));
+  assert.deepEqual(next(), edit(mcp));
+  writeClaudeJson(s, { mcpServers: ours('omelette') });
+  assert.deepEqual(next(), edit(mcp), 'after the install it no longer asks for');
+  writeClaudeJson(s, { projects: { [realpathSync(s.proj)]: { mcpServers: elsewhere(['codex']) } } });
+  assert.deepEqual(next(), edit(`${mcp} and ${join(s.dir, '.claude.json')}`));
+  // One unit nobody shadows, unregistered or in the user scope: install would change what runs.
+  writeFileSync(mcp, JSON.stringify({ mcpServers: elsewhere(['codex', 'grok', 'mistral']) }));
+  for (const servers of [{}, elsewhere(['gemini'])]) {
+    writeClaudeJson(s, { mcpServers: servers });
+    assert.deepEqual(next(), ['next          omelette-fleet install']);
+  }
+});
+
+test('doctor prints of an entry that only wears our name its command\'s file name and how many arguments it has, never one of them', () => {
+  const s = sandbox();
+  writeFileSync(join(s.dir, 'fleet.config.json'), JSON.stringify({ units: { codex: {}, gemini: { enabled: false }, grok: { enabled: false }, mistral: { enabled: false } } }));
+  const codexLine = (entry) => {
+    writeFileSync(join(s.proj, '.mcp.json'), JSON.stringify({ mcpServers: { 'omelette-codex': entry } }));
+    const { out } = doctor(s);
+    assert.doesNotMatch(out, /s3cret/);
+    return out.split('\n').find((l) => l.includes('registered elsewhere')).replace(/^.* → /, '');
+  };
+  assert.equal(codexLine({ command: '/opt/bin/curl', args: ['-H', 'Authorization: Bearer s3cret'] }), 'curl, 2 arguments [FILE MISSING]');
+  assert.equal(codexLine({ command: 'node', args: ['/elsewhere/s3cret/codex.mjs'] }), 'node, 1 argument [FILE MISSING]');
+  // The whole line in `command`, its secret after a blank or a `=`.
+  assert.equal(codexLine({ command: 'curl -H x/s3cret' }), 'curl, 0 arguments [FILE MISSING]');
+  assert.equal(codexLine({ command: 'TOKEN=a/s3cret curl' }), 'TOKEN, 0 arguments [FILE MISSING]');
+  assert.equal(codexLine({ type: 'http', url: 'https://x/?k=s3cret' }), '(no command), 0 arguments [FILE MISSING]');
+});
+
+test('doctor names where a .mcp.json stops being JSON and quotes none of it', () => {
+  const s = sandbox();
+  writeFileSync(join(s.proj, '.mcp.json'), '{\n  "mcpServers": sk-secret-1234\n}');
+  const r = doctor(s);
+  assert.equal(line(r.out, 'mcp.json'), `mcp.json      ${join(realpathSync(s.proj), '.mcp.json')} (not valid JSON at position 18 (line 2, column 17))`);
+  assert.doesNotMatch(r.out, /secret/);
+});
+
 test('doctor: a scope\'s settings files are read as a UNION — one event here, the rest there', () => {
   const s = sandbox();
   const rules = run(s, ['rules', '--hooks']);
@@ -308,7 +379,7 @@ test('doctor prints a control character it read from .mcp.json as its escape, ne
   // The entry must wear the prefix doctor reports on — here the default, since
   // nothing else is registered — or doctor never prints it (live check, 2026-09-25).
   const servers = ours('omelette');
-  servers['omelette-codex'] = { type: 'stdio', command: '\u001b[2K\u001b[1AINJECTED node', args: ['/x/servers/\u009bcodex.mjs', '\u007f'] };
+  servers['omelette-codex'] = { type: 'stdio', command: '\u001b[2K\u001b[1AINJECTED\u009b', args: ['/x/servers/\u009bcodex.mjs', '\u007f'] };
   writeFileSync(join(s.proj, '.mcp.json'), JSON.stringify({ mcpServers: servers }, null, 2));
   const r = doctor(s);
   assert.equal(r.code, 0, r.out);
@@ -316,8 +387,7 @@ test('doctor prints a control character it read from .mcp.json as its escape, ne
     const code = ch.charCodeAt(0);
     assert.ok(code === 10 || code === 9 || code >= 32 && !(code >= 0x7f && code <= 0x9f), `raw control byte ${code} on stdout`);
   }
-  assert.match(r.out, /omelette-codex registered elsewhere \(\.mcp\.json\) → \\u001b\[2K\\u001b\[1AINJECTED node/);
-  assert.match(r.out, /\\u009bcodex\.mjs/);
+  assert.match(r.out, /omelette-codex registered elsewhere \(\.mcp\.json\) → \\u001b\[2K\\u001b\[1AINJECTED\\u009b, 2 arguments/);
   // A parse error message can carry the file's bytes too.
   writeFileSync(join(s.proj, '.mcp.json'), '{ "a": "\u001b[2K" ');
   const broken = doctor(s);

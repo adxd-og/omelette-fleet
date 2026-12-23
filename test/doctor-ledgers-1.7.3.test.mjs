@@ -18,7 +18,7 @@ function doctor(p) {
   const gone = join(home, 'no-such-cli');
   const r = spawnSync(process.execPath, [BIN, 'doctor'], {
     cwd: p.dir, encoding: 'utf8',
-    env: { PATH: process.env.PATH, HOME: home, OMELETTE_HOME: home, OMELETTE_UPDATE_CHECK: '0', AGY_BIN: gone, GROK_BIN: gone, CODEX_BIN: gone },
+    env: { PATH: process.env.PATH, HOME: home, OMELETTE_HOME: home, OMELETTE_UPDATE_CHECK: '0', AGY_BIN: gone, GROK_BIN: gone, CODEX_BIN: gone, VIBE_BIN: gone },
   });
   return r.stdout || '';
 }
@@ -44,6 +44,15 @@ test('doctor sweeps, then counts: the open ledger with its branch, the untracked
     '              untracked: ledger-old.md (no branch: header — add one, or move it to archive/ by hand)',
     'decisions     .omelette/decisions.md — 1 line, 0 struck, 0 stale pointers',
   ], 'the second run has nothing left to sweep');
+});
+
+test('doctor counts the ledgers git tracks as the sweep calls them: foreign, and not swept', { skip: GIT_SKIP }, () => {
+  const p = project();
+  p.write('.omelette/ledger-a.md', ledger('main'));
+  p.write('.omelette/ledger-b.md', ledger('feat/gone'));
+  p.write('.omelette/decisions.md', 'register: /outside.md\n'); // refused: the sweep stops before its own foreign line
+  p.git(['add', '-f', '.omelette/ledger-a.md', '.omelette/ledger-b.md']);
+  assert.equal(block(doctor(p))[0], 'ledgers       0 open, 2 foreign (tracked by git, not swept: ledger-a.md, ledger-b.md), 0 untracked, 0 archived');
 });
 
 test('doctor warns about a second open ledger and about more than 30 unstruck lines, and counts the stale pointers', { skip: GIT_SKIP }, () => {

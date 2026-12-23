@@ -553,7 +553,7 @@ test('doctor will not claim a registration that is not this clone, and a disable
   }));
   writeFileSync(join(dir, 'fleet.config.json'), JSON.stringify({ units: { codex: { enabled: false } } }));
   const r = cli(['doctor'], { dir, env: { AGY_BIN: fake, GROK_BIN: fake, CODEX_BIN: join(dir, 'no-such-codex') } });
-  assert.match(r.out, /omelette-codex registered elsewhere \(user\) → node .*gone.*codex\.mjs \[FILE MISSING\]/);
+  assert.match(r.out, /omelette-codex registered elsewhere \(user\) → node, 1 argument \[FILE MISSING\]/);
   assert.match(r.out, new RegExp(`not this clone — install here would point it at ${join(ROOT, 'servers', 'codex.mjs')}`));
   assert.equal(r.code, 0); // registered + broken, but disabled in config → not a fault
   assert.doesNotMatch(r.out, /FAULT/);
@@ -569,7 +569,7 @@ test('doctor: a registration owned by something else is never counted as ours', 
     mcpServers: { 'omelette-codex': { command: 'bunx', args: [server] } },
   }));
   const r = cli(['doctor'], { dir, env: { AGY_BIN: fake, GROK_BIN: fake, CODEX_BIN: fake } });
-  assert.match(r.out, /omelette-codex registered elsewhere \(user\) → bunx .*servers.*codex\.mjs \[file exists\]/);
+  assert.match(r.out, /omelette-codex registered elsewhere \(user\) → bunx, 1 argument \[file exists\]/);
 });
 
 test('doctor: an ENABLED unit registered against a server file that is gone is a fault (exit 1)', () => {
@@ -3089,6 +3089,8 @@ test('doctor says which contract a unit server started here would send', () => {
   assert.match(doctorIn2(proj, dir), /^contract {6}full \(contract=full\)$/m);
   writeFileSync(join(dir, 'fleet.config.json'), JSON.stringify({ version: 1, contract: 'short' }));
   assert.match(doctorIn2(other, dir), /^contract {6}short \(contract=short\)$/m);
+  writeFileSync(join(dir, 'fleet.config.json'), JSON.stringify({ version: 1, contract: 'loud' }));
+  assert.match(doctorIn2(proj, dir), /^contract {6}short \(rules installed here\)\n {14}warning: fleet config: contract = "loud" is invalid — ignored$/m);
 
   // Where it sits: under the managed-file lines, above the client's walls.
   const lines = doctorIn2(proj, dir).split('\n');
@@ -3873,3 +3875,16 @@ test('a managed file newer than this install: rules leaves it without --force, a
   assert.equal(readFileSync(path('rules/omelette-fleet.md'), 'utf8').split('\n')[0], RULES_MARKER(pkgVersion(ROOT)));
 });
 
+test('a scope with one newer file among older ones and one missing gets no refresh command, and `next` sends to update', () => {
+  const dir = home();
+  const proj = join(dir, 'proj');
+  const files = managedAt('0.0.1');
+  delete files['agents/omelette-reviewer.md'];
+  plantManaged(proj, { ...files, 'agents/omelette-tester.md': MARKED_AGENT('99.1.0', 'omelette-tester') });
+  registerOurs(dir, ['codex']);
+  const { out } = cliIn(proj, dir, ['doctor']);
+  const line = (label) => out.split('\n').find((l) => l.startsWith(label));
+  assert.match(line('agents '), /project: partial \(4\/5\) \[v99\.1\.0 is newer than this install\] · global/);
+  assert.match(line('rules '), /project: v0\.0\.1 \[run: omelette-fleet rules\]/, 'the other kinds as before');
+  assert.equal(line('next '), 'next          a managed file is newer than this install (see the rules/agents/skills/hooks lines) — bring this install up to it first: omelette-fleet update');
+});

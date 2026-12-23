@@ -138,7 +138,7 @@ Some keys describe the fleet rather than any one unit, so they sit at the top le
 | `updateCheck` | boolean | `true` | Whether a unit server may check for a newer release at startup, and whether `doctor` / `update` report the latest version. See [Update check](#update-check) |
 | `contract` | `auto` \| `full` \| `short` | `"auto"` | How much of the fleet contract a unit server returns from `initialize`. `auto` sends one line where the rendered rules file is already installed, and the full contract where it is not; `full` and `short` decide it outright |
 
-An invalid value is a warning and the built-in default stays in force, exactly as for a unit's keys; a unit server logs the one about `contract` when it starts. Both keys are edited with a bare assignment — `omelette-fleet set contract=short` — and read back with `omelette-fleet show fleet`.
+An invalid value is a warning and the built-in default stays in force, exactly as for a unit's keys; a unit server logs the one about `contract` when it starts, and `doctor` prints it under its `contract` line. Both keys are edited with a bare assignment — `omelette-fleet set contract=short` — and read back with `omelette-fleet show fleet`.
 
 ### The contract, and why auto is the default
 
@@ -268,7 +268,7 @@ A file is re-rendered at its own scope: a global one gets `run rules --global`. 
 
 | Signal | Where it looks | Only when | Bound |
 |---|---|---|---|
-| A pull-request template | `PULL_REQUEST_TEMPLATE.md` at the root, under `.github/` or under `docs/`, or any `.md` file inside `.github/PULL_REQUEST_TEMPLATE/`, the directory GitHub reads when a repository offers several | always | The three fixed paths are read with `stat`, which follows a symlink to a regular file; the directory form is `lstat`ed, entry by entry, so a linked-in file is not a template. Its listing stops at 64 entries, in the order the filesystem hands them over, because this is a hint and not a search |
+| A pull-request template | `PULL_REQUEST_TEMPLATE.md`, or `pull_request_template.md`, at the root, under `.github/` or under `docs/`, or any `.md` file inside `.github/PULL_REQUEST_TEMPLATE/`, the directory GitHub reads when a repository offers several | always | The fixed paths are read with `stat`, which follows a symlink to a regular file; the directory form is `lstat`ed, entry by entry, so a linked-in file is not a template. Its listing stops at 64 entries, in the order the filesystem hands them over, because this is a hint and not a search |
 | A `CODEOWNERS` file | Those same three places (root, `.github/`, `docs/`) | always | A regular file; a symlink to one counts, because the lookup follows links |
 | Branch protection | `gh api repos/{owner}/{repo}/branches/main/protection` exiting 0 for the repository you are standing in | **only** when no file said so, and only when `gh` is on your PATH | Five seconds. No `gh`, no network call at all; a `gh` that fails for any reason whatsoever says nothing |
 
@@ -447,7 +447,7 @@ The date is the ledger line's own leading date, else the sweep's local day. A li
 
 | `doctor` prints | When |
 |---|---|
-| `ledgers       1 open (ledger-1.7.3.md → feat/1.7.3), 0 untracked, 22 archived` | `.omelette/` exists; counted after doctor's own sweep, whose lines follow it (`closed: …`, `standing: …`, `untracked: …`, `foreign: …`, `register: … refused (…) — nothing swept`). After the open count the row adds, when there are any, `N standing (…)` (a `branch: main`, `master` or `trunk` ledger), `N closed (…)` and `N unclassified (…)` — a ledger whose branch git could not be asked about (git missing, timed out, not a repository, or failed); then `N untracked, N archived`. No `ledgers` or `decisions` row for the fleet home |
+| `ledgers       1 open (ledger-1.7.3.md → feat/1.7.3), 0 untracked, 22 archived` | `.omelette/` exists; counted after doctor's own sweep, whose lines follow it (`closed: …`, `standing: …`, `untracked: …`, `foreign: …`, `register: … refused (…) — nothing swept`). After the open count the row adds, when there are any, `N standing (…)` (a `branch: main`, `master` or `trunk` ledger), `N closed (…)` and `N unclassified (…)` — a ledger whose branch git could not be asked about (git missing, timed out, not a repository, or failed) — and `N foreign (tracked by git, not swept: …)`; then `N untracked, N archived`. No `ledgers` or `decisions` row for the fleet home |
 | `.omelette     212 files, 4.3 MB · reports 140 (96 past their keep) · lane ledger 91 KB` | `.omelette/` of the project exists, read after doctor's own sweep: files and size (a `+` when the 2 s walk stopped early), the reports and how many are past their keep, the largest standing ledger. No row for the fleet home |
 | `warning: lane ledger 91 KB — over hygiene.laneMaxKB (64)` | a standing ledger over its limit (with `laneMaxKB` 0 it is never said) |
 | `warning: .omelette is 61.0 MB — over 50 MB` | the directory is over 50 MB |

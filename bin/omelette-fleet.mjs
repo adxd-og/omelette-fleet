@@ -829,8 +829,9 @@ function readProjectMcp({ cwd = process.cwd() } = {}) {
   const raw = readSettingsFile(path);
   if (raw === null) return { path, exists: false, config: null, error: null };
   if (raw === UNREADABLE) return { path, exists: true, config: null, error: 'not a regular file, or unreadable — not consulted' };
+  // parseJson: its error says where, and quotes nothing — an entry's `env` can hold a token.
   try {
-    const parsed = JSON.parse(raw);
+    const parsed = parseJson(raw);
     return isObj(parsed)
       ? { path, exists: true, config: parsed, error: null }
       : { path, exists: true, config: null, error: 'top-level is not an object' };
@@ -1481,10 +1482,12 @@ function ceilingLine(name, cfg) {
  * EVERY PLACE GITHUB READS ONE OF THE TWO FILES, because a repository is no
  * less PR-gated for keeping its template where the other half of GitHub's
  * documentation puts it: a pull-request template at the root, under `.github/`
- * or under `docs/`, and a `CODEOWNERS` in those same three places.
+ * or under `docs/`, in capitals or in lower case (GitHub reads both, and a
+ * case-sensitive disk tells them apart), and a `CODEOWNERS` in those same three places.
  */
 const PR_GATE_FILES = [
   '.github/PULL_REQUEST_TEMPLATE.md', 'PULL_REQUEST_TEMPLATE.md', 'docs/PULL_REQUEST_TEMPLATE.md',
+  '.github/pull_request_template.md', 'pull_request_template.md', 'docs/pull_request_template.md',
   'CODEOWNERS', '.github/CODEOWNERS', 'docs/CODEOWNERS',
 ];
 /** …and the multiple-template form: any `.md` file inside this directory is one. */
@@ -3535,13 +3538,14 @@ function ledgerReport({ cwd = process.cwd(), env = process.env } = {}) {
   const r = sweepLedgers(cwd, { env });
   if (r.absent) return []; // the fleet home under a project's name — not a project
   const by = (state) => r.ledgers.filter((l) => l.state === state);
-  const [open, standing, closed, unknown, untracked] = ['open', 'standing', 'closed', 'unknown', 'untracked'].map(by);
+  const [open, standing, closed, unknown, untracked, foreign] = ['open', 'standing', 'closed', 'unknown', 'untracked', 'foreign'].map(by);
   const names = (ls) => ls.map((l) => visible(l.name)).join(', ');
   const rows = [
     `ledgers       ${open.length} open${open.length ? ` (${open.map((l) => `${visible(l.name)} → ${visible(l.branch)}`).join(', ')})` : ''}`
       + (standing.length ? `, ${standing.length} standing (${names(standing)})` : '')
       + (closed.length ? `, ${closed.length} closed (${names(closed)})` : '')
       + (unknown.length ? `, ${unknown.length} unclassified (${names(unknown)})` : '')
+      + (foreign.length ? `, ${foreign.length} foreign (tracked by git, not swept: ${names(foreign)})` : '')
       + `, ${untracked.length} untracked, ${r.archived} archived`,
   ];
   // The sweep has already passed every name it prints through visible().
@@ -3638,15 +3642,22 @@ function guardsCure(copies, where = '') {
  *
  * The scope is the project, because that is what the commands it suggests
  * write; an operator who installed globally chose that and knows it.
+ *
+ * `shadowing`: the files whose entries of our names keep `install` from changing
+ * what runs, for every unit it writes; empty when it would change one. `copies`: guardCopies.
  */
-function nextStep(prefix, registeredHere) {
+function nextStep(prefix, registeredHere, shadowing, copies) {
   // `registeredHere` is decided by findOurRegistrations: OURS, not merely
   // present — a name registered against another clone runs that clone's
   // servers, and `install` here is exactly what repoints it.
   // The prefix doctor REPORTS ON is the one the suggested command has to
   // register: plain `install` would create `omelette-*` and leave the names
   // this run went looking for exactly as missing as it found them.
+  if (!registeredHere && shadowing.length) return `edit ${shadowing.map(visible).join(' and ')}: the entries of our names there point at another place, and install does not change them`;
   if (!registeredHere) return `omelette-fleet install${prefix === DEFAULT_PREFIX ? '' : ` --prefix ${visible(prefix)}`}`;
+  // `rules --hooks` records nothing in a guards.json that does not read and exits 1, so the file comes first.
+  const fault = guardsFault();
+  if (fault) return `${visible(fault)}: ${guardsCure(copies, ' in each project')}`;
   // A path `rules` would REFUSE outright is not a step that command can take:
   // it lstats the target and every directory down to the scope's `.claude`
   // before it reads anything, and `--force` refuses a link too. So this is the
@@ -3658,7 +3669,12 @@ function nextStep(prefix, registeredHere) {
   }
   // All four kinds, because one command writes all four: a project holding the
   // rules file and no guard script has not finished this step either.
-  const states = [rulesState({}).state, ...DIR_KINDS.map((kind) => dirState({ kind, current: PKG.version }).state)];
+  const kinds = [rulesReport(PKG.version)[0], ...DIR_KINDS.map((kind) => dirState({ kind, current: PKG.version }))];
+  const states = kinds.map((k) => k.state);
+  // The command below would refuse a file a newer release rendered.
+  if (kinds.some((k) => k.newer) && states.some((state) => state !== 'ours')) {
+    return 'a managed file is newer than this install (see the rules/agents/skills/hooks lines) — bring this install up to it first: omelette-fleet update';
+  }
   // A file at one of those paths without our marker is not ours to replace, and
   // `rules --agents --hooks` would refuse it — sending the operator into a
   // refusal is not a next step. Say what is in the way, and which flag ends it.
@@ -3670,7 +3686,8 @@ function nextStep(prefix, registeredHere) {
   // missing is the file that calls it — a script nobody calls is the failure
   // mode where everything looks installed, and one command prints the fix.
   if (hookWiringAt({}).wired.length < HOOK_EVENTS.length) {
-    return 'merge the hooks snippet into .claude/settings.json (rules --hooks prints it)';
+    const guard = kinds.find((k) => k.kind === 'hooks');
+    return `merge the hooks snippet into .claude/settings.json (${guard.newer ? 'the newer install that rendered the guard' : 'rules --hooks'} prints it)`;
   }
   return null;
 }
@@ -4011,16 +4028,24 @@ async function probeUnit(unit, { cfg, env = process.env, log = () => {} }) {
  * findRegistration). A registration is called by the name it actually WEARS:
  * `<prefix>-<unit>` is what doctor went looking for, but a server of ours found
  * under another name runs the same file, and printing the name it does not have
- * would send an operator looking for an entry that is not in the file.
+ * would send an operator looking for an entry that is not in the file. The
+ * printed `install` carries the prefix doctor reports on: without it, it would
+ * register a second set of names. `install` writes the user scope alone, so an
+ * entry of another scope is sent to its file, which `files` holds by scope. An
+ * entry that is not ours can hold a token anywhere in it: of that one the
+ * command's file name is printed and how many arguments it has, never one of them.
  */
-function mcpLine(name, prefix, reg, expected) {
+function mcpLine(name, prefix, reg, expected, files) {
   const server = visible(reg ? reg.name : `${prefix}-${name}`);
-  if (!reg) return `${server} not registered — run: omelette-fleet install --units ${name}`;
-  const file = reg.exists ? '[file exists]' : '[FILE MISSING]';
-  const cmd = reg.command ? `${visible(reg.command)} ` : '';
-  return reg.ours
-    ? `${server} registered (${visible(reg.scope)}) → ${cmd}${visible(reg.target)} ${file}`
-    : `${server} registered elsewhere (${visible(reg.scope)}) → ${cmd}${visible(reg.target || '(no args)')} ${file}\n              not this clone — install here would point it at ${expected}`;
+  // An adopted prefix comes out of a file, .mcp.json included: one word of the pasted command, whatever it holds.
+  if (!reg) return `${server} not registered — run: omelette-fleet install --units ${name}${prefix === DEFAULT_PREFIX ? '' : ` --prefix ${visible(shellWord(prefix))}`}`;
+  const there = reg.exists ? '[file exists]' : '[FILE MISSING]';
+  const file = files[reg.scope];
+  if (reg.ours) return `${server} registered (${visible(reg.scope)}) → ${visible(reg.command)} ${visible(reg.target)} ${there}`;
+  // A command that is no file may be a whole command line: its first word, and of an assignment the name.
+  const program = basename(existsSync(reg.command) ? reg.command : reg.command.split(/[ \t\r\n=]/)[0]);
+  const count = Array.isArray(reg.entry.args) ? reg.entry.args.length : 0;
+  return `${server} registered elsewhere (${visible(reg.scope)}) → ${visible(program) || '(no command)'}, ${count} argument${count === 1 ? '' : 's'} ${there}\n              not this clone — ${file ? `install does not change this entry: edit ${visible(file)} to point it at ${visible(expected)}` : `install here would point it at ${visible(expected)}`}`;
 }
 
 /**
@@ -4080,6 +4105,12 @@ async function cmdDoctor(argv) {
     || (askedPrefix ? null : found.find((r) => r.ours && r.unit === n))
     || null;
   const registeredHere = UNIT_ORDER.some((n) => { const r = regFor(n); return !!r && r.ours; });
+  // Where an entry `install` does not write stands, by scope: it writes the user's alone, and for no unit whose
+  // vendor CLI is not found; with none found, every unit is asked about.
+  const scopeFiles = { project: claude.path, '.mcp.json': mcpJson.path };
+  const installs = UNIT_ORDER.filter((n) => whichBin(resolveBin(UNITS[n])));
+  const inTheWay = (installs.length ? installs : UNIT_ORDER).map((n) => { const r = regFor(n); return r && !r.ours ? scopeFiles[r.scope] : undefined; });
+  const shadowing = inTheWay.every(Boolean) ? [...new Set(inTheWay)] : [];
   // The entry each unit is registered through, keyed by unit: its own `timeout`
   // field is a per-server override of the client's wall-clock limit.
   const ourEntries = {};
@@ -4100,8 +4131,10 @@ async function cmdDoctor(argv) {
   if (advisory) out(`node          ${advisory}`);
   // Fail-soft, and cached for a day: doctor is a diagnosis of THIS machine, and
   // "GitHub was unreachable" is never one of its findings.
-  const upd = updateCheckEnabled({}) ? await cachedCheck({ home: fleetHome(), current: PKG.version }) : null;
-  out(`version       ${PKG.version} · latest ${upd ? (upd.latest || 'unknown') : 'check disabled'}${upd && upd.behind ? '   [run: omelette-fleet update]' : ''}`);
+  // A config that cannot be read may hold `updateCheck: false`: no request then.
+  const checks = updateCheckEnabled({});
+  const upd = checks && !refusal ? await cachedCheck({ home: fleetHome(), current: PKG.version }) : null;
+  out(`version       ${PKG.version} · latest ${upd ? (upd.latest || 'unknown') : checks ? 'check skipped — the fleet config cannot be read' : 'check disabled'}${upd && upd.behind ? '   [run: omelette-fleet update]' : ''}`);
   out(`fleet home    ${home.dir}`);
   out(`fleet config  ${configPath()}${refusal ? ' (cannot be read — see the FAULT above)' : existsSync(configPath()) ? '' : ' (absent — built-in defaults in force)'}`);
   const wholeFile = fileWarnings();
@@ -4158,6 +4191,7 @@ async function cmdDoctor(argv) {
   if (!refusal) {
     const contract = contractFor({ cwd: process.cwd(), env: process.env });
     out(`contract      ${contract.short ? 'short' : 'full'} (${contract.reason})`);
+    if (contract.warning) out(`              warning: ${visible(contract.warning)}`);
     // Which sentences the rules file carries about a finished branch and about
     // pushing, and one hint when a `session` merge policy sits in a repository
     // that looks PR-gated. Read-only and never a fault, like every other line in
@@ -4206,9 +4240,9 @@ async function cmdDoctor(argv) {
   // and it would be noise to somebody who has not registered a server yet.
   // A config that cannot be read comes before all of them: `rules` refuses on it.
   // So does a registry that cannot be read: `install` refuses on that one.
-  const next = refusal ? `fix or remove ${configPath()}, then run doctor again`
+  const next = refusal ? `${configCure()}, then run doctor again`
     : claude.unreadable ? `fix ${visible(claude.path)}, then run doctor again`
-      : nextStep(effective, registeredHere) || walls.next;
+      : nextStep(effective, registeredHere, shadowing, copies) || walls.next;
   if (next) out(`next          ${next}`);
   out();
 
@@ -4293,8 +4327,8 @@ async function cmdDoctor(argv) {
     if (name === 'gemini' && (binPath || reg)) out(`  notice      Antigravity's FAQ calls wrapping agy inside another coding agent "not supported under consumer plans" (read 2026-10-21): a grey zone, and your account's risk — docs/SECURITY.md, "Antigravity's terms: a grey zone"`);
     // A registration whose server file is gone cannot start at all — that is a
     // fault in its own right, however healthy the vendor CLI looks.
-    if (reg && !reg.exists) problems.push(`the registered server file is missing (${visible(reg.target || 'no args')})`);
-    out(`  mcp         ${!reg && claude.unreadable ? `${visible(`${effective}-${name}`)} not known — ${visible(claude.path)} cannot be read` : mcpLine(name, effective, reg, server)}`);
+    if (reg && !reg.exists) problems.push(`the registered server file is missing${reg.ours ? ` (${visible(reg.target)})` : ''}`);
+    out(`  mcp         ${!reg && claude.unreadable ? `${visible(`${effective}-${name}`)} not known — ${visible(claude.path)} cannot be read` : mcpLine(name, effective, reg, server, scopeFiles)}`);
     out(`  status feed ${cfg.values.status ? '' : '(disabled in config) '}${home.writable ? `${home.dir} is writable` : `${home.dir} is NOT writable — ${home.error}`}`);
     if (!refusal) out(`  results     ${cfg.values.results
       ? `${join(cfg.home, 'results', name)} · keep ${cfg.values.resultsKeep} · max ${fmtBytes(cfg.values.resultsMaxBytes)}`
@@ -4343,6 +4377,7 @@ async function cmdDoctor(argv) {
     out('── codex model probe (real billed calls) ─────────────────────');
     await betweenSteps();
     if (refusal) out('  skipped — the fleet config cannot be read.');
+    else if (!cfgs.codex.values.enabled) out('  skipped — codex is switched off (enabled: false).');
     else if (!binPath) out('  skipped — the codex binary was not found.');
     else for (const line of await probeCodexModels(binPath)) out(`  ${line}`);
     out();

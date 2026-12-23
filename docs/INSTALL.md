@@ -150,10 +150,10 @@ A registration counts as ours by **where it points**, not by what it is called: 
 | `doctor` line | What it reports | Fault? |
 |---|---|---|
 | `node` | Only on a Node with CVE-2026-143945 (26.x before 26.15.1, the 27 alphas before 27.0.0-alpha.0.4.0): the version, the fixed release, and that the sessions running the units need a restart ([SECURITY](SECURITY.md#node-advisory)) | No: the exit code does not change |
-| `version` | The fleet's own version and the latest release (`version … · latest …`), with `[run: omelette-fleet update]` when you are behind, or `latest check disabled` | No: an unreachable GitHub is never a finding |
+| `version` | The fleet's own version and the latest release (`version … · latest …`), with `[run: omelette-fleet update]` when you are behind, `latest check disabled`, or `latest check skipped` on a config that cannot be read | No: an unreachable GitHub is never a finding |
 | `fleet home`, `fleet config` | Where the fleet keeps its files, and the config file it read; `(absent — built-in defaults in force)` when there is none, `(cannot be read — see the FAULT above)` when it is broken: a `FAULT` line at the top | Yes, when the config cannot be read |
 | `claude CLI`, `claude config` | The `claude` binary it found, or `not found in PATH`; the `.claude.json` it read, with `[via CLAUDE_CONFIG_DIR]` when that variable sent it there, or `(cannot be read — see the FAULT above)` with a `FAULT` line at the top | Yes, when the file cannot be read |
-| `mcp.json` | The project's `.mcp.json`, when there is one | No |
+| `mcp.json` | The project's `.mcp.json`, when there is one; one that is not JSON is named with the position, and nothing of it is quoted | No |
 | `prefix` | The prefix it found on the registrations, when it is not `omelette` ([Which registrations are ours](#which-registrations-are-ours)) | No |
 | `rules`, `agents`, `skills`, `hooks` | Each managed kind at both scopes, with its marker version: `[run: omelette-fleet rules …]` when it is older than this install, `[newer than this install]` and no command when a newer release rendered it; `hooks` also says whether the guard is wired ([every NOT-wired reason](ORCHESTRATION.md#what-doctor-says-about-the-wiring)), and is `off: disableAllHooks in <file>` alone while your settings switch every hook off | No: a missing file is never counted |
 | `guard` | The two deliveries of the guard: the settings hook and the fleet pane mod, each as it stands ([The two deliveries](ORCHESTRATION.md#the-two-deliveries)). It names a `guards.json` that does not read, also where nothing is wired. `off: disableAllHooks in <file>` is the whole line while your settings switch every hook off, the mod's included: the project's value, `true` or `false`, counts before the user's, and `settings.local.json` before `settings.json` | No |
@@ -174,20 +174,26 @@ A registration counts as ours by **where it points**, not by what it is called: 
 | `config` | The resolved config with sources, the effective mode and the write ceiling. On a broken fleet config: `not known — the fleet config cannot be read`. | No |
 | `test` (gemini) | `gemini_test`'s gate as `doctor`'s own shell sees it (the registration's env decides what the unit does), whether `sandbox-exec` was found (`macOS only` where not), and the model a call that names none runs on, marked when `gemini.testModel` is not in the catalog or not a Gemini id, which makes every call refuse ([CONFIG](CONFIG.md#the-gemini-unit-gemini_test-keys-and-the-call)) | No |
 | `notice` (gemini) | Antigravity's terms are a grey zone for this unit on consumer plans. Printed when agy is found or the unit is registered ([SECURITY](SECURITY.md#antigravitys-terms-a-grey-zone)) | No |
-| `mcp` | The registration, and whether its server file exists. On an unreadable `.claude.json`: `<name> not known — <path> cannot be read`. | Yes, when the registration points at a server file that no longer exists |
+| `mcp` | The registration, and whether its server file exists; for one of another clone in the project scope or `.mcp.json`, which `install` does not change, the file to edit. Of an entry that is not ours it prints the command's file name and the number of its arguments, never an argument. On an unreadable `.claude.json`: `<name> not known — <path> cannot be read`. | Yes, when the registration points at a server file that no longer exists |
 | `status feed`, `results` | Whether the status-feed directory is writable; the result spool's directory and bounds. `results` is left out on a broken fleet config. | No |
 | `FAULT` | Last in a unit's block: `enabled and registered, but: <reasons>`, where a reason is a missing binary, a signed-out login, a CLI older than the unit's floor, or a registered server file that no longer exists ([When doctor exits 1](#when-doctor-exits-1)) | Yes: it is the fault |
-| `sandbox` (`--probe-sandbox` only) | The probe's verdict: `held`, `BREACHED` or `skipped` with its reason ([The sandbox probe](#the-sandbox-probe)). On a broken fleet config `--probe-sandbox` and `--probe-models` run no unit. | Yes, for `BREACHED` |
+| `sandbox` (`--probe-sandbox` only) | The probe's verdict: `held`, `BREACHED` or `skipped` with its reason ([The sandbox probe](#the-sandbox-probe)). On a broken fleet config `--probe-sandbox` and `--probe-models` run no unit, and neither runs a unit that is switched off. | Yes, for `BREACHED` |
 
 ### The next ladder
 
 While something is missing, `doctor` prints ONE `next` line: the first of these that applies, in this order.
 
 ```
+next          set OMELETTE_HOME to an absolute path, or unset it for ~/.omelette, then run doctor again
+next          bring back what the link <path> points at, or remove the link, then run doctor again
+next          make <fleet home> a directory you can enter, then run doctor again
 next          fix or remove <fleet home>/fleet.config.json, then run doctor again
 next          fix <path to .claude.json>, then run doctor again
+next          edit <path>: the entries of our names there point at another place, and install does not change them
 next          omelette-fleet install
+next          <fleet home>/guards.json is not valid JSON: fix the file, or remove it and run omelette-fleet rules --hooks in each project
 next          <path> is a symlink — omelette-fleet refuses to manage it; remove the link, then rules --agents --hooks
+next          a managed file is newer than this install (see the rules/agents/skills/hooks lines) — bring this install up to it first: omelette-fleet update
 next          a managed file has no omelette-fleet marker (see the rules/agents/skills/hooks lines) — inspect it, then `omelette-fleet rules --agents --hooks --force` replaces it
 next          omelette-fleet rules --agents --hooks
 next          merge the hooks snippet into .claude/settings.json (rules --hooks prints it)
@@ -197,8 +203,11 @@ next          the omelette-grok registration caps its own calls at 900000 ms —
 
 Once every step is done it prints nothing.
 
-- The `install` line adds `--prefix <p>` when `doctor` reports on another prefix.
-- The path line and the marker line are the two that are not a command. `rules` never writes through a link, not even with `--force`. A file at a managed path without the marker is somebody else's, and the plain command would refuse it. So `doctor` names the situation instead of sending you into a refusal. When the path is not a link but something else `rules` cannot write (`is not a directory`, `is not a regular file`), the line says `remove it` instead of `remove the link`.
+- The first four are one step, a fleet config that cannot be read, by what ends it.
+- The `edit` line comes in place of `install` when no unit is registered from here and, for each one, a project-scope or `.mcp.json` entry of its name stands before the one `install` writes.
+- The `guards.json` line names `rules --global --hooks` when the guard is installed for the user only, and both commands when both copies are there.
+- The `install` line adds `--prefix <p>` when `doctor` reports on another prefix, and so does the `install` on a unit's `mcp` line.
+- The `<path> is a symlink` line and the marker line name a file that is in the way. `rules` never writes through a link, not even with `--force`. A file at a managed path without the marker is somebody else's, and the plain command would refuse it. So `doctor` names the situation instead of sending you into a refusal. When the path is not a link but something else `rules` cannot write (`is not a directory`, `is not a regular file`), the line says `remove it` instead of `remove the link`.
 - The ladder looks at the **project** scope only, the scope its commands write. A guard installed and wired globally still gets the merge line here.
 - The two timeout lines come last on purpose. They are tuning for a machine that already works. The first names the shared `MCP_TOOL_TIMEOUT`; the second, one registration's own `"timeout"` field. The numbers come from your config.
 - A `next` line is a hint, never a fault. It does not change the exit code.
