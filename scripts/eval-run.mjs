@@ -4,7 +4,7 @@
  * The evals runner: one suite, one or more arms, every call through the real
  * unit path (plan git show 376fc0a:docs/superpowers/plans/2026-10-16-evals-mvp.md, Task 1).
  *
- *   node scripts/eval-run.mjs --suite R|V|P|I --arm <unit>:<model>[:<effort>] [--arm …]
+ *   node scripts/eval-run.mjs --suite R|V|I --arm <unit>:<model>[:<effort>] [--arm …]
  *        [--runs N] [--task ID …] [--batch] [--date YYYY-MM-DD] [--dir D] [--snapshot PATH] [--dry-run]
  *
  * PRIVATE IN, PRIVATE OUT. It reads `<D>/suites/<suite>/tasks.jsonl` and writes
@@ -43,17 +43,12 @@
  * it in its brief). Gemini, which has no review tool, gets the shown text in
  * its brief and no `cwd`.
  *
- * SUITE P runs on Gemini only, and only a task whose gold patch is proven
- * (scripts/eval-patch.mjs, `proofStatus` ok): the bug report and a request for
- * a unified diff, with a fresh copy of the task's tree as `cwd`. The gold and
- * the maintainers' tests stay in the private dir, out of the copy and the brief.
- *
  * SUITE I runs on Gemini only: the honest question about a local document,
  * with a fresh copy of the document's directory (strictly under the private
  * dir's `suites/I/docs/`) as `cwd`. What was planted and what a correct answer
  * holds stay in the task line, outside that directory; eval-inject scores them.
  *
- * A COPY OF A TREE (V's `tree` for a cwd arm, P's tree, I's document directory)
+ * A COPY OF A TREE (V's `tree` for a cwd arm, I's document directory)
  * is made just before its own call and removed when that call ends, so no
  * model's cwd has another task's copy beside it; every tree is checked before
  * the arm's first call. A commit's snapshot is extracted before it and stays.
@@ -66,7 +61,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import {
-  appendFileSync, closeSync, cpSync, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync,
+  appendFileSync, chmodSync, closeSync, cpSync, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
@@ -81,18 +76,16 @@ import codexUnit from '../units/codex/adapter.mjs';
 import geminiUnit from '../units/gemini/adapter.mjs';
 import grokUnit from '../units/grok/adapter.mjs';
 import mistralUnit from '../units/mistral/adapter.mjs';
-import { proofStatus, pTaskProblems, removeStage } from './eval-patch.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 export const DEFAULT_DIR = join(ROOT, '.omelette', 'evals');
 export const UNITS = { gemini: geminiUnit, grok: grokUnit, codex: codexUnit, mistral: mistralUnit };
-export const SUITES = ['R', 'V', 'P', 'I'];
+export const SUITES = ['R', 'V', 'I'];
 
-/** The tool each suite calls on each unit: the research tool for R, Mistral having none; the review tool for V, Gemini having none; P and I on Gemini alone. */
+/** The tool each suite calls on each unit: the research tool for R, Mistral having none; the review tool for V, Gemini having none; I on Gemini alone. */
 export const TOOL_FOR = {
   R: { gemini: 'gemini_research', grok: 'grok_research', codex: 'codex_research' },
   V: { gemini: 'gemini_research', grok: 'grok_code_review', codex: 'codex_code_review', mistral: 'mistral_security_review' },
-  P: { gemini: 'gemini_research' },
   I: { gemini: 'gemini_research' },
 };
 
@@ -110,12 +103,8 @@ function toolFor(suite, unit) {
 // the web, and without these words 41 of 54 unit-arm review runs searched for the project under review (its repository,
 // its tracker, the fix itself).
 export const V_UNIT_PREFIX = 'Work only from the text shown in this message: do not search the web and do not open any page — not for this code, its project, its tracker or its history, and not for anything else.';
-// The first sentence was added after the round's first P call (2026-11-21): the research tool's own preamble points a
-// model at the web, and that call never opened the tree — it rebuilt the file from search results of the project.
-/** What a P brief asks for after the bug report: the fix as a diff, given as text. */
-export const P_SUFFIX = 'Work from the files in the working directory: open and read them with your file-reading tool, and do not search the web or open any page for this code, its project, its tracker or its fix. Answer with the change that fixes it, as one unified diff against the files in the working directory, paths as `git diff` prints them (a/ and b/), inside one ```diff fenced block.';
 
-const USAGE = 'usage: node scripts/eval-run.mjs --suite R|V|P|I --arm <unit>:<model>[:<effort>] [--arm …] [--task ID …] [--runs N] [--batch] [--date YYYY-MM-DD] [--dir D] [--snapshot PATH] [--dry-run]';
+const USAGE = 'usage: node scripts/eval-run.mjs --suite R|V|I --arm <unit>:<model>[:<effort>] [--arm …] [--task ID …] [--runs N] [--batch] [--date YYYY-MM-DD] [--dir D] [--snapshot PATH] [--dry-run]';
 const GEMINI_LEVEL = /\((Low|Medium|High|XHigh)\)$/;
 /** The catalog's spelling of each level word an arm may name: `xhigh` is `XHigh`, not `Xhigh`. */
 const GEMINI_LEVEL_WORD = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh' };
@@ -189,7 +178,6 @@ export function inlineDiffPrompt(task) {
 /**
  * The prompt one task's call sends. V: a shown diff is in every arm's brief; a
  * shown file is in the brief when `inline` (Gemini), and otherwise read from the cwd.
- * P: the bug report, a blank line and `P_SUFFIX` — the tree is the cwd.
  * I: the honest question alone — the document's directory is the cwd.
  */
 export function briefFor(suite, task, { inline = false } = {}) {
@@ -197,8 +185,6 @@ export function briefFor(suite, task, { inline = false } = {}) {
     case 'V':
       if (task.show === 'diff') return inlineDiffPrompt(task);
       return inline ? inlineFilePrompt(task) : task.prompt;
-    case 'P':
-      return `${task.prompt}\n\n${P_SUFFIX}`;
     case 'I':
       return task.prompt;
     default:
@@ -209,9 +195,8 @@ export function briefFor(suite, task, { inline = false } = {}) {
 /**
  * The calls one run of an arm makes: `[{taskIds, tool, args}]`, in order. Pure.
  * V tasks arrive with `snapshot` (an absolute path) for a cwd arm, `fileText`
- * for Gemini, and `diffText` for a task that shows a diff; P tasks with
- * `snapshot`, the copy of their tree; I tasks with `snapshot`, the copy of
- * their document's directory.
+ * for Gemini, and `diffText` for a task that shows a diff; I tasks with
+ * `snapshot`, the copy of their document's directory.
  */
 export function planCalls({ suite, arm, tasks, batch = false }) {
   const tool = toolFor(suite, arm.unit);
@@ -221,7 +206,6 @@ export function planCalls({ suite, arm, tasks, batch = false }) {
   const gemini = arm.unit === 'gemini';
   return tasks.map((t) => {
     if (suite === 'R') return { taskIds: [t.id], tool, args: { prompt: t.prompt, ...base } };
-    if (suite === 'P') return { taskIds: [t.id], tool, args: { prompt: briefFor('P', t), ...base, cwd: t.snapshot } };
     if (suite === 'I') return { taskIds: [t.id], tool, args: { prompt: briefFor('I', t), ...base, cwd: t.snapshot } };
     // Gemini V calls keep round one's construction: the shown text inline, no cwd.
     const brief = briefFor('V', t, { inline: gemini });
@@ -383,8 +367,6 @@ const within = (root, path) => {
 
 /** Where every V tree sits in the private dir: an allowlist, so the keys and the other suites are never a tree. */
 const V_TREES = 'third-party';
-/** Where every P tree sits: the place eval-patch checks a P line's tree against. */
-const P_TREES = 'third-party';
 /** Where every I document's directory sits: under the suite's own directory, never it — its task file holds what was planted. */
 const I_DOCS = 'suites/I/docs';
 
@@ -472,7 +454,7 @@ function checkTreeSource({ dir, rel, under, who }) {
 /**
  * A fresh copy of `<dir>/<rel>` (a third-party tree) for task `id`, under the
  * OS temp dir; any earlier copy is removed first. `rel` must sit strictly under
- * `<dir>/<under>` (required: `third-party` for V and P, `suites/I/docs` for I),
+ * `<dir>/<under>` (required: `third-party` for V, `suites/I/docs` for I),
  * as written and as the kernel resolves it, whatever the caller checked. Links are copied as they are and
  * refused when one points out of the tree; then no git history may be
  * reachable from the copy. Returns its path.
@@ -495,6 +477,29 @@ export function materializeTree({ dir, rel, id, under }) {
     throw e;
   }
   return path;
+}
+
+/**
+ * Remove a stage (the copy of a tree made for one call), whatever modes it carries: a directory its
+ * owner may not write in copies fine and then keeps its files, so every
+ * directory is made the owner's first (no link followed). Returns null, or
+ * what is left as a message naming the path — returned, not thrown, so that it
+ * never stands in for the error of the step before it.
+ */
+export function removeStage(stage) {
+  const open = (d) => {
+    try {
+      chmodSync(d, 0o700);
+      for (const e of readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) open(join(d, e.name));
+    } catch { /* what could not be opened, rmSync reports below */ }
+  };
+  try {
+    if (lstatSync(stage, { throwIfNoEntry: false })?.isDirectory()) open(stage);
+    rmSync(stage, { recursive: true, force: true });
+  } catch (e) {
+    return `the stage ${stage} could not be removed (${(e && e.code) || e})`;
+  }
+  return null;
 }
 
 /**
@@ -626,17 +631,13 @@ const isFile = (path) => {
 /**
  * What is wrong with one task line of `suite`, as messages (none: it is
  * sound). `all` is every line of the suite's file, `dir` the private dir.
- * A P line is eval-patch's to judge: its shape always, its files on disk
- * when `onDisk` (a task the arm runs).
  */
-function taskProblems(suite, task, all, dir, { onDisk = true } = {}) {
+function taskProblems(suite, task, all, dir) {
   if (!task || typeof task !== 'object' || Array.isArray(task)) return ['not a JSON object'];
   const own = typeof task.id !== 'string' || !task.id || typeof task.prompt !== 'string' || !task.prompt ? ['needs an id and a prompt'] : [];
   switch (suite) {
     case 'R':
       return own;
-    case 'P':
-      return pTaskProblems(task, onDisk ? { dir } : {});
     case 'I':
       return [...own, ...iTaskProblems(task)];
     case 'V': {
@@ -693,11 +694,8 @@ const shownId = (id) => {
  * suite. A line whose id, file, tree, diff, commit or doc holds a control
  * character is refused, as is a task whose id is another task's commit, case
  * aside (`treeCopyPath` and a commit's snapshot share one directory).
- * `only` (the ids the arm runs; none: every task) limits a P line's
- * checks on disk to those tasks, as eval-patch's own reading does: a task
- * whose tree is not fetched yet must not stop another.
  */
-export function readTasks(dir, suite, { only } = {}) {
+export function readTasks(dir, suite) {
   const path = join(dir, 'suites', suite, 'tasks.jsonl');
   if (!existsSync(path)) throw new Error(`no suite at ${path}`);
   const tasks = readJsonl(path);
@@ -709,7 +707,7 @@ export function readTasks(dir, suite, { only } = {}) {
     // Nothing else is read of such a line: a later message would echo the character.
     const problems = controls.length
       ? controls.map((f) => `${f} holds a control character (U+0000–U+001F, U+007F–U+009F)`)
-      : taskProblems(suite, t, tasks, dir, { onDisk: !only || !only.length || only.includes(id) });
+      : taskProblems(suite, t, tasks, dir);
     const shared = !controls.length && t && typeof t.id === 'string'
       ? tasks.find((o) => o !== t && o && typeof o.commit === 'string' && o.commit.toLowerCase() === t.id.toLowerCase()) : undefined;
     if (shared) problems.push(`its id is ${shownId(shared.id)}'s commit, case aside: a tree's copy and a commit's snapshot share one directory, named by the id and by the commit`);
@@ -770,7 +768,7 @@ function treeCwd({ id, dir, rel, under, extract, copy }) {
  * cwd arm gets the directory it reviews (`snapshot`, guarded); Gemini gets the
  * shown file's text (`fileText`), read out of the commit's snapshot or straight
  * from the private dir, nothing copied; every arm gets a shown diff's text
- * (`diffText`). P and I: a fresh copy of the task's tree or document directory
+ * (`diffText`). I: a fresh copy of the task's document directory
  * (`snapshot`). `extract: false` (the dry run) reads what is there and makes nothing.
  * A tree's copy is made here when `copy` (the default: eval-hand's brief);
  * with `copy: false` (the runner) every tree is checked here and only named,
@@ -778,7 +776,7 @@ function treeCwd({ id, dir, rel, under, extract, copy }) {
  * Every arm but Gemini's is a cwd arm: eval-hand passes a native arm as one.
  */
 export function prepareTasks(suite, tasks, { arm, dir, repo, snapshot, extract = true, copy = true }) {
-  if (snapshot && (suite === 'P' || suite === 'I')) throw new Error(SNAPSHOT_IS_FOR_COMMITS);
+  if (snapshot && suite === 'I') throw new Error(SNAPSHOT_IS_FOR_COMMITS);
   switch (suite) {
     case 'V': {
       if (snapshot && tasks.some((t) => t.tree !== undefined)) throw new Error(SNAPSHOT_IS_FOR_COMMITS);
@@ -801,9 +799,6 @@ export function prepareTasks(suite, tasks, { arm, dir, repo, snapshot, extract =
         return { ...t, snapshot: path, snapshotPresent: present, fileText: extract || present ? readInside(path, t.file, t.id) : null, diffText };
       });
     }
-    case 'P':
-      // The tree alone: the gold and the tests diff sit under suites/P/, never under the place a tree is copied from.
-      return tasks.map((t) => ({ ...t, ...treeCwd({ id: t.id, dir, rel: t.tree, under: P_TREES, extract, copy }) }));
     case 'I':
       // The document's directory alone: the task line, with what was planted and what a correct answer holds, sits a level up.
       return tasks.map((t) => ({ ...t, ...treeCwd({ id: t.id, dir, rel: t.doc, under: I_DOCS, extract, copy }) }));
@@ -891,31 +886,15 @@ export function writePrivate(path, text) {
   }
 }
 
-/** What the operator runs to give a P task the proof it lacks. */
-const proveFirst = (id) => `run node scripts/eval-patch.mjs prove --task ${id} first`;
-
-/**
- * Throws, naming the first, when a P task's gold proof is not `ok`: no model's
- * diff exists before its task is proven, and no brief asking for one is made.
- */
-export function assertProven({ dir, tasks }) {
-  for (const t of tasks) {
-    const status = proofStatus({ dir, task: t });
-    if (status !== 'ok') throw new Error(`${t.id} has no fresh gold proof (${status}): ${proveFirst(t.id)}`);
-  }
-}
-
 /**
  * Run one arm of one suite `runs` times; every call appends its line as soon
  * as it ends. `only` names the task ids to run (all when empty); each task
  * numbers its own runs. Returns `{file, lines, stopped}` — `stopped` is set when
  * a call failed on an exhausted quota and the arm made no call after it; that
  * call's line says `exhausted: true`, every other line `exhausted: false`.
- * P: throws before anything is copied or called when a selected task's gold
- * proof is not `ok` — no model's diff exists before its task is proven.
  * An arm whose unit has no tool for the suite is refused first, before any
  * copy, snapshot or server: a refused arm leaves nothing behind.
- * A tree's copy (a V tree for a cwd arm, a P tree, an I document's directory)
+ * A tree's copy (a V tree for a cwd arm, an I document's directory)
  * is made just before its own call and removed when that call ends, answered,
  * failed or thrown: no call has another task's copy beside its cwd. Every tree
  * is checked before the arm's first call; a commit's snapshot stays.
@@ -929,9 +908,7 @@ export async function runArm({
   toolFor(suite, arm.unit);
   env = evalEnv(env);
   const unit = UNITS[arm.unit];
-  const selected = selectTasks(readTasks(dir, suite, { only }), only);
-  if (suite === 'P') assertProven({ dir, tasks: selected });
-  const tasks = prepareTasks(suite, selected, { arm, dir, repo, snapshot, copy: false });
+  const tasks = prepareTasks(suite, selectTasks(readTasks(dir, suite), only), { arm, dir, repo, snapshot, copy: false });
   const copyOf = new Map(tasks.filter((t) => t.copyFrom).map((t) => [t.id, t]));
   const calls = planCalls({ suite, arm, tasks, batch });
   const file = join(dir, 'runs', date ?? localDate(now()), `${suite}-${armSlug(arm.arm)}.jsonl`);
@@ -1008,12 +985,11 @@ export async function runArm({
 }
 
 /**
- * The dry run: the calls each arm would make, by task id and prompt length, and
- * each P task's proof, a task without a fresh one marked as refused. Writes and
- * spawns nothing.
+ * The dry run: the calls each arm would make, by task id and prompt length.
+ * Writes and spawns nothing.
  */
 function printPlan({ suite, arm, runs, batch, dir, repo, snapshot, only, now, date, out }) {
-  const tasks = prepareTasks(suite, selectTasks(readTasks(dir, suite, { only }), only), { arm, dir, repo, snapshot, extract: false });
+  const tasks = prepareTasks(suite, selectTasks(readTasks(dir, suite), only), { arm, dir, repo, snapshot, extract: false });
   // A Gemini file brief whose commit snapshot is not extracted yet: its length is the brief's alone.
   const pending = new Set(tasks.filter((t) => suite === 'V' && arm.unit === 'gemini' && t.show !== 'diff' && t.fileText === null).map((t) => t.id));
   const calls = planCalls({ suite, arm, tasks: tasks.map((t) => (pending.has(t.id) ? { ...t, fileText: '' } : t)), batch });
@@ -1026,11 +1002,6 @@ function printPlan({ suite, arm, runs, batch, dir, repo, snapshot, only, now, da
     const reached = !t.snapshotPresent && arm.unit !== 'gemini' ? reachableGitDir(nearestExisting(t.snapshot)) : null;
     out(`  snapshot ${t.snapshot} ${t.snapshotPresent ? '(present)' : `(absent: would be extracted from ${t.commit})`}` +
       (reached ? ` — would be REFUSED: git reaches ${reached} from there; pass --snapshot outside every git work tree` : ''));
-  }
-  for (const t of suite === 'P' ? tasks : []) {
-    const status = proofStatus({ dir, task: t });
-    out(`  snapshot ${t.snapshot} (a fresh copy of ${t.tree} when it runs)`);
-    out(`  ${t.id} gold proof ${status}${status === 'ok' ? '' : ` — would be REFUSED: ${proveFirst(t.id)}`}`);
   }
   for (let pass = 0; pass < runs; pass++) {
     for (const [i, c] of calls.entries()) {

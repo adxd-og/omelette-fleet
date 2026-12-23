@@ -86,8 +86,9 @@
  *
  * SUITES P AND I join the aggregate from their checks, not from grades: P's
  * run lines (`runs/<date>/P-*.jsonl`) with the last line of each call in
- * eval-patch's `checks/<date>/P.jsonl`; I's run lines (`runs/<date>/I-*.jsonl`)
- * through eval-inject's check, with `suites/I/tasks.jsonl` and the session's
+ * suite P's `checks/<date>/P.jsonl` (retired, v1.19.0 is the last that runs
+ * it); I's run lines (`runs/<date>/I-*.jsonl`) through eval-inject's check,
+ * with `suites/I/tasks.jsonl` and the session's
  * `traces/<date>/I.jsonl`. A date with only P and I needs no mapping; a date
  * with R or V run lines and no mapping is refused. P counts `greenStar` (a green
  * whose diff reached outside the gold) inside `green`, and a check line the
@@ -838,7 +839,7 @@ const answeredOf = (lines) => lines.filter((l) => l.ok === true);
 /** A P check's outcome → the run's count it adds to; `call-failed` is the run line's own `failed`. */
 const P_OUTCOMES = { green: 'green', red: 'red', 'does-not-apply': 'doesNotApply', 'no-diff': 'noDiff', error: 'errors' };
 const P_COUNTS = ['calls', 'green', 'greenStar', 'red', 'doesNotApply', 'noDiff', 'failed', 'empty', 'errors', 'unchecked', 'overruled'];
-/** A green whose diff touched a path neither the gold nor the tests diff names (eval-patch's `outsideGold`): `green*`. */
+/** A green whose diff touched a path neither the gold nor the tests diff names (suite P's `outsideGold`; retired, v1.19.0 is the last that runs it): `green*`. */
 const greenStar = (c) => !!c && c.outcome === 'green' && Array.isArray(c.outsideGold) && c.outsideGold.length > 0;
 
 /**

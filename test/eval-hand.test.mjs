@@ -8,8 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { aggregate } from '../scripts/eval-blind.mjs';
-import { proofInputs } from '../scripts/eval-patch.mjs';
-import { briefFor, P_SUFFIX } from '../scripts/eval-run.mjs';
+import { briefFor } from '../scripts/eval-run.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const HAND = join(ROOT, 'scripts', 'eval-hand.mjs');
@@ -90,21 +89,6 @@ test('file appends a run line the blinder and the aggregate treat like any other
   assert.deepEqual(arm.runs.map((r) => [r.tokens, r.tokensReported]), [[5000, '1 of 1'], [5000, '1 of 1']]);
 });
 
-// Suite P: a proven task, laid out where eval-patch wants its files.
-const P_GOLD = 'diff --git a/widget/widget.go b/widget/widget.go\n--- a/widget/widget.go\n+++ b/widget/widget.go\n@@ -1,2 +1,3 @@\n package widget\n+// invented: the maintainers\' fix\n func Last() {}\n';
-const P_TESTS = 'diff --git a/widget/widget_test.go b/widget/widget_test.go\n--- a/widget/widget_test.go\n+++ b/widget/widget_test.go\n@@ -1 +1,2 @@\n package widget\n+// invented test\n';
-const P01 = {
-  id: 'P01', prompt: 'Invented bug report: the widget drops its last item.', tree: 'third-party/p01/before-fix', image: `golang@sha256:${'0'.repeat(64)}`, build: null,
-  gold: 'suites/P/P01/gold.diff', tests: 'suites/P/P01/tests.diff', failToPass: 'go test ./widget', passToPass: 'go test ./widget', timeoutS: 5,
-};
-function pDir({ proven }) {
-  const dir = evalsDir({ P: [P01] });
-  writeTree(dir, P01.tree, { 'widget/widget.go': 'package widget\nfunc Last() {}\n', 'widget/widget_test.go': 'package widget\n' });
-  writeTree(dir, 'suites/P/P01', { 'gold.diff': P_GOLD, 'tests.diff': P_TESTS });
-  if (proven) writeTree(dir, 'checks/proofs', { 'P01.json': JSON.stringify({ task: 'P01', inputs: proofInputs({ dir, task: P01 }), ok: true, reps: [{ ok: true }] }) });
-  return dir;
-}
-
 test('brief writes the cwd brief to a private file and prints paths, never the text', () => {
   const x01 = { id: 'X01', kind: 'recall', show: 'diff', tree: 'third-party/x01/at-intro', diff: 'suites/V/X01.diff', prompt: BRIEF };
   const dir = evalsDir({ V: [x01] });
@@ -120,33 +104,6 @@ test('brief writes the cwd brief to a private file and prints paths, never the t
   assert.equal(readFileSync(brief, 'utf8'), `${opening(snapshot)}\n\n${briefFor('V', { ...x01, diffText: DIFF })}`);
   assert.equal(statSync(brief).mode & 0o777, 0o600);
   assert.ok(!r.stdout.includes(BRIEF) && !r.stdout.includes('items = [1]'), 'no brief text on stdout');
-
-  // P: the bug report and the diff instruction, to --out; refused without a fresh gold proof, as eval-run refuses it.
-  const out = join(tmp('omelette-evals-hand-out-'), 'p01.md');
-  const unproven = pDir({ proven: false });
-  const refused = hand(['brief', '--suite', 'P', '--task', 'P01', '--dir', unproven, '--out', out], { TMPDIR: fresh });
-  assert.equal(refused.status, 1);
-  assert.match(refused.stderr, /P01 has no fresh gold proof \(missing\)/);
-  assert.equal(existsSync(out), false);
-  const p = hand(['brief', '--suite', 'P', '--task', 'P01', '--dir', pDir({ proven: true }), '--out', out], { TMPDIR: fresh });
-  assert.equal(p.status, 0, p.stderr);
-  assert.equal(p.stdout, `snapshot ${join(fresh, 'omelette-evals', 'snapshots', 'P01')}\nbrief ${out}\n`);
-  const text = readFileSync(out, 'utf8');
-  assert.ok(text.endsWith(P_SUFFIX), text);
-  assert.equal(text, `${opening(join(fresh, 'omelette-evals', 'snapshots', 'P01'))}\n\n${briefFor('P', P01)}`);
-});
-
-test('file --suite P meets the gold-proof gate brief meets: no proof, the gate\'s message and nothing filed; a proof, it files', () => {
-  const args = (dir) => ['file', '--suite', 'P', '--arm', 'native:session', '--task', 'P01', '--answer', answerFile(dir, 'a.diff', 'An invented diff.'), '--model', 'm', '--wall-ms', '1', '--date', '2026-11-20', '--dir', dir];
-  const unproven = pDir({ proven: false });
-  const refused = hand(args(unproven));
-  assert.equal(refused.status, 1, refused.stderr);
-  assert.equal(refused.stderr, 'eval-hand: P01 has no fresh gold proof (missing): run node scripts/eval-patch.mjs prove --task P01 first\n');
-  assert.equal(existsSync(join(unproven, 'runs')), false, 'nothing filed');
-  const proven = pDir({ proven: true });
-  const filed = hand(args(proven));
-  assert.equal(filed.status, 0, filed.stderr);
-  assert.deepEqual(readLines(join(proven, 'runs', '2026-11-20', 'P-native-session.jsonl')).map((l) => [l.suite, l.taskIds, l.answer]), [['P', ['P01'], 'An invented diff.']]);
 });
 
 test('a failed hand call is filed failed, and an empty answer empty', () => {
@@ -256,13 +213,6 @@ test('file removes the copy brief made of the task\'s tree once the line is file
   assert.equal(hand(['brief', '--suite', 'V', '--task', 'X01', '--dir', dir], { TMPDIR: fresh }).status, 0);
   assert.equal(file(['--failed', 'invented failure']).status, 0);
   assert.equal(existsSync(copy), false, 'gone once the failure is filed');
-  // P: the same, for the tree its brief copied.
-  const p = pDir({ proven: true });
-  assert.equal(hand(['brief', '--suite', 'P', '--task', 'P01', '--dir', p], { TMPDIR: fresh }).status, 0);
-  assert.equal(existsSync(join(fresh, 'omelette-evals', 'snapshots', 'P01')), true);
-  const pFiled = hand(['file', '--suite', 'P', '--arm', 'native:session', '--task', 'P01', '--failed', 'invented', '--model', 'm', '--wall-ms', '1', '--date', '2026-11-20', '--dir', p], { TMPDIR: fresh });
-  assert.equal(pFiled.status, 0, pFiled.stderr);
-  assert.equal(existsSync(join(fresh, 'omelette-evals', 'snapshots', 'P01')), false);
   // A copy that cannot be removed is said, and the line stays filed.
   assert.equal(hand(['brief', '--suite', 'V', '--task', 'X01', '--dir', dir], { TMPDIR: fresh }).status, 0);
   chmodSync(join(fresh, 'omelette-evals', 'snapshots'), 0o500);
@@ -270,7 +220,7 @@ test('file removes the copy brief made of the task\'s tree once the line is file
     const stuck = file(['--failed', 'invented failure']);
     assert.equal(stuck.status, 0, stuck.stderr);
     assert.match(stuck.stdout, /^filed V native:omelette-reviewer X01 run 3 /);
-    assert.match(stuck.stderr, new RegExp(`^eval-hand: the copy ${copy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} could not be removed`));
+    assert.match(stuck.stderr, new RegExp(`^eval-hand: the copy ${copy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} could not be removed — remove it by hand \\(the stage .* could not be removed \\(E[A-Z]+\\)\\)`));
   } finally { chmodSync(join(fresh, 'omelette-evals', 'snapshots'), 0o700); }
   assert.equal(readLines(join(dir, 'runs', '2026-11-20', 'V-native-omelette-reviewer.jsonl')).length, 3);
 });
@@ -283,7 +233,7 @@ test('an --answer that is no file is named by its flag, never echoed: its value 
   assert.ok(!r.stderr.includes('An invented review'), r.stderr);
 });
 
-test('file --run N is refused when the arm already filed run N of the task: two lines of one key would make eval-patch check refuse the date', () => {
+test('file --run N is refused when the arm already filed run N of the task: an exclusion could not tell two lines of one key apart', () => {
   const dir = evalsDir({ V: [V01] });
   const answer = answerFile(dir, 'a.md', 'An invented review.');
   assert.equal(fileV01(dir, ['--answer', answer, '--wall-ms', '1']).status, 0);

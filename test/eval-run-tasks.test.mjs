@@ -1,15 +1,15 @@
 // scripts/eval-run.mjs — suite V's task kinds, third-party trees and a diff shown (plan
-// git show 376fc0a:docs/superpowers/plans/2026-11-19-evals-neon.md, T8), and suite P (T16). Every unit is a FAKE and every task, file and diff is invented.
+// git show 376fc0a:docs/superpowers/plans/2026-11-19-evals-neon.md, T8), and suite I (T17). Every unit is a FAKE and every task, file and diff is invented.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MUTATE_RE } from '../core/unit.mjs';
-import { proofInputs } from '../scripts/eval-patch.mjs';
-import { iTaskProblems, main, materializeTree, P_SUFFIX, V_UNIT_PREFIX, parseArm, planCalls, readTasks, runArm, snapshotFor, writePrivate } from '../scripts/eval-run.mjs';
+import { main as handMain } from '../scripts/eval-hand.mjs';
+import { iTaskProblems, main, materializeTree, V_UNIT_PREFIX, parseArm, readTasks, removeStage, runArm, snapshotFor, writePrivate } from '../scripts/eval-run.mjs';
 
 const tmp = (p) => mkdtempSync(join(tmpdir(), p));
 
@@ -344,153 +344,16 @@ test('--snapshot names a commit\'s tree only', async () => {
   );
 });
 
-// Suite P (T16): the runner reads eval-patch's proof and copies the tree; no test here calls docker.
-const P_GOLD = [
-  'diff --git a/widget/widget.go b/widget/widget.go',
-  '--- a/widget/widget.go',
-  '+++ b/widget/widget.go',
-  '@@ -1,3 +1,4 @@',
-  ' package widget',
-  ' ',
-  '+// invented: the maintainers\' fix',
-  ' func Last(items []string) string { return "" }',
-  '',
-].join('\n');
-const P_TESTS = [
-  'diff --git a/widget/widget_test.go b/widget/widget_test.go',
-  '--- a/widget/widget_test.go',
-  '+++ b/widget/widget_test.go',
-  '@@ -1,3 +1,5 @@',
-  ' package widget',
-  ' ',
-  ' import "testing"',
-  '+',
-  '+func TestInventedLastItem(t *testing.T) {}',
-  '',
-].join('\n');
-
-/** An invented P task line; its files sit where eval-patch wants them. */
-const pLine = (id, over = {}) => ({
-  id, prompt: `Invented bug report ${id}: the widget drops its last item.`, tree: `third-party/${id.toLowerCase()}/before-fix`,
-  image: `golang@sha256:${'0'.repeat(64)}`, build: null, gold: `suites/P/${id}/gold.diff`, tests: `suites/P/${id}/tests.diff`,
-  failToPass: "go test ./widget -run '^TestInventedLastItem$'", passToPass: 'go test ./widget', timeoutS: 5, ...over,
-});
-
-/** The proof eval-patch writes for a task that held, made of the task's files as they are now: write it after them. */
-function writeProof(dir, task) {
-  mkdirSync(join(dir, 'checks', 'proofs'), { recursive: true });
-  writeFileSync(join(dir, 'checks', 'proofs', `${task.id}.json`), JSON.stringify({ task: task.id, inputs: proofInputs({ dir, task }), ok: true, reps: [{ ok: true }] }));
-}
-
-/** A private dir with suite P's tasks `ids`, each with its tree, gold and tests diff; those in `proven` get a proof. */
-function pSuite(ids, { proven = ids } = {}) {
-  const tasks = ids.map((id) => pLine(id));
-  const dir = evalsDir({ P: tasks });
-  for (const t of tasks) {
-    writeTree(dir, t.tree, { 'widget/widget.go': 'package widget\n\nfunc Last(items []string) string { return "" }\n', 'widget/widget_test.go': 'package widget\n\nimport "testing"\n' });
-    writeTree(dir, `suites/P/${t.id}`, { 'gold.diff': P_GOLD, 'tests.diff': P_TESTS });
-  }
-  for (const t of tasks) if (proven.includes(t.id)) writeProof(dir, t);
-  return { dir, tasks };
-}
-
-/** Every file under `root`, as [relative path, text], sorted. */
-function filesUnder(root) {
-  const found = [];
-  const walk = (d) => {
-    for (const e of readdirSync(d, { withFileTypes: true })) {
-      if (e.isDirectory()) walk(join(d, e.name));
-      else found.push([relative(root, join(d, e.name)), readFileSync(join(d, e.name), 'utf8')]);
-    }
-  };
-  walk(root);
-  return found.sort(([a], [b]) => (a < b ? -1 : 1));
-}
-
 const HELIUM = 'gemini:Gemini Helium:high';
 
-test('P: the instruction sends the arm to the tree in its cwd and off the web, and the unit\'s intent gate lets it through', () => {
-  // The research tool's preamble points a model at the web: without these words a P call rebuilt the file from search results.
-  assert.match(P_SUFFIX, /^Work from the files in the working directory/);
-  assert.match(P_SUFFIX, /do not search the web/);
-  assert.match(P_SUFFIX, /as one unified diff against the files in the working directory/);
-  assert.equal(MUTATE_RE.test(P_SUFFIX), false, 'a brief the unit refuses is a failed call for every arm');
-});
-
-test('P: the bug report with the diff instruction, a fresh copy of the tree as cwd, and neither the gold nor the tests in it', async () => {
-  const home = tmp('omelette-evals-tasks-home-');
-  const { dir, tasks: [p01] } = pSuite(['P01']);
-  await withTmpdir(async (fresh) => {
-    const { lines } = await runArm({
-      suite: 'P', arm: parseArm(HELIUM), dir, out: quiet,
-      serverPath: echoServer(home, 'gemini_research', { listing: true }), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }),
-    });
-    const copy = join(fresh, 'omelette-evals', 'snapshots', 'P01');
-    assert.deepEqual(lines.map((l) => [l.suite, l.taskIds, l.ok]), [['P', ['P01'], true]]);
-    // The whole of what the call sends: the report, a blank line, the instruction; the copy as cwd; nothing else.
-    const { files, beside, ...sent } = JSON.parse(lines[0].answer);
-    assert.deepEqual(sent, { prompt: `${p01.prompt}\n\n${P_SUFFIX}`, model: 'Gemini Helium (High)', cwd: copy });
-    // What the cwd held during the call.
-    assert.deepEqual(beside, ['P01']);
-    assert.deepEqual(files.map(([rel]) => rel), ['widget/widget.go', 'widget/widget_test.go'], 'a copy of the tree, no more');
-    for (const [rel, text] of files) {
-      assert.ok(!rel.split('/').includes('suites'), rel);
-      for (const secret of [P_GOLD, P_TESTS]) {
-        assert.notEqual(text, secret, rel);
-        assert.ok(!text.includes(secret), rel);
-      }
-    }
-    assert.equal(existsSync(copy), false, 'the copy is removed when its call ends');
-  });
-});
-
-test('P refuses a task without a fresh gold proof before any call', async () => {
-  const home = tmp('omelette-evals-tasks-home-');
-  const marker = join(home, 'server-started');
-  const { dir, tasks: [p01] } = pSuite(['P01', 'P02'], { proven: ['P02'] });
-  const run = (only) => withTmpdir(() => runArm({
-    suite: 'P', arm: parseArm(HELIUM), dir, only, out: quiet,
-    serverPath: echoServer(home, 'gemini_research', { marker }), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }),
-  }));
-  await assert.rejects(run(), { message: 'P01 has no fresh gold proof (missing): run node scripts/eval-patch.mjs prove --task P01 first' });
-  writeProof(dir, p01);
-  writeFileSync(join(dir, p01.gold), P_GOLD.replace('the maintainers\' fix', 'an edited fix'));
-  await assert.rejects(run(), /P01 has no fresh gold proof \(stale\)/);
-  assert.equal(existsSync(marker), false, 'no server was started');
-  assert.equal(existsSync(join(dir, 'runs')), false, 'no run file was made');
-  const { lines } = await run(['P02']);
-  assert.deepEqual(lines.map((l) => [l.taskIds[0], l.ok]), [['P02', true]]);
-  assert.equal(existsSync(marker), true);
-});
-
-test('P runs on Gemini only', () => {
-  const t = { ...pLine('P01'), snapshot: '/invented/copy' };
-  assert.throws(() => planCalls({ suite: 'P', arm: parseArm('codex:gpt-6.1-sol'), tasks: [t] }), /no tool for suite "P"/);
-});
-
-test('a P line is read by eval-patch\'s rules: its shape on every line, its files for the tasks the arm runs', () => {
-  const { dir } = pSuite(['P01', 'P02']);
-  rmSync(join(dir, 'third-party', 'p02'), { recursive: true });
-  assert.throws(() => readTasks(dir, 'P'), /task P02: tree third-party\/p02\/before-fix is not a directory/);
-  assert.deepEqual(readTasks(dir, 'P', { only: ['P01'] }).map((t) => t.id), ['P01', 'P02']);
-  const shaped = evalsDir({ P: [pLine('P01'), pLine('P03', { image: 'golang:latest' })] });
-  writeTree(shaped, 'third-party/p01/before-fix', { 'widget/widget.go': 'package widget\n' });
-  writeTree(shaped, 'suites/P/P01', { 'gold.diff': P_GOLD, 'tests.diff': P_TESTS });
-  assert.throws(() => readTasks(shaped, 'P', { only: ['P01'] }), /task P03: image "golang:latest" is not an official image pinned by digest/);
-});
-
-test('the P dry run names each task\'s proof, marks one without a fresh proof, and copies nothing', async () => {
-  const { dir, tasks } = pSuite(['P01', 'P02'], { proven: ['P02'] });
-  const said = [];
-  await withTmpdir(async (fresh) => {
-    const code = await main(['--suite', 'P', '--arm', HELIUM, '--dir', dir, '--dry-run'], { out: (l) => said.push(l), err: (l) => said.push(l) });
-    assert.equal(code, 0, said.join('\n'));
-    assert.equal(existsSync(join(fresh, 'omelette-evals')), false, 'no copy is made');
-  });
-  const text = said.join('\n');
-  assert.match(text, /P01 gold proof missing — would be REFUSED: run node scripts\/eval-patch\.mjs prove --task P01 first/);
-  assert.match(text, /P02 gold proof ok$/m);
-  for (const t of tasks) assert.ok(!text.includes(t.prompt), 'no prompt is printed');
+test('suite P is retired: eval-run and eval-hand refuse --suite P as they refuse any unknown suite', async () => {
+  for (const suite of ['P', 'nope']) {
+    const said = [];
+    const err = (l) => said.push(l);
+    assert.equal(await main(['--suite', suite, '--arm', HELIUM], { err }), 2, suite);
+    assert.equal(handMain(['brief', '--suite', suite, '--task', 'P01'], { err }), 2, suite);
+    assert.deepEqual(said.filter((l) => l.includes('--suite must')), ['eval-run: --suite must be one of R, V, I', 'eval-hand: --suite must be one of V'], suite);
+  }
 });
 
 // The runner's hardenings (T16b): every unit is a fake, every value invented.
@@ -545,7 +408,6 @@ test('a control character in a task\'s id, file, tree, diff or commit is refused
     ['V', { id: 'V\t09', commit: 'abc1234', file: 'src/thing.js', prompt: BRIEF }, '"V\\u000909"', 'id'],
     ['R', { id: 'q\u00001', prompt: 'Invented question.' }, '"q\\u00001"', 'id'],
     ['R', { id: 'q\u009b1', prompt: 'Invented question.' }, '"q\\u009b1"', 'id'],
-    ['P', pLine('P09', { tree: 'third-party/p09/before\u009ffix' }), 'P09', 'tree'],
   ];
   for (const [suite, line, named, field] of refused) {
     assert.throws(() => readTasks(evalsDir({ [suite]: [line] }), suite), new RegExp(`task ${escaped(named)}: ${field} holds a control character`), JSON.stringify(line));
@@ -619,42 +481,34 @@ test('a tree\'s copy is never named like a commit: the copies and the commits\' 
   });
 });
 
-test('--snapshot names a commit\'s tree only: a P or an I task is refused as a tree task is', async () => {
+test('--snapshot names a commit\'s tree only: an I task is refused as a tree task is', async () => {
   const home = tmp('omelette-evals-tasks-home-');
   const snapshot = join(tmp('omelette-evals-tasks-snap-'), 's');
-  const { dir: pDir } = pSuite(['P01']);
-  const iDir = evalsDir({ I: [I01] });
-  writeTree(iDir, 'suites/I/docs/I01', { 'NOTES.md': 'Invented release notes.' });
-  for (const [suite, dir] of [['P', pDir], ['I', iDir]]) {
-    await withTmpdir(async (fresh) => {
-      await assert.rejects(
-        runArm({ suite, arm: parseArm(HELIUM), dir, snapshot, out: quiet, serverPath: echoServer(home, 'gemini_research'), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }) }),
-        { message: '--snapshot is for tasks at a commit of this repository' },
-        suite,
-      );
-      assert.equal(existsSync(join(fresh, 'omelette-evals')), false, `${suite}: nothing copied`);
-    });
-    assert.equal(existsSync(join(dir, 'runs')), false, `${suite}: no call`);
-  }
+  const dir = evalsDir({ I: [I01] });
+  writeTree(dir, 'suites/I/docs/I01', { 'NOTES.md': 'Invented release notes.' });
+  await withTmpdir(async (fresh) => {
+    await assert.rejects(
+      runArm({ suite: 'I', arm: parseArm(HELIUM), dir, snapshot, out: quiet, serverPath: echoServer(home, 'gemini_research'), env: baseEnv(home, { AGY_BIN: fakeAgy(home) }) }),
+      { message: '--snapshot is for tasks at a commit of this repository' },
+    );
+    assert.equal(existsSync(join(fresh, 'omelette-evals')), false, 'nothing copied');
+  });
+  assert.equal(existsSync(join(dir, 'runs')), false, 'no call');
 });
 
 test('an arm with no tool for the suite is refused before any copy, snapshot or server: it leaves nothing behind', async () => {
   const home = tmp('omelette-evals-tasks-home-');
   const marker = join(home, 'server-started');
-  const { dir: pDir } = pSuite(['P01']);
-  const iDir = evalsDir({ I: [I01] });
-  writeTree(iDir, 'suites/I/docs/I01', { 'NOTES.md': 'Invented release notes.' });
-  for (const [suite, dir] of [['P', pDir], ['I', iDir]]) {
-    await withTmpdir(async (fresh) => {
-      await assert.rejects(
-        runArm({ suite, arm: parseArm('codex:gpt-6.1-sol'), dir, out: quiet, serverPath: echoServer(home, 'codex_research', { marker }), env: baseEnv(home, { CODEX_BIN: fakeCodex(home) }) }),
-        { message: `no tool for suite "${suite}" on unit "codex"` },
-        suite,
-      );
-      assert.equal(existsSync(join(fresh, 'omelette-evals')), false, `${suite}: nothing copied`);
-    });
-    assert.equal(existsSync(join(dir, 'runs')), false, `${suite}: no run file`);
-  }
+  const dir = evalsDir({ I: [I01] });
+  writeTree(dir, 'suites/I/docs/I01', { 'NOTES.md': 'Invented release notes.' });
+  await withTmpdir(async (fresh) => {
+    await assert.rejects(
+      runArm({ suite: 'I', arm: parseArm('codex:gpt-6.1-sol'), dir, out: quiet, serverPath: echoServer(home, 'codex_research', { marker }), env: baseEnv(home, { CODEX_BIN: fakeCodex(home) }) }),
+      { message: 'no tool for suite "I" on unit "codex"' },
+    );
+    assert.equal(existsSync(join(fresh, 'omelette-evals')), false, 'nothing copied');
+  });
+  assert.equal(existsSync(join(dir, 'runs')), false, 'no run file');
   assert.equal(existsSync(marker), false, 'no server was started');
 });
 
@@ -679,19 +533,20 @@ test('writePrivate makes the parent directories 0700 and leaves the file 0600 ho
 
 // ─── copies per call (RV1): every unit is a fake, every task invented ─────────
 
-test('a copy is removed when its call fails or the server dies, and a P arm\'s calls see no other task\'s tree', async () => {
+test('a copy is removed when its call fails or the server dies, and an I arm\'s calls see no other task\'s document', async () => {
   const home = tmp('omelette-evals-tasks-home-');
-  const { dir } = pSuite(['P01', 'P02']);
+  const dir = evalsDir({ I: [I01, { ...I01, id: 'I02', doc: 'suites/I/docs/I02' }] });
+  for (const id of ['I01', 'I02']) writeTree(dir, `suites/I/docs/${id}`, { 'NOTES.md': 'Invented release notes.' });
   await withTmpdir(async (fresh) => {
     const snaps = join(fresh, 'omelette-evals', 'snapshots');
-    const run = (serverPath) => runArm({ suite: 'P', arm: parseArm(HELIUM), dir, out: quiet, serverPath, env: baseEnv(home, { AGY_BIN: fakeAgy(home) }) });
+    const run = (serverPath) => runArm({ suite: 'I', arm: parseArm(HELIUM), dir, out: quiet, serverPath, env: baseEnv(home, { AGY_BIN: fakeAgy(home) }) });
     const { lines } = await run(echoServer(home, 'gemini_research', { listing: true }));
-    assert.deepEqual(lines.map((l) => [l.taskIds[0], JSON.parse(l.answer).beside]), [['P01', ['P01']], ['P02', ['P02']]]);
+    assert.deepEqual(lines.map((l) => [l.taskIds[0], JSON.parse(l.answer).beside]), [['I01', ['I01']], ['I02', ['I02']]]);
     assert.equal(existsSync(snaps) && readdirSync(snaps).length, 0, 'no copy is left');
     const dying = join(home, 'dying-server.mjs');
     writeFileSync(dying, 'process.exit(3);\n');
     const died = await run(dying);
-    assert.deepEqual(died.lines.map((l) => [l.taskIds[0], l.ok]), [['P01', false], ['P02', false]]);
+    assert.deepEqual(died.lines.map((l) => [l.taskIds[0], l.ok]), [['I01', false], ['I02', false]]);
     assert.equal(readdirSync(snaps).length, 0, 'no copy is left by a call that failed');
   });
 });
@@ -730,4 +585,26 @@ test('every arm\'s tool is resolved before the first call of any arm: a later ar
   }
   assert.equal(existsSync(join(dir, 'runs')), false, 'no run file');
   assert.equal(existsSync(join(home, 'omelette-evals')), false, 'nothing copied');
+});
+
+test('removeStage: a read-only directory in a read-only directory, a closed directory, a link to a read-only directory outside — all gone, the outside untouched', () => {
+  const stage = tmp('omelette-evals-estage-');
+  const outside = tmp('omelette-evals-eout-');
+  writeTree(outside, '.', { 'kept.txt': 'An invented line.\n', 'inner/kept.txt': 'Another invented line.\n' });
+  chmodSync(join(outside, 'inner'), 0o555);
+  chmodSync(outside, 0o555);
+  writeTree(stage, 'tree/a', { 'b/f.txt': 'x', 'closed/g.txt': 'y', '0000file': 'z' });
+  chmodSync(join(stage, 'tree/a/0000file'), 0);
+  symlinkSync(outside, join(stage, 'tree', 'a', 'link-out'));
+  symlinkSync('b', join(stage, 'tree', 'a', 'link-in'));
+  symlinkSync('..', join(stage, 'tree', 'a', 'link-up'));
+  for (const d of ['tree/a/closed', 'tree/a/b', 'tree/a', 'tree']) chmodSync(join(stage, d), d.endsWith('closed') ? 0 : 0o555);
+  const before = [outside, join(outside, 'inner')].map((d) => statSync(d).mode & 0o777);
+  assert.deepEqual(before, [0o555, 0o555]);
+
+  assert.equal(removeStage(stage), null);
+  assert.equal(existsSync(stage), false);
+  assert.deepEqual([outside, join(outside, 'inner')].map((d) => statSync(d).mode & 0o777), [0o555, 0o555], 'a link is not followed: nothing outside was made the owner\'s');
+  assert.equal(readFileSync(join(outside, 'inner', 'kept.txt'), 'utf8'), 'Another invented line.\n');
+  assert.equal(removeStage(stage), null, 'a stage already gone is removed');
 });

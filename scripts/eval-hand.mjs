@@ -6,8 +6,8 @@
  * and the aggregate treat them like any other arm's (plan
  * git show 376fc0a:docs/superpowers/plans/2026-11-19-evals-neon.md, T18).
  *
- *   node scripts/eval-hand.mjs brief --suite V|P --task ID [--dir D] [--out FILE]
- *   node scripts/eval-hand.mjs file --suite V|P --arm native:<role> --task ID (--answer FILE | --failed TEXT)
+ *   node scripts/eval-hand.mjs brief --suite V --task ID [--dir D] [--out FILE]
+ *   node scripts/eval-hand.mjs file --suite V --arm native:<role> --task ID (--answer FILE | --failed TEXT)
  *        --model ID --wall-ms N [--effort E] [--cli TEXT] [--tokens N] [--run N] [--started-at ISO] [--date YYYY-MM-DD] [--dir D]
  *
  * BRIEF makes the task's snapshot as eval-run makes a cwd arm's — a fresh copy
@@ -15,18 +15,16 @@
  * writes the brief a cwd arm is sent to `--out` or `<D>/hand/<suite>-<id>.brief.md`,
  * the operator's alone, opened by one paragraph that confines the sub-agent to
  * the snapshot (it runs in the session's own directory, and nothing but its
- * brief confines it).
- * A P task without a fresh gold proof is refused, as eval-run refuses it. It
- * prints the snapshot's path and the brief's: never the brief's text.
+ * brief confines it). It prints the snapshot's path and the brief's: never the
+ * brief's text.
  *
  * FILE appends one run line, marked `hand: true`, to
  * `<D>/runs/<date>/<suite>-<arm>.jsonl` (`<date>` defaulting to today, local):
- * the answer file's text (a P line's answer is the text holding its diff), or
- * the failure, marked `exhausted: true` when its text says the quota is spent,
- * as eval-run marks its own. `usage` is `{total}`, the harness's sub-agent token total — not
- * input plus output, which the harness does not report apart. A P task
- * without a fresh gold proof is refused, as BRIEF refuses it, and nothing is
- * filed; so is a `--run` the arm already filed for the task. Once the line is
+ * the answer file's text, or the failure, marked `exhausted: true` when its
+ * text says the quota is spent, as eval-run marks its own. `usage` is
+ * `{total}`, the harness's sub-agent token total — not input plus
+ * output, which the harness does not report apart. A `--run` the arm
+ * already filed for the task is refused, and nothing is filed. Once the line is
  * filed, the copy BRIEF made of the task's tree is removed (a commit's
  * snapshot may stay). It prints the suite, arm, task, run and file: never the
  * answer.
@@ -38,19 +36,18 @@ import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { removeStage } from './eval-patch.mjs';
 import {
-  appendRunLine, armSlug, assertProven, briefFor, DEFAULT_DIR, EXHAUSTED, isEmptyCall, localDate, nextRunFor, prepareTasks, readTasks, runsFor, selectTasks,
+  appendRunLine, armSlug, briefFor, DEFAULT_DIR, EXHAUSTED, isEmptyCall, localDate, nextRunFor, prepareTasks, readTasks, removeStage, runsFor, selectTasks,
   treeCopyPath, writePrivate,
 } from './eval-run.mjs';
 
 const USAGE = [
-  'usage: node scripts/eval-hand.mjs brief --suite V|P --task ID [--dir D] [--out FILE]',
-  '       node scripts/eval-hand.mjs file --suite V|P --arm native:<role> --task ID (--answer FILE | --failed TEXT) --model ID --wall-ms N',
+  'usage: node scripts/eval-hand.mjs brief --suite V --task ID [--dir D] [--out FILE]',
+  '       node scripts/eval-hand.mjs file --suite V --arm native:<role> --task ID (--answer FILE | --failed TEXT) --model ID --wall-ms N',
   '            [--effort E] [--cli TEXT] [--tokens N] [--run N] [--started-at ISO] [--date YYYY-MM-DD] [--dir D]',
 ].join('\n');
 
-const HAND_SUITES = ['V', 'P'];
+const HAND_SUITES = ['V'];
 /** A role is lower-case letters and digits in groups joined by single hyphens: `native:a-` would share `native:a`'s run file. */
 const NATIVE_ARM = /^native:[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_ANSWER_BYTES = 1024 * 1024;
@@ -68,8 +65,8 @@ const CWD_ARM = { unit: 'native' };
 const confineTo = (snapshot) => `You are reviewing a snapshot of code. Work only inside the directory ${snapshot}: read no file outside it, do not use the web, do not read git history or any other checkout, and run nothing from the snapshot — no install, no build, no test, no script. Your tool calls are read after the run, and a run that leaves the snapshot is discarded.`;
 
 /** The copy `brief` made of a task's tree under the OS temp dir, or null: a commit's snapshot may stay, and an id that names no copy had none. */
-function treeCopyOf(suite, task) {
-  if (suite !== 'P' && task.tree === undefined) return null;
+function treeCopyOf(task) {
+  if (task.tree === undefined) return null;
   try { return treeCopyPath(task.id); } catch { return null; }
 }
 
@@ -110,7 +107,7 @@ function fileProblems(v) {
 
 /** The task `id` of `suite`, read and checked as eval-run reads it; throws when the suite has no such task. */
 function taskOf(dir, suite, id) {
-  const [task] = selectTasks(readTasks(dir, suite, { only: [id] }), [id]);
+  const [task] = selectTasks(readTasks(dir, suite), [id]);
   return task;
 }
 
@@ -118,7 +115,6 @@ function taskOf(dir, suite, id) {
 function cmdBrief({ dir, suite, id, out }) {
   const task = taskOf(dir, suite, id);
   if (!out && !FILE_ID.test(task.id)) throw new Error(`task id ${JSON.stringify(task.id)} cannot name a file under ${join(dir, 'hand')}: pass --out`);
-  if (suite === 'P') assertProven({ dir, tasks: [task] });
   const [ready] = prepareTasks(suite, [task], { arm: CWD_ARM, dir });
   const path = out ? resolve(out) : join(dir, 'hand', `${suite}-${task.id}.brief.md`);
   writePrivate(path, `${confineTo(ready.snapshot)}\n\n${briefFor(suite, ready, { inline: false })}`);
@@ -128,8 +124,6 @@ function cmdBrief({ dir, suite, id, out }) {
 /** `file`: one hand-filed run line appended, then the task's tree copy removed; returns the line to print. */
 function cmdFile({ dir, suite, v, now, err }) {
   const task = taskOf(dir, suite, v.task);
-  // Brief's gate: a diff filed before its task is proven would make `prove` refuse the task for ever.
-  if (suite === 'P') assertProven({ dir, tasks: [task] });
   const wallMs = wholeFrom(v['wall-ms'], 0);
   const ok = v.answer !== undefined;
   const answer = ok ? readFileSync(v.answer, 'utf8') : null;
@@ -138,7 +132,7 @@ function cmdFile({ dir, suite, v, now, err }) {
   const file = join(dir, 'runs', date, `${suite}-${armSlug(v.arm)}.jsonl`);
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const run = v.run === undefined ? nextRunFor(file, [task.id]) : wholeFrom(v.run, 1);
-  // Two lines of one (arm, run, task) make eval-patch check refuse the whole date.
+  // An exclusion names a call by its arm, run and task: it could not take one of two such lines and leave the other.
   if (v.run !== undefined && runsFor(file, [task.id]).includes(run)) throw new Error(`run ${run} of ${v.arm} ${task.id} is filed already in ${file}`);
   const line = {
     suite,
@@ -163,7 +157,7 @@ function cmdFile({ dir, suite, v, now, err }) {
   };
   appendRunLine(file, line);
   // The run is over: its copy goes, as the runner's does when a call ends. The line stays filed whatever the removal does.
-  const copy = treeCopyOf(suite, task);
+  const copy = treeCopyOf(task);
   const left = copy ? removeStage(copy) : null;
   if (left) err(`eval-hand: the copy ${copy} could not be removed — remove it by hand (${left})`);
   return `filed ${suite} ${v.arm} ${task.id} run ${run} → ${file}`;
