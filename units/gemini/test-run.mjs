@@ -1372,8 +1372,8 @@ export function sbString(s) {
  * as metadata literals (measured with the real agy, 2026-11-25: it signs in and
  * works with these denied; its own temp is the run's tmp); every per-user temp
  * area `/private/var/folders/<a>/<b>` by a static rule, as repro.sb, whatever
- * the temp root, the directories of one that holds the temp root stat-able down
- * to it, never listable; the work tree, the
+ * the temp root; the directories of a denied place above the temp root stat-able
+ * down to it, never listable; the work tree, the
  * fleet home, every other
  * `omelette-*` temp dir and every other run denied, this run's dirs re-allowed
  * last; no hand-off outside the profile but `/usr/bin/security`, which agy's
@@ -1403,10 +1403,11 @@ export function renderProfileA({ clone, tmp, shome, home, agyExe, src, fleet, ru
   // The two nodeUp chains in one regex: home down to agy's directory, and down to Library (the Keychains' parent).
   const up = [nodeUp({ home, node: agyExe }), nodeUp({ home, node: keychains })].filter((r) => r !== NODEUP_NONE).map((r) => r.slice(2, -2));
   const temp = tempReadRoot(tmproot);
-  // The run lies under the temp root: the directories of a per-user area above it that the area's deny takes and the last metadata line does not name.
-  const area = new RegExp(USER_TEMP_AREA);
+  // The run lies under the temp root: the directories above that one which a deny takes and the last metadata line does
+  // not name. SQLite, which keeps agy's conversations, lstats every component of its file's path: without them round 2
+  // finds no conversation (seen with a TMPDIR under /private/tmp, agy 1.6.2, 2026-12-23).
   const down = [];
-  for (let d = dirname(tmproot); area.test(d); d = dirname(d)) if (d !== temp) down.unshift(d);
+  for (let d = dirname(tmproot); d !== dirname(d); d = dirname(d)) if (d !== temp && (deniedPlace(d, tmproot) !== null || within(d, home))) down.unshift(d);
   const omelette = `^${regexLiteral(tmproot)}/omelette-`;
   const subpaths = (...ps) => ps.map((p) => `(subpath ${q(p)})`).join(' ');
   const literals = (...ps) => ps.map((p) => `(literal ${q(p)})`).join(' ');
@@ -1422,13 +1423,13 @@ export function renderProfileA({ clone, tmp, shome, home, agyExe, src, fleet, ru
     `(deny file-read* ${subpaths(...readDenied(tmproot))})`,
     '; every per-user temp area too, whatever the server\'s TMPDIR: launchd-started programs\' temp files and caches',
     `(deny file-read* (regex #"${USER_TEMP_AREA}"))`,
-    // Before the denies below, so none of them is opened by it.
-    ...(down.length ? [`(allow file-read-metadata ${literals(...down)})`] : []),
     '; the operator\'s home, whole: agy gets the Keychain for its sign-in and its own binary (Measured 1, 3)',
     `(deny file-read* ${subpaths(home)})`,
     `(allow file-read-metadata (regex ${q(`^(${up.join('|')})$`)}))`,
     `(allow file-read* ${literals(agyExe)})`,
     `(allow file-read* ${subpaths(keychains)})`,
+    // Before the denies below, so none of them is opened by it.
+    ...(down.length ? [`(allow file-read-metadata ${literals(...down)})`] : []),
     `(deny file-read* ${subpaths(src)})`,
     `(deny file-read* ${subpaths(fleet)})`,
     '; no hand-off outside the profile, as repro.sb — but /usr/bin/security, which agy\'s sign-in runs (Measured 3)',

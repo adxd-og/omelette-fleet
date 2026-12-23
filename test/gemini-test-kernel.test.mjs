@@ -938,10 +938,13 @@ test('profile A denies the per-user temp parent for a macOS-shaped temp root and
     const lines = at(tmproot);
     assert.ok(lines.includes(`(deny file-read* (subpath "${tmproot}") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/Volumes") (subpath "/Users/Shared"))`), tmproot);
     assert.ok(lines.includes(`(allow file-read-metadata (literal "${tmproot}") (literal "/r") (literal "/r/run-1"))`), tmproot);
-    // A temp root deeper in an area than its T: the way down to it, stat-able again right after the area's deny.
-    const down = '(allow file-read-metadata (literal "/private/var/folders/ab/cd0") (literal "/private/var/folders/ab/cd0/T"))';
-    assert.equal(lines[lines.indexOf('(deny file-read* (regex #"^/private/var/folders/[^/]+/[^/]+(/|$)"))') + 1] === down, tmproot === '/private/var/folders/ab/cd0/T/x', tmproot);
   }
+  // A temp root deeper in a denied place: the way down to it, stat-able again before the work tree's deny.
+  const before = (tmproot, o = {}) => { const l = renderProfileA({ ...p, ...o, tmproot }).split('\n'); return l[l.indexOf('(deny file-read* (subpath "/w"))') - 1]; };
+  assert.equal(before('/private/var/folders/ab/cd0/T/x'), '(allow file-read-metadata (literal "/private/var/folders/ab/cd0") (literal "/private/var/folders/ab/cd0/T"))');
+  assert.equal(before('/private/tmp/x/y'), '(allow file-read-metadata (literal "/private/tmp") (literal "/private/tmp/x"))');
+  assert.equal(before('/h/t/x'), '(allow file-read-metadata (literal "/h") (literal "/h/t"))');
+  for (const tmproot of ['/t', '/private/tmp', '/private/var/folders/ab/cd0/T']) assert.equal(before(tmproot), '(allow file-read* (subpath "/h/Library/Keychains"))', tmproot);
 });
 
 test('/private/var/tmp is unreadable under profile A', { ...KROW, skip: !KERNEL }, async () => {
@@ -968,6 +971,26 @@ test('the per-user temp area is unreadable under profile A whatever the server\'
       ['stat', dirname(temp)], ['stat', temp], ['stat', BASE], ['list', w.run.clone],
     ]), ['EPERM', 'EPERM', 'EPERM', 'EPERM', 'EPERM', 'ok', 'ok', 'ok', 'ok']);
   } finally { w.done(); }
+});
+
+// Live, 2026-12-23: with the server's TMPDIR under /private/tmp agy found no conversation in round 2 (SQLite lstats the way to its file).
+test('with a TMPDIR deep under /private/tmp the directories down to the run are stat-able under profile A, none listable', { ...KROW, skip: !KERNEL }, async () => {
+  const top = realpathSync(mkdtempSync(join('/private/tmp', 'neon-test-top-')));
+  made.push(top);
+  const own = process.env.TMPDIR;
+  process.env.TMPDIR = join(top, 'deep');
+  let w;
+  try {
+    mkdirSync(join(top, 'deep'));
+    mkdirSync(join(top, 'beside'));
+    w = probeWorld();
+    assert.ok(w.run.runDir.startsWith(join(top, 'deep')));
+    assert.deepEqual(await probeA(w, [['stat', '/private/tmp'], ['stat', top], ['stat', join(top, 'deep')], ['list', '/private/tmp'], ['list', top], ['stat', join(top, 'beside')]]),
+      ['ok', 'ok', 'ok', 'EPERM', 'EPERM', 'EPERM']);
+  } finally {
+    process.env.TMPDIR = own;
+    w?.done();
+  }
 });
 
 test('writeProfileA returns the resolved binary and is the same object on a second call; a binary that resolves elsewhere is refused', PURE_RUN, () => {
