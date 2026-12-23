@@ -1514,9 +1514,9 @@
   {
     "id": "mod-git-runs-repo-config",
     "file": "mods/omelette-fleet/hooks/handoff.mjs",
-    "find": "$.process.run(['git', ...GIT_READ_CONFIG, 'show-ref',",
-    "replace": "$.process.run(['git', 'show-ref',",
-    "breaks": "the mod's git show-ref in a project carries none of the options that keep the repository's config from running a program"
+    "find": "$.process.run(['git', ...GIT_READ_CONFIG, ...args]",
+    "replace": "$.process.run(['git', ...args]",
+    "breaks": "the mod's git in a project carries none of the options that keep the repository's config from running a program"
   },
   {
     "id": "guard-glob-walk-per-spelling",
