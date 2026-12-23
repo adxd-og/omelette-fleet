@@ -3430,9 +3430,10 @@ function gitLong(name, longs) {
  *
  * @returns {object} `options` in order — a long one as gitLong reads it, a short one as its letter; `positionals` as
  *   shellWord reads them; `paths`, the count behind `--`; and the four notes `braced`, `expanded`,
- *   `expandedPositional`, `globbed`
+ *   `expandedPositional`, `globbed`. With `first` (1.19.0), the words up to the first positional and no further: git
+ *   stops there for a subcommand whose verb has options of its own (`git notes`).
  */
-function gitArguments(args, { longs, valued, shortValued }) {
+function gitArguments(args, { longs, valued, shortValued, first = false }) {
   const read = {
     options: [], positionals: [], paths: 0, braced: false, expanded: false, expandedPositional: false, globbed: false,
   };
@@ -3453,6 +3454,7 @@ function gitArguments(args, { longs, valued, shortValued }) {
     if (ended || word === '-' || !word.startsWith('-')) {
       if (!ended && SUBSTITUTED.test(text)) read.expandedPositional = true;
       read.positionals.push(word);
+      if (first) return read;
       continue;
     }
     if (word === '--') { separated = true; continue; }
@@ -3697,15 +3699,56 @@ function stashWrites(args) {
  */
 const readsBy = (...verbs) => (args) => !(args.length > 0 && verbs.includes(unquote(args[0].text, true)));
 
+/** Did gitArguments meet a word the shell may make another one of: a brace, an expansion or a glob? */
+const uncertain = (read) => read.braced || read.expanded || read.expandedPositional || read.globbed;
+
+const NOTES_READS = ['list', 'show', 'get-ref'];
+/** The one option of `git notes` before its verb (2.38.1 and 2.54). */
+const NOTES_ARGUMENTS = { longs: ['ref'], valued: new Set(['ref']), shortValued: new Set(), first: true };
+
+/**
+ * Does this `git notes` write (1.19.0)? Not when its verb is `list`, `show` or `get-ref`, first or behind `--ref`, which
+ * alone lists (run on 2.38.1 and 2.54). Every other verb, a word up to it that the shell may make another one of, an option
+ * that is not `--ref` and a `--` with a word behind it write or are taken to.
+ */
+function notesWrites(args) {
+  if (!readsBy(...NOTES_READS)(args)) return false;
+  const read = gitArguments(args, NOTES_ARGUMENTS);
+  if (uncertain(read) || !read.options.length || !read.options.every((option) => option?.name === 'ref')) return true;
+  return read.positionals.length ? !NOTES_READS.includes(read.positionals[0]) : read.paths > 0;
+}
+
+/** The long options of `git replace` (2.38.1 and 2.54), as gitArguments reads them; `-l` takes no value. */
+const REPLACE_ARGUMENTS = {
+  longs: ['convert-graft-file', 'delete', 'edit', 'force', 'format', 'graft', 'list', 'raw'],
+  valued: new Set(['format']),
+  shortValued: new Set(),
+};
+
+/**
+ * Does this `git replace` write (1.19.0)? Not with `-l` or `--list` first, nor with a `--format` and no option but the two:
+ * it lists, by a pattern under `-l` and with no word without it (run on 2.38.1 and 2.54). `--no-format` takes the format back
+ * (`git replace --format=long --no-format a b` replaces), so it is none of them.
+ */
+function replaceWrites(args) {
+  if (!readsBy('-l', '--list')(args)) return false;
+  const read = gitArguments(args, REPLACE_ARGUMENTS);
+  const named = (option, name) => option?.name === name && !option.negated;
+  const lists = read.options.some((option) => option === 'l' || named(option, 'list'));
+  if (uncertain(read) || !read.options.some((option) => named(option, 'format'))) return true;
+  if (!read.options.every((option) => option === 'l' || named(option, 'list') || named(option, 'format'))) return true;
+  return !lists && read.positionals.length + read.paths > 0;
+}
+
 /**
  * Does this `git bisect` write (1.19.0)? `start`, `good`, `bad`, `skip`, `reset`, `run` and `replay` move HEAD and write
- * `refs/bisect/*`; `log`, `terms` and `view` read. `view` hands its words to `git log` when the first is an option, and
- * otherwise runs them as a git command (bisect_visualize in git's source: `git bisect view tag v1 -m` is `git tag v1 -m
+ * `refs/bisect/*`; `log`, `terms` and `view`, or `visualize`, its other name, read. `view` hands its words to `git log`
+ * when the first is an option, and otherwise runs them as a git command (bisect_visualize in git's source: `git bisect view tag v1 -m` is `git tag v1 -m
  * --bisect`), so a word there refuses, and so does log's `--output`.
  */
 function bisectWrites(args) {
   const [verb, ...words] = args.map(({ text }) => unquote(text, true));
-  if (verb !== 'view') return verb !== 'log' && verb !== 'terms';
+  if (verb !== 'view' && verb !== 'visualize') return verb !== 'log' && verb !== 'terms';
   return (words.length > 0 && !words[0].startsWith('-')) || outputFiles(words).length > 0;
 }
 
@@ -3794,8 +3837,8 @@ const WRITES_BY_ARGUMENTS = new Map([
   ['stash', stashWrites],
   ['worktree', readsBy('list')],
   ['bisect', bisectWrites],
-  ['notes', readsBy('list', 'show')],
-  ['replace', readsBy('-l', '--list')],
+  ['notes', notesWrites],
+  ['replace', replaceWrites],
   ['subtree', subtreeWrites],
   ['fetch', fetchWrites],
   ...OUTPUT_READERS.map((name) => [name, outputWrites]),

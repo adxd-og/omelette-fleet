@@ -162,6 +162,34 @@ function nested(at, { file = false } = {}) {
 
 // ─── what a role may read ────────────────────────────────────────────────────
 
+test('a role reads notes, replace refs and a bisection behind an option; a verb that writes, a word not read and an option not known stay refused', () => {
+  const dir = fresh();
+  const passing = [
+    'git notes --ref=x list', 'git notes --ref x list', 'git notes --ref x show HEAD', 'git notes --ref=x', 'git notes --ref x', 'git notes get-ref', 'git notes --ref=x get-ref',
+    'git notes --re=x list', 'git notes --ref list', 'git notes --ref="$R" list', 'git -C sub notes --ref=x list', '(git notes --ref=x list)', 'git notes "--ref=x" \'list\'',
+    'git replace --format=long -l', 'git replace --format long -l', 'git replace --format=long --list', "git replace --format=long -l 'a*'", 'git replace --format=long', 'git replace --form=long',
+    'git bisect visualize', 'git bisect visualize --stat', '(git bisect visualize)',
+  ];
+  const refused = [
+    'git notes --ref=x add -m y', 'git notes --ref x remove', 'git notes --ref x remove HEAD', 'git notes --ref list add -m y', 'git notes --ref=x --ref y add -m z', 'git notes --ref=x append -m y',
+    'git notes --ref=x edit', 'git notes --ref=x copy a b', 'git notes --ref=x merge y', 'git notes --ref=x prune', "git notes --ref=x 'add' -m y", 'cd sub && git notes --ref=x add -m y',
+    'git -C sub notes --ref=x add -m y', 'echo HEAD | xargs git notes --ref=x list', 'git notes',
+    // A verb, an option or a value the shell may make another word of; an option not known; a `--`, which ends the options.
+    'git notes --ref=x $V', 'git notes --ref=x "$V"', 'git notes $O list', 'git notes "$O" list', 'git notes --ref=$R list', 'git notes --ref $R list', 'git notes --ref="$@" list',
+    'git notes --ref=x {list,add}', 'git notes {--ref=x,add} list', 'git notes --ref=x* list', 'git notes --bogus list', 'git notes --ref=x --bogus list', 'git notes -r list', 'git notes --ref=x -- add -m y',
+    'git replace --format=long a b', 'git replace a b --format=long', 'git replace --format=long a', 'git replace -d x', 'git replace --format=long -d x', 'git replace --format=long -l -d x',
+    'git replace --format=long -f a b', 'git replace --format=long -e a', 'git replace --format=long --edit a', 'git replace --format=long -g a', 'git replace --format=long --graft a', 'git replace --format=long --convert-graft-file',
+    'git replace --no-format a b', 'git replace --format=long --no-format a b', 'git replace --no-format', 'git replace --format=long -- a b', 'git replace --fo=long -l', 'git replace', 'git replace a -l',
+    'git replace --format=$F -l', 'git replace --format=long $X', 'git replace --format=long "$X"', 'git replace --format=long -l $X', 'git replace --format=long *', 'git replace {--format=long,-d} x',
+    'echo x | xargs git replace --format=long -l',
+    'git bisect visualize tag v1 -m', 'git bisect visualize --output=f', 'git bisect visualize "$X"', 'git bisect visual', 'xargs git bisect visualize',
+  ];
+  answers(passing.map((command) => [dir, command]), { agent: 'omelette-coder' });
+  const events = refused.map((command) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: dir, agent_type: 'omelette-coder', tool_input: { command } }));
+  const got = guardBatch(GUARD, events, { env: ENV });
+  assert.deepEqual(refused.filter((_, i) => got[i].status !== 2 || !got[i].stderr.startsWith(HISTORY)), [], 'these passed, or were refused by another sentence');
+});
+
 // ─── git rm's dry run ────────────────────────────────────────────────────────
 
 // ─── the sentence of a find that follows links ───────────────────────────────
