@@ -1323,10 +1323,11 @@ function timeoutWalls({ units = [], registration = {}, cwd = process.cwd(), env 
   // wall never produces one — progress notifications are the answer to it, and
   // the units send them.
   const low = servers.find((s) => !s.ok);
+  const lowNeeds = low && needFor(enabled.find((u) => u.unit === low.unit));
   const next = !ok
     ? `raise ${WALL_ENV} to ${needed} ms — merge ${snippet} into your settings file (omelette-fleet never writes it)`
     : low
-      ? `the ${visible(low.name)} registration caps its own calls at ${low.ms} ms — raise its "timeout" to ${needFor(enabled.find((u) => u.unit === low.unit))} ms or drop the field (omelette-fleet never writes .claude.json or .mcp.json)`
+      ? `the ${visible(low.name)} registration caps its own calls at ${low.ms} ms — raise its "timeout" to ${lowNeeds} ms${effective === null || effective >= lowNeeds ? ' or drop the field' : ''} (omelette-fleet never writes .claude.json or .mcp.json)`
       : null;
 
   return {

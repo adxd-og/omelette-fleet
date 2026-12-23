@@ -210,7 +210,7 @@ Once every step is done it prints nothing.
 - The `install` line adds `--prefix <p>` when `doctor` reports on another prefix, and so does the `install` on a unit's `mcp` line.
 - The `<path> is a symlink` line and the marker line name a file that is in the way. `rules` never writes through a link, not even with `--force`. A file at a managed path without the marker is somebody else's, and the plain command would refuse it. So `doctor` names the situation instead of sending you into a refusal. When the path is not a link but something else `rules` cannot write (`is not a directory`, `is not a regular file`), the line says `remove it` instead of `remove the link`.
 - The ladder looks at the **project** scope only, the scope its commands write. A guard installed and wired globally still gets the merge line here.
-- The two timeout lines come last on purpose. They are tuning for a machine that already works. The first names the shared `MCP_TOOL_TIMEOUT`; the second, one registration's own `"timeout"` field. The numbers come from your config.
+- The two timeout lines come last on purpose. They are tuning for a machine that already works. The first names the shared `MCP_TOOL_TIMEOUT`; the second, one registration's own `"timeout"` field; it says `or drop the field` only when the shared limit is enough for that server. The numbers come from your config.
 - A `next` line is a hint, never a fault. It does not change the exit code.
 
 ### When doctor exits 1

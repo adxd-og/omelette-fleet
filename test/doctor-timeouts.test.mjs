@@ -451,6 +451,19 @@ test('doctor: the timeout next waits for the first-run steps, and never changes 
   assert.deepEqual(nextLines(fine.out), []);
 });
 
+test('doctor: a registration\'s short "timeout" is dropped only where the wall without it is enough for that server', () => {
+  const s = sandbox();
+  writeSettings(s.proj, snippetFrom(wiredProject(s)));
+  const fake = fakeBin(s.dir);
+  writeFileSync(join(s.dir, '.claude.json'), JSON.stringify({ mcpServers: { 'omelette-codex': { command: 'node', args: [join(ROOT, 'servers', 'codex.mjs')], timeout: 60000 } } }));
+  writeConfig(s.dir, { units: { gemini: { enabled: false }, grok: { timeoutS: 600 }, codex: { timeoutS: 1800 }, mistral: { enabled: false } } });
+  const next = (wall) => nextLines(doctor(s, { env: { CODEX_BIN: fake, ...(wall ? { [WALL]: wall } : {}) } }).out);
+  const line = (or) => [`next          the omelette-codex registration caps its own calls at 60000 ms — raise its "timeout" to 1800000 ms${or} (omelette-fleet never writes .claude.json or .mcp.json)`];
+  assert.deepEqual(next('900000'), line(''), 'the wall is enough for grok alone');
+  assert.deepEqual(next('1800000'), line(' or drop the field'));
+  assert.deepEqual(next(), line(' or drop the field'));
+});
+
 test('doctor: the whole mcp timeout block, in the order the spec sets', () => {
   const s = sandbox();
   writeConfig(s.dir, { units: { gemini: { timeoutS: 300 }, grok: { timeoutS: 1800 }, codex: { timeoutS: 600 }, mistral: { enabled: false } } });
