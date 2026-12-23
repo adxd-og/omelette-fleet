@@ -18,23 +18,27 @@
  * server's run until that process ends — an error in the safe direction, which doctor's `runs` row shows.
  *
  * THE REMOVAL (sweepRun) — each of `clone`, `tmp`, `home` lstat'ed: a link or a file standing there is unlinked, never
- * walked; then `/bin/chmod -R u+rwX` and `/bin/rm -rf` over the ones that are directories, each under `sandbox-exec -f
- * core/remove.sb -D CLONE=<run>/clone -D TMP=<run>/tmp -D HOME=<run>/home` — writes under those three only, none of the
- * three itself unlinked — no shell, cwd `/`, `PATH=/usr/bin:/bin` its only variable, 30 s each, through
- * core/spawn.mjs's runProcess, so a server told to stop kills it. Then, outside the sandbox, the three directories by
- * rmdir / unlink, `out` recursively (last of the contents, as core/clone.mjs's removal), owner.json, and the run
- * directory by rmdir: anything else standing in the run's root makes that fail — one log line, naming the rm's exit
- * code or signal when it ended so, and the run is skipped for the server's life. The unit itself never walks a
- * directory a sandboxed command could have written.
+ * walked; then `/bin/chmod -R u+rwX` and `/bin/rm -rf` over the ones that are directories and, only where one of them
+ * still stands, the same two once more behind a `/usr/bin/find` that clears the ACLs (a deny-delete one keeps a file
+ * whatever its mode is): `chmod -N` on each named pipe, `chmod -h -N` on the rest, never `-RN` or `-h` on a pipe, which
+ * they open and wait on for ever. Each runs under `sandbox-exec -f core/remove.sb -D CLONE=<run>/clone -D TMP=<run>/tmp
+ * -D HOME=<run>/home` — writes under those three only, none of the three itself unlinked — no shell, cwd `/`,
+ * `PATH=/usr/bin:/bin` its only variable, 30 s each, through core/spawn.mjs's runProcess, so a server told to stop
+ * kills it. Then, outside the sandbox, the three directories by rmdir / unlink, `out` recursively (last of the
+ * contents, as core/clone.mjs's removal), owner.json, and the run directory by rmdir: anything else standing in the
+ * run's root makes that fail — one log line, naming the rm's exit code or signal when it ended so, or the last command
+ * the bound stopped, and the run is skipped for the server's life. The unit itself never walks a directory a sandboxed
+ * command could have written.
  *
  * THE PASS (sweepRuns) — asynchronous, single-flight per root, and it never rejects: its errors go to the log. It lists
  * the `run-*` under the root (real directories of this user's), takes the sweepable ones oldest first (`made`, else the
  * mtime above), three at most, the server's skipped ones left out; with `reviews` (Mistral's root) it also removes,
- * plainly and recursively, every `review-*` whose newest mtime is more than 24 hours old (no command ever writes
- * there). A start while a pass of the root runs is not a second pass: that pass goes round once more when it is done,
- * so the run a call just left is seen. Without /usr/bin/sandbox-exec there is no pass. A root that is absent is never
- * made here. Each tool starts one, never awaiting it, at its first call in the server's life and after every call of
- * it ends. A server told to stop (stopSweeps, core/unit.mjs's shutdown) starts no pass and no further chmod or rm.
+ * plainly and recursively, every `review-*` whose newest mtime is more than 24 hours old (no command ever writes there,
+ * so this half needs no sandbox). A start while a pass of the root runs is not a second pass: that pass goes round once
+ * more when it is done, so the run a call just left is seen. Without /usr/bin/sandbox-exec no run is removed. A root
+ * that is absent is never made here. Each tool starts one, never awaiting it, at its first call in the server's life
+ * and after every call of it ends; mistral_security_review starts mistral_security_repro's pass. A server told to stop
+ * (stopSweeps, core/unit.mjs's shutdown) starts no pass and no further chmod or rm.
  *
  * DOCTOR (runsRow) — one row, only when a runs root holds a `run-*`: how many are kept, in use and to sweep at the next
  * call, by the table above. It counts; it never sweeps.
@@ -55,7 +59,7 @@ export const OWNER_TEMP = 'owner.json.tmp';
 export const RECORD_MAX = 4096;
 /** A run with no record that parses is swept once its newest mtime is older than this. So is a `review-*`. */
 export const STALE_MS = 24 * 60 * 60 * 1000;
-/** The bound on each of the removal's chmod and rm. */
+/** The bound on each of the removal's commands. */
 export const SWEEP_BOUND_MS = 30_000;
 /** The most runs one pass removes. */
 export const PER_PASS = 3;
@@ -188,29 +192,37 @@ function removeEntry(p) {
   }
 }
 
+/** What a removal runs over the directories `dirs` that still stand, and before it where an ACL may hold them. */
+const REMOVE = (dirs) => [['/bin/chmod', '-R', 'u+rwX', ...dirs], ['/bin/rm', '-rf', ...dirs]];
+const CLEAR_ACLS = (dirs) => ['/usr/bin/find', ...dirs, '-type', 'p', '-exec', '/bin/chmod', '-N', '{}', '+', '-o', '-exec', '/bin/chmod', '-h', '-N', '{}', '+'];
+
 /**
- * How the removal's `/bin/rm` ended, for the not-removed line: its signal, or a code other than 0 and 1; '' otherwise.
- * Code 1 says nothing: under the profile rm cannot remove the three directories themselves, so it ends 1 on every run.
+ * How the removal's commands ended, for the not-removed line: the last rm's signal, or its code other than 0 and 1; else
+ * the last other command that died on a signal, the bound's included; '' otherwise. The rm's code 1 says nothing: under
+ * the profile it cannot remove the three directories themselves, so it ends 1 on every run.
  */
-function rmEnd(res) {
-  if (!res || typeof res !== 'object' || res.code === undefined) return '';
-  if (res.code !== null && res.code !== 0 && res.code !== 1) return ` (/bin/rm: code ${res.code})`;
-  if (res.signal) return ` (/bin/rm: signal ${res.signal})`;
-  return '';
+function endOf(ends) {
+  const note = ({ name, res }) => {
+    if (!res || typeof res !== 'object' || res.code === undefined) return '';
+    if (name === '/bin/rm' && res.code !== null && res.code !== 0 && res.code !== 1) return ` (/bin/rm: code ${res.code})`;
+    return res.signal ? ` (${name}: signal ${res.signal})` : '';
+  };
+  const rms = ends.filter(({ name }) => name === '/bin/rm');
+  return [...ends, ...rms.slice(-1)].map(note).filter(Boolean).at(-1) ?? '';
 }
 
 /**
  * One run removed (see the header, THE REMOVAL): `<tool> sweep: removed <runDir> (<row>)`, or
- * `<tool> sweep: not removed: <runDir> — <error>`, `(/bin/rm: code <n>)` or `(/bin/rm: signal <s>)` added when the rm
- * ended so. Never rejects. `runDir` must be a real path: the profile's parameters are made from it. `spawn` is
- * runProcess's seam for a test, `boundMs` the bound on each chmod and rm. `halted`, checked before each spawn: when it
- * says so the run is left as it is (`— the server is stopping`).
+ * `<tool> sweep: not removed: <runDir> — <error>`, how the commands ended (endOf) behind it. Never rejects. `runDir`
+ * must be a real path: the profile's parameters are made from it. `spawn` is runProcess's seam for a test, `boundMs`
+ * the bound on each command. `halted`, checked before each spawn: when it says so the run is left as it is (`— the
+ * server is stopping`).
  * @returns {Promise<boolean>} true when the run directory is gone
  */
 export async function sweepRun(runDir, { tool, row, log = () => {}, spawn = runProcess, boundMs = SWEEP_BOUND_MS, halted = () => false }) {
-  let rm;
+  const ends = [];
   try {
-    const dirs = [];
+    let dirs = [];
     for (const [name] of CONTENTS) {
       const p = join(runDir, name);
       let st;
@@ -221,23 +233,34 @@ export async function sweepRun(runDir, { tool, row, log = () => {}, spawn = runP
       if (st.isDirectory()) dirs.push(p);
       else unlinkSync(p);
     }
-    if (dirs.length) {
-      const params = CONTENTS.flatMap(([name, param]) => ['-D', `${param}=${join(runDir, name)}`]);
-      // env {} with PATH as the only extra: buildChildEnv selects nothing from an empty parent, so PATH is the child's
-      // only variable (no allowlist entry, no OMELETTE_ENV_PASSTHROUGH of the server's).
-      for (const cmd of [['/bin/chmod', '-R', 'u+rwX'], ['/bin/rm', '-rf']]) {
-        if (halted()) {
-          log(`${tool} sweep: not removed: ${runDir} — the server is stopping`);
-          return false;
-        }
+    const params = CONTENTS.flatMap(([name, param]) => ['-D', `${param}=${join(runDir, name)}`]);
+    // Each command under the profile, in turn; false when the server was told to stop.
+    const each = async (commands) => {
+      for (const cmd of commands) {
+        if (halted()) return false;
+        // env {} with PATH as the only extra: buildChildEnv selects nothing from an empty parent, so PATH is the child's
+        // only variable (no allowlist entry, no OMELETTE_ENV_PASSTHROUGH of the server's).
         const res = await spawn({
-          bin: SANDBOX_EXEC, args: ['-f', REMOVE_PROFILE, ...params, ...cmd, ...dirs],
+          bin: SANDBOX_EXEC, args: ['-f', REMOVE_PROFILE, ...params, ...cmd],
           cwd: '/', env: {}, extraEnv: { PATH: '/usr/bin:/bin' }, hardKillMs: boundMs,
         });
-        if (cmd[0] === '/bin/rm') rm = res;
+        ends.push({ name: cmd[0], res });
       }
+      return true;
+    };
+    for (const clearing of [false, true]) {
+      if (!dirs.length) break;
+      if (!await each([...(clearing ? [CLEAR_ACLS(dirs)] : []), ...REMOVE(dirs)])) {
+        log(`${tool} sweep: not removed: ${runDir} — the server is stopping`);
+        return false;
+      }
+      dirs = dirs.filter((dir) => {
+        try { removeEntry(dir); return false; } catch (e) {
+          if (clearing) throw e;
+          return true;
+        }
+      });
     }
-    for (const [name] of CONTENTS) removeEntry(join(runDir, name));
     rmSync(join(runDir, 'out'), { recursive: true, force: true });
     removeEntry(join(runDir, OWNER_TEMP));
     removeEntry(join(runDir, OWNER_FILE));
@@ -245,8 +268,8 @@ export async function sweepRun(runDir, { tool, row, log = () => {}, spawn = runP
     log(`${tool} sweep: removed ${runDir} (${row})`);
     return true;
   } catch (e) {
-    // The rm's code or signal, never its stderr: the clone's file names stay out of the log.
-    log(`${tool} sweep: not removed: ${runDir} — ${(e && e.message) || e}${rmEnd(rm)}`);
+    // A code or a signal, never a stderr: the clone's file names stay out of the log.
+    log(`${tool} sweep: not removed: ${runDir} — ${(e && e.message) || e}${endOf(ends)}`);
     return false;
   }
 }
@@ -287,13 +310,12 @@ export function createSweeper() {
 
   async function pass({ root, tool, log = () => {}, now = Date.now, isAlive = pidAlive, spawn = null, boundMs = SWEEP_BOUND_MS, reviews = false }) {
     const done = { removed: [], failed: [] };
-    // No sandbox-exec, no pass: nothing here empties a run unsandboxed. A test's `spawn` stands in for both.
-    if (!spawn && !sandboxExecFound()) return done;
     const real = ownRoot(root);
     if (!real) return done;
     const t = now();
     const order = (r) => (r.at === null || r.at === undefined ? Infinity : r.at);
-    const due = ownDirs(real, 'run-')
+    // No sandbox-exec, no run removed: nothing here empties one unsandboxed. A test's `spawn` stands in for both.
+    const due = (spawn || sandboxExecFound() ? ownDirs(real, 'run-') : [])
       .filter((dir) => !skipped.has(dir))
       .map((dir) => ({ dir, ...runState(dir, { now: t, isAlive }) }))
       .filter((r) => r.state === 'sweep')

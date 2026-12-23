@@ -30,6 +30,7 @@ const HOUR = 3_600_000;
 
 const BASE = realpathSync(mkdtempSync(join(tmpdir(), 'o2-runs-')));
 after(() => {
+  if (DARWIN) spawnSync('/bin/chmod', ['-RN', BASE], { timeout: 5_000 });
   spawnSync('/bin/chmod', ['-R', 'u+rwX', BASE], { timeout: 5_000 });
   rmSync(BASE, { recursive: true, force: true });
 });
@@ -256,7 +257,7 @@ test('a pass never rejects: a spawn that throws is the run\'s not-removed line; 
   assert.equal(existsSync(absent), false);
 });
 
-test('review-* by age, in a pass that asks for them: one older than 24 hours goes whole, a younger one and a link stay', async () => {
+test('review-* by age, in a pass that asks for them, sandbox-exec there or not: one older than 24 hours goes whole, a younger one and a link stay', async () => {
   const root = freshRoot();
   const now = Date.now() + 100 * 24 * HOUR;
   const review = (name, at) => {
@@ -277,7 +278,7 @@ test('review-* by age, in a pass that asks for them: one older than 24 hours goe
   const sweeper = createSweeper();
   const o = { root, tool: 'mistral_security_repro', log: (l) => logs.push(l), now: () => now, spawn: fakeSpawn() };
   assert.deepEqual(await sweeper.sweepRuns(o), { removed: [], failed: [] }, 'a pass without reviews leaves them');
-  assert.deepEqual(await sweeper.sweepRuns({ ...o, reviews: true }), { removed: [old], failed: [] });
+  assert.deepEqual(await sweeper.sweepRuns({ ...o, spawn: null, reviews: true }), { removed: [old], failed: [] });
   assert.equal(existsSync(old), false);
   assert.ok(existsSync(join(young, 'prompt.md')));
   assert.ok(lstatSync(join(root, 'review-link')).isSymbolicLink());
@@ -340,11 +341,13 @@ test('a sweeper told to stop while its first run\'s chmod is in flight starts no
 
 test('sweepRun removes out after the three directories: an rm that left the clone full fails the removal with out still there, and the line names how rm ended — its code, its signal, or nothing when the seam said nothing', async () => {
   const root = freshRoot();
-  for (const [rm, suffix] of [[{ code: 65 }, ' (/bin/rm: code 65)'], [{ code: null, signal: 'SIGKILL' }, ' (/bin/rm: signal SIGKILL)'], [undefined, '']]) {
+  const killed = { code: null, signal: 'SIGKILL' };
+  for (const [rm, suffix, chmod = { code: 1, signal: null }] of [[{ code: 65 }, ' (/bin/rm: code 65)'], [{ code: null, signal: 'SIGKILL' }, ' (/bin/rm: signal SIGKILL)'], [undefined, ''],
+    [{ code: 1, signal: null }, ' (/bin/chmod: signal SIGKILL)', killed]]) {
     const dir = makeRun(root, { record: { ended: true } });
     const logs = [];
     // chmod ends non-zero every time: that alone fails nothing, and it is never the code the line names.
-    const spawn = async (o) => (o.args.includes('/bin/rm') ? rm : { code: 1, signal: null });
+    const spawn = async (o) => (o.args.includes('/bin/rm') ? rm : chmod);
     assert.equal(await sweepRun(dir, { tool: 't', row: 'ended: true, not kept', log: (l) => logs.push(l), spawn }), false);
     assert.equal(logs.length, 1);
     assert.ok(logs[0].startsWith(`t sweep: not removed: ${dir} — ENOTEMPTY`), logs[0]);
@@ -423,6 +426,57 @@ test('sweepRun under the real profile: a run holding a mode-000 directory, a lin
   assert.deepEqual(readdirSync(stray).sort(), ['stray']);
 });
 
+// Debt U6.1: what the first `rm` left is tried once more, over the directories that still stand alone, its ACLs cleared first.
+test('sweepRun where the first rm leaves a directory standing: the ACLs cleared, then the same two commands, over that directory only', async () => {
+  const dir = makeRun(freshRoot(), { record: { ended: true } });
+  const emptying = fakeSpawn();
+  const calls = [];
+  const spawn = async (o) => {
+    const rms = calls.filter((c) => c.includes('/bin/rm')).length;
+    calls.push(o.args.slice(o.args.findIndex((a) => /^\/(usr\/)?bin\//.test(a))).join(' '));
+    // The first rm empties all but the clone.
+    return emptying(rms === 0 && o.args.includes('/bin/rm') ? { ...o, args: o.args.filter((a) => a !== `${dir}/clone`) } : o);
+  };
+  assert.equal(await sweepRun(dir, { tool: 't', row: 'ended: true, not kept', spawn }), true);
+  const all = `${dir}/clone ${dir}/tmp ${dir}/home`;
+  assert.deepEqual(calls, [
+    `/bin/chmod -R u+rwX ${all}`, `/bin/rm -rf ${all}`,
+    `/usr/bin/find ${dir}/clone -type p -exec /bin/chmod -N {} + -o -exec /bin/chmod -h -N {} +`,
+    `/bin/chmod -R u+rwX ${dir}/clone`, `/bin/rm -rf ${dir}/clone`,
+  ]);
+});
+
+// `/bin/rm` leaves a file its owner is denied to delete, whatever its mode is; one of mode 000 is opened before its ACL is cleared.
+test('sweepRun under the real profile: a run whose directories, file and link carry a deny-delete ACL goes whole; one behind a link out keeps its ACL', { skip: !KERNEL }, async () => {
+  const root = freshRoot();
+  const dir = makeRun(root, { record: { ended: true } });
+  const outside = join(BASE, `outside-${++seq}`);
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'victim'), 'operator file\n');
+  mkdirSync(join(dir, 'clone', 'sub'));
+  writeFileSync(join(dir, 'clone', 'sub', 'pinned'), 'x\n');
+  symlinkSync(outside, join(dir, 'clone', 'out-link'));
+  const acl = (...a) => spawnSync('/bin/chmod', a, { timeout: 5_000, encoding: 'utf8' });
+  const listed = (p) => spawnSync('/bin/ls', ['-lde', p], { timeout: 5_000, encoding: 'utf8' }).stdout;
+  try {
+    const shut = [join(dir, 'tmp', 'shut'), join(dir, 'tmp', 'shut-dir')];
+    writeFileSync(shut[0], 'x\n');
+    mkdirSync(shut[1]);
+    writeFileSync(join(shut[1], 'pinned'), 'x\n');
+    const pinned = [join(dir, 'clone', 'sub', 'pinned'), join(dir, 'clone', 'sub'), join(dir, 'clone'), join(outside, 'victim'), join(shut[1], 'pinned'), ...shut];
+    assert.equal(acl('+a', 'everyone deny delete', ...pinned).status, 0);
+    assert.equal(acl('-h', '+a', 'everyone deny delete', join(dir, 'clone', 'out-link')).status, 0);
+    for (const p of [...pinned, join(dir, 'clone', 'out-link')]) assert.match(listed(p), /deny delete/, p);
+    for (const p of shut) chmodSync(p, 0);
+    const logs = [];
+    assert.equal(await sweepRun(dir, { tool: 't', row: 'ended: true, not kept', log: (l) => logs.push(l), boundMs: 5_000 }), true, logs.join('\n'));
+    assert.equal(existsSync(dir), false);
+    assert.match(listed(join(outside, 'victim')), /deny delete/);
+  } finally {
+    acl('-RN', root, outside);
+  }
+});
+
 // Four doctor runs: 250–330 ms here, alone and beside eight other files; the budget is about ten times that.
 test('doctor\'s runs row: kept, in use and to sweep summed over both roots, a zero count left out, no row when no root holds a run-*; nothing made', { timeout: 3_000 }, () => {
   const t = freshRoot();
@@ -491,3 +545,5 @@ test('each tool starts its pass at its first call in the server\'s life and afte
     assert.equal(existsSync(join(BASE, root)), false, 'the root is named, never made');
   }
 });
+
+// Debt U6.2: a dead server's review leaves its prompt.md; an install that never opens repro had no pass to take it.
