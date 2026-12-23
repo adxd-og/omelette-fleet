@@ -579,9 +579,8 @@ function underA(run, cmd, timeout = CHMOD_RM_MS) {
  * (plainly, `PATH=/usr/bin:/bin` its only variable, when no profile A was written: nothing sandboxed ran agy there);
  * rm exits 1 on each directory itself, whose unlink the profile denies — the
  * directories are emptied, and removeRun removes them outside the sandbox. Of
- * the clone and tmp only what still stands is named, to the profile too, whose
- * arguments are real paths: one of them gone (removeRun's second pass) does not
- * keep the other's removal from running. A profile that cannot be built leaves
+ * the clone and tmp only what still stands is named to chmod and rm; the profile
+ * gets both paths, one of them gone or not (removeRun's second pass). A profile that cannot be built leaves
  * its directories as they are, logged.
  * Every step ends by `endBy`, the tail's deadline: one with nothing left is not
  * run, and what it would have removed stays, in removeRun's one log line.
@@ -590,8 +589,7 @@ function removeSandboxedRun(run, o, log, endBy) {
   const onCopy = (...cmd) => {
     const standing = [run.clone, run.tmp].filter((d) => existsSync(d));
     if (!standing.length) return;
-    const [clone, tmp = clone] = standing;
-    underB({ ...run, clone, tmp }, o, [...cmd, ...standing], spawnSync, 'ignore', boundBy(CHMOD_RM_MS, endBy));
+    underB(run, o, [...cmd, ...standing], spawnSync, 'ignore', boundBy(CHMOD_RM_MS, endBy));
   };
   const chmodAll = () => {
     try { onCopy('/bin/chmod', '-R', 'u+rwX'); } catch (e) { log(`gemini_test: profile B for the cleanup: ${messageOf(e)}`); }

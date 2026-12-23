@@ -609,7 +609,8 @@ export function relocateVenv(copy, src) {
  * named, so an update on disk cannot change the profile under a running
  * server, and the parameters below and the text that reads them are of one
  * age. Every path is resolved (Seatbelt matches real paths; a spelling through
- * a link would deny nothing): CLONE, TMP, OUT and RUN from the run, RUNS the
+ * a link would deny nothing): CLONE, TMP, OUT and RUN from the run (a clone or
+ * tmp already gone by the path it had: a removal still runs over the other), RUNS the
  * run dir's parent, HOME the operator's, FLEET the fleet home, SRC the work
  * tree's top, TMPROOT the OS temp root as a regex literal; NODE and NODEUP are
  * `reach`'s regexes (`{ node, up }`); TMPREAD and RUNUP are core's readEnv for
@@ -626,9 +627,10 @@ export function profileBArgs(run, { home, fleet, reach }) {
   const tmproot = realpathSync(tmpdir());
   const runDir = realpathSync(run.runDir);
   const read = readEnv({ tmproot, run: runDir });
+  const real = (dir) => (lstatOrNull(dir) ? realpathSync(dir) : join(realpathSync(dirname(dir)), basename(dir)));
   const params = [
-    ['CLONE', realpathSync(run.clone)],
-    ['TMP', realpathSync(run.tmp)],
+    ['CLONE', real(run.clone)],
+    ['TMP', real(run.tmp)],
     ['HOME', realpathSync(home)],
     ['FLEET', realpathSync(fleet)],
     ['OUT', realpathSync(run.out)],
@@ -1430,7 +1432,8 @@ export function renderProfileA({ clone, tmp, shome, home, agyExe, src, fleet, ru
     `(allow file-read-metadata (regex ${q(`^(${up.join('|')})$`)}))`,
     `(allow file-read* ${literals(agyExe)})`,
     `(allow file-read* ${subpaths(keychains)})`,
-    // Before the denies below, so none of them is opened by it.
+    // Literal directories and their metadata alone, so no file and no listing is opened — wherever the rule stands: a
+    // `file-read-metadata` allow survives a later `(deny file-read* …)` (run, macOS 27.3).
     ...(down.length ? [`(allow file-read-metadata ${literals(...down)})`] : []),
     `(deny file-read* ${subpaths(src)})`,
     `(deny file-read* ${subpaths(fleet)})`,

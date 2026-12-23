@@ -1408,6 +1408,7 @@ test('a dependency copy that fails removes the run, under testKeep too, and says
 test('the removal clears what is left when the clone or tmp is already gone', STUB_ROW, async () => {
   for (const gone of ['clone', 'tmp']) {
     const before = runs();
+    let shut = null;
     const w = toolWorld({
       stub: scripted({
         agy: [agyOk()],
@@ -1415,14 +1416,26 @@ test('the removal clears what is left when the clone or tmp is already gone', ST
           const run = dirname(o.cwd);
           for (const d of ['tmp', 'home']) writeFileSync(join(run, d, 'left'), 'x\n');
           rmSync(join(run, gone), { recursive: true });
+          // tmp standing alone is still tmp to the profile, not the clone, whose .gemini no chmod opens.
+          if (gone === 'clone') {
+            shut = join(run, 'tmp', '.gemini', 'shut');
+            mkdirSync(shut, { recursive: true });
+            writeFileSync(join(shut, 'f'), 'x\n');
+            chmodSync(shut, 0);
+          }
           return { code: 0 };
         }],
       }),
     });
-    const r = await w.call();
-    assert.match(r.text, /was replaced during the run — the answer is withheld$/, gone);
-    assert.deepEqual(w.logs.filter((l) => /not removed|for the cleanup/.test(l)), [], gone);
-    assert.deepEqual(runs(), before, gone);
+    try {
+      const r = await w.call();
+      assert.match(r.text, /was replaced during the run — the answer is withheld$/, gone);
+      assert.deepEqual(w.logs.filter((l) => /not removed|for the cleanup/.test(l)), [], gone);
+      assert.deepEqual(runs(), before, gone);
+    } finally {
+      // Left standing by a removal that failed, it would stop the file's own cleanup.
+      if (shut && existsSync(shut)) chmodSync(shut, 0o700);
+    }
   }
 });
 

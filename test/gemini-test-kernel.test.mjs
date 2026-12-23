@@ -825,7 +825,7 @@ test('none of the copy\'s agent config directories can be created or written, an
 
 // Profile B refuses every write there and lets unlink back in (the copy is emptied under it), so a committed directory can be renamed away, never written or put back.
 test('under profile B none of the copy\'s agent config directories can be created or written, by a hard link neither; what is renamed out of one does not come back; a committed file is still read', KROW, async () => {
-  const w = probeWorld({ files: { '.gemini/committed.md': 'committed\n', '.gemini/two.md': 'two\n' } });
+  const w = probeWorld({ files: { '.gemini/committed.md': 'committed\n', '.gemini/two.md': 'two\n', '.vibe/config.toml': 'x = 1\n' } });
   const c = w.run.clone;
   const rows = [
     ['ok', 'read', join(c, '.gemini', 'committed.md')],
@@ -845,6 +845,13 @@ test('under profile B none of the copy\'s agent config directories can be create
     // the whole directory away, and back
     ['ok', 'rename', join(c, '.gemini'), join(c, 'g2')],
     ['EPERM', 'rename', join(c, 'g2'), join(c, '.gemini')],
+    // a committed .vibe, which gemini_test's copy keeps: never written, and let go
+    ['EPERM', 'write', join(c, '.vibe', 'config.toml')],
+    ['EPERM', 'chmod', join(c, '.vibe', 'config.toml')],
+    ['EPERM', 'mkdir', join(c, '.vibe', 'new')],
+    ['ok', 'rename', join(c, '.vibe'), join(c, 'v2')],
+    ['EPERM', 'rename', join(c, 'v2'), join(c, '.vibe')],
+    ['EPERM', 'mkdir', join(c, '.vibe')],
   ];
   try {
     const r = await w.exec({ args: [node(), 'probe.mjs', JSON.stringify(rows.map(([, ...op]) => op))] });
@@ -939,12 +946,12 @@ test('profile A denies the per-user temp parent for a macOS-shaped temp root and
     assert.ok(lines.includes(`(deny file-read* (subpath "${tmproot}") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/Volumes") (subpath "/Users/Shared"))`), tmproot);
     assert.ok(lines.includes(`(allow file-read-metadata (literal "${tmproot}") (literal "/r") (literal "/r/run-1"))`), tmproot);
   }
-  // A temp root deeper in a denied place: the way down to it, stat-able again before the work tree's deny.
-  const before = (tmproot, o = {}) => { const l = renderProfileA({ ...p, ...o, tmproot }).split('\n'); return l[l.indexOf('(deny file-read* (subpath "/w"))') - 1]; };
-  assert.equal(before('/private/var/folders/ab/cd0/T/x'), '(allow file-read-metadata (literal "/private/var/folders/ab/cd0") (literal "/private/var/folders/ab/cd0/T"))');
-  assert.equal(before('/private/tmp/x/y'), '(allow file-read-metadata (literal "/private/tmp") (literal "/private/tmp/x"))');
-  assert.equal(before('/h/t/x'), '(allow file-read-metadata (literal "/h") (literal "/h/t"))');
-  for (const tmproot of ['/t', '/private/tmp', '/private/var/folders/ab/cd0/T']) assert.equal(before(tmproot), '(allow file-read* (subpath "/h/Library/Keychains"))', tmproot);
+  // A temp root deeper in a denied place: the way down to it, stat-able, in a rule of its own beside the last one.
+  const down = (tmproot) => at(tmproot).filter((l) => l.startsWith('(allow file-read-metadata (literal ') && !l.includes('"/r/run-1"'));
+  assert.deepEqual(down('/private/var/folders/ab/cd0/T/x'), ['(allow file-read-metadata (literal "/private/var/folders/ab/cd0") (literal "/private/var/folders/ab/cd0/T"))']);
+  assert.deepEqual(down('/private/tmp/x/y'), ['(allow file-read-metadata (literal "/private/tmp") (literal "/private/tmp/x"))']);
+  assert.deepEqual(down('/h/t/x'), ['(allow file-read-metadata (literal "/h") (literal "/h/t"))']);
+  for (const tmproot of ['/t', '/private/tmp', '/private/var/folders/ab/cd0/T']) assert.deepEqual(down(tmproot), [], tmproot);
 });
 
 test('/private/var/tmp is unreadable under profile A', { ...KROW, skip: !KERNEL }, async () => {
