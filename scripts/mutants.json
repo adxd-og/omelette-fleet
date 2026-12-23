@@ -380,8 +380,8 @@
   {
     "id": "gemini-no-git-prefix",
     "file": "units/gemini/adapter.mjs",
-    "find": "const a = { prompt: (acceptEdits ? EDIT_PREFIX : NO_GIT_PREFIX) + prompt, model: ctx.model, acceptEdits, cwd };",
-    "replace": "const a = { prompt, model: ctx.model, acceptEdits, cwd };",
+    "find": "prompt: (acceptEdits ? EDIT_PREFIX : NO_GIT_PREFIX) + prompt, model: ctx.model",
+    "replace": "prompt, model: ctx.model",
     "breaks": "gemini_research's prompt loses the read-only, no-terminal prefix"
   },
   {
