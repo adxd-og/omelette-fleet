@@ -125,6 +125,7 @@ test('doctor: the guard is wired when its script is what the command runs, not v
   const NODE = join(f.dir, 'my node', 'bin', 'node');
   mkdirSync(join(NODE, '..'), { recursive: true });
   writeFileSync(NODE, '');
+  const GONE = join(f.dir, 'old node', 'bin', 'node');
   const seen = (hook) => {
     const command = JSON.stringify(hook);
     f.settingsWith(hook);
@@ -149,7 +150,6 @@ test('doctor: the guard is wired when its script is what the command runs, not v
     'node .claude/hooks/omelette-guard.mjs',
     `node ${HOOKS}/omelette-guard.mjs 2>&1`,
     `node ${HOOKS}/omelette-guard.mjs >&2`,
-    `node ${HOOKS}/omelette-guard.mjs &>/dev/null`,
     `2>/dev/null node ${HOOKS}/omelette-guard.mjs`,
     `node "$CLAUDE_PROJECT_DIR"/.claude/hooks/omelette-guard.mjs`,
     `"${NODE}" '${script}'`,
@@ -178,9 +178,14 @@ test('doctor: the guard is wired when its script is what the command runs, not v
     { command: `node ${script}`, async: true },
     { command: 'node', args: [script], async: true },
     { command: `node ${script}`, asyncRewake: true },
-    // A node that an upgrade took away starts nothing.
-    `"${NODE}-24" ${script}`,
-    { command: `${NODE}-24`, args: [script] },
+    // `&` and `>` to dash; the group's `&` and `|`; no event on stdin; not every call.
+    `node ${script} &>/dev/null`,
+    `(node ${script}) &`,
+    `(node ${script}) | tee log`,
+    `node ${script} </dev/null`,
+    { command: `node ${script}`, if: 'Bash(rm *)' },
+    // Whether Claude Code puts the project in before the shell reads the quotes is not known.
+    "node '${CLAUDE_PROJECT_DIR}/.claude/hooks/omelette-guard.mjs'",
     `cat ${script} 2>&1 | node`,
     `node < ${script}`,
     // Which file that is, doctor does not know.
@@ -220,7 +225,10 @@ test('doctor: the guard is wired when its script is what the command runs, not v
     [`node "${join(f.dir, '\u001b[2Jx')}/omelette-guard.mjs"`, `runs node on ${f.dir}/\\u001b[2Jx/omelette-guard.mjs, and no such file is there`],
     ['node "~/x/omelette-guard.mjs"', 'runs node on ~/x/omelette-guard.mjs, and the shell does not expand ~ in quotes'],
     [`node '$HOME/x/omelette-guard.mjs'`, 'runs node on $HOME/x/omelette-guard.mjs, and the shell does not expand $HOME in single quotes'],
-    [`node '\${CLAUDE_PROJECT_DIR}/.claude/hooks/omelette-guard.mjs'`, 'runs node on ${CLAUDE_PROJECT_DIR}/.claude/hooks/omelette-guard.mjs, and the shell does not expand ${CLAUDE_PROJECT_DIR} in single quotes'],
+    [`node '\${HOME}/x/omelette-guard.mjs'`, 'runs node on ${HOME}/x/omelette-guard.mjs, and the shell does not expand ${HOME} in single quotes'],
+    // A node that an upgrade took away starts nothing.
+    [`"${GONE}" ${script}`, `starts ${GONE}, and no such file is there`],
+    [{ command: GONE, args: [script] }, `starts ${GONE}, and no such file is there`],
     [`'node ${script}'`, `starts "node ${script}" as one program with no node before it, and that is no executable file`],
     [{ command: `node ${script}`, args: [] }, `starts "node ${script}" as one program with no node before it, and that is no executable file`],
     [`"${join(f.dir, 'a b')}/omelette-guard.mjs"`, `starts "${join(f.dir, 'a b')}/omelette-guard.mjs" as one program with no node before it, and that is no executable file`],

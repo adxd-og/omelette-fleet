@@ -3059,12 +3059,12 @@ const REDIRECTION = /&>>?|<<[<-]?|<[&>]?|>[>&|]?/y;
  * at its start, a `$` or a backtick, a wildcard; what quotes keep from the shell
  * is not in it. `split` is on a word with an expansion outside quotes, which the
  * shell cuts at the blanks of its value. `files` are the targets of redirections, no arguments; `piped`
- * and `background` say what takes the command's exit code away.
+ * and `background` say what takes the command's exit code away, `fed` that its stdin is not the hook's.
  * @returns {{words:{text:string, live:number[], split?:boolean}[], files:{text:string, live:number[]}[], piped:boolean, background:boolean}[]|null}
  *   null when a quote is never closed.
  */
 function simpleCommands(line) {
-  const command = () => ({ words: [], files: [], piped: false, background: false });
+  const command = () => ({ words: [], files: [], piped: false, background: false, fed: false });
   const commands = [command()];
   let word = null;
   let quote = null;
@@ -3105,14 +3105,19 @@ function simpleCommands(line) {
     } else if (REDIRECTION.test(line)) {
       if (word && /^\d+$/.test(word.text) && /[<>]/.test(c)) word = null; // the number of what is redirected
       endWord();
+      if (c === '&') last().background = true; // `&>log` is one operator to bash, and `&` and `>log` to dash
+      if (c === '<') last().fed = true;
       toFile = true;
       i = REDIRECTION.lastIndex - 1;
     } else if (/[;&|()\n]/.test(c)) {
       endWord();
       toFile = false;
       if (line[i - 1] !== c && line[i + 1] !== c) {
-        if (c === '|') last().piped = true;
-        if (c === '&') last().background = true;
+        // Behind a `)` it is the whole group's: every command so far is taken for one of it.
+        for (const its of last().words.length || last().files.length ? [last()] : commands) {
+          if (c === '|') its.piped = true;
+          if (c === '&') its.background = true;
+        }
       }
       commands.push(command());
     } else if (/\s/.test(c)) {
@@ -3130,7 +3135,7 @@ function simpleCommands(line) {
 
 /** What a hook starts: the commands of its line, or with `args` beside it the one program Claude Code starts with no shell, each element one word. */
 const hookCommands = (hook) => (Array.isArray(hook.args)
-  ? [{ words: [hook.command || '', ...hook.args].map((w) => ({ text: String(w), live: /^(~|\$[\w{])/.test(w) ? [0] : [] })), files: [], piped: false, background: false }]
+  ? [{ words: [hook.command || '', ...hook.args].map((w) => ({ text: String(w), live: /^(~|\$[\w{])/.test(w) ? [0] : [] })), files: [], piped: false, background: false, fed: false }]
   : simpleCommands(String(hook.command || '')));
 
 /** Programs that print their arguments or drop them: a guard named to one of these is text. */
@@ -3172,6 +3177,8 @@ function wordPath(word, cwd, shell) {
   const { text, live } = word;
   // `node.exe` under WSL is given a Windows path, which cannot be looked at from here.
   if (process.platform !== 'win32' && /^([A-Za-z]:[\\/]|\\\\)/.test(text)) return null;
+  // In single quotes the shell leaves the placeholder; whether Claude Code put the project in before it, its docs do not say.
+  if (shell && !live.length && PLACED_PROJECT.test(text)) return null;
   if (!live.length) return resolvePath(cwd, text);
   // With no shell Claude Code puts in the project directory, and nobody the home.
   if (live[0] !== 0 || !(shell ? AT_PROJECT.test(text) || AT_HOME.test(text) : PLACED_PROJECT.test(text))) return null;
@@ -3204,7 +3211,7 @@ function notThere(word, cwd, otherwise) {
  * What a `hook` does with the guard. `call` is 'runs' when the script is what it
  * runs — the program itself, or the first argument after a `node`, options
  * skipped — is there, and has the last word on the exit code: nothing after it,
- * no pipe, no `&`, not `async` or `asyncRewake`. It is 'named' when the script's name stands
+ * no pipe, no `&`, not `async` or `asyncRewake`; and gets the event of every call: no `<`, no `if`. It is 'named' when the script's name stands
  * anywhere else in the hook, which may be a wrapper that runs it, or when any of
  * that is not known; and null when it has no such name, or has it only as text
  * for one of PRINTERS, or cannot run: `dead(event)` then says why. The script is
@@ -3236,14 +3243,16 @@ function guardCall(hook, cwd) {
     const there = path === null ? null
       : node ? fileThere(path)
         : !/[\\/]/.test(script.text) ? !!whichBin(script.text) : fileThere(path) === null ? null : !!whichBin(path);
-    const last = commands.length === 1 && !first.piped && !first.background && hook.async !== true && hook.asyncRewake !== true;
-    // A node named by its own path, as a version manager's is, goes with an upgrade.
-    const started = !node || !/[\\/]/.test(program.text) || fileThere(wordPath(program, cwd, shell) || '') !== false;
-    if (there && last && started) return { call: 'runs' };
+    const last = commands.length === 1 && !first.piped && !first.background && !first.fed && hook.async !== true && hook.asyncRewake !== true && hook.if === undefined;
     // From below a project's root doctor reads another directory than a session at the root.
-    const above = (node || /[\\/]/.test(script.text)) && guardDirs(cwd, homedir()).slice(1).some((dir) => fileThere(wordPath(script, dir, shell) || ''));
-    if (there === false && naming.length === 1 && !above) {
-      const at = shortened(visible(script.text), HOOK_PATH_SHOWN);
+    const above = (word) => guardDirs(cwd, homedir()).slice(1).some((dir) => fileThere(wordPath(word, dir, shell) || ''));
+    // A node named by its own path, as a version manager's is, goes with an upgrade.
+    const nodeAt = node && /[\\/]/.test(program.text) ? wordPath(program, cwd, shell) : null;
+    const noNode = nodeAt !== null && fileThere(nodeAt) === false && !above(program);
+    if (there && last && !noNode) return { call: 'runs' };
+    if (naming.length === 1 && (noNode || (there === false && !((node || /[\\/]/.test(script.text)) && above(script))))) {
+      const at = shortened(visible((noNode ? program : script).text), HOOK_PATH_SHOWN);
+      if (noNode) return { call: null, dead: (event) => `${event} starts ${at}, and ${notThere(program, cwd, 'no such file is there')}` };
       return { call: null, dead: (event) => (node
         ? `${event} runs node on ${at}, and ${notThere(script, cwd, 'no such file is there')}`
         : `${event} starts ${/\s/.test(script.text) ? `"${at}" as one program` : base(script)} with no node before it, and ${notThere(script, cwd, 'that is no executable file')}`) };
