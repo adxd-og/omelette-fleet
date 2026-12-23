@@ -4,11 +4,11 @@
  * one tool call, as Claude Code's PreToolUse settings hook asks it. The script
  * decides, for every loop (the role gate is its own); this file finds it,
  * hands it the event on stdin and reads its exit code. Exit 2 is a refusal,
- * stderr its reason; another exit, no rendered script and no `node` let the
- * call go on. The mod's one refusal of its own is a guarded role's call on
- * which the script gave no answer within its clock (noAnswer): what was not
- * read is not let through. A missing script or `node` is said once per module
- * load.
+ * stderr its reason, and exit 0 lets the call go on. The mod's one refusal of
+ * its own is a guarded role's call the script gave no answer on: it ran out of
+ * its clock, or ended with any other exit (noAnswer). What was not read is not
+ * let through; everyone else's call goes on. No rendered script and no `node`
+ * let every call go on, said once per module load.
  *
  * Only a copy this install rendered runs (spec T7). `omelette-fleet rules
  * --hooks` records each guard it writes in the fleet home's guards.json, path →
