@@ -25,9 +25,9 @@ concurrency:
 jobs:
   test:
     runs-on: ${{ matrix.os }}
-    # Ubuntu takes 8 to 10 minutes, macOS about 15; a job whose test left a
+    # Ubuntu takes 8 to 10 minutes, macOS about 13; a job whose test left a
     # process behind once sat out GitHub's six-hour limit.
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -43,7 +43,12 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
-      - run: npm test
+      - if: runner.os != 'macOS'
+        run: npm test
+      # A macOS runner has three cores, and node's default is one test file fewer
+      # at a time than there are cores: its own process mostly waits.
+      - if: runner.os == 'macOS'
+        run: npm run test:file -- --test-concurrency=3 test/*.test.mjs
 
   kit:
     runs-on: ubuntu-latest
