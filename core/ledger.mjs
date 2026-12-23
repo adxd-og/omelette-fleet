@@ -403,24 +403,27 @@ const STRUCK_LINE = new RegExp(`${REGISTER_HEAD}~~`);
 const STRUCK_RULING = /(Ruling\(binding\): *)~~(?=[^~]+(?:~[^~]+)*~~(?:\s*$|[^\p{L}\p{N}]*superseded by))/iu;
 const JOINS = /[\s.,;:·•…—–→\-([{~*_|`]/;
 
+/** …and an arrow, which the end of a ruling may be as well (`=>`). */
+const ARROWS = /[\s.,;:·•…—–→\-([{~*_|`=>⇒⟶➔➜]/;
+
 /** `text` without its end: a full stop, or what joins a strike to the ruling before it. A sign that says something stays: `C++`, `10%`, `~/`. */
-function unjoined(text) {
+function unjoined(text, joins = JOINS) {
   let end = text.length;
-  while (end && JOINS.test(text[end - 1])) end--;
+  while (end && joins.test(text[end - 1])) end--;
   return text.slice(0, end);
 }
 
 /**
- * What stands before a `superseded by`, without what joins the two: the signs from the `~~` that closes the strike on,
- * whatever they are, or with no `~~` the last sign or signs a blank sets off (`C++ => superseded by`).
+ * The rulings a `superseded by` may strike, by the `text` before it. Behind a `~~` that closes a strike, with only signs
+ * after it, what stands before the `~~`. With none, where the ruling ends is not told: the text without its joiners, and
+ * without an arrow too — both, since a ruling may end in one. A strike's signs are looked for in 64 characters.
  */
 function beforeStrike(text) {
-  let at = text.length;
-  while (at && !/[\p{L}\p{N}]/u.test(text[at - 1])) at--;
-  const signs = text.slice(at).trimEnd();
-  const close = signs.indexOf('~~');
-  const blank = close < 0 ? signs.search(/\s\S*$/) : close;
-  return unjoined(blank < 0 ? text : text.slice(0, at + blank));
+  const tail = text.slice(-64);
+  const close = tail.lastIndexOf('~~');
+  if (close >= 0 && !/[\p{L}\p{N}]/u.test(tail.slice(close))) return [unjoined(text.slice(0, text.length - tail.length + close))];
+  const [whole, short] = [unjoined(text), unjoined(text, ARROWS)];
+  return short.length < whole.length ? [whole, short] : [whole]; // one key once: a set compares two equal ones whole
 }
 
 /** A register line without the `~~` that strikes it: the one that opens the line, or the one right before the marker or right after it. The one that closes it stays. */
@@ -443,7 +446,7 @@ function withoutTildes(line) {
  */
 function rulingKeys(line) {
   const text = withoutTildes(line).replace(DATE_SEGMENT, '- ');
-  return { whole: unjoined(text), struck: Array.from(text.matchAll(/superseded by/gi), (m) => beforeStrike(text.slice(0, m.index))) };
+  return { whole: unjoined(text), struck: Array.from(text.matchAll(/superseded by/gi)).flatMap((m) => beforeStrike(text.slice(0, m.index))) };
 }
 
 /**
