@@ -237,9 +237,9 @@ Each tool looks where its own run puts files:
 
 | Tool | Where it looks for the file |
 |---|---|
-| `codex_image` | The fixed `image.png` it asked for in its throwaway cwd, else the newest image file there |
+| `codex_image` | The fixed `image.png` it asked for in its throwaway cwd, else a fresh image the answer names, else the newest image file there |
 | `gemini_image` | The newest image file anywhere in its own cwd, up to three directory levels down and never through a symlink (`core/artifact.mjs`'s `newestImage`, since agy names both the file and the directory it puts it in — `generated/image.png` under the run's cwd is the shape seen live). The per-call directory (here and for `codex_image`) is removed by one `rmdir`, so only when it is empty (1.15.1); it is kept when it holds anything |
-| `grok_image`, `grok_image_edit` | The path the run printed, since the xAI CLI saves under its session directory rather than in the run's |
+| `grok_image`, `grok_image_edit` | The path the run printed, since the xAI CLI saves under its session directory rather than in the run's, else the newest image file in the run's own temp directory |
 
 ### The `local` kind
 

@@ -10,7 +10,7 @@ cd omelette-fleet
 npm test
 ```
 
-No `npm install` — there is nothing to install. `npm test` is `node --test` over `test/*.test.mjs` and needs Node ≥ 20, no vendor CLI, and no `claude`. CI runs exactly that on Ubuntu (Node 20, 22 and 26) and macOS (22 and 26), and the pane mod's own tests in a job of their own.
+No `npm install` — there is nothing to install. `npm test` is `node --test` over `test/*.test.mjs` and needs Node ≥ 20, no vendor CLI, and no `claude`. CI runs exactly that on Ubuntu (Node 20, 22 and 26), the same files three at a time on macOS (22 and 26), and the pane mod's own tests in a job of their own.
 
 One file is `npm run test:file -- test/x.test.mjs` (the file is required). Both scripts load `test/tmp-preload.mjs`, which removes the temp directories each test process made; a bare `node --test test/x.test.mjs` leaves them in the OS temp directory: a later `npm test` sweeps the ones named `omelette-…` once they are older than a day (`scripts/tmp-sweep.mjs`), and the rest stay.
 

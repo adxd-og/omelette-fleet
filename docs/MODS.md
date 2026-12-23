@@ -178,6 +178,6 @@ The history records call attempts. A call that another hook refuses further down
 
 ## The tested build, and other builds
 
-The kit's rows pass on Claude Code **2.1.356**. The pane was last checked on a live client at 1.8.0, on 2.1.317. The plugin API is early access: its declaration file grew from 13 186 to 20 422 lines between 2.1.277 and 2.1.289.
+The kit's rows pass on Claude Code **2.1.357**. The pane was last checked on a live client at 1.8.0, on 2.1.317. The plugin API is early access: its declaration file grew from 13 186 to 20 422 lines between 2.1.277 and 2.1.289.
 
 On another build the event shapes may differ. The hooks then fail and the engine skips them: the pane may be empty or not open, and nothing else changes. If the pane misbehaves after a Claude Code update, update the package and `/reload-plugins`. CI runs the kit on the build its workflow pins.
