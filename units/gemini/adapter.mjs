@@ -348,9 +348,9 @@ function isGitTop(git) {
 
 /**
  * May git take another directory for the top than the one this `.git` lies in: by a `commondir`, or by a config that
- * sets a worktree (run on both gits, 2026-12-23: the repository above, and `core.worktree`'s directory) or may, by a
- * file it includes? What agy does there was not measured, so the walk goes on; so it does where the config cannot be
- * read whole. The word in a branch's name or a URL sets nothing.
+ * sets a worktree (run on both gits, 2026-12-23: the repository above, and `core.worktree`'s directory)? What agy does
+ * there was not measured, so the walk goes on; so it does where the config includes a file, which git does not read for
+ * its top, and where it cannot be read whole. The word in a branch's name or a URL sets nothing.
  */
 function topElsewhere(git) {
   if (entryAt(join(git, 'commondir'))) return true;

@@ -4463,7 +4463,8 @@ const FUNCTION_DEFINED = /\(\s*\)|\bfunction\b/;
  * Is the directory `dir`, a `.git`, one git stops at, with its top the directory `dir` lies in? With `refs` and `objects`
  * it may search and a HEAD that names a ref or a commit; past any other git looks further up (run on 2.38.1 and 2.54:
  * past an empty one, one with a HEAD alone, one whose `objects` is closed). One with a `commondir`, or whose config sets
- * a worktree or includes a file, which may (SETS_WORKTREE), may have another top.
+ * a worktree (SETS_WORKTREE), may have another top; one that includes a file is read so too, though git looks for its top
+ * without reading the file (run on both).
  */
 function isGitDirectory(dir) {
   const small = (path) => {
