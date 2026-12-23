@@ -225,7 +225,7 @@
  * tester's brief and patch hold git words legitimately, and Neon runs no
  * command at all, so it can run no git. Never retried.
  */
-import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { OUTPUT_CAP, endingOf, releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
@@ -342,17 +342,23 @@ function isGitTop(git) {
       // As git asks: a directory it may not search is no repository's.
       accessSync(join(git, name), constants.X_OK);
     }
-    return /^(ref:\s*refs\/|[0-9a-f]{40})/.test(headOf(join(git, 'HEAD')));
+    return isHead(join(git, 'HEAD'));
   } catch { return false; }
 }
 
-/** The first 256 bytes of a repository's HEAD, all that git reads of it; '' when it is no regular file. Opened without waiting: a named pipe there would hold the whole server. */
-function headOf(path) {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+/**
+ * Is the file at `path` a repository's HEAD to git (run on 2.38.1 and 2.54, 2026-12-23)? A link by what it names, never
+ * by what lies there; a file by its first 255 bytes, `ref:`, git's own four blanks and `refs/`, or a hash. What git
+ * would not take is no HEAD: the walk goes on, and a hooks file above is found. Opened without waiting: a named pipe
+ * there would hold the whole server.
+ */
+function isHead(path) {
+  if (lstatSync(path).isSymbolicLink()) return readlinkSync(path).startsWith('refs/');
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
-    if (!fstatSync(fd).isFile()) return '';
-    const buf = Buffer.alloc(256);
-    return buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)).toString('utf8');
+    if (!fstatSync(fd).isFile()) return false;
+    const buf = Buffer.alloc(255);
+    return /^(?:ref:[ \t\r\n]*refs\/|[0-9a-fA-F]{40})/.test(buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)).toString('latin1'));
   } finally { closeSync(fd); }
 }
 

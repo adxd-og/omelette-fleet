@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import unit from '../units/gemini/adapter.mjs';
@@ -175,6 +175,25 @@ test('a repository whose objects or refs cannot be searched is gone past: a hook
     const r = await rt.callTool('gemini_research', { prompt: 'q', cwd: join(top, 'a') });
     assert.ok(r.isError && r.text.includes(join(top, '.agents', 'hooks.json')), `${shut}: ${r.text}`);
     assert.equal(spawns.length, 0);
+  }
+});
+
+// The push review's finding, 2026-12-23: what git does not take for a HEAD is no repository to it, and a hooks file above is agy's.
+test('a HEAD is read as git reads it: its four blanks, a hash in any case, a link by the name it holds', async () => {
+  const link = (to) => (p) => { rmSync(p); symlinkSync(to, p); };
+  for (const [head, isRepo] of [
+    ['ref:refs/heads/x', true], ['ref:\r\n\t refs/heads/x', true], ['0123456789ABCDEF0123456789abcdef01234567', true], [link('refs/heads/main'), true],
+    ['ref:\vrefs/heads/x', false], ['ref:\frefs/heads/x', false], ['ref:\u00a0refs/heads/x', false], [link('../../head'), false],
+  ]) {
+    const top = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-gemini-hooked-')));
+    file(join(top, '.agents', 'hooks.json'));
+    file(join(top, '.git'));
+    writeFileSync(join(top, 'head'), 'ref: refs/heads/main\n');
+    repo(join(top, 'a', '.git'), typeof head === 'string' ? head : undefined);
+    if (typeof head !== 'string') head(join(top, 'a', '.git', 'HEAD'));
+    const { rt, spawns } = recordingRuntime();
+    const r = await rt.callTool('gemini_research', { prompt: 'q', cwd: join(top, 'a') });
+    assert.equal(spawns.length, isRepo ? 1 : 0, `${String(head)}: ${r.text}`);
   }
 });
 
