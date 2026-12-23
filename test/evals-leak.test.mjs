@@ -22,13 +22,16 @@ function suiteFiles() {
     .filter((p) => existsSync(p));
 }
 
-/** Every string at least MIN characters long, with where it came from: whole, and each of its lines. */
+/** The path of a file in this repository: public already, and an import spells it (a V task's `file` field names one). */
+const ownPath = (s) => /^[\w.-]+(\/[\w.-]+)+$/.test(s) && existsSync(join(ROOT, s));
+
+/** Every string at least MIN characters long that is no path of this repository, with where it came from: whole, and each of its lines. */
 function needles(files) {
   const out = [];
   const walk = (v, where) => {
     if (typeof v === 'string') {
       for (const piece of new Set([v.trim(), ...v.split('\n').map((l) => l.trim())])) {
-        if (piece.length >= MIN) out.push({ text: piece, where });
+        if (piece.length >= MIN && !ownPath(piece)) out.push({ text: piece, where });
       }
     } else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${where}[${i}]`));
     else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, `${where}.${k}`);
