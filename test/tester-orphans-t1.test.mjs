@@ -11,6 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { heldMs } from './fixtures/timer-held.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const JSONRPC = new URL('../core/jsonrpc.mjs', import.meta.url).href;
@@ -105,18 +106,24 @@ test('stdout dies first, stdin ends later during the call: one drain, the call f
   } finally { kill(s); }
 });
 
-test('SIGTERM after stdout died, with a call in flight: exits 0 at once, onShutdown once', { timeout: 15_000 }, async () => {
-  const s = fixture();
-  try {
-    s.child.stdout.destroy();
-    s.child.stdin.write(frame(INIT) + frame(call(2, 'slow')));
-    await sleep(400);
-    const t0 = Date.now();
-    s.child.kill('SIGTERM');
-    assert.deepEqual(await within(s.exited, 'exit'), { code: 0, signal: null });
-    assert.ok(Date.now() - t0 < 900, 'no 1 s flush cap against a dead stdout');
-    assert.equal(shutdowns(s), 1);
-  } finally { kill(s); }
+test('SIGTERM after stdout died, with a call in flight: exits 0 at once, onShutdown once', { timeout: 60_000 }, async () => {
+  /** From the signal to the exit; a SIGKILL is the control, which no handler and no timer of the server's can hold. */
+  const ended = (signal) => async () => {
+    const s = fixture();
+    try {
+      s.child.stdout.destroy();
+      s.child.stdin.write(frame(INIT) + frame(call(2, 'slow')));
+      await sleep(400);
+      const t0 = performance.now();
+      s.child.kill(signal);
+      assert.deepEqual(await within(s.exited, 'exit'), signal === 'SIGTERM' ? { code: 0, signal: null } : { code: null, signal });
+      const ms = performance.now() - t0;
+      if (signal === 'SIGTERM') assert.equal(shutdowns(s), 1);
+      return ms;
+    } finally { kill(s); }
+  };
+  const held = await heldMs(ended('SIGTERM'), ended('SIGKILL'));
+  assert.ok(held < 500, `the 1 s flush cap, or the call in flight, against a dead stdout: ${held.toFixed(0)} ms past a SIGKILL`);
 });
 
 test('stderr dies alone: the server keeps answering on stdout, does not spin, and exits 0 when stdin ends', { timeout: 15_000 }, async () => {

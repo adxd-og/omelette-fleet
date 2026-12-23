@@ -16,6 +16,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
 import { GIT_SKIP, PRINT_MARKER, ledger, printed, project } from './fixtures/ledger-1.7.3.mjs';
+import { UNHELD, heldMs } from './fixtures/timer-held.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const REAL_LEDGER = pathToFileURL(join(ROOT, 'core', 'ledger.mjs')).href;
@@ -52,8 +53,8 @@ function fakePackage(body, { reexport = true } = {}) {
   writeFileSync(join(pkg, 'core', 'ledger.mjs'), `${reexport ? `export * from ${JSON.stringify(REAL_LEDGER)};\n` : ''}${body}\n`);
   return pkg;
 }
-function fire(path, event, cwd) {
-  const r = spawnSync(process.execPath, [path], {
+function fire(path, event, cwd, flags = []) {
+  const r = spawnSync(process.execPath, [...flags, path], {
     input: JSON.stringify({ cwd, ...event }), encoding: 'utf8', cwd, timeout: 20000,
     env: { PATH: process.env.PATH, HOME },
   });
@@ -121,17 +122,21 @@ test('a module whose import never settles: the 2 s clock, one stderr line, exit 
   assert.match(p.read('.omelette/ledger-x.md'), STAMP);
 });
 
-test('a module that loads fast leaves no timer behind: the guard exits well inside a second, on a print and on a stamp', () => {
+test('a module that loads fast leaves no timer behind: the 2 s import clock does not hold the guard, on a print and on a stamp', async () => {
   const p = project({ git: false });
   p.write('.omelette/ledger-x.md', ledger('feat/x', '## Handoff', 'next: go'));
   const g = guard();
-  const time = (event) => { const t0 = Date.now(); const r = fire(g, event, p.dir); return { r, ms: Date.now() - t0 }; };
-  const a = time(start('clear'));
-  const b = time(compact);
-  assert.equal(a.r.code, 0);
-  assert.equal(b.r.code, 0);
-  assert.ok(a.ms < 1000, `SessionStart ${a.ms} ms`);
-  assert.ok(b.ms < 1000, `PreCompact ${b.ms} ms`);
+  const ran = (event, ...flags) => () => {
+    const t0 = performance.now();
+    const r = fire(g, event, p.dir, flags);
+    const ms = performance.now() - t0;
+    assert.equal(r.code, 0, r.err);
+    return ms;
+  };
+  for (const event of [start('clear'), compact]) {
+    const held = await heldMs(ran(event), ran(event, '--import', UNHELD));
+    assert.ok(held < 1000, `${event.hook_event_name} took ${held.toFixed(0)} ms more than one no timer holds`);
+  }
 });
 
 test('a ledger name with a control character shows as \\xNN in its heading, never raw; the block\'s own text is printed as written', () => {

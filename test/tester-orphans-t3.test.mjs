@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runProcess } from '../core/spawn.mjs';
+import { UNHELD, heldMs } from './fixtures/timer-held.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const node = process.execPath;
@@ -99,14 +100,17 @@ test("settle 'exit': outFd mode has no pipes and still settles with the exit cod
   assert.equal(readFileSync(f, 'utf8'), 'to-file\n');
 });
 
-test("settle 'exit': no timer outlives the call — a fast child lets the caller's process end at once", { timeout: 15_000 }, () => {
+test("settle 'exit': no timer outlives the call — a fast child lets the caller's process end at once", { timeout: 60_000 }, async () => {
   const code = `import { runProcess } from ${JSON.stringify(join(ROOT, 'core', 'spawn.mjs'))};`
     + `await runProcess({ bin: process.execPath, args: ['-e', '0'], settle: 'exit' });`;
-  const t0 = Date.now();
-  const r = spawnSync(node, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 5000 });
-  const ms = Date.now() - t0;
-  assert.equal(r.status, 0, r.stderr);
-  assert.ok(ms < 900, `the process lived ${ms} ms`);
+  const lived = (...first) => () => {
+    const t0 = performance.now();
+    const r = spawnSync(node, [...first, '--input-type=module', '-e', code], { encoding: 'utf8', timeout: 10_000 });
+    assert.equal(r.status, 0, r.stderr);
+    return performance.now() - t0;
+  };
+  const held = await heldMs(lived(), lived('--import', UNHELD));
+  assert.ok(held < 500, `the process lived ${held.toFixed(0)} ms past one no timer holds: the 1 s pipe wait`);
 });
 
 test("settle 'exit' with killGroupOnExit: a child left in the group is killed, as on the close path", { timeout: 15_000 }, async () => {

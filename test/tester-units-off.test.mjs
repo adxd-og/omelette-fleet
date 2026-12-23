@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HOOK_FILES, renderHookFile, renderRulesFile } from '../core/rules.mjs';
 import { ledger, PRINT_MARKER, project } from './fixtures/ledger-1.7.3.mjs';
+import { UNHELD, heldMs } from './fixtures/timer-held.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const BIN = join(ROOT, 'bin', 'omelette-fleet.mjs');
@@ -133,9 +134,9 @@ function guard(root, handoff = { enabled: true }) {
   writeFileSync(path, renderHookFile(HOOK_FILES[0], VERSION, handoff, root));
   return path;
 }
-/** One guard run; `runIn` is the directory the process starts in (the event's `cwd` unless given). */
-function fire(path, event, home, runIn = event.cwd) {
-  const r = spawnSync(process.execPath, [path], {
+/** One guard run; `runIn` is the directory the process starts in (the event's `cwd` unless given), `flags` are node's. */
+function fire(path, event, home, runIn = event.cwd, flags = []) {
+  const r = spawnSync(process.execPath, [...flags, path], {
     input: JSON.stringify(event), encoding: 'utf8', cwd: runIn, timeout: 6000,
     env: { PATH: process.env.PATH, HOME: home, OMELETTE_HOME: home },
   });
@@ -243,7 +244,7 @@ test('guard PreToolUse: an allowed command is let through, as before, while the 
   assert.equal(r.stderr, '');
 });
 
-test('guard SessionStart: the line is printed whatever handoff.enabled says, reads the project the EVENT names, and does not hold the hook', () => {
+test('guard SessionStart: the line is printed whatever handoff.enabled says, reads the project the EVENT names, and does not hold the hook', async () => {
   const p = setup(off('codex'));
   put(projectRules(p), renderRulesFile(VERSION, {}, []));
   // handoff.enabled=false: no sweep, no print — and still the line, as the stragglers line is.
@@ -253,9 +254,15 @@ test('guard SessionStart: the line is printed whatever handoff.enabled says, rea
   assert.equal(contextOf(a), `${GUARD_LINE('none', 'codex')}\n`, 'handoff.enabled=false');
   // The hook started in another directory than the session's: the event's cwd decides which rules file is read.
   const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-tuo-elsewhere-')));
-  const started = Date.now();
-  const b = fire(guard(pkg()), start(p.proj), p.dir, elsewhere);
-  assert.equal(contextOf(b), `${GUARD_LINE('none', 'codex')}\n`, 'the event cwd, not the process cwd');
-  // A module import that settles leaves no timer behind: the hook ends in well under the 2 s import clock.
-  assert.ok(Date.now() - started < 1900, `the hook took ${Date.now() - started} ms`);
+  const g = guard(pkg());
+  const ran = (...flags) => () => {
+    const t0 = performance.now();
+    const b = fire(g, start(p.proj), p.dir, elsewhere, flags);
+    const ms = performance.now() - t0;
+    assert.equal(contextOf(b), `${GUARD_LINE('none', 'codex')}\n`, 'the event cwd, not the process cwd');
+    return ms;
+  };
+  // A module import that settles leaves no timer behind: the 2 s import clock does not hold the hook.
+  const held = await heldMs(ran(), ran('--import', UNHELD));
+  assert.ok(held < 1000, `the hook took ${held.toFixed(0)} ms more than one no timer holds`);
 });
