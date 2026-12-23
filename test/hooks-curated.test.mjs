@@ -2,7 +2,7 @@
  * omelette-fleet :: test/hooks-curated.test.mjs
  * 1.8.0 task 3, the curated files, driven the way Claude Code drives the guard:
  * a child process, the event as JSON on stdin, the exit code and stderr read
- * back. test/hooks.test.mjs holds the spec's own rows; this file holds the
+ * back; the tables go to one process (fixtures/guard-batch.mjs). test/hooks.test.mjs holds the spec's own rows; this file holds the
  * operators the spec names and nothing there pins (`>|` `<>` `&>`, `truncate`,
  * `cp` onto, the quoted, `./..`-folded and symlinked paths, the heredoc forms,
  * the register redirect's refusals), the Write rows of Review Focus 3 in every
@@ -15,6 +15,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { HOOK_FILES, renderHookFile } from '../core/rules.mjs';
+import { guardBatch } from './fixtures/guard-batch.mjs';
 
 // The guard line compares the installed mod with the package: the fixture installs the package's own version.
 const PKG_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -41,6 +42,9 @@ function fire(path, event, cwd, env) {
   return { code: r.status, out: r.stdout || '', err: r.stderr || '' };
 }
 
+/** fire()'s answers to many events, from one process, each with the CPU time it took. */
+const fireAll = (path, events, cwd, env) => guardBatch(path, events, { cwd, env }).map((r) => ({ code: r.status, out: r.stdout, err: r.stderr, cpuMs: r.cpuMs }));
+
 const LEDGER = `# ledger x\n${'- 2026-11-03 one line of the ledger\n'.repeat(30)}`;
 
 /** A project with every kind of curated file; the real path, so an absolute spelling compares equal. */
@@ -65,12 +69,23 @@ const writeEvent = (dir, file_path, content, agent) => ({
   hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: dir, tool_input: { file_path, content }, ...(agent ? { agent_type: agent } : {}),
 });
 
+/** Each row fired from `dir` for each of `agents`; `sentence` is the refusal of a row that names a file, and any other passes in silence. */
+function rows(dir, list, sentence, { agents = [undefined, 'general-purpose'], env, ...extra } = {}) {
+  const asked = list.flatMap(([command, file]) => agents.map((agent) => ({ command, file, agent })));
+  const answers = fireAll(guard(), asked.map(({ command, agent }) => ({ ...bashEvent(dir, command, agent), ...extra })), dir, env);
+  asked.forEach(({ command, file, agent }, i) => {
+    const r = answers[i];
+    const name = `${JSON.stringify(command)} (${agent || 'main thread'})`;
+    assert.equal(r.code, file === undefined ? 0 : 2, `${name} should ${file === undefined ? 'pass' : 'be refused'}: ${r.out}${r.err}`);
+    assert.equal(r.err, file === undefined ? '' : `${sentence(file)}\n`, name);
+  });
+}
+
 test('curated: the redirection operators, the word rules and the spellings of a path the spec names but hooks.test.mjs does not pin', () => {
-  const g = guard();
   const dir = project();
   const B = '.omelette/backlog.md';
   const L = '.omelette/ledger-x.md';
-  for (const [command, file] of [
+  rows(dir, [
     // Every operator that rewrites; the fd number does not hide it.
     [`cat >| ${B}`, B], [`cat <> ${B}`, B], [`echo x &> ${B}`, B], [`echo x 2> ${B}`, B], [`echo x 3> ${B}`, B],
     [`echo x >&${B}`, B], [`echo x >${B}`, B], [`> ${B}`, B], [`true && > ${B}`, B], [`cat > ${B} 2>&1`, B],
@@ -94,21 +109,14 @@ test('curated: the redirection operators, the word rules and the spellings of a 
     [`echo x > ${L}; echo y >> ${L}`, L], [`echo y >> ${L}; echo x > ${L}`, L], [`echo x >> .omelette/notes.md; tee ${B}`, B],
     // After a `cd` the directory is unknown: the file's own name decides.
     ['cd docs && cat > DECISIONS.md', 'DECISIONS.md'], ['(cd .omelette; cat > backlog.md)', 'backlog.md'], ['cd .omelette && tee ledger-x.md', 'ledger-x.md'],
-  ]) {
-    for (const agent of EVERY_AGENT) {
-      const r = fire(g, bashEvent(dir, command, agent), dir);
-      assert.equal(r.code, 2, `${JSON.stringify(command)} (${agent || 'main thread'}) should be refused: ${r.out}${r.err}`);
-      assert.equal(r.err.trim(), BASH_CURATED(file), `${JSON.stringify(command)} (${agent || 'main thread'})`);
-    }
-  }
+  ], BASH_CURATED, { agents: EVERY_AGENT });
 });
 
 test('curated: appends, reads, moving away, copying from, names that merely contain a curated one, and other files all pass', () => {
-  const g = guard();
   const dir = project();
   const B = '.omelette/backlog.md';
   const L = '.omelette/ledger-x.md';
-  for (const command of [
+  rows(dir, [
     // An append stays one when a rewrite of another file shares its command.
     `echo x > /tmp/zz-out; echo y >> ${L}`, `tee /tmp/zz-out >> ${B}`, `cat > notes.md && echo y >> ${B}`,
     `echo x >> ${B}`, `echo x &>> ${B}`, `echo x 2>> ${B}`, `echo x >> ${L}`, `tee --append ${B}`, `tee -a ${B} .omelette/notes.md`, `echo x | tee -a ${B}`,
@@ -123,26 +131,14 @@ test('curated: appends, reads, moving away, copying from, names that merely cont
     `grep cd file; echo y > .omelette/notes.md`,
     // The commands the spec's list leaves out.
     `cp x .omelette`, `cp -t .omelette/ x`, `mv -T x .omelette`,
-  ]) {
-    for (const agent of EVERY_AGENT) {
-      const r = fire(g, bashEvent(dir, command, agent), dir);
-      assert.equal(r.code, 0, `${JSON.stringify(command)} (${agent || 'main thread'}) should pass: ${r.out}${r.err}`);
-      assert.equal(r.err, '', `${JSON.stringify(command)} (${agent || 'main thread'})`);
-    }
-  }
+  ].map((command) => [command]), BASH_CURATED, { agents: EVERY_AGENT });
   // `~user` may be the operator's own home: a write under it that could name a curated file is read as one in an unknown directory (1.16.0).
-  for (const [command, file] of [['cd docs && cat > ~root/DECISIONS.md', 'DECISIONS.md'], ['cd .omelette && cat > ~nobody/backlog.md', 'backlog.md']]) {
-    for (const agent of EVERY_AGENT) {
-      const r = fire(g, bashEvent(dir, command, agent), dir);
-      assert.equal(r.code, 2, `${JSON.stringify(command)} (${agent || 'main thread'}) should be refused: ${r.out}${r.err}`);
-      assert.equal(r.err, `${BASH_CURATED(file)}\n`, `${JSON.stringify(command)} (${agent || 'main thread'})`);
-    }
-  }
+  rows(dir, [['cd docs && cat > ~root/DECISIONS.md', 'DECISIONS.md'], ['cd .omelette && cat > ~nobody/backlog.md', 'backlog.md']], BASH_CURATED, { agents: EVERY_AGENT });
 });
 
 test('curated: the register redirect curates the file it names; one the print refuses curates nothing', () => {
   const g = guard();
-  for (const [register, target, code] of [
+  const asked = [
     ['register: docs/DECISIONS.md\n', 'docs/DECISIONS.md', 2],
     ['register: docs/DECISIONS.md\r\n', 'docs/DECISIONS.md', 2], // the reader strips the CR
     ['register:   docs/DECISIONS.md  \n', 'docs/DECISIONS.md', 2],
@@ -154,15 +150,14 @@ test('curated: the register redirect curates the file it names; one the print re
     ['register: missing-dir/x.md\n', 'missing-dir/x.md', 0], // its directory does not exist
     ['# a plain register\n', 'docs/DECISIONS.md', 0], // no redirect: docs/DECISIONS.md is just a file
     ['register: docs/DECISIONS.md\n', 'docs/OTHER.md', 0],
-  ]) {
-    const dir = project(register);
-    for (const agent of EVERY_AGENT) {
-      const bash = fire(g, bashEvent(dir, `cat > ${target}`, agent), dir);
-      assert.equal(bash.code, code, `${JSON.stringify(register)} → cat > ${target} (${agent || 'main thread'}): ${bash.err}`);
-      const write = fire(g, writeEvent(dir, join(dir, target), 'replaced\n', agent), dir);
-      assert.equal(write.code, code, `${JSON.stringify(register)} → Write ${target} (${agent || 'main thread'}): ${write.err}`);
-    }
-  }
+  ].flatMap(([register, target, code]) => {
+    const at = project(register);
+    return EVERY_AGENT.flatMap((agent) => [
+      { code, event: bashEvent(at, `cat > ${target}`, agent), name: `${JSON.stringify(register)} → cat > ${target} (${agent || 'main thread'})` },
+      { code, event: writeEvent(at, join(at, target), 'replaced\n', agent), name: `${JSON.stringify(register)} → Write ${target} (${agent || 'main thread'})` },
+    ]);
+  });
+  fireAll(g, asked.map(({ event }) => event)).forEach((r, i) => assert.equal(r.code, asked[i].code, `${asked[i].name}: ${r.err}`));
   // Whatever it redirects to, the register's own file stays curated.
   const dir = project('register: docs/DECISIONS.md\n');
   assert.equal(fire(g, bashEvent(dir, 'cat > .omelette/decisions.md'), dir).code, 2);
@@ -174,7 +169,7 @@ test('curated: a Write is an append byte for byte — re-encodings, a BOM, an em
   const dir = project();
   const lp = '.omelette/ledger-x.md';
   const abs = join(dir, lp);
-  const rows = [
+  const writes = [
     // [file_path, content, exit]
     [lp, `${LEDGER}- appended\n`, 0], [abs, `${LEDGER}- appended\n`, 0], [`./${lp}`, `${LEDGER}x`, 0],
     [lp, LEDGER, 0], // an append of nothing: the file's own bytes
@@ -189,62 +184,51 @@ test('curated: a Write is an append byte for byte — re-encodings, a BOM, an em
     ['.omelette/ledger-l.md', 'outside\nmore\n', 2], // a symlink at a curated name, even for an append of its target
     ['.omelette/backlog.md.bak', 'x', 0], ['.omelette/notes.md', 'x', 0], ['.omelette/ledger-a/b.md', 'x', 0], ['docs/DECISIONS.md', 'new', 2], ['docs/DECISIONS.md', '# decisions\nmore', 0],
     ['.omelette', 'x', 0], // a directory is not a curated name
-  ];
-  for (const [filePath, content, code] of rows) {
-    for (const agent of EVERY_AGENT) {
-      const r = fire(g, writeEvent(dir, filePath, content, agent), dir);
-      assert.equal(r.code, code, `Write ${filePath} ${JSON.stringify(content)?.slice(0, 40)} (${agent || 'main thread'}) should exit ${code}: ${r.out}${r.err}`);
-      if (code === 2) assert.match(r.err.trim(), /^[^\n]+ is appended to, never rewritten: Edit for an in-place change /);
-      else assert.equal(r.err, '');
-    }
-  }
+  ].flatMap((write) => EVERY_AGENT.map((agent) => [...write, agent]));
+  fireAll(g, writes.map(([filePath, content, , agent]) => writeEvent(dir, filePath, content, agent)), dir).forEach((r, i) => {
+    const [filePath, content, code, agent] = writes[i];
+    assert.equal(r.code, code, `Write ${filePath} ${JSON.stringify(content)?.slice(0, 40)} (${agent || 'main thread'}) should exit ${code}: ${r.out}${r.err}`);
+    if (code === 2) assert.match(r.err.trim(), /^[^\n]+ is appended to, never rewritten: Edit for an in-place change /);
+    else assert.equal(r.err, '');
+  });
   // "Byte for byte": a file holding bytes that are not UTF-8 is never the prefix of a string, even of the replacement characters its bytes decode to.
   writeFileSync(join(dir, '.omelette', 'ledger-bin.md'), Buffer.from([0xff, 0x0a]));
-  for (const agent of EVERY_AGENT) {
-    assert.equal(fire(g, writeEvent(dir, '.omelette/ledger-bin.md', '\ufffd\nmore\n', agent), dir).code, 2, `invalid UTF-8 on disk, U+FFFD in content (${agent || 'main thread'})`);
-  }
+  fireAll(g, EVERY_AGENT.map((agent) => writeEvent(dir, '.omelette/ledger-bin.md', '\ufffd\nmore\n', agent)), dir)
+    .forEach((r, i) => assert.equal(r.code, 2, `invalid UTF-8 on disk, U+FFFD in content (${EVERY_AGENT[i] || 'main thread'})`));
   // The refusal names the file as the project spells it, the same for a relative and an absolute path.
-  assert.equal(fire(g, writeEvent(dir, abs, 'x'), dir).err.trim(), WRITE_CURATED(lp));
-  assert.equal(fire(g, writeEvent(dir, lp, 'x'), dir).err.trim(), WRITE_CURATED(lp));
+  for (const r of fireAll(g, [abs, lp].map((path) => writeEvent(dir, path, 'x')), dir)) assert.equal(r.err.trim(), WRITE_CURATED(lp));
   assert.equal(readFileSync(abs, 'utf8'), LEDGER, 'the guard only answers; it writes nothing');
   // Edit and NotebookEdit are the harness's to check, and no rule of this task reads them.
-  for (const tool_name of ['Edit', 'NotebookEdit']) {
-    const r = fire(g, { hook_event_name: 'PreToolUse', tool_name, cwd: dir, tool_input: { file_path: abs, old_string: 'a', new_string: 'b' } }, dir);
-    assert.equal(r.code, 0, `${tool_name}: ${r.err}`);
-  }
+  const edits = ['Edit', 'NotebookEdit'].map((tool_name) => ({ hook_event_name: 'PreToolUse', tool_name, cwd: dir, tool_input: { file_path: abs, old_string: 'a', new_string: 'b' } }));
   // A Write without a usable file_path is nobody's to refuse here.
-  for (const file_path of [undefined, '', 5, null]) assert.equal(fire(g, writeEvent(dir, file_path, 'x'), dir).code, 0, JSON.stringify(file_path));
+  const pathless = [undefined, '', 5, null].map((file_path) => writeEvent(dir, file_path, 'x'));
+  fireAll(g, [...edits, ...pathless], dir).forEach((r, i) => assert.equal(r.code, 0, `${JSON.stringify([...edits, ...pathless][i])}: ${r.err}`));
 });
 
 test('curated: a command the guard cannot make sense of never throws, never hangs and refuses nothing it should not', () => {
-  const g = guard();
   const dir = project();
-  const started = Date.now();
-  for (const command of [
+  const asked = [
     '>', ': >', 'mv', 'cp', 'mv -t', 'mv --', 'sed -i', "sed -i ''", 'sed -e', 'sed --file', 'perl -i', 'tee', 'sort -o', 'truncate', 'rm', 'cd',
     '>'.repeat(1 << 20), '> '.repeat(300000), 'tee ' + "'a' ".repeat(100000), 'mv ' + 'a '.repeat(200000),
     '\u0000', 'cat > \u0000', 'rm .omelette/\u0000x',
-  ]) {
-    for (const agent of [undefined, 'omelette-coder']) {
-      const r = fire(g, bashEvent(dir, command, agent), dir);
-      assert.equal(r.code, 0, `${JSON.stringify(command.slice(0, 20))}…(${command.length}) (${agent || 'main thread'}): ${r.err.slice(0, 200)}`);
-      assert.equal(r.err, '');
-    }
-  }
-  assert.ok(Date.now() - started < 20000, `took ${Date.now() - started} ms`);
+  ].flatMap((command) => [undefined, 'omelette-coder'].map((agent) => ({ command, agent })));
+  let cpuMs = 0;
+  fireAll(guard(), asked.map(({ command, agent }) => bashEvent(dir, command, agent)), dir).forEach((r, i) => {
+    const { command, agent } = asked[i];
+    assert.equal(r.code, 0, `${JSON.stringify(command.slice(0, 20))}…(${command.length}) (${agent || 'main thread'}): ${r.err.slice(0, 200)}`);
+    assert.equal(r.err, '');
+    cpuMs += r.cpuMs;
+  });
+  assert.ok(cpuMs < 20000, `took ${cpuMs} ms of CPU time`);
 });
 
 test('curated: a long word of closing parentheses costs milliseconds, as every other long word does (the guard runs before every tool call)', () => {
-  const g = guard();
   const dir = project();
-  for (const agent of [undefined, 'omelette-coder']) {
-    const command = `echo ${')'.repeat(40000)}x`;
-    const started = Date.now();
-    const r = fire(g, bashEvent(dir, command, agent), dir);
-    const ms = Date.now() - started;
+  const agents = [undefined, 'omelette-coder'];
+  fireAll(guard(), agents.map((agent) => bashEvent(dir, `echo ${')'.repeat(40000)}x`, agent)), dir).forEach((r, i) => {
     assert.equal(r.code, 0, r.err);
-    assert.ok(ms < 1000, `a 40 KB word of ")" took ${ms} ms (${agent || 'main thread'})`);
-  }
+    assert.ok(r.cpuMs < 1000, `a 40 KB word of ")" took ${r.cpuMs} ms of CPU time (${agents[i] || 'main thread'})`);
+  });
 });
 
 test('curated: the refusal is the whole of stderr, one line, with a long command behind the write', () => {
@@ -255,18 +239,6 @@ test('curated: the refusal is the whole of stderr, one line, with a long command
   assert.equal(r.out, '');
   assert.equal(r.err, `${BASH_CURATED('.omelette/backlog.md')}\n`);
 });
-
-/** Each row fired from `dir` for the main thread and a role nobody guards; `sentence` is the refusal of a row that names a file. */
-function rows(dir, list, sentence, { env, ...extra } = {}) {
-  const g = guard();
-  for (const [command, file] of list) {
-    for (const agent of [undefined, 'general-purpose']) {
-      const r = fire(g, { ...bashEvent(dir, command, agent), ...extra }, dir, env);
-      assert.equal(r.code, file === undefined ? 0 : 2, `${command} (${agent || 'main thread'}): ${r.err}`);
-      assert.equal(r.err.trim(), file === undefined ? '' : sentence(file), command);
-    }
-  }
-}
 
 test("curated: BSD sed's -I rewrites as -i does, for every caller and for the reviewer's fence (the debt plan's T5.1)", () => {
   const dir = project();
@@ -444,14 +416,14 @@ test('curated: a guard whose package has moved says nothing about it on a call t
   const path = join(gdir, 'omelette-guard.mjs');
   writeFileSync(path, renderHookFile(HOOK_FILES[0], '1.2.3', undefined, join(gdir, 'no-package-here')));
   const dir = project();
-  for (const command of ['echo x >> .omelette/ledger-x.md', 'cat .omelette/backlog.md', 'ls', 'git status']) {
-    for (const agent of [undefined, 'omelette-coder']) {
-      const r = fire(path, bashEvent(dir, command, agent), dir);
-      assert.equal(r.code, 0, command);
-      assert.equal(r.err, '', `${command}: no "cannot load" line for a call that never needed the register`);
-    }
-  }
-  for (const tool_name of ['Edit', 'NotebookEdit']) assert.equal(fire(path, { hook_event_name: 'PreToolUse', tool_name, cwd: dir, tool_input: { file_path: join(dir, '.omelette', 'backlog.md') } }, dir).err, '');
+  const events = [
+    ...['echo x >> .omelette/ledger-x.md', 'cat .omelette/backlog.md', 'ls', 'git status'].flatMap((command) => [undefined, 'omelette-coder'].map((agent) => bashEvent(dir, command, agent))),
+    ...['Edit', 'NotebookEdit'].map((tool_name) => ({ hook_event_name: 'PreToolUse', tool_name, cwd: dir, tool_input: { file_path: join(dir, '.omelette', 'backlog.md') } })),
+  ];
+  fireAll(path, events, dir).forEach((r, i) => {
+    assert.equal(r.code, 0, JSON.stringify(events[i].tool_input));
+    assert.equal(r.err, '', `${JSON.stringify(events[i].tool_input)}: no "cannot load" line for a call that never needed the register`);
+  });
 });
 
 test('curated: a project under the fleet home is not rooted at it — $OMELETTE_HOME is passed over as ~/.omelette is', () => {
@@ -463,12 +435,7 @@ test('curated: a project under the fleet home is not rooted at it — $OMELETTE_
   const proj = join(base, 'work', 'proj');
   mkdirSync(proj, { recursive: true });
   const env = { PATH: process.env.PATH, HOME: home, OMELETTE_HOME: join(base, '.omelette') };
-  for (const command of ['echo y > backlog.md', 'cd x && echo y > backlog.md', 'cat > .omelette/backlog.md']) {
-    for (const agent of EVERY_AGENT) {
-      const r = fire(g, bashEvent(proj, command, agent), proj, env);
-      assert.equal(r.code, 0, `${command} (${agent || 'main thread'}) under the fleet home: ${r.err}`);
-    }
-  }
+  rows(proj, [['echo y > backlog.md'], ['cd x && echo y > backlog.md'], ['cat > .omelette/backlog.md']], BASH_CURATED, { agents: EVERY_AGENT, env });
   // …while the same file is curated for a project that has its own `.omelette/`.
   // (1.8.0 release fix G9: a `cd` the guard can follow is resolved, so the row
   // goes where the backlog is; `cd x` now lands on proj/x/backlog.md, no curated file.)
