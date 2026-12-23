@@ -167,3 +167,27 @@ function nested(at, { file = false } = {}) {
 // ─── the sentence of a find that follows links ───────────────────────────────
 
 // ─── characters nobody sees ──────────────────────────────────────────────────
+
+test('a refusal shows the bidi, zero-width and tag characters of a path as escapes; a name in Cyrillic stays as it is', () => {
+  const root = fresh();
+  const own = join(root, 'own');
+  backlog(own);
+  const hidden = ['a\u202eb', 'z\u200bw', 'soft\u00ad', '\ufeffbom', 'tag\u{e0041}', 'esc\u001b[31m'];
+  const escaped = ['a\\u202eb', 'z\\u200bw', 'soft\\u00ad', '\\ufeffbom', 'tag\\u{e0041}', 'esc\\x1b[31m'];
+  for (const name of [...hidden, 'папка']) backlog(join(own, name));
+  const row = (name, shown) => [own, `rm '${name}/.omelette/backlog.md'`, BASH_CURATED(`${shown}/.omelette/backlog.md`)];
+  answers([...hidden.map((name, i) => row(name, escaped[i])), row('папка', 'папка')]);
+  answers([
+    [own, "git rm 'a\u202eb/.omelette/backlog.md'", GIT_CURATED('a\\u202eb/.omelette/backlog.md')],
+    [root, "rm -rf 'own/a\u202eb'", BASH_CURATED('own/a\\u202eb/.omelette/backlog.md')],
+    [own, "cd \"$d\" && rm -rf '.omelette/ledger-\u202e.md'", BASH_CURATED('ledger-\\u202e.md')], // the command's word, no file's
+  ]);
+  // A Write's refusal, and the name of the agent a command too deep to read is refused for: a process of its own.
+  const fire = (event) => {
+    const r = spawnSync(process.execPath, [GUARD], { input: JSON.stringify({ hook_event_name: 'PreToolUse', cwd: own, ...event }), encoding: 'utf8', env: ENV, timeout: 20000 });
+    assert.equal(r.status, 2, r.stderr);
+    return r.stderr;
+  };
+  assert.match(fire({ tool_name: 'Write', tool_input: { file_path: join(own, 'a\u202eb', '.omelette', 'backlog.md'), content: 'x' } }), /^a\\u202eb\/\.omelette\/backlog\.md is appended to/);
+  assert.match(fire({ tool_name: 'Bash', agent_type: 'x\u202ey', tool_input: { command: '$['.repeat(100000) } }), /^x\\u202ey: command too deep to read/);
+});

@@ -7318,11 +7318,14 @@ function writeIsAppend(cwd, filePath, content) {
   }
 }
 
-/** A path as a refusal names it: relative to the project root when it lies inside it, as given otherwise. */
+/**
+ * A path as a refusal and the touched record name it: relative to the project root when it lies inside it, as given
+ * otherwise; the characters nobody sees as escapes (cleanInvisible).
+ */
 function shown(cwd, path) {
-  if (!isAbsolute(path)) return clean(path);
+  if (!isAbsolute(path)) return cleanInvisible(path);
   const rel = relative(projectRoot(cwd).root, path);
-  return clean(rel && !isAbsolute(rel) && rel.split(sep)[0] !== '..' ? rel.split(sep).join('/') : path);
+  return cleanInvisible(rel && !isAbsolute(rel) && rel.split(sep)[0] !== '..' ? rel.split(sep).join('/') : path);
 }
 
 /**
@@ -7343,7 +7346,7 @@ function shown(cwd, path) {
 async function curatedRefusal(event, input, cwd) {
   if (event.tool_name === 'Bash') {
     const command = str(input.command);
-    const agent = str(event.agent_type, 'main thread');
+    const agent = cleanInvisible(str(event.agent_type, 'main thread'));
     let found;
     try { found = bashWrites(command, cwd); } catch (e) {
       if (e instanceof TooDeep) return TOO_DEEP(agent);
@@ -8503,7 +8506,7 @@ const NEWER_TITLE_MAX = 120;
  */
 const FORMAT_CHARS = /[\u{00ad}\u{061c}\u{180e}\u{200b}-\u{200f}\u{202a}-\u{202e}\u{2060}-\u{2064}\u{2066}-\u{2069}\u{feff}\u{fff9}-\u{fffb}\u{e0000}-\u{e007f}]/gu;
 
-/** A repository's text as the newer-handoff line shows it: clean()'s escapes, then FORMAT_CHARS as `\uNNNN`, or `\u{NNNNN}` above the BMP. */
+/** A repository's text as the newer-handoff line and a refusal show it: clean()'s escapes, then FORMAT_CHARS as `\uNNNN`, or `\u{NNNNN}` above the BMP. */
 const cleanInvisible = (text) => clean(text).replace(FORMAT_CHARS, (c) => {
   const cp = c.codePointAt(0);
   return cp > 0xffff ? `\\u{${cp.toString(16)}}` : `\\u${cp.toString(16).padStart(4, '0')}`;
@@ -8948,6 +8951,6 @@ try {
   const agent = str(event.agent_type);
   if (str(event.hook_event_name) === 'PreToolUse' && GUARDED_AGENTS.has(agent)) {
     process.exitCode = 2;
-    say(process.stderr, `${agent}: the guard failed on this call (${clean(firstLine((e && e.message) || e))}) — refused; report it\n`);
+    say(process.stderr, `${agent}: the guard failed on this call (${cleanInvisible(firstLine((e && e.message) || e))}) — refused; report it\n`);
   }
 }
