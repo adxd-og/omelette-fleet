@@ -48,8 +48,8 @@
  * caller's prompt and every file the model read — under
  * `<home>/logs/session/unified/` (2026-11-06, Vibe 3.1.0), a second copy of
  * the reviewed code outliving the call. `[session_logging] enabled = false`
- * stops it; what the home still gathers (vibe.log, the plugin store) is
- * trimmed by capVibeLogs. `HOME`, `VIBE_HOME`, `TMPDIR` and
+ * stops it. Vibe rotates its own vibe.log; capVibeLogs trims sessions, for a
+ * home whose logging switch did not hold. `HOME`, `VIBE_HOME`, `TMPDIR` and
  * `OMELETTE_FLEET_HOME` reach the child through `extraEnv`, each
  * `realpathSync`'d: Seatbelt (the repro wrapper) matches resolved paths, and
  * `/var/folders/…` is not `/private/var/folders/…`.
@@ -609,9 +609,9 @@ export const VIBE_LOGS_CAP = 8 * 1024 * 1024;
  * With session logging on, Vibe copies every session into
  * `<VIBE_HOME>/logs/session/unified/<session id>/` (measured 2026-11-06 on
  * 3.1.0: 132 KB for a one-step run, 16 MB for the 34-step replay). The homes
- * render it off; this stays as the bound on what still lands under `logs/`
- * (vibe.log, the plugin store, a home whose switch did not hold). While `logs/` holds more than
- * `maxBytes`, the oldest session directory goes, whole. Only sessions:
+ * render it off, and Vibe rotates `vibe.log` itself: this trim is for a home
+ * whose logging switch did not hold. While `logs/` holds more than `maxBytes`,
+ * the oldest session directory goes, whole. Only sessions:
  * `logs/session/plugins/` is Vibe's store of its bundled skills, written once
  * and so the oldest files there — trimming by file age would take it first.
  * A session whose newest entry is younger than `liveS` seconds may belong to a
