@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { partialMark } from '../core/partial.mjs';
 import { extractResult } from '../units/mistral/adapter.mjs';
 import { aggregate, blind, redact, redactionTerms, rubric, setFingerprint } from '../scripts/eval-blind.mjs';
 
@@ -214,6 +215,12 @@ function mistralAnswer(text, { model, cost, home, killed = false }) {
   };
   return extractResult({ stdout: text, stderr: '', code: 0, killed }, exp, { requested: model, timeoutS: 1500, wrapper, exportPath: `${home}/results/mistral/exports/2026-12-18T10-00-00-1-1.export.json` }).text;
 }
+
+// The panel of 1.19.0: suite R keeps an answer's own words, and the marker is the unit's.
+test('a partial answer of suite R does not name its CLI by the marker the unit appended', () => {
+  const lines = ['grok', 'gemini'].map((unit) => ({ suite: 'R', taskIds: ['q1'], arm: `${unit}:m`, unit, model: 'm', effort: 'high', run: 1, cli: 'c 1', ok: true, answer: `The model is Gemini 3.8 Flash.\n\n${partialMark(unit, 'exited', { code: 1 })}`, error: null }));
+  for (const { answer } of blind({ lines, seed: 1, terms: redactionTerms() }).blinded) assert.equal(answer, 'The model is Gemini 3.8 Flash.\n\n[partial]');
+});
 
 test('the footer the Mistral unit appends is cut from a blinded answer: two arms of the unit read the same, and like any other vendor\'s', () => {
   const said = 'lib/a.js:12 drops the last item.';

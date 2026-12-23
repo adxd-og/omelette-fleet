@@ -278,9 +278,9 @@ export function blind({ lines, seed, terms }) {
   order.forEach((idx, i) => {
     const l = ok[idx];
     const blindId = `b${String(i + 1).padStart(3, '0')}`;
-    const answer = cutSnapshotRoots(l.answer).replace(UNIT_FOOTER, '');
+    const answer = cutSnapshotRoots(l.answer).replace(UNIT_FOOTER, '').replace(PARTIAL_ALL, '[partial]');
     blinded.push({ blindId, suite: l.suite, taskIds: l.taskIds, answer: l.suite === 'V' ? redact(answer, masked) : answer });
-    // R is kept whole but for a snapshot's path and a unit's footer: its questions are about models, so masking their names would make the answers ungradable.
+    // R is kept whole but for a snapshot's path, a unit's footer and its partial marker, which names the CLI: its questions are about models, so masking their names would make the answers ungradable.
     blinds[blindId] = facts(l);
   });
   // A call that hit the quota keeps the runner's mark: the aggregate counts it apart, never as a call of its arm.
