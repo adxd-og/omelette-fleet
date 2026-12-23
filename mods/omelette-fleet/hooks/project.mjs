@@ -6,7 +6,7 @@
  * the role definitions — is looked up in that directory alone: each reader
  * walks projectDirs, nearest first. A role's definition and the handoff print
  * are the first directory's that has one; the guard runs the first copy that is
- * still as rendered; the compaction gate reads the ledgers of the nearest that holds one.
+ * still as rendered; the compaction gate reads the ledgers of the nearest that holds one of the session's own.
  * The walk goes up inside the start's own git work tree, below HOME, and
  * nowhere else. The rendered guard's own lookup differs: for what it curates
  * it takes every `.omelette/` from a cwd upward but the fleet home, eight at

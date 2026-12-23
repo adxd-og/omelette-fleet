@@ -1,8 +1,8 @@
 // The `$.state` contract of the fleet pane: `omelette-fleet.fleet`, the fleet
 // model of hooks/model.mjs (its JSDoc typedefs are these types), and
 // `omelette-fleet.handoffHold`, the compaction gate's hold (gate-tells): when
-// its first skip was, in milliseconds since the epoch, and how many skips it
-// made — 0 once it ended, `at` then the time it ended. It replaces 1.8.0's
+// the model was last told of it, in milliseconds since the epoch, and how many
+// skips it made — 0 once it ended, `at` then the time it ended. It replaces 1.8.0's
 // `handoffSkipAt`.
 
 export type FleetNode = {
@@ -47,7 +47,7 @@ export type FleetCounts = { day: string; refusals: { mod?: number; hook?: number
 /** `forgotten`: the agents dropped after their report or once the engine's list stopped naming them, newest last (a bare id from an older build). */
 export type FleetState = { nodes: FleetNode[]; history: FleetLink[]; usage: FleetUsage; now: number; isOpen: boolean; forgotten?: ({ id: string; role: string } | string)[]; counts?: FleetCounts }
 
-/** The compaction gate's hold: its first skip's time and its skips so far; `skips: 0` is no hold. */
+/** The compaction gate's hold: when the model was last told and the skips since a compaction last passed; `skips: 0` is no hold. */
 export type GateHold = { at: number; skips: number }
 
 declare module 'claude-code' {

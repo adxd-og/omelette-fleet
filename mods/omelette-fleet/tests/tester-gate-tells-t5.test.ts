@@ -2,10 +2,10 @@
  * omelette-fleet :: mods/omelette-fleet/tests/tester-gate-tells-t5.test.ts
  * Tester rows for gate-tells Task 5 (design B, the gate holds for three
  * requests at most): what the implementer's rows leave to a mutant — the
- * ten-minute edge to the millisecond and its anchor at the hold's FIRST skip,
+ * ten-minute edge to the millisecond and its anchor at the last note,
  * a clock stepped back, a stored value that is not a hold, a hold begun by an
- * automatic attempt and ended by a /compact, an instruction refused while an
- * expired hold is still stored.
+ * automatic attempt and ended by a /compact, an instruction refused while a
+ * hold is stored whose note is over ten minutes old.
  */
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
@@ -56,7 +56,7 @@ describe('tester gate-tells Task 5: the hold as sequences', () => {
 
   const count = (session: ReturnType<typeof mock.session>) => session.appended().length
 
-  test('the edge is the millisecond and the anchor is the first skip: at exactly ten minutes the hold still stands (a silent skip), one millisecond later it is over — a new hold, told again', GATE, async ($, on) => {
+  test('the edge is the millisecond and the anchor is the last note: at exactly ten minutes a skip is silent, one millisecond later the model is told again; the count goes on, and the fourth attempt passes', GATE, async ($, on) => {
     const session = mock.session(on)
     const w = world(on)
 
@@ -65,12 +65,12 @@ describe('tester gate-tells Task 5: the hold as sequences', () => {
     expect(await $.session.compact(compact('auto')), 'exactly ten minutes').toEqual({ skip: SKIP })
     expect(count(session), 'not told again').toBe(1)
     w.now = NOON + 10 * MIN + 1
-    expect(await $.session.compact(compact('auto')), 'a millisecond past, measured from the first skip and not the second').toEqual({ skip: SKIP })
-    expect(count(session), 'a new hold, told').toBe(2)
+    expect(await $.session.compact(compact('auto')), 'a millisecond past, measured from the note and not from the second skip').toEqual({ skip: SKIP })
+    expect(count(session), 'told again').toBe(2)
     w.now += MIN
-    expect(await $.session.compact(compact('auto')), 'the new hold\'s own second skip').toEqual({ skip: SKIP })
+    expect(await $.session.compact(compact('auto')), 'the fourth').toEqual(COMPACTED)
     expect(count(session)).toBe(2)
-    expect(w.compactions).toBe(0)
+    expect(w.compactions).toBe(1)
   })
 
   test('a clock stepped back inside a hold: the stored time is ahead of now and the hold stands — silent skips up to the third, the fourth passes (bounded by the count)', GATE, async ($, on) => {
@@ -134,7 +134,7 @@ describe('tester gate-tells Task 5: the hold as sequences', () => {
     expect(w.compactions).toBe(3)
   })
 
-  test('an instruction refused while an expired hold is still stored: the attempt passes and holds nothing; once the append is taken the next attempt is a full new hold — three skips, one telling', GATE, async ($, on) => {
+  test('an instruction refused while a hold with an old note is stored: the attempt passes and ends it; once the append is taken the next attempt is a full new hold — three skips, one telling', GATE, async ($, on) => {
     const w = world(on)
     const appended: unknown[] = []
     let isRefused = false

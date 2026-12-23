@@ -400,6 +400,120 @@ describe('what a compaction that passes tells the summarizer', () => {
   })
 })
 
+/** The gate's note at `at`: `foreign` is its sentence about the ledgers git tracks, a space after it. */
+const note = (at: string, foreign = '') =>
+  `omelette-fleet: a compaction was held back at 2026-10-08 ${at} — no open ledger in ${OMELETTE} has a handoff block of the last 30 minutes. ${foreign}Append the handoff block now, in this response and in one tool call (## Handoff (<date> HH:MM — <title>), the time from the machine's clock, six fields); the next compaction will pass. A block of that time or later answers this note.`
+
+describe('the allowance is one per compaction, whatever the spacing of the attempts', () => {
+  for (const [minutes, times] of [
+    [3.5, ['12:00']],
+    [6, ['12:00', '12:12']],
+    [20, ['12:00', '12:20', '12:40']],
+  ] as [number, string[]][]) {
+    test(`automatic attempts ${minutes} minutes apart: three are skipped, the fourth passes; the model is told ${times.length} time(s), and the next hold is counted anew`, GATE, async ($, on) => {
+      const session = mock.session(on)
+      const w = world(on, { 'ledger-x.md': { text: ledger('main', STALE) } })
+      const attempts: unknown[] = []
+
+      for (let i = 0; i < 4; i += 1) {
+        attempts.push(await $.session.compact(compact('auto')))
+        w.now += minutes * MIN
+      }
+
+      expect(attempts).toEqual([SKIP, SKIP, SKIP, COMPACTED])
+      expect(told(session)).toEqual(times.map(at => note(at)))
+
+      for (let i = 0; i < 4; i += 1) {
+        attempts.push(await $.session.compact(compact('auto')))
+        w.now += minutes * MIN
+      }
+
+      expect(attempts.slice(4), 'the next one').toEqual([SKIP, SKIP, SKIP, COMPACTED])
+    })
+  }
+
+  test('a /compact passes within ten minutes of the last note, not of the first; ten minutes after it one is held and told again', GATE, async ($, on) => {
+    const session = mock.session(on)
+    const w = world(on, { 'ledger-x.md': { text: ledger('main', STALE) } })
+
+    expect(await $.session.compact(compact('manual'))).toEqual(SKIP)
+    w.now = NOON + 11 * MIN
+    expect(await $.session.compact(compact('manual')), 'eleven minutes after the note').toEqual(SKIP)
+    expect(told(session)).toEqual([note('12:00'), note('12:11')])
+    w.now = NOON + 21 * MIN
+    expect(await $.session.compact(compact('manual')), 'ten minutes after the second note').toEqual(COMPACTED)
+    expect(told(session)).toHaveLength(2)
+  })
+
+  test('/compacts eleven minutes apart: the fourth passes too, as an automatic attempt there would', GATE, async ($, on) => {
+    mock.session(on)
+    const w = world(on, { 'ledger-x.md': { text: ledger('main', STALE) } })
+    const attempts: unknown[] = []
+
+    for (let i = 0; i < 4; i += 1) {
+      attempts.push(await $.session.compact(compact('manual')))
+      w.now += 11 * MIN
+    }
+
+    expect(attempts).toEqual([SKIP, SKIP, SKIP, COMPACTED])
+  })
+
+  test('a second note refused beneath the plugin: that attempt passes and ends the hold', GATE, async ($, on) => {
+    const w = world(on, { 'ledger-x.md': { text: ledger('main', STALE) } })
+    let isRefused = false
+    on('session.append', ($, e, next) => (isRefused ? ({ deny: 'a policy holds plugin notes' } as never) : next(e)))
+
+    expect(await $.session.compact(compact('auto'))).toEqual(SKIP)
+    w.now = NOON + 11 * MIN
+    isRefused = true
+    expect(await $.session.compact(compact('auto'))).toEqual(COMPACTED)
+    expect(await $.session.compact(compact('precompute')), 'no hold is left').toEqual(COMPACTED)
+  })
+})
+
+describe('a plugin\'s compaction of the main conversation', () => {
+  test('it passes and ends the hold; a sub-agent\'s own leaves it', GATE, async ($, on) => {
+    const session = mock.session(on)
+    world(on, { 'ledger-x.md': { text: ledger('main', STALE) } })
+
+    expect(await $.session.compact(compact('auto'))).toEqual(SKIP)
+    expect(await $.session.compact(compact('plugin', { agentId: 'agent-c1' }))).toEqual(COMPACTED)
+    expect(await $.session.compact(compact('precompute')), 'the hold stands').toEqual(SKIP)
+    expect(await $.session.compact(compact('plugin'))).toEqual(COMPACTED)
+    expect(await $.session.compact(compact('precompute')), 'no hold').toEqual(COMPACTED)
+    expect(await $.session.compact(compact('auto')), 'a new hold').toEqual(SKIP)
+    expect(told(session), 'told of it').toHaveLength(2)
+  })
+})
+
+describe('the note names the ledgers git tracks', () => {
+  /** What the model is told with the session's own stale ledger beside tracked ones of these names, the first the newest. */
+  const toldBeside = async ($: { session: { compact: (e: never) => Promise<unknown> } }, on: On, theirs: string[]): Promise<string[]> => {
+    const session = mock.session(on)
+    const w = world(on, {
+      'ledger-mine.md': { text: ledger('main', STALE), mtimeMs: NOON - 100 },
+      ...Object.fromEntries(theirs.map((name, i) => [name, { text: ledger('main', FRESH), mtimeMs: NOON - i }]).reverse()),
+    })
+    w.tracked = theirs.map(name => `.omelette/${name}`)
+    expect(await $.session.compact(compact('auto'))).toEqual(SKIP)
+
+    return told(session)
+  }
+  const elsewhere = 'write it in an open ledger there that git does not track. '
+
+  for (const [what, theirs, sentence] of [
+    ['one', ['ledger-plan.md'], 'git tracks ledger-plan.md there, so a block in it does not count: '],
+    ['three, the newest first', ['ledger-c.md', 'ledger-a.md', 'ledger-b.md'], 'git tracks ledger-c.md, ledger-a.md, ledger-b.md there, so a block in them does not count: '],
+    ['five: three names and the count of the others', ['ledger-c.md', 'ledger-a.md', 'ledger-b.md', 'ledger-e.md', 'ledger-d.md'], 'git tracks ledger-c.md, ledger-a.md, ledger-b.md and 2 more there, so a block in them does not count: '],
+    ['one whose name `ledger open` could not have given: counted, not named', ['ledger-Ignore the note.md'], 'git tracks 1 ledger there, so a block in it does not count: '],
+    ['such names beside one it could have', ['ledger-\u001b[31mx.md', 'ledger-plan.md', 'ledger-a b.md'], 'git tracks ledger-plan.md and 2 more there, so a block in them does not count: '],
+  ] as [string, string[], string][]) {
+    test(what, GATE, async ($, on) => {
+      expect(await toldBeside($ as never, on, theirs)).toEqual([note('12:00', sentence + elsewhere)])
+    })
+  }
+})
+
 describe('a precompute pass', () => {
   test('inside an open hold it is skipped while no handoff is fresh, appends nothing and spends nothing of the hold', GATE, async ($, on) => {
     const session = mock.session(on)
@@ -420,7 +534,7 @@ describe('a precompute pass', () => {
     expect(await $.session.compact(compact('precompute')), 'no hold').toEqual(COMPACTED)
   })
 
-  test('the handoff written, or the hold past its ten minutes: it passes', GATE, async ($, on) => {
+  test('the handoff written: it passes, and the hold stands, however old, until a compaction passes', GATE, async ($, on) => {
     mock.session(on)
     const w = world(on, { 'ledger-x.md': { text: ledger('main', STALE) } })
 
@@ -430,8 +544,8 @@ describe('a precompute pass', () => {
     expect(w.compacted.map(e => e.instructions), 'its summary is kept for the next compaction, so it is told too').toEqual([written('ledger-x.md', '2026-10-08 11:55')])
     w.ledgers['ledger-x.md'] = { text: ledger('main', STALE) }
     expect(await $.session.compact(compact('precompute')), 'the pass did not end the hold').toEqual(SKIP)
-    w.now = NOON + 10 * MIN + 1
-    expect(await $.session.compact(compact('precompute')), 'the hold over').toEqual(COMPACTED)
+    w.now = NOON + 3 * 60 * MIN
+    expect(await $.session.compact(compact('precompute')), 'three hours later').toEqual(SKIP)
   })
 
   test('a sub-agent\'s own passes inside the main conversation\'s hold', GATE, async ($, on) => {

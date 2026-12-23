@@ -107,9 +107,9 @@ describe('what the mutation check found unpinned', () => {
   const ledger = (branch: string) => `# ledger\nbranch: ${branch}\n\n## Handoff (2026-09-01 — old)\nnext: run npm test\n`
 
   /** The compaction gate's world: a disk (a path in `links` is listed as a link), the shell's directory and HOME; git knows the branch in `repo` alone. */
-  function gateOf(on: On, files: Record<string, string>, { cwd, root, home = HOME, repo, links = [] }: { cwd: string; root?: string; home?: string; repo?: string; links?: string[] }): void {
+  function gateOf(on: On, files: Record<string, string>, { cwd, root, home = HOME, fleetHome, repo, links = [] }: { cwd: string; root?: string; home?: string; fleetHome?: string; repo?: string; links?: string[] }): void {
     mock.clock(on, { now: Date.UTC(2026, 11, 22, 9, 0, 0) })
-    mock.env(on, { HOME: home, PATH: '/usr/bin' })
+    mock.env(on, { HOME: home, PATH: '/usr/bin', ...(fleetHome !== undefined && { OMELETTE_HOME: fleetHome }) })
     mock.session(on)
     on('session.cwd', () => ({ value: cwd }))
 
@@ -148,11 +148,29 @@ describe('what the mutation check found unpinned', () => {
     expect(await $.session.compact(compact)).toEqual(COMPACTED)
   })
 
-  // The walk stops below HOME; a session that stands in HOME itself still reads its own `.omelette/`, as before.
-  test('a session standing in HOME itself keeps its ledger: the compaction is held', GATE, async ($, on) => {
-    gateOf(on, { [`${HOME}/.omelette/ledger-x.md`]: ledger('main') }, { cwd: HOME })
+  // The fleet home is no project's `.omelette/`, as core/ledger.mjs reads it: a ledger left there holds nothing, wherever the session stands.
+  for (const [name, dir, env] of [
+    ['HOME, whose .omelette/ is the fleet home', HOME, {}],
+    ['HOME, written with a trailing slash', HOME, { home: `${HOME}/` }],
+    ['a directory whose .omelette/ OMELETTE_HOME names', WORK, { fleetHome: ` ${WORK}/.omelette/ ` }],
+  ] as [string, string, { home?: string; fleetHome?: string }][]) {
+    test(`a session standing in ${name}: a stale ledger there holds nothing`, GATE, async ($, on) => {
+      gateOf(on, { [`${dir}/.git/HEAD`]: 'ref', [`${dir}/.omelette/ledger-x.md`]: ledger('main') }, { cwd: dir, ...env })
+
+      expect(await $.session.compact(compact)).toEqual(COMPACTED)
+    })
+  }
+
+  test('OMELETTE_HOME elsewhere: a session standing in HOME keeps its ledger, and the compaction is held', GATE, async ($, on) => {
+    gateOf(on, { [`${HOME}/.omelette/ledger-x.md`]: ledger('main') }, { cwd: HOME, fleetHome: '/srv/fleet' })
 
     expect(await $.session.compact(compact)).toEqual(SKIP)
+  })
+
+  test('the shell in HOME, a stale ledger in the fleet home and the session\'s root a project: the project\'s fresh ledger decides', GATE, async ($, on) => {
+    gateOf(on, { [`${HOME}/.omelette/ledger-x.md`]: ledger('main'), [`${WORK}/.git/HEAD`]: 'ref', [`${WORK}/.omelette/ledger-y.md`]: fresh }, { cwd: HOME, root: WORK })
+
+    expect(await $.session.compact(compact)).toEqual(COMPACTED)
   })
 
   // Which one directory the gate reads. The fresh ledger is what tells: a backlog read for a ledger would hold.
@@ -242,6 +260,11 @@ describe('the walk of the fix round (rulings C1, C2)', () => {
         : ({ value: names.map(name => ({ name, kind: disk[`${dir}/${name}`] === undefined ? 'dir' : 'file', size: 1, mtimeMs: 0, isLink: false })) } as never)
     })
     on('process.run', ($, e) => {
+      // What git tracks: nothing.
+      if (e.argv.includes('ls-files')) {
+        return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      }
+
       const guard = String(e.argv[3])
       runs.push({ guard, cwd: JSON.parse(e.init?.stdin ?? '{}').cwd })
 

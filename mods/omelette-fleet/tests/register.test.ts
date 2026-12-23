@@ -3008,7 +3008,7 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     expect(told(session)).toEqual([`user: ${tell()}`, `user: ${tell()}`])
   })
 
-  test('gate-tells B: a hold lasts ten minutes from its first skip — at 9 min 59 s an automatic attempt is skipped untold; at 10 min 1 s the hold is over and the attempt opens a new one, skipped and told again', GATE, async ($, on) => {
+  test('gate-tells B: the model is told again ten minutes after the last note — at 9 min 59 s an automatic attempt is skipped untold, at 10 min 1 s it is skipped and told; the hold goes on, and the fourth attempt passes', GATE, async ($, on) => {
     const clock = mock.clock(on, { now: NOON })
     const session = mock.session(on)
     engine(on, { ledgers: { 'ledger-x.md': STALE_LEDGER } })
@@ -3018,13 +3018,13 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     expect(await $.session.compact(compact('auto')), 'inside the ten minutes').toEqual({ skip: SKIP })
     expect(told(session)).toEqual([`user: ${tell()}`])
     await clock.advance(2000)
-    expect(await $.session.compact(compact('auto')), 'past them: a new hold').toEqual({ skip: SKIP })
+    expect(await $.session.compact(compact('auto')), 'past them').toEqual({ skip: SKIP })
     expect(told(session)).toEqual([`user: ${tell()}`, `user: ${tell(NOON + 10 * MIN)}`])
-    expect(await $.session.compact(compact('auto')), 'the new hold\'s second skip').toEqual({ skip: SKIP })
+    expect(await $.session.compact(compact('auto')), 'the fourth').toEqual(COMPACTED)
     expect(told(session)).toEqual([`user: ${tell()}`, `user: ${tell(NOON + 10 * MIN)}`])
   })
 
-  test('gate-tells B: a hold eleven minutes old gives no pass: the attempt skips and the instruction is appended again — a /compact after a /compact\'s hold, an automatic compaction after that one\'s', GATE, async ($, on) => {
+  test('gate-tells B: a note eleven minutes old gives a /compact no pass: the attempt skips and the instruction is appended again, and so does an automatic one eleven minutes later, the third', GATE, async ($, on) => {
     const clock = mock.clock(on, { now: NOON })
     const session = mock.session(on)
     const spy = engine(on, { ledgers: { 'ledger-x.md': STALE_LEDGER } })

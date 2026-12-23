@@ -9,7 +9,7 @@
  * `$` is always spelled `$.noun.method(...)` literally: the engine scans the
  * source and refuses a call it did not see.
  */
-import { absolutePath } from './guard.mjs';
+import { absolutePath, fleetHomeOf } from './guard.mjs';
 import { projectDirs, sessionRoot, trimmed } from './project.mjs';
 import { clean } from './text.mjs';
 
@@ -216,10 +216,14 @@ function branchAsker($, cwd, isSilent) {
 /**
  * Where a session in `cwd` may keep ledgers, nearest first: the directories
  * from the cwd upward, then from the session's root (projectDirs), a HOME the
- * session stands in included.
+ * session stands in included; without the one whose `.omelette/` is the fleet
+ * home, the operator's and no project's, as core/ledger.mjs's isFleetHome has
+ * it. That one compares real paths; here they are compared as text.
  */
 async function ledgerDirs($, cwd) {
-  return projectDirs($, [cwd, await sessionRoot($)], { withHome: true });
+  const dirs = await projectDirs($, [cwd, await sessionRoot($)], { withHome: true });
+  const home = await fleetHomeOf($).catch(() => undefined);
+  return dirs.filter((dir) => home === undefined || `${trimmed(dir)}/.omelette` !== trimmed(home));
 }
 
 /** The regular files of `root`'s `.omelette/` whose name `names` matches: a link or a directory is not one, and a listing that fails holds none. */
@@ -230,20 +234,31 @@ async function omeletteFiles($, root, names) {
 
 /**
  * The nearest of a session's directories (ledgerDirs) whose `.omelette/` holds
- * a file `names` matches (omeletteFiles), with those files; none when no
- * directory does.
+ * a file `names` matches (omeletteFiles) that is the session's `own`, with the
+ * `foreign` ones beside them, which git tracks and are the repository's
+ * (trackedNames, one git run per directory that holds any). With no such
+ * directory, the nearest that holds any; none when none does. A git that gives
+ * no answer tracks nothing (`isSilent`), so the directory it was asked in is
+ * the one taken and git is asked in no other.
  */
 async function nearestHolding($, cwd, names) {
+  let nearest;
   for (const root of await ledgerDirs($, cwd)) {
     const files = await omeletteFiles($, root, names);
-    if (files.length > 0) return { root, files };
+    if (files.length === 0) continue;
+    const tracked = await trackedNames($, root);
+    const isForeign = ({ name }) => tracked !== undefined && isTracked(tracked, name);
+    const holding = { root, own: files.filter((file) => !isForeign(file)), foreign: files.filter(isForeign), isSilent: tracked === undefined };
+    if (holding.own.length > 0) return holding;
+    nearest ??= holding;
   }
-  return undefined;
+  return nearest;
 }
 
 /**
  * The project a session in `cwd` has its handoff printed for: the nearest of
- * its directories whose `.omelette/` holds a PROJECT_FILE, or none.
+ * its directories whose `.omelette/` holds a PROJECT_FILE of the session's own,
+ * else the nearest that holds any, or none (nearestHolding).
  * @param {any} $ the engine interface
  * @param {string | undefined} cwd the session's directory, absolute
  * @returns {Promise<string | undefined>}
@@ -252,12 +267,15 @@ export async function ledgerProject($, cwd) {
   return (await nearestHolding($, cwd, PROJECT_FILE))?.root;
 }
 
+/** The newest by mtime first. */
+const byNewest = (a, b) => b.mtimeMs - a.mtimeMs;
+
 /**
  * What the compaction gate reads of the one project it looks at: the nearest of
- * the session's directories whose `.omelette/` holds a ledger, open or closed (a
- * backlog or a register alone is passed over, unlike for the print). A ledger
- * git tracks is the repository's, not the session's, and is not read
- * (trackedNames, one git run). The others are read newest first by mtime,
+ * the session's directories whose `.omelette/` holds a ledger of its own, open
+ * or closed (nearestHolding; a backlog or a register alone is passed over,
+ * unlike for the print). A ledger git tracks is the repository's, is not read
+ * and is only named (`foreign`). The others are read newest first by mtime,
  * LEDGERS_READ of them at most, up to the first that is open with a fresh last
  * handoff (`fresh`: its name and its heading's stamp). A stale one matters only
  * for `hasOpen`, so git is asked about it until one open ledger is known. A git
@@ -269,16 +287,15 @@ export async function ledgerProject($, cwd) {
  * @param {any} $ the engine interface
  * @param {string | undefined} cwd the session's directory, absolute
  * @param {number} now milliseconds since the epoch
- * @returns {Promise<{ dir?: string, hasOpen: boolean, fresh?: { name: string, stamp: string } }>} `dir`: the `.omelette/` read, none when no directory holds a ledger
+ * @returns {Promise<{ dir?: string, hasOpen: boolean, foreign?: string[], fresh?: { name: string, stamp: string } }>} `dir`: the `.omelette/` read, none when no directory holds a ledger; `foreign`: the ledgers git tracks there, the newest first
  */
 export async function gateReading($, cwd, now) {
   const project = await nearestHolding($, cwd, LEDGER_FILE);
   if (!project) return { hasOpen: false };
   const dir = `${trimmed(project.root)}/.omelette`;
-  const tracked = await trackedNames($, project.root);
-  const isThere = branchAsker($, project.root, tracked === undefined);
-  const own = project.files.filter(({ name }) => tracked === undefined || !isTracked(tracked, name));
-  const newest = own.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, LEDGERS_READ);
+  const foreign = project.foreign.sort(byNewest).map(({ name }) => name);
+  const isThere = branchAsker($, project.root, project.isSilent);
+  const newest = project.own.sort(byNewest).slice(0, LEDGERS_READ);
   let hasOpen = false;
   for (const { name, size } of newest) {
     let text = '';
@@ -294,9 +311,9 @@ export async function gateReading($, cwd, now) {
     const branch = branchToAsk(text);
     if (branch !== null && !(await isThere(branch))) continue;
     hasOpen = true;
-    if (isFresh) return { dir, hasOpen, fresh: { name, stamp: stampText(text) } };
+    if (isFresh) return { dir, hasOpen, foreign, fresh: { name, stamp: stampText(text) } };
   }
-  return { dir, hasOpen };
+  return { dir, hasOpen, foreign };
 }
 
 /** The date of `text`'s last handoff heading, its HH:MM and its `Z` where it has them, rebuilt from their digits: nothing else of the heading, the seconds included. */
@@ -312,26 +329,44 @@ function localStamp(at) {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
 }
 
+/** The file name `omelette-fleet ledger open` writes: `ledger-<core's PLAN_NAME>.md`, no blank in it. Any other is free text of whoever made the file. */
+const LEDGER_NAME = /^ledger-[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md$/;
+
+/** How many of the ledgers git tracks the note names. */
+const FOREIGN_NAMED = 3;
+
 /**
- * What the first skip of a hold hands the model: when the compaction was held
- * and which `.omelette/` was read, so a block written since is known to answer it.
- * @param {number} at the hold's time
+ * The note's sentence about the ledgers git tracks, a blank after it; '' for
+ * none. A cloned repository chose their names, so one is named only where
+ * `ledger open` could have given it (LEDGER_NAME); the others are counted.
+ */
+function foreignSentence(foreign) {
+  if (foreign.length === 0) return '';
+  const named = foreign.filter((name) => LEDGER_NAME.test(name)).slice(0, FOREIGN_NAMED);
+  const rest = foreign.length - named.length;
+  const others = named.length > 0 ? ` and ${rest} more` : `${rest} ${rest === 1 ? 'ledger' : 'ledgers'}`;
+  const names = `${named.join(', ')}${rest > 0 ? others : ''}`;
+  return `git tracks ${names} there, so a block in ${foreign.length === 1 ? 'it' : 'them'} does not count: write it in an open ledger there that git does not track. `;
+}
+
+/**
+ * What a skip hands the model: when the compaction was held, which `.omelette/`
+ * was read and which ledgers there do not count, so a block goes where the gate
+ * finds it and one written since is known to answer the note.
+ * @param {number} at when the compaction was held
  * @param {string} dir the `.omelette/` gateReading read
+ * @param {readonly string[]} foreign the ledgers there that git tracks
  * @returns {string}
  */
-export const heldNote = (at, dir) =>
-  `omelette-fleet: a compaction was held back at ${localStamp(at)} — no open ledger in ${clean(dir)} has a handoff block of the last 30 minutes. Append the handoff block now, in this response and in one tool call (## Handoff (<date> HH:MM — <title>), the time from the machine's clock, six fields); the next compaction will pass. A block of that time or later answers this note.`;
-
-/** The file name `omelette-fleet ledger open` writes: `ledger-<core's PLAN_NAME>.md`, no blank in it. */
-const LEDGER_NAME = /^ledger-[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md$/;
+export const heldNote = (at, dir, foreign) =>
+  `omelette-fleet: a compaction was held back at ${localStamp(at)} — no open ledger in ${clean(dir)} has a handoff block of the last 30 minutes. ${foreignSentence(foreign)}Append the handoff block now, in this response and in one tool call (## Handoff (<date> HH:MM — <title>), the time from the machine's clock, six fields); the next compaction will pass. A block of that time or later answers this note.`;
 
 /**
  * The summarizer's instructions for a compaction that passes on a fresh
  * handoff: those it came with, unchanged and first, then that the block is
  * written and an earlier heldNote answered. Of the ledger, which a cloned
  * repository may have brought, only its heading's stamp and its file name, and
- * the name only where it is one `ledger open` could have given: any other is
- * free text of the repository's author.
+ * the name only where it is one `ledger open` could have given (LEDGER_NAME).
  * @param {string | undefined} instructions
  * @param {{ name: string, stamp: string }} fresh gateReading's
  * @returns {string}

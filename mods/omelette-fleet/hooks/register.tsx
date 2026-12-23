@@ -16,9 +16,9 @@
  * what the session is
  * sent: the rendered guard's print as a SessionStart context entry, when the
  * settings hook's own is not there already; and, with `handoffGate` on, a
- * compaction is held while the nearest project of the session's that holds a ledger has open ledgers and no
- * fresh handoff in any of them, three requests at most in a hold of ten
- * minutes, the model told once per hold by a row of the conversation; an
+ * compaction is held while the nearest directory with a ledger of the session's own has open ledgers and no
+ * fresh handoff in any of them, three times at most until one passes, the
+ * model told by a row of the conversation, again after ten minutes; an
  * automatic one between turns is not. One that passes on a fresh handoff tells
  * the summarizer that the block is written.
  *
@@ -42,17 +42,17 @@ import { subjectOf } from './text.mjs'
 const PANE = 'omelette-fleet'
 const TITLE = 'Fleet'
 const fleet = { plugin: 'omelette-fleet', key: 'fleet' } as const
-/** The handoff gate's hold (gate-tells B): when its first skip was and how many skips it made; `skips: 0` once it ended. */
+/** The handoff gate's hold (gate-tells B): when the model was last told of it and how many skips it made; `skips: 0` once it ended. */
 const handoffHold = { plugin: 'omelette-fleet', key: 'handoffHold' } as const
 
 /**
- * The handoff gate's skip, the notice it reads as; how long a hold lasts from
- * its first skip; how many skips a hold makes at most for an automatic
- * compaction (a `/compact` makes one).
+ * The handoff gate's skip, the notice it reads as; how long after the model was
+ * told a `/compact` passes and the model is not told again; how many skips a
+ * hold makes at most.
  */
 const GATE_SKIP = 'no handoff in the last 30 minutes: write one, then compact again'
 const GATE_PASS_MS = 10 * 60 * 1000
-const GATE_AUTO_SKIPS = 3
+const GATE_MAX_SKIPS = 3
 
 /**
  * The pane's tick while it is open: every 250 ms while an agent or a unit runs
@@ -734,64 +734,69 @@ const isBetweenTurns = async ($: EngineInterface): Promise<boolean> =>
       )
     : mainTurn === null
 
-/** The hold `stored` keeps while it is open: GATE_PASS_MS from its first skip, unless a pass ended it. */
-const openHold = (stored: GateHold | undefined, now: number): GateHold | undefined =>
-  stored !== undefined && now - stored.at <= GATE_PASS_MS ? stored : undefined
-
 /** What the gate answers: `skip` holds the compaction; `fresh` is the handoff one that passes stands on; neither, it passes as it came. */
 type GateAnswer = { readonly skip?: string; readonly fresh?: { readonly name: string; readonly stamp: string } }
+
+/** Ends `hold`, where one is open: a compaction passes. */
+const endHold = async ($: EngineInterface, hold: GateHold | undefined, now: number): Promise<void> => {
+  if (hold !== undefined) {
+    await $.state.set(handoffHold, { at: now, skips: 0 })
+  }
+}
 
 /**
  * The handoff gate's answer to a manual or automatic compaction of the main
  * conversation. One with a fresh handoff in an open ledger passes on it
- * (handoff.mjs, gateReading). A hold lasts GATE_PASS_MS from its first skip; an
- * older one is over and counts for nothing, so the next attempt opens a new
- * hold. Inside a hold an automatic compaction is skipped until the hold has
- * made GATE_AUTO_SKIPS skips, and a `/compact` is not skipped again. Whatever
- * the hold, an attempt passes when no ledger is open, when it is automatic and
- * between turns (nobody is there to write a handoff; whoever types a `/compact`
- * is) or when the context leaves no room (hasRoom). A pass ends the hold. The
- * first skip of a hold tells the model (tellModel) before the hold is written:
- * a model not told is not held.
+ * (handoff.mjs, gateReading). Whatever the hold, one passes when no ledger is
+ * open, when it is automatic and between turns (nobody is there to write a
+ * handoff; whoever types a `/compact` is) or when the context leaves no room
+ * (hasRoom). For any other the hold decides: `skips` since a compaction last
+ * passed, which no time ends, and `at`, when the model was last told.
+ *
+ *   skips   told          automatic               /compact
+ *   0       -             skip, tell              skip, tell
+ *   1, 2    <= 10 min     skip                    pass
+ *   1, 2    longer ago    skip, tell again        skip, tell again
+ *   3       any           pass                    pass
+ *
+ * A skip adds one to `skips`; one that tells sets `at`. A pass sets `skips` to
+ * 0. So the fourth attempt passes at the latest, however far apart they come.
+ * The model is told (tellModel) before the hold is written, and a skip that
+ * should tell and cannot is a pass: a model not told is not held. A precompute
+ * pass reads the hold and changes nothing (precomputeAnswer).
  */
 const gateAnswer = async ($: EngineInterface, isAuto: boolean): Promise<GateAnswer> => {
   const now = await $.clock.now()
-  const { dir, hasOpen, fresh } = await gateReading($, await $.session.cwd().catch(() => undefined), now)
-  const stored = holdOf((await $.state.get(handoffHold)).value)
-  const hold = openHold(stored, now)
-  const isSpent = hold !== undefined && hold.skips >= (isAuto ? GATE_AUTO_SKIPS : 1)
+  const { dir, hasOpen, foreign = [], fresh } = await gateReading($, await $.session.cwd().catch(() => undefined), now)
+  const hold = holdOf((await $.state.get(handoffHold)).value)
+  const isToldLately = hold !== undefined && now - hold.at <= GATE_PASS_MS
+  const isSpent = hold !== undefined && (hold.skips >= GATE_MAX_SKIPS || (!isAuto && isToldLately))
+  const isPassed = fresh !== undefined || dir === undefined || !hasOpen || isSpent || (isAuto && (await isBetweenTurns($))) || !(await hasRoom($))
 
-  if (fresh !== undefined || dir === undefined || !hasOpen || isSpent || (isAuto && (await isBetweenTurns($))) || !(await hasRoom($))) {
-    if (stored !== undefined) {
-      await $.state.set(handoffHold, { at: now, skips: 0 })
-    }
+  if (isPassed || !(isToldLately || (await tellModel($, heldNote(now, dir, foreign))))) {
+    await endHold($, hold, now)
 
     return { fresh }
   }
 
-  if (hold === undefined && !(await tellModel($, heldNote(now, dir)))) {
-    return {}
-  }
-
-  await $.state.set(handoffHold, { at: hold?.at ?? now, skips: (hold?.skips ?? 0) + 1 })
+  await $.state.set(handoffHold, { at: isToldLately ? hold.at : now, skips: (hold?.skips ?? 0) + 1 })
 
   return { skip: GATE_SKIP }
 }
 
 /**
  * The handoff gate's answer to a precompute pass of the main conversation,
- * whose summary is kept for the next compaction: held while a hold is open and
- * no handoff is fresh, since a summary made before the block is written would
- * list it as owed. It tells nobody and leaves the hold as it is.
+ * whose summary is kept for the next compaction: held from a hold's first skip
+ * until a compaction passes, however long that is, while no handoff is fresh,
+ * since a summary made before the block is written would list it as owed. It
+ * tells nobody and leaves the hold as it is.
  */
 const precomputeAnswer = async ($: EngineInterface): Promise<GateAnswer> => {
-  const now = await $.clock.now()
-
-  if (openHold(holdOf((await $.state.get(handoffHold)).value), now) === undefined) {
+  if (holdOf((await $.state.get(handoffHold)).value) === undefined) {
     return {}
   }
 
-  const { fresh } = await gateReading($, await $.session.cwd().catch(() => undefined), now)
+  const { fresh } = await gateReading($, await $.session.cwd().catch(() => undefined), await $.clock.now())
 
   // Its summary is kept for the next compaction, so it too is told that the block is written.
   return fresh === undefined ? { skip: GATE_SKIP } : { fresh }
@@ -992,15 +997,22 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   // The handoff gate, off by default. A manual or automatic compaction of the main conversation is held while the nearest
-  // project of the session's that holds a ledger has an open one and no open one has a handoff of the last 30 minutes. It
+  // directory with a ledger of the session's own has an open one and no open one has a handoff of the last 30 minutes. It
   // passes once the hold is spent, when the context has no room left and, an automatic one, between turns (gateAnswer). One
   // that passes on a fresh handoff tells the summarizer that the block is written; any other keeps its own instructions. A
   // precompute pass is held only inside an open hold (precomputeAnswer). A sub-agent's own compaction and a plugin's always
-  // pass, and so does everything when the gate fails or is off.
+  // pass, and so does everything when the gate fails or is off; a plugin's of the main conversation ends the hold, as any
+  // compaction that passes.
   on('session.compact', async ($, e, next) => {
     const isGated = e.trigger === 'manual' || e.trigger === 'auto' || e.trigger === 'precompute'
 
-    if (options.handoffGate !== true || !isGated || e.agentId !== undefined) {
+    if (options.handoffGate !== true || e.agentId !== undefined) {
+      return next(e)
+    }
+
+    if (!isGated) {
+      await endHold($, holdOf((await $.state.get(handoffHold)).value), await $.clock.now()).catch(() => undefined)
+
       return next(e)
     }
 

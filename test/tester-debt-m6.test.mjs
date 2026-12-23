@@ -49,7 +49,7 @@ test('the shell in a subdirectory: the tracked names are the project\'s, so its 
   assert.equal(git(root, ['add', '-f', '.omelette']).status, 0);
   const read = () => gateReading(realEngine(root), join(root, 'src'), Date.now());
 
-  assert.deepEqual(await read(), { dir: `${root}/.omelette`, hasOpen: false });
+  assert.deepEqual(await read(), { dir: `${root}/.omelette`, hasOpen: false, foreign: ['ledger-theirs.md'] });
   writeFileSync(join(root, '.omelette', 'ledger-mine.md'), STALE);
   assert.equal((await read()).hasOpen, true);
 });

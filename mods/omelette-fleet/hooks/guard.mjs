@@ -163,7 +163,7 @@ export function absolutePath(path) {
  * @param {any} $ the engine interface
  * @returns {Promise<string | undefined>}
  */
-async function fleetHomeOf($) {
+export async function fleetHomeOf($) {
   const own = String((await $.env.get('OMELETTE_HOME')) ?? '').trim();
   if (own) return own.startsWith('/') ? own : undefined;
   const home = await $.env.get('HOME');

@@ -32,7 +32,7 @@ const gitFileIn = (dir: string) => ({ [`${dir}/.git`]: 'gitdir: /elsewhere' })
 const definition = (role: string, model: string, effort = 'xhigh') => ['---', `name: ${role}`, `model: ${model}`, `effort: ${effort}`, '---', '', 'body', ''].join('\n')
 
 type Files = Record<string, string>
-type Seen = { runs: { argv: readonly string[]; stdin: Record<string, unknown> }[]; logs: string[]; toasts: string[]; models: (string | undefined)[]; tools: number }
+type Seen = { runs: { argv: readonly string[]; stdin: Record<string, unknown> }[]; /** Where git was asked what it tracks. */ lists: unknown[]; logs: string[]; toasts: string[]; models: (string | undefined)[]; tools: number }
 
 type World = {
   /** The disk, by path: a test rewrites a file by assigning it. */
@@ -47,13 +47,15 @@ type World = {
   changed?: readonly string[]
   /** The paths a listing says are links. */
   links?: readonly string[]
+  /** What git tracks under `.omelette/`, by the directory it is asked in ('rejects': no answer there); left out, nothing. */
+  tracked?: Record<string, string[] | 'rejects'>
   /** What the engine runs a spawn on; left out, the model it was given, else `claude-opus-5-6`. */
   runsOn?: (model: string | undefined, n: number) => string
 }
 
 /** The engine beneath the mod: a disk in memory, the shell's directory, the guard's runs, the spawns and the toasts. */
-function engineOf(on: On, { files, cwd, root, ran = { exitCode: 0 }, changed = [], links = [], runsOn = model => model ?? 'claude-opus-5-6' }: World): Seen {
-  const seen: Seen = { runs: [], logs: [], toasts: [], models: [], tools: 0 }
+function engineOf(on: On, { files, cwd, root, ran = { exitCode: 0 }, changed = [], links = [], tracked = {}, runsOn = model => model ?? 'claude-opus-5-6' }: World): Seen {
+  const seen: Seen = { runs: [], lists: [], logs: [], toasts: [], models: [], tools: 0 }
   const under = (dir: string) => Object.keys(files).filter(path => path.startsWith(`${dir}/`))
   const absent = (path: string) => ({ deny: `ENOENT: ${path}` }) as never
 
@@ -82,9 +84,13 @@ function engineOf(on: On, { files, cwd, root, ran = { exitCode: 0 }, changed = [
       : ({ value: names.map(name => ({ name, kind: files[`${dir}/${name}`] === undefined ? 'dir' : 'file', size: 1, mtimeMs: NOW, isLink: links.includes(`${dir}/${name}`) })) } as never)
   })
   on('process.run', ($, e) => {
-    // The gate's first question: git tracks nothing here.
     if (e.argv.includes('ls-files')) {
-      return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      seen.lists.push(e.init?.cwd)
+      const names = tracked[String(e.init?.cwd)] ?? []
+
+      return names === 'rejects'
+        ? ({ deny: 'still running after 2000 ms' } as never)
+        : { value: { exitCode: 0, stdout: names.map(name => `.omelette/${name}\0`).join(''), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
 
     seen.runs.push({ argv: e.argv, stdin: JSON.parse(e.init?.stdin ?? 'null') })
@@ -351,6 +357,83 @@ describe('the ledgers from a subdirectory', () => {
     expect(await $.classic.SessionStart({ source: 'compact', cwd: SUB } as never)).toEqual({ additionalContext: [print] })
     expect(seen.runs.map(run => run.stdin.cwd)).toEqual([WORK])
   })
+})
+
+describe('a directory whose ledgers are all git\'s is passed over', () => {
+  const GATE = { options: { handoffGate: true } }
+  const COMPACTED = { messages: [{ role: 'user' as const, text: 'the summary', toolUses: [] }] }
+  const SKIP = { skip: 'no handoff in the last 30 minutes: write one, then compact again' }
+  const STALE = '# ledger\nbranch: main\n\n## Handoff (2026-09-01 — old)\nnext: run npm test\n'
+  const FRESH = '# ledger\nbranch: main\n\n## Handoff (2026-12-22T09:00Z — now)\nnext: run npm test\n'
+  const compact = { trigger: 'auto', messages: [{ role: 'user', text: 'Implement Task 2', toolUses: [] }] } as never
+  /** A clone inside the session's project, which tracks `ledger-theirs.md`; the shell stands in it, the session's root is WORK. */
+  const VENDOR = `${WORK}/vendor`
+  const nested = (theirs: string, mine: string, more: Files = {}): World => ({
+    files: { ...gitIn(WORK), ...gitIn(VENDOR), [`${VENDOR}/.omelette/ledger-theirs.md`]: theirs, [`${WORK}/.omelette/ledger-x.md`]: mine, ...more },
+    cwd: VENDOR,
+    root: WORK,
+    tracked: { [VENDOR]: ['ledger-theirs.md'] },
+  })
+
+  for (const [name, theirs] of [['stale', STALE], ['fresh', FRESH]] as const) {
+    test(`the shell in a nested clone that tracks a ${name} ledger: the session's own stale one holds, and the note names its directory`, GATE, async ($, on) => {
+      const session = mock.session(on)
+      on('session.compact', () => COMPACTED)
+      const seen = engineOf(on, nested(theirs, STALE))
+
+      expect(await $.session.compact(compact)).toEqual(SKIP)
+      expect(seen.lists, 'git is asked once in each').toEqual([VENDOR, WORK])
+      const text = String(session.appended()[0]?.message.content[0]?.text)
+      expect(text.includes(`no open ledger in ${WORK}/.omelette has`)).toBe(true)
+      expect(text.includes('git tracks'), 'the clone\'s ledger is not in that directory').toBe(false)
+    })
+  }
+
+  test('the nested clone holds a ledger of the session\'s too: it decides, and git is not asked about the outer one', GATE, async ($, on) => {
+    mock.session(on)
+    on('session.compact', () => COMPACTED)
+    const seen = engineOf(on, nested(STALE, STALE, { [`${VENDOR}/.omelette/ledger-mine.md`]: FRESH }))
+
+    expect(await $.session.compact(compact)).toEqual(COMPACTED)
+    expect(seen.lists).toEqual([VENDOR])
+  })
+
+  test('every directory\'s ledgers are git\'s: the compaction passes, nothing told', GATE, async ($, on) => {
+    const session = mock.session(on)
+    on('session.compact', () => COMPACTED)
+    const world = nested(STALE, STALE)
+    engineOf(on, { ...world, tracked: { ...world.tracked, [WORK]: ['ledger-x.md'] } })
+
+    expect(await $.session.compact(compact)).toEqual(COMPACTED)
+    expect(session.appended()).toEqual([])
+  })
+
+  test('a git with no answer in the nested clone tracks nothing and is not asked again: that directory decides', GATE, async ($, on) => {
+    mock.session(on)
+    on('session.compact', () => COMPACTED)
+    const seen = engineOf(on, { ...nested(FRESH, STALE), tracked: { [VENDOR]: 'rejects' } })
+
+    expect(await $.session.compact(compact)).toEqual(COMPACTED)
+    expect(seen.lists).toEqual([VENDOR])
+  })
+
+  for (const file of ['ledger-theirs.md', 'backlog.md', 'decisions.md']) {
+    test(`the print: a nested clone that tracks ${file} is passed over for the project; with nothing of the session's own anywhere it is the nearest again`, async ($, on) => {
+      // Below the clone's root: the directory the print falls back to is not the shell's own.
+      const below = VENDOR + '/src'
+      const files: Files = { ...gitIn(WORK), ...gitIn(VENDOR), [guardIn(WORK)]: 'guard', ...recorded(WORK), [`${VENDOR}/.omelette/${file}`]: STALE, [`${WORK}/.omelette/ledger-x.md`]: STALE }
+      const tracked: Record<string, string[]> = { [VENDOR]: [file] }
+      const seen = engineOf(on, { files, cwd: below, root: WORK, tracked })
+      on('classic.SessionStart', () => ({}))
+
+      await $.classic.SessionStart({ source: 'compact', cwd: below } as never)
+      expect(seen.runs.map(run => run.stdin.cwd)).toEqual([WORK])
+
+      tracked[WORK] = ['ledger-x.md']
+      await $.classic.SessionStart({ source: 'compact', cwd: below } as never)
+      expect(seen.runs.map(run => run.stdin.cwd)).toEqual([WORK, VENDOR])
+    })
+  }
 })
 
 describe('which .omelette/ the handoff is printed from', () => {
