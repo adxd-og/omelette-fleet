@@ -190,7 +190,7 @@ test('a glob pathspec takes what lies under the directory git runs in: a curated
   answers(globs.map((command) => [b, command, BASH_CURATED('.omelette/backlog.md')]));
   // A full path, or one that goes up, reaches the other directories (run on 2.38.1 and 2.54).
   const out = [`${b}/.omelette/*`, `${outer}/*`, '../pkg-b/.omelette/*', '../*/.omelette/*.md'];
-  answers(["git clean -fdx -- ~/'x/.omelette/*'", 'git stash push -a -- "$D/*"'].map((command) => [a, command, BASH_CURATED(join(b, '.omelette', 'backlog.md'))]));
+  answers(["git clean -fdx -- ~/'x/.omelette/*'", 'git stash push -a -- "$D/*"', 'git clean -fdx -- .{.,}/pkg-b/.omelette/*', 'git clean -fdx -- {..,x}/pkg-b/.omelette/*'].map((command) => [a, command, BASH_CURATED(join(b, '.omelette', 'backlog.md'))]));
   answers(out.flatMap((word) => [`git clean -fdx -- '${word}'`, `git stash push -a -- '${word}'`, `echo '${word}' | xargs git clean -fdx`])
     .map((command) => [a, command, BASH_CURATED(join(b, '.omelette', 'backlog.md'))]));
 });
@@ -206,9 +206,11 @@ test('a form of git that takes the whole repository is read as before where git 
     'rm -rf .git && git clean -fdx :/', `eval cd ${outer}; git stash -a`, `echo :/ | xargs -I{} git -C ${outer} clean -fdx {}`,
   ].map((command) => [inner, command, BASH_CURATED(file)]));
   // A change of directory that is no `cd` to a path written out, anywhere in the command: the first form is read wide too.
-  answers([`cd ${inner} && git stash -a && cd - && git stash -a`, `cd . && git stash -a; popd; git clean -fdx :/`, `cd . && . ./env.sh; git stash -a`, `CDPATH=${outer} cd src; git stash -a`]
+  answers([`cd ${inner} && git stash -a && cd - && git stash -a`, `cd . && git stash -a; popd; git clean -fdx :/`, `cd . && . ./go.sh; git stash -a`, `CDPATH=${outer} cd src; git stash -a`,
+    // zsh runs a block behind `repeat 1` and `if ((1))` with no `do` or `then`: its `cd` opens no command the walk reads.
+    'cd . && repeat 1 { cd lnk; }; git stash -a', 'cd . && if ((1)) { cd lnk; }; git stash -a']
     .map((command) => [inner, command, BASH_CURATED('backlog.md')]));
-  answers(['source env.sh; git clean -fdx :/', '. ./env.sh && git stash -a', ...['>/dev/null', '&>/dev/null', '</dev/null', '2>&1', '--', '-p /x'].map((first) => `. ${first} ./env.sh; git stash -a`)].map((command) => [inner, command, BASH_CURATED(file)]));
+  answers(['source go.sh; git clean -fdx :/', '. ./go.sh && git stash -a', ...['>/dev/null', '&>/dev/null', '</dev/null', '2>&1', '--', '-p /x'].map((first) => `. ${first} ./go.sh; git stash -a`)].map((command) => [inner, command, BASH_CURATED(file)]));
   answers([`cd ${outer} && git stash -a`, `cd ${outer}/src && git clean -fdx :/`, `case x in x) cd ${outer};; esac; git stash -a`].map((command) => [inner, command, BASH_CURATED('backlog.md')]));
   // A link named .git is none that is counted, nor is a cwd that is a link into another repository.
   const linked = join(outer, 'linked');

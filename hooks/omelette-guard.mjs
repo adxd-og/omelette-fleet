@@ -4451,9 +4451,10 @@ function repositoryTops(line) {
 }
 /**
  * A `cd` to a path written out, which the walk follows, where a command starts: not behind a word (zsh's `noglob cd`,
- * `repeat 1 cd`) or a pipe, whose last command zsh runs in the shell itself; not to an option, `-` or a home.
+ * `repeat 1 cd`), a `{` that opens no command itself (zsh's `repeat 1 { cd lnk; }`) or a pipe, whose last command zsh
+ * runs in the shell itself; not to an option, `-` or a home.
  */
-const CD_READ = /(?=cd[ \t])(?<=(?:^|[;({\n]|(?<!\|)&|\|\|)[ \t]*)cd[ \t]+(?:"(?![-~])[^"$`\\\n]+"|'(?![-~])[^'\n]+'|(?![-~])[\w./+@%:,=-]+)(?=\s*(?:$|[;&|()\n]))/g;
+const CD_READ = /(?=cd[ \t])(?<=(?:^|[;(\n]|(?<!\|)&|\|\|)[ \t]*(?:\{[ \t]*)?)cd[ \t]+(?:"(?![-~])[^"$`\\\n]+"|'(?![-~])[^'\n]+'|(?![-~])[\w./+@%:,=-]+)(?=\s*(?:$|[;&|()\n]))/g;
 /** …and every other way a line may change its directory, the text of an `eval` and a sourced file among them; a `.` with nothing behind it, or an option it has not, is a directory (`git add . && …`). */
 const MOVES_UNREAD = /(?<![\w.\/-])(?:cd|chdir|pushd|popd|eval|source|trap|alias|CDPATH)(?![\w.\/-])|(?:^|[\s;&|(){])\.[ \t]+(?!$|[\s;|)]|&(?!>)|-(?!-\s|p[\s\/.~$]))/;
 /** …and a function's definition, whose body the walk does not read. */
@@ -5944,7 +5945,7 @@ const takenUnder = (pathspecs) => pathspecs.map((word) => (UNPLACED_PATHSPEC.tes
 
 /** A `git clean` pathspec the guard cannot place (cleanRemovals): a magic one, which opens with `:`, or a glob, which holds one of git's glob characters `*`, `?`, `[`, `\`. */
 const UNPLACED_PATHSPEC = /^:|[*?[\\]/;
-const topFor = (word) => (/^[:/~]|[$`]|(?:^|\/)\.\.(?:\/|$)/.test(word) ? true : 'glob');
+const topFor = (word) => (/^[:/~]|[$`{]|(?:^|\/)\.\.(?:\/|$)/.test(word) ? true : 'glob');
 
 /** Words the shell has read already, as the tokens gitArguments reads: each quoted whole, so that none is an expansion or a glob. */
 const asTokens = (words) => words.map((word) => ({ text: `'${word.replaceAll("'", "'\\''")}'`, separator: false }));
