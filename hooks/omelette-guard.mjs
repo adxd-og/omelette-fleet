@@ -5914,11 +5914,35 @@ const RM_ARGUMENTS = {
 const MV_ARGUMENTS = { longs: ['dry-run', 'force', 'sparse', 'verbose'], valued: new Set(), shortValued: new Set() };
 
 /**
+ * A word that may be an option its spelling does not show: an expansion, a name xargs or a find hands over (FED), a glob or
+ * a brace at its start or in an option.
+ */
+const MAY_BE_OPTION = /[$`\0]|^[*?[{]|^-.*[*?[{]/s;
+
+/**
+ * Is this `git rm` a dry run, which removes nothing (1.19.0)? By the last of `-n`, `--dry-run` and `--no-dry-run` among its
+ * `options`, abbreviated or not (run on 2.38.1 and 2.54: `-n --no-dry-run` removes, `--no-dry-run -n` does not). Not where
+ * an option is unknown, or a word before a bare `--` may be one (MAY_BE_OPTION): `echo --no-dry-run f | xargs git rm -n`.
+ */
+function rmDryRun(words, options) {
+  const end = words.findIndex((word) => word === '--' || word === '--end-of-options');
+  if (words.slice(0, end < 0 ? words.length : end).some((word) => MAY_BE_OPTION.test(word))) return false;
+  let dry = false;
+  for (const option of options) {
+    if (typeof option === 'string' ? !'fnqr'.includes(option) : option === null || option === AMBIGUOUS_OPTION) return false;
+    if (option === 'n') dry = true;
+    else if (option.name === 'dry-run') dry = !option.negated;
+  }
+  return dry;
+}
+
+/**
  * THE FILES A GIT COMMAND NAMES AND TAKES BACK (1.19.0): `checkout`, `restore` and `rm` leave the committed file,
  * another one or none where a curated file stood, and the lines appended since the last commit are gone — the sweep
  * leaves such lines in the register. A `git mv` onto one does the same, read as `mv` is (gitWrites); one that moves it
  * away keeps every line, and passes as `mv` does. Each path word of the command is one, whatever git makes of it (a branch's name
- * is no curated file's); a `restore` that moves the index alone (restoreDiscards) and an `rm --cached` leave the file.
+ * is no curated file's); a `restore` that moves the index alone (restoreDiscards), an `rm --cached` and an `rm` in a dry
+ * run (rmDryRun) leave the file.
  * A file is read by its name alone: a directory, a `.`, a pathspec git matches itself (a quoted `'*.md'`, `:/…`) and a
  * `--pathspec-from-file` name none.
  */
@@ -5927,6 +5951,7 @@ const NAMED_PATHS = new Map([
   ['restore', (words) => (restoreDiscards(asTokens(words)) ? pathWords(words, RESTORE_ARGUMENTS).paths : [])],
   ['rm', (words) => {
     const { options, paths } = pathWords(words, RM_ARGUMENTS);
+    if (rmDryRun(words, options)) return [];
     const cached = options.filter((option) => option?.name === 'cached');
     return cached.length > 0 && !cached.some(({ negated }) => negated) ? [] : paths;
   }],

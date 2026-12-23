@@ -192,6 +192,26 @@ test('a role reads notes, replace refs and a bisection behind an option; a verb 
 
 // ─── git rm's dry run ────────────────────────────────────────────────────────
 
+test('git rm in a dry run removes nothing and passes; the last of --dry-run and --no-dry-run counts, and a word that may undo it is not read as one', () => {
+  const dir = fresh();
+  const B = '.omelette/backlog.md';
+  backlog(dir);
+  mkdirSync(join(dir, 'sub'));
+  answers([
+    `git rm -n ${B}`, `git rm --dry-run ${B}`, `git rm --dry ${B}`, `git rm --d ${B}`, `git rm -rn ${B}`, `git rm -nf ${B}`, `git rm -fqn ${B}`, `git rm ${B} -n`, `git rm -n -- ${B}`,
+    `git rm -n --end-of-options ${B}`, `git rm --no-dry-run -n ${B}`, `git rm --no-dry-run --dry-run ${B}`, `git rm -n --no-quiet ${B}`, `git rm --no-cached -n ${B}`, `git rm '-n' "${B}"`,
+    'git rm -n .omelette/*.md', `git -C sub rm -n ${dir}/${B}`, `cd .omelette && git rm -n backlog.md`, `git rm -n -- *.md .omelette/*`, `git rm -n -- ${B} --no-dry-run`,
+    `echo ${B} | xargs git rm -n --`, 'find . -name backlog.md -exec git rm -n -- {} +',
+  ].map((command) => [dir, command]));
+  answers([
+    `git rm ${B}`, `git rm -f ${B}`, `git rm -r ${B}`, `git rm --no-dry-run ${B}`, `git rm -n --no-dry-run ${B}`, `git rm --dry-run --no-dry ${B}`, `git rm -n ${B} --no-dry-run`, `git rm -n --no-d ${B}`,
+    `git rm -- ${B} -n`, `git rm --end-of-options ${B} -n`, `git rm --pathspec-from-file -n ${B}`, `git rm -n --bogus ${B}`, `git rm -n --no ${B}`, `git rm -nx ${B}`, `git rm -n ${B}; git rm ${B}`,
+    `git rm -n $X ${B}`, `git rm -n "$X" ${B}`, `git rm -n --$X ${B}`, `git rm -n \`x\` ${B}`, `git rm -n {--no-dry-run,x} ${B}`, `git rm -n --no-dry* ${B}`, `git rm -n * ${B}`, `git rm $N ${B}`,
+    `echo --no-dry-run ${B} | xargs git rm -n`, `echo ${B} | xargs git rm`, 'find . -name backlog.md -exec git rm {} +',
+  ].map((command) => [dir, command, GIT_CURATED(B)]));
+  answers([[dir, 'cd .omelette && git rm backlog.md', GIT_CURATED('backlog.md')], [dir, `rm -n ${B}`, BASH_CURATED(B)]]);
+});
+
 // ─── the sentence of a find that follows links ───────────────────────────────
 
 // ─── characters nobody sees ──────────────────────────────────────────────────
