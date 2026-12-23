@@ -1,5 +1,46 @@
 # Changelog
 
+## 1.19.0 — 2026-12-23
+
+The debt release: every open defect of the 2026-12-22 audit and of the backlog, each reproduced first. No new tool. Broken in 1.18.0 and working now:
+
+- **Grok image runs.** On Grok 1.0.116 the unit's own deny rules refused the image tool, and every `grok_image` and `grok_image_edit` failed.
+- **`gemini_test` on agy 1.6.2.** No tool of an agy run lists a directory any more, so Neon guessed at paths and mostly wrote no test. Round 1's prompt names the files git tracks in the copy (at most 400 names, 16 KB; they leave with the prompt). With a `TMPDIR` under `/private/tmp`, round 2 no longer ends "conversation not found".
+
+**Changed: what you may have to act on**
+
+- **A guard that fails refuses a guarded role** (the coders, the tester, the reviewer): an error inside it, a crash, a timeout or a `node` that does not start. Everyone else's call goes on.
+- **The roles are refused more git:** deleting a branch, `bisect`, `notes`, `replace`, `subtree`, `filter-branch`, and `fetch` with a destination, `--prune-tags` or `--set-upstream`. Git text in quotes that no shell runs passes now (`echo "git commit"`). Everyone is refused a `git checkout`, `restore` or `rm` that names a curated file, a `git mv` onto one, and a `git stash -a` that reaches `.omelette/`: one in a worktree under the project does not.
+- **`omelette-coder` runs at effort `high`** ([the ladder](docs/MEASUREMENTS.md#the-ladder-medium-high-and-xhigh-on-six-tasks-2026-12-22)); `omelette-fleet set agents.coder.effort=xhigh` keeps the old one.
+- **An `OMELETTE_HOME` that is not absolute stops the units,** `install`, `set` and `results`; it named a directory in whatever project the session stood in. A `guards.json` that does not read makes `rules --hooks` exit 1 instead of writing over it, and `install` and `uninstall` stop at a fleet config that does not.
+- **A managed file a newer release rendered is left alone** until `rules --force`; the guard only when this machine recorded it. `--flag=off` is false now, and an unknown word for a flag is an error. `update --check` exits 1 when it cannot learn the latest release.
+- **A ledger git tracks is left alone:** not stamped, swept, printed or counted by the mod's gate. A project that commits its `.omelette/` gets the ledgers' names only.
+- **The handoff print fits in 9,500 bytes.** Claude Code turns a longer hook context into a 2 KB preview. A sub-agent's own compaction gets neither the print nor the sweep.
+- **A restore copy that 1.17.5 or 1.18.0 left under a `CLAUDE_CONFIG_DIR`** is not read any more: each registry has a copy of its own.
+- **The sandboxed tools:** `mistral_security_repro` does not find a compiled tool under your home by name, give its path; `gemini_test`'s `deps` refuses a directory inside an agent's config directory.
+
+**Security**
+
+- **What agy runs unasked is out of its reach.** A Gemini run is not started where a project's hooks, MCP files or plugins for agy are; the copies of `gemini_test` and `mistral_security_repro` lose them, and every link under an agent's config name (`_agent`, `_agents` included).
+- **Every per-user temp area is unreadable** to `gemini_test`'s model, whatever the server's `TMPDIR`. No command prints a value of a registration.
+- **The git of the sweep, `check` and the mod has no transport,** so a partial clone starts no program of the repository's choosing.
+- **A repro clone's npm runs with your own PATH** under the sandbox, and Vibe's text loses every invisible character. Your own attributes file no longer shapes a copy or a diff.
+
+**Units**
+
+- **Deep research** whose gathers all fail is an error and buys no synthesis; it reports its tokens. A signed-out agy is said, and not run twice.
+- **A run that went wrong says why:** the signal that ended it, agy's error behind a notice or beside an empty answer, an image path with a space, an empty image file. The first attempt's failure stays in a retry's error.
+- **Runs whose files refuse deletion are removed,** `mistral_security_review`'s old spools on Linux too. `doctor` names a `vibe` older than 3.1.4, and `set` refuses a `gemini.testModel` that is not a Gemini id.
+
+**`doctor`, the ledger and the mod**
+
+- **`doctor`** says «NOT wired» for a hook whose guard file or `node` is not there, «wired, not verified» for a guard behind a wrapper or whose exit code can be lost, «off» under `disableAllHooks`, and why an update check failed; its `next` line is a step that changes something; `mistral_security_repro` has a timeout line.
+- **The sweep** keeps a report the register names, takes a standing ledger's rulings, does not bring back a struck one, and reads a fence and a date as they are.
+- **The mod** asks the guard about `Monitor` calls and finds the role of an agent it never saw start; its gate holds one compaction three times at most, however far apart the attempts, lets it go after a `/clear`, looks past ledgers that are all git's and the fleet home, and tells the summarizer when the handoff is written. Its status line shows no time.
+- **A role may delete a throwaway repository's `.omelette/` in the temp area** or `/tmp` when the command names its path and goes nowhere else.
+- **To upgrade:** `omelette-fleet rules --agents --hooks` in each project, reinstall the mod, restart the sessions whose unit servers are running.
+- **Known, not fixed here:** the forms the guard still misses are in [GUARD](docs/GUARD.md#guard-known-open), which has the guard in full now.
+
 ## 1.18.0 — 2026-12-22
 
 The third wave of the 2026-12-22 audit: what a unit can reach. Each defect was reproduced first, by a failing test or a live run of the vendor CLI.
