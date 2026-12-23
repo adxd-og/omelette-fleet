@@ -76,13 +76,13 @@ test('gemini_deep_research: brackets in a failed sub-question cannot close the `
   const stub = (o) => {
     const prompt = o.args[o.args.indexOf('-p') + 1];
     if (/Decompose the following research question/.test(prompt)) {
-      return spawnRes({ stdout: JSON.stringify({ status: 'SUCCESS', response: JSON.stringify({ subquestions: [sq] }), structured_output: { subquestions: [sq] } }) });
+      return spawnRes({ stdout: JSON.stringify({ status: 'SUCCESS', response: JSON.stringify({ subquestions: [sq, 'another'] }), structured_output: { subquestions: [sq, 'another'] } }) });
     }
     if (prompt.endsWith(`Question: ${sq}`)) return spawnRes({ stdout: '', stderr: '', code: 2 });
     return spawnRes({ stdout: JSON.stringify({ status: 'SUCCESS', response: '## Summary\nthe report' }) });
   };
   const r = await deepRt(env, stub).callTool('gemini_deep_research', { question: 'the big question' });
   assert.ok(!r.isError, r.text);
-  assert.match(r.text, /^\[gemini: 1 of 1 gathers failed: what does a\(0\) return\]$/m);
+  assert.match(r.text, /^\[gemini: 1 of 2 gathers failed: what does a\(0\) return\]$/m);
   assert.ok(PARTIAL_MARK_RE.exec(r.text)[0].endsWith('gathers failed: what does a(0) return]'), r.text);
 });

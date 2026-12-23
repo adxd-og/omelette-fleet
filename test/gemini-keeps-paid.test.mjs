@@ -106,12 +106,12 @@ test('deep research: the findings of a failed synthesis keep the headers a repor
   assert.match(degraded[1], /^> \*\*The synthesis stage failed\.\*\*/);
 });
 
-test('deep research: no gather answered and the synthesis failed too — an error, there is nothing to keep', async () => {
-  for (const [synth, reason] of [[QUOTA_FAILURE, EXHAUSTED], [said(''), 'agy returned no text, after one retry']]) {
-    const r = deepRig({ alpha: QUOTA_FAILURE, beta: said(''), synth });
+test('deep research: no gather answered — an error with the first reason, there is nothing to keep', async () => {
+  for (const [alpha, beta, reason] of [[QUOTA_FAILURE, said(''), EXHAUSTED], [said(''), QUOTA_FAILURE, 'agy returned no text, after one retry']]) {
+    const r = deepRig({ alpha, beta });
     const out = await deep(r);
     assert.equal(out.isError, true, out.text);
-    assert.equal(out.text, `Gemini error: deep research found nothing: 2 of 2 gathers failed, and the synthesis too — ${reason}`);
+    assert.equal(out.text, `Gemini error: deep research found nothing: 2 of 2 gathers failed, so no synthesis was started — ${reason}`);
     assert.equal(r.feed().status, 'error');
   }
 });

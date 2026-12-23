@@ -197,7 +197,9 @@
  * A synthesis that fails for any other reason, or answers nothing, ends the same
  * way: the raw findings, partial, under a note that names the reason. One cut
  * short with part of the report written returns that part and the raw findings
- * under it. A gather that answers nothing on its retry too is a failed gather.
+ * under it. A gather that answers nothing on its retry too is a failed gather;
+ * when every gather failed no synthesis is bought, and the call is an error.
+ * The usage is the sum over every run that reported one, failed ones included.
  * The stage ids are REPORTED through ctx.usedModel the moment stageModels
  * resolves and before the first stage spawns, so the spooled result names them
  * whether the run finished, was cancelled or died on the output cap:
@@ -510,6 +512,17 @@ function signInFailed({ stdout, stderr, code }, parsed, { answer, short, refused
 /** The tokens an envelope reports, or null: `input` and `output`, null for a side it leaves out. */
 const usageOf = (parsed) => (parsed && parsed.usage ? { input: parsed.usage.input_tokens ?? null, output: parsed.usage.output_tokens ?? null } : null);
 
+/** Adds up the usage of several runs, in the shape one run has: a side no run reported stays null, and `total()` is null when no run reported either. */
+function usageSum() {
+  const sum = { input: null, output: null };
+  return {
+    add(usage) {
+      for (const k of Object.keys(sum)) if (usage && Number.isFinite(usage[k])) sum[k] = (sum[k] ?? 0) + usage[k];
+    },
+    total: () => (sum.input === null && sum.output === null ? null : sum),
+  };
+}
+
 /**
  * Interpret one finished agy run. Exported for tests.
  * @param {{stdout:string, stderr:string, code:number|null, killed:boolean, capped?:boolean, cancelled?:boolean}} res
@@ -647,9 +660,10 @@ const isDeterministic = (e) => /quota exhausted|permission|hard-killed|own print
 /**
  * One agy one-shot through the runtime. The error of a run that ended with no
  * answer carries `denied`, the kinds of the tool calls agy refused in it.
- * @param {{prompt:string, model?:string, acceptEdits?:boolean, schema?:object, cwd?:string}} a
+ * @param {{prompt:string, model?:string, acceptEdits?:boolean, schema?:object, cwd?:string, onUsage?:(usage:object|null)=>void}} a
+ *   onUsage is called once per run that ended, with the tokens it reported, whether it answered or not.
  */
-async function runAgyRaw(ctx, { prompt, model, acceptEdits = false, schema, cwd, unlocated }) {
+async function runAgyRaw(ctx, { prompt, model, acceptEdits = false, schema, cwd, unlocated, onUsage = () => {} }) {
   const timeoutS = ctx.cfg.timeoutS;
   const size = Buffer.byteLength(prompt, 'utf8');
   if (process.platform === 'linux' && size > LINUX_ARG_MAX) {
@@ -683,11 +697,12 @@ async function runAgyRaw(ctx, { prompt, model, acceptEdits = false, schema, cwd,
     throw e;
   }
   const entry = typeof model === 'string' && model.trim() ? ctx.catalog.find(model.trim()) : null;
+  const parsed = parseAgyResult(res.stdout);
+  onUsage(usageOf(parsed));
   let r;
   try {
     r = interpretAgy(res, { timeoutS, outputCap: ctx.cfg.outputCap, claude: !!entry && entry.family === 'claude', allow, acceptEdits, unlocated });
   } catch (e) {
-    const parsed = parseAgyResult(res.stdout);
     e.denied = deniedKinds(parsed && parsed.denied_actions);
     throw e;
   }
@@ -803,14 +818,16 @@ const DEGRADED_BANNER =
  * back as the FINDINGS, partial, with any fragment appended under a marker.
  * The findings are what was paid for; a half-written report is not a report.
  * A synthesis that failed on its own, or answered nothing, comes back the same
- * way, under the headers a report would carry and a note that names the reason —
- * unless every gather failed as well, which leaves nothing to return and throws.
+ * way, under the headers a report would carry and a note that names the reason.
+ * When every gather failed there is nothing to synthesize: the stage is not
+ * started, and the call throws the count and the first reason.
  * One cut short with text in hand comes back as that text, the findings under it.
  * Whatever is returned opens with the headers that apply to it, the last of them
  * the one line counting the tool calls refused in every stage.
+ * `onUsage` is told what every run of every stage reported (runAgyRaw).
  * @returns {Promise<{text:string, partial:boolean}>}
  */
-async function runDeepResearch(ctx, { question, maxSubquestions, model, cwd }) {
+async function runDeepResearch(ctx, { question, maxSubquestions, model, cwd, onUsage }) {
   const cap = Math.min(5, Math.max(1, Number(maxSubquestions) || 3));
   const stage = stageModels(ctx.catalog, model);
   // Filed BEFORE the first stage spawns, so a run that is cancelled or capped
@@ -833,6 +850,7 @@ async function runDeepResearch(ctx, { question, maxSubquestions, model, cwd }) {
     model: stage.decompose,
     schema: SUBQUESTIONS_SCHEMA,
     cwd,
+    onUsage,
   });
   // Every later stage draws on the same bucket: the text this one kept buys nothing.
   if (decompose.exhausted) throw new Error(decompose.exhausted);
@@ -850,6 +868,7 @@ async function runDeepResearch(ctx, { question, maxSubquestions, model, cwd }) {
   // Indexed by sub-question, so the header names them in the order they were
   // asked, not the order their failures landed (a retried gather fails later).
   const failedGathers = [];
+  const failedReasons = [];
   // The kinds of the tool calls refused, by stage: decompose, one entry per sub-question, the synthesis.
   const denied = [decompose.denied];
   const findings = await Promise.all(subs.map(async (sq, i) => {
@@ -862,6 +881,7 @@ async function runDeepResearch(ctx, { question, maxSubquestions, model, cwd }) {
           `URLs. Be thorough but concise.\n\nQuestion: ${sq}`,
         model: stage.gather,
         cwd,
+        onUsage,
       });
       denied[i + 1] = r.denied;
       if (!r.text) throw new Error(NO_TEXT);
@@ -870,7 +890,8 @@ async function runDeepResearch(ctx, { question, maxSubquestions, model, cwd }) {
       if (e && e.denied) denied[i + 1] = e.denied;
       // Brackets become parentheses: a sub-question can never close the marker early, nor open a fake one.
       failedGathers[i] = sq.slice(0, 80).replace(/[\[\]]/g, (c) => (c === '[' ? '(' : ')'));
-      return { text: `### Sub-question ${i + 1}: ${sq}\n\n_(gather failed: ${(e && e.message) || e})_`, partial: false };
+      failedReasons[i] = String((e && e.message) || e);
+      return { text: `### Sub-question ${i + 1}: ${sq}\n\n_(gather failed: ${failedReasons[i]})_`, partial: false };
     }
   }));
 
@@ -886,15 +907,14 @@ async function runDeepResearch(ctx, { question, maxSubquestions, model, cwd }) {
   }
 
   const failedNamed = failedGathers.filter(Boolean);
+  if (failedNamed.length === subs.length) {
+    throw new Error(`deep research found nothing: ${failedNamed.length} of ${subs.length} gathers failed, so no synthesis was started — ${failedReasons[0].replace(/\s+/g, ' ').trim()}`);
+  }
   const gathersMarked = failedNamed.length ? partialMark('gemini', 'gathers', { n: failedNamed.length, m: subs.length, subs: failedNamed.join('; ') }) : null;
 
   // The findings without their synthesis. The marker is the `status` kind: the
-  // pipeline is what ended early, and its status is the stage that failed. With
-  // no gather that answered there is nothing to keep, and the call is an error.
+  // pipeline is what ended early, and its status is the stage that failed.
   const unsynthesised = (reason) => {
-    if (failedNamed.length === subs.length) {
-      throw new Error(`deep research found nothing: ${failedNamed.length} of ${subs.length} gathers failed, and the synthesis too — ${reason}`);
-    }
     ctx.log(`deep research · the synthesis failed — the findings are returned unsynthesised (${reason})`);
     return withPartial(
       { text: head(degraded && DEGRADED_BANNER, gathersMarked) + synthesisFailedNote(reason) + rawFindings },
@@ -916,6 +936,7 @@ async function runDeepResearch(ctx, { question, maxSubquestions, model, cwd }) {
         `Original question: ${question}\n\n${forSynthesis}`,
       model: stage.synth,
       cwd,
+      onUsage,
     });
     denied[subs.length + 1] = synth.denied;
   } catch (e) {
@@ -1216,8 +1237,8 @@ export default defineUnit({
         'then synthesize a report with Summary / Findings / Sources / Gaps-Confidence. ' +
         'HONEST scope: a single decompose->gather->synthesize pass, not iterative, and ' +
         'sources are ASSERTED BY THE MODEL — verify before relying on them. READ-ONLY. ' +
-        'This is a LONG call (commonly 3-10 minutes). QUOTA COST: one run is ~5 agy ' +
-        'one-shots (decompose + up to 3 gathers + synthesize) — a modest multiplier; ' +
+        'This is a LONG call: up to 7 agy runs, more with retries; a heavy model takes longer than 3–10 minutes. QUOTA COST: ' +
+        'decompose + one gather per sub-question (3 by default) + synthesize — a modest multiplier; ' +
         'use deliberately rather than as the default research mode. ' +
         'Every stage runs in a fresh empty directory and reads no local files (under `gemini.allowRead` it can read what gemini_research can). ' +
         'Optionally choose a model with `model` (omit for the per-stage defaults). ' +
@@ -1243,15 +1264,19 @@ export default defineUnit({
         }
         // One empty directory for every stage of this call (see the header).
         const cwd = takeWorkDir(join(tmpdir(), 'omelette-gemini-research-'));
+        const spent = usageSum();
         let r;
         try {
-          r = await runDeepResearch(ctx, { question, maxSubquestions: args.maxSubquestions, model: ctx.model || undefined, cwd });
+          r = await runDeepResearch(ctx, { question, maxSubquestions: args.maxSubquestions, model: ctx.model || undefined, cwd, onUsage: spent.add });
+        } catch (e) {
+          // core/unit.mjs words a throw the same way; returned instead, the error carries what the failed runs cost.
+          return { text: `Gemini error: ${(e && e.message) || e}`, isError: true, usage: spent.total() };
         } finally {
           releaseWorkDir(cwd);
         }
         // A report standing on a partial stage is partial: the flag reaches the
         // status feed next to the count line the text already carries.
-        return { text: r.text, ...(r.partial ? { partial: true } : {}) };
+        return { text: r.text, usage: spent.total(), ...(r.partial ? { partial: true } : {}) };
       },
     },
     {

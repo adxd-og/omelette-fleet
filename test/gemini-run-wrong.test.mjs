@@ -259,3 +259,36 @@ test('gemini_image: a saved image with a space in its path is the clean answer',
 });
 
 // --- 8 and 9. deep research --------------------------------------------------------------
+
+test('gemini_deep_research: usage is the sum of every run that reported one, retries and failed gathers included', async () => {
+  const r = deepRig({
+    decompose: said('{}', { structured_output: { subquestions: ['alpha', 'beta'] }, ...tokens(1, 2) }),
+    alpha: [said('', tokens(10, 20)), said('FINDING alpha', tokens(100, 200))],
+    beta: said('', { status: 'ERROR', ...tokens(1000, 2000) }),
+    synth: said('THE REPORT'),   // reported nothing: adds nothing
+  });
+  const out = await deep(r);
+  assert.match(out.text, /1 of 2 gathers failed: beta/);
+  assert.equal(r.spawns.filter((o) => stageOf(o) === 'beta').length, 2);
+  const sum = { input: 2111, output: 4222 };
+  assert.deepEqual(r.feed().usage, sum);
+  assert.deepEqual(r.spooled().header.usage, sum);
+});
+
+test('gemini_deep_research: no stage reported a count — no usage; a side nobody reported stays unreported', async () => {
+  const none = deepRig();
+  await deep(none);
+  assert.equal(none.feed().usage, undefined);
+  const half = deepRig({ synth: said('THE REPORT', { usage: { output_tokens: 7 } }), alpha: said('A', { usage: {} }) });
+  await deep(half);
+  assert.deepEqual(half.feed().usage, { input: null, output: 7 });
+});
+
+test('gemini_deep_research: every gather failed — no synthesis, and the error names the count, the first reason and what it cost', async () => {
+  const r = deepRig({ alpha: res({ code: 2, stderr: 'boom\nat alpha' }), beta: said('', tokens(5, 0)) });
+  const out = await deep(r);
+  assert.equal(out.isError, true);
+  assert.equal(out.text, 'Gemini error: deep research found nothing: 2 of 2 gathers failed, so no synthesis was started — agy exited 2: boom at alpha');
+  assert.equal(r.spawns.filter((o) => stageOf(o) === 'synth').length, 0);
+  assert.deepEqual([r.feed().status, r.feed().usage], ['error', { input: 10, output: 0 }]);
+});

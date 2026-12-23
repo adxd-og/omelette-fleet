@@ -51,7 +51,7 @@ test('R2: the gathers-failed header lists sub-questions in DECLARATION order, wh
   const stub = (o, realSpawn) => {
     const prompt = o.args[o.args.indexOf('-p') + 1];
     if (/Decompose the following research question/.test(prompt)) {
-      return spawnRes({ stdout: JSON.stringify({ status: 'SUCCESS', response: JSON.stringify({ subquestions: ['alpha', 'beta'] }), structured_output: { subquestions: ['alpha', 'beta'] } }) });
+      return spawnRes({ stdout: JSON.stringify({ status: 'SUCCESS', response: JSON.stringify({ subquestions: ['alpha', 'beta', 'gamma'] }), structured_output: { subquestions: ['alpha', 'beta', 'gamma'] } }) });
     }
     // alpha is declared FIRST but exits non-zero with no stderr: "agy exited 2"
     // is not in `isDeterministic`, so core/unit.mjs's ctx.retry retries it once
@@ -60,10 +60,11 @@ test('R2: the gathers-failed header lists sub-questions in DECLARATION order, wh
     // beta is declared SECOND but is a real hard kill: "hard-killed" IS
     // deterministic, so it is never retried and settles almost immediately.
     if (/Question: beta$/.test(prompt)) return realSpawn({ ...o, args: [hangScript, ...o.args], hardKillMs: 300 });
+    // gamma answers, so there is something to synthesize; the synthesis says the same.
     return spawnRes({ stdout: JSON.stringify({ status: 'SUCCESS', response: '## Summary\nreport' }) });
   };
   const r = await deepRt(env, stub).callTool('gemini_deep_research', { question: 'q' });
-  const m = r.text.match(/^\[gemini: 2 of 2 gathers failed: (.+)\]$/m);
+  const m = r.text.match(/^\[gemini: 2 of 3 gathers failed: (.+)\]$/m);
   assert.ok(m, r.text);
   // The header names the gathers in the order the sub-questions were asked
   // (the spec's "<sub-question 1>; <sub-question 2>"), not the order they
@@ -97,27 +98,18 @@ test('R2.2: a partial stage AND a failed gather together — stages line, then g
   assert.ok(paras[2].startsWith('## Summary'), paras[2]);
 });
 
-test('R2 (finding): a degraded run whose single shallow-pass gather also fails shows BOTH the banner and the gathers-failed header', async () => {
+test('R2 (finding): a degraded run whose single shallow-pass gather also fails is an error: there is nothing to synthesize (debt U4)', async () => {
   const dir = homeWithConfig('omelette-t23-r2-degraded-fail-');
   const env = { ...process.env, OMELETTE_HOME: dir, AGY_BIN: process.execPath };
   const stub = (o) => {
     const prompt = o.args[o.args.indexOf('-p') + 1];
     if (/Decompose the following research question/.test(prompt)) return spawnRes({ stdout: JSON.stringify({ status: 'SUCCESS', response: '{}' }) });   // no subquestions -> degrades
     if (/Research this question/.test(prompt)) return spawnRes({ stdout: '', stderr: '', code: 2 });   // the single shallow-pass gather fails
-    return spawnRes({ stdout: JSON.stringify({ status: 'SUCCESS', response: '## Summary\nthe single-pass report' }) });
+    return spawnRes({ stdout: JSON.stringify({ status: 'SUCCESS', response: '## Summary\nSHOULD NOT APPEAR' }) });
   };
-  const seen = {};
-  const r = await deepRt(env, stub, seen).callTool('gemini_deep_research', { question: 'the big question' });
-  assert.ok(!r.isError, r.text);
-  const paras = r.text.split('\n\n');
-  assert.match(paras[0], /^> \*\*Degraded run — decomposition failed\.\*\*/);
-  assert.equal(paras[1], '[gemini: 1 of 1 gathers failed: the big question]');
-  assert.doesNotMatch(r.text, /stages returned partial answers/);
-  // "degraded ... gets no flag" (spec) is true of the degraded path ALONE; a
-  // gathers-failed header is a SEPARATE mechanism and still flips the flag —
-  // recorded here since the spec sentence reads, on its own, as if degraded
-  // were exempt altogether.
-  assert.equal(seen.last.partial, true);
+  const r = await deepRt(env, stub).callTool('gemini_deep_research', { question: 'the big question' });
+  assert.equal(r.isError, true);
+  assert.equal(r.text, 'Gemini error: deep research found nothing: 1 of 1 gathers failed, so no synthesis was started — agy exited 2: (no stderr)');
 });
 
 test('R2.3: a sub-question longer than 80 characters is truncated in the header to 80', async () => {
@@ -128,14 +120,14 @@ test('R2.3: a sub-question longer than 80 characters is truncated in the header 
   const stub = (o) => {
     const prompt = o.args[o.args.indexOf('-p') + 1];
     if (/Decompose the following research question/.test(prompt)) {
-      return spawnRes({ stdout: JSON.stringify({ status: 'SUCCESS', response: JSON.stringify({ subquestions: [longQ] }), structured_output: { subquestions: [longQ] } }) });
+      return spawnRes({ stdout: JSON.stringify({ status: 'SUCCESS', response: JSON.stringify({ subquestions: [longQ, 'short'] }), structured_output: { subquestions: [longQ, 'short'] } }) });
     }
     if (prompt.endsWith(`Question: ${longQ}`)) return spawnRes({ stdout: '', stderr: '', code: 2 });
     return spawnRes({ stdout: JSON.stringify({ status: 'SUCCESS', response: '## Summary\nreport' }) });
   };
   const r = await deepRt(env, stub).callTool('gemini_deep_research', { question: 'q' });
   assert.ok(!r.isError, r.text);
-  assert.match(r.text, new RegExp(`^\\[gemini: 1 of 1 gathers failed: ${expected}\\]$`, 'm'));
+  assert.match(r.text, new RegExp(`^\\[gemini: 1 of 2 gathers failed: ${expected}\\]$`, 'm'));
   assert.doesNotMatch(r.text, new RegExp(`gathers failed: ${expected}x`));   // no 81st character leaked in
 });
 
