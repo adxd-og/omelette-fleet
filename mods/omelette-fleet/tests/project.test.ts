@@ -82,6 +82,11 @@ function engineOf(on: On, { files, cwd, root, ran = { exitCode: 0 }, changed = [
       : ({ value: names.map(name => ({ name, kind: files[`${dir}/${name}`] === undefined ? 'dir' : 'file', size: 1, mtimeMs: NOW, isLink: links.includes(`${dir}/${name}`) })) } as never)
   })
   on('process.run', ($, e) => {
+    // The gate's first question: git tracks nothing here.
+    if (e.argv.includes('ls-files')) {
+      return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+
     seen.runs.push({ argv: e.argv, stdin: JSON.parse(e.init?.stdin ?? 'null') })
     const answer: NonNullable<World['ran']> = changed.includes(String(e.argv[3])) ? { exitCode: UNVERIFIED_EXIT } : ran
 

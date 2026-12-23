@@ -109,7 +109,7 @@ describe('what the mutation check found unpinned', () => {
   /** The compaction gate's world: a disk (a path in `links` is listed as a link), the shell's directory and HOME; git knows the branch in `repo` alone. */
   function gateOf(on: On, files: Record<string, string>, { cwd, root, home = HOME, repo, links = [] }: { cwd: string; root?: string; home?: string; repo?: string; links?: string[] }): void {
     mock.clock(on, { now: Date.UTC(2026, 11, 22, 9, 0, 0) })
-    mock.env(on, { HOME: home })
+    mock.env(on, { HOME: home, PATH: '/usr/bin' })
     mock.session(on)
     on('session.cwd', () => ({ value: cwd }))
 
@@ -129,7 +129,7 @@ describe('what the mutation check found unpinned', () => {
     })
     on('fs.read', ($, e) => (files[e.path] === undefined ? ({ deny: 'ENOENT' } as never) : { value: files[e.path] }))
     on('fs.exists', ($, e) => ({ value: Object.keys(files).some(path => path === e.path || path.startsWith(`${e.path}/`)) }))
-    on('process.run', ($, e) => ({ value: { exitCode: e.init?.cwd === repo ? 0 : 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+    on('process.run', ($, e) => ({ value: { exitCode: e.argv.includes('ls-files') || e.init?.cwd === repo ? 0 : 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   }
 
   // A branch ledger is open by what git says in ITS project: a shell standing in a nested repository, or outside

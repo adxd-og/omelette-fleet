@@ -18,7 +18,8 @@ async function asked(text) {
       list: async () => [{ name: 'ledger-x.md', kind: 'file', isLink: false, size: text.length, mtimeMs: 0 }],
       read: async () => text,
     },
-    process: { run: async (argv) => { names.push(argv.at(-1).slice('refs/heads/'.length)); return { exitCode: 0, stdout: '', stderr: '' }; } },
+    env: { get: async () => '/usr/bin' },
+    process: { run: async (argv) => { if (argv.includes('show-ref')) names.push(argv.at(-1).slice('refs/heads/'.length)); return { exitCode: 0, stdout: '', stderr: '' }; } },
   };
   await gateReading($, '/proj', 0);
   return names;
@@ -43,17 +44,18 @@ const HEADERS = [
   `${'\n'.repeat(20)}branch: feat/line21\n`,
 ];
 
-test('a git run of the gate is in the project read and under a 2 s clock', async () => {
+test('each git run of the gate is in the project read, under a 2 s clock, with no transport, and git is looked up on the absolute entries of PATH', async () => {
   const inits = [];
   const $ = {
     fs: {
       list: async () => [{ name: 'ledger-x.md', kind: 'file', isLink: false, size: 16, mtimeMs: 0 }],
       read: async () => 'branch: feat/x\n',
     },
-    process: { run: async (_argv, init) => { inits.push(init); return { exitCode: 0, stdout: '', stderr: '' }; } },
+    env: { get: async () => '/a:bin:.:/c:' },
+    process: { run: async (argv, init) => { inits.push(init); return { exitCode: argv.includes('ls-files') ? 0 : 1, stdout: '', stderr: '' }; } },
   };
   await gateReading($, '/proj', 0);
-  assert.deepEqual(inits, [{ cwd: '/proj', timeoutMs: 2000 }]);
+  assert.deepEqual(inits, Array(3).fill({ cwd: '/proj', timeoutMs: 2000, env: { GIT_ALLOW_PROTOCOL: '', PATH: '/a:/c' } }), 'ls-files, show-ref, symbolic-ref');
 });
 
 test('the gate asks git for the branch core reads from a header, and for no other', async () => {

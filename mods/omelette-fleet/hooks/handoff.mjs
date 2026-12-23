@@ -9,6 +9,7 @@
  * `$` is always spelled `$.noun.method(...)` literally: the engine scans the
  * source and refuses a call it did not see.
  */
+import { absolutePath } from './guard.mjs';
 import { projectDirs, sessionRoot, trimmed } from './project.mjs';
 import { clean } from './text.mjs';
 
@@ -117,6 +118,12 @@ const GIT_READ_CONFIG = [
 ];
 
 /**
+ * No transport, as core/clone.mjs's NO_TRANSPORT: in a partial clone `ls-files` over a sparse index may miss a tree, and
+ * git 2.38.1 then ran the `uploadpack` the repository names for its remote. Set over the host's environment.
+ */
+const GIT_READ_ENV = { GIT_ALLOW_PROTOCOL: '' };
+
+/**
  * The branch git is asked about for a ledger, or null for a ledger that is
  * open whatever git says: headerless (no `branch:` line in its first
  * HEADER_LINES lines), standing, or with a `branch:` line that does not hold
@@ -132,23 +139,73 @@ function branchToAsk(text) {
 }
 
 /**
- * Whether the repository at `cwd` has `branch`: `git show-ref --verify --quiet
- * refs/heads/<branch>` (one run, 2 s, GIT_READ_CONFIG before the subcommand)
- * exits 0 for yes and 1 for no. Any other exit, a git that does not start and
- * one still running at its timeout are no answer: undefined.
+ * One git the gate asks (GIT_READ_CONFIG before the subcommand, GIT_READ_ENV,
+ * 2 s), found on the absolute entries of PATH as the guard's `node` is: it runs
+ * in the project, where a relative entry would find a `git` of the
+ * repository's own. What the engine answers of the run, or undefined for a git that does not start or is
+ * still running at its timeout.
  * @param {any} $ the engine interface
  * @param {string} cwd
- * @param {string} branch
- * @returns {Promise<boolean | undefined>}
+ * @param {readonly string[]} args
+ * @returns {Promise<{ exitCode: number, stdout: string, isStdoutTruncated: boolean } | undefined>}
  */
-async function branchExists($, cwd, branch) {
+async function askGit($, cwd, args) {
   try {
-    const { exitCode } = await $.process.run(['git', ...GIT_READ_CONFIG, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { cwd, timeoutMs: GIT_TIMEOUT_MS });
-    if (exitCode === 0) return true;
-    return exitCode === 1 ? false : undefined;
+    const PATH = absolutePath(await $.env.get('PATH'));
+    if (!PATH) return undefined;
+    return await $.process.run(['git', ...GIT_READ_CONFIG, ...args], { cwd, timeoutMs: GIT_TIMEOUT_MS, env: { ...GIT_READ_ENV, PATH } });
   } catch {
     return undefined;
   }
+}
+
+/** A name as two of them are compared: core/ledger.mjs's `fold`, the same. */
+const fold = (name) => String(name).normalize('NFC').toUpperCase().toLowerCase();
+
+/**
+ * What the repository at `cwd` tracks under its `.omelette/`, folded: a copy
+ * of core/ledger.mjs's trackedNames, the same pathspec. No answer (any exit
+ * but 0, no repository among them, a timeout, a list past the engine's 4 MiB)
+ * is undefined.
+ * @returns {Promise<Set<string> | undefined>}
+ */
+async function trackedNames($, cwd) {
+  const ran = await askGit($, cwd, ['ls-files', '-z', '--', ':(icase).omelette']);
+  if (ran?.exitCode !== 0 || ran.isStdoutTruncated) return undefined;
+  return new Set(ran.stdout.split('\0').filter(Boolean).map(fold));
+}
+
+/** Whether `tracked` holds the ledger `name`, itself or as `.omelette` whole, which a submodule and a link are: core/ledger.mjs's isTracked. */
+const isTracked = (tracked, name) => tracked.has('.omelette') || tracked.has(fold(`.omelette/${name}`));
+
+/**
+ * Whether a ledger's branch is there, asked of git as core/ledger.mjs's
+ * branchAsker asks: `git show-ref --verify --quiet refs/heads/<branch>` exits
+ * 0, or exits 1 and HEAD names the branch, which has no ref before its first
+ * commit. HEAD is asked for once, and only for a branch with no ref. Any other
+ * exit and a git that gives no answer leave the branch there and end the
+ * questions: every later one is answered yes with no git run, as all are when
+ * `isSilent` says that git has already failed.
+ * @param {any} $ the engine interface
+ * @param {string} cwd
+ * @param {boolean} isSilent
+ * @returns {(branch: string) => Promise<boolean>}
+ */
+function branchAsker($, cwd, isSilent) {
+  let head;
+  return async (branch) => {
+    if (isSilent) return true;
+    const ref = `refs/heads/${branch}`;
+    const found = await askGit($, cwd, ['show-ref', '--verify', '--quiet', ref]);
+    if (found?.exitCode === 0) return true;
+    if (found?.exitCode === 1) {
+      head ??= await askGit($, cwd, ['symbolic-ref', '--quiet', 'HEAD']);
+      if (head?.exitCode === 0) return head.stdout.trim() === ref;
+      if (head?.exitCode === 1) return false; // detached
+    }
+    isSilent = true;
+    return true;
+  };
 }
 
 /**
@@ -193,13 +250,15 @@ export async function ledgerProject($, cwd) {
 /**
  * What the compaction gate reads of the one project it looks at: the nearest of
  * the session's directories whose `.omelette/` holds a ledger, open or closed (a
- * backlog or a register alone is passed over, unlike for the print). Its
- * ledgers are read newest first by mtime, LEDGERS_READ of them at most, up to
- * the first that is open with a fresh last handoff (`fresh`: its name and its
- * heading's stamp). A stale one matters only for `hasOpen`, so git is asked
- * about it until one open ledger is known. A git that gives no answer leaves
- * the ledger open, as core/ledger.mjs keeps it, and is not asked again in this
- * reading: the ledgers after it count as open too. A ledger over READ_MAX
+ * backlog or a register alone is passed over, unlike for the print). A ledger
+ * git tracks is the repository's, not the session's, and is not read
+ * (trackedNames, one git run). The others are read newest first by mtime,
+ * LEDGERS_READ of them at most, up to the first that is open with a fresh last
+ * handoff (`fresh`: its name and its heading's stamp). A stale one matters only
+ * for `hasOpen`, so git is asked about it until one open ledger is known. A git
+ * that gives no answer, about the tracked names or a branch, tracks nothing,
+ * leaves the ledger open, as core/ledger.mjs keeps it, and is not asked again
+ * in this reading: the ledgers after it count as open too. A ledger over READ_MAX
  * cannot be read: its header unknown, it counts as open and stale. A ledger
  * whose read fails is skipped.
  * @param {any} $ the engine interface
@@ -211,9 +270,11 @@ export async function gateReading($, cwd, now) {
   const project = await nearestHolding($, cwd, LEDGER_FILE);
   if (!project) return { hasOpen: false };
   const dir = `${trimmed(project.root)}/.omelette`;
-  const newest = [...project.files].sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, LEDGERS_READ);
+  const tracked = await trackedNames($, project.root);
+  const isThere = branchAsker($, project.root, tracked === undefined);
+  const own = project.files.filter(({ name }) => tracked === undefined || !isTracked(tracked, name));
+  const newest = own.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, LEDGERS_READ);
   let hasOpen = false;
-  let hasGitFailed = false;
   for (const { name, size } of newest) {
     let text = '';
     if (size <= READ_MAX) {
@@ -226,11 +287,7 @@ export async function gateReading($, cwd, now) {
     const isFresh = lastHandoffFresh(text, now);
     if (hasOpen && !isFresh) continue;
     const branch = branchToAsk(text);
-    if (branch !== null && !hasGitFailed) {
-      const exists = await branchExists($, project.root, branch);
-      if (exists === false) continue;
-      hasGitFailed = exists === undefined;
-    }
+    if (branch !== null && !(await isThere(branch))) continue;
     hasOpen = true;
     if (isFresh) return { dir, hasOpen, fresh: { name, stamp: stampText(text) } };
   }

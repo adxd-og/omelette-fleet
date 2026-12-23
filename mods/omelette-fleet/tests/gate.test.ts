@@ -31,16 +31,24 @@ type World = {
   ledgers: Record<string, Ledger>
   /** What `git show-ref` exits with for a branch; 'rejects' is a git that cannot start or is still running at its timeout. */
   git: (branch: string) => number | 'rejects'
+  /** The names `git ls-files` prints, or how it fails: an exit code, 'rejects', or 'cut' for a list past the engine's 4 MiB. */
+  tracked: string[] | number | 'rejects' | 'cut'
+  /** The ref `git symbolic-ref` prints, or how it fails; exit 1 is a detached HEAD. */
+  head: string | number | 'rejects'
   tokens: number
+  /** The branches `git show-ref` was asked about. */
   asked: string[]
+  /** The subcommand and arguments of every git run. */
+  gits: string[]
   reads: string[]
   compacted: Record<string, unknown>[]
 }
 
 /** The engine beneath the plugin: one project's ledgers, its git, room in the context, and each compaction that reaches it. */
 function world(on: On, ledgers: Record<string, Ledger>, git: World['git'] = () => 0): World {
-  const w: World = { now: NOON, ledgers, git, tokens: 50_000, asked: [], reads: [], compacted: [] }
+  const w: World = { now: NOON, ledgers, git, tracked: [], head: 1, tokens: 50_000, asked: [], gits: [], reads: [], compacted: [] }
 
+  mock.env(on, { PATH: '/usr/bin' })
   on('clock.now', () => ({ value: w.now }))
   on('session.usage', () => ({ value: { startedAt: NOON, context: { window: 200_000, tokens: w.tokens }, rateLimits: [] } }) as never)
   on('session.cwd', () => ({ value: CWD }))
@@ -59,12 +67,31 @@ function world(on: On, ledgers: Record<string, Ledger>, git: World['git'] = () =
     return one && !one.isUnreadable ? { value: one.text } : ({ deny: `EACCES: ${e.path}` } as never)
   })
   on('process.run', ($, e) => {
-    const branch = String(e.argv[e.argv.length - 1]).slice('refs/heads/'.length)
-    const exitCode = w.git(branch)
+    const args = e.argv.slice(1).filter((arg, i, all) => arg !== '-c' && all[i - 1] !== '-c')
+    const exited = (exitCode: number | 'rejects', stdout = '', isStdoutTruncated = false) =>
+      exitCode === 'rejects' ? ({ deny: 'still running after 2000 ms' } as never) : { value: { exitCode, stdout, stderr: '', isStdoutTruncated, isStderrTruncated: false } }
+
+    w.gits.push(args.join(' '))
+
+    if (args[0] === 'ls-files') {
+      const { tracked } = w
+
+      if (tracked === 'cut') {
+        return exited(0, Object.keys(w.ledgers).map(name => `.omelette/${name}\0`).join(''), true)
+      }
+
+      return Array.isArray(tracked) ? exited(0, tracked.map(name => `${name}\0`).join('')) : exited(tracked)
+    }
+
+    if (args[0] === 'symbolic-ref') {
+      return typeof w.head === 'string' && w.head !== 'rejects' ? exited(0, `${w.head}\n`) : exited(w.head as number | 'rejects')
+    }
+
+    const branch = String(args[args.length - 1]).slice('refs/heads/'.length)
 
     w.asked.push(branch)
 
-    return exitCode === 'rejects' ? ({ deny: 'still running after 2000 ms' } as never) : { value: { exitCode, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    return exited(w.git(branch))
   })
   on('session.compact', ($, e) => {
     w.compacted.push(e as never)
@@ -157,6 +184,119 @@ describe('which ledgers the gate reads and what it asks git', () => {
 
     expect(await $.session.compact(compact('manual'))).toEqual(COMPACTED)
   })
+})
+
+const LS_FILES = 'ls-files -z -- :(icase).omelette'
+const HEAD_REF = 'symbolic-ref --quiet HEAD'
+
+describe('a ledger git tracks is the repository\'s, not the session\'s', () => {
+  test('a tracked fresh ledger beside the session\'s stale one: held; the tracked one is not read, and git is asked for the names once', GATE, async ($, on) => {
+    mock.session(on)
+    const w = world(on, { 'ledger-theirs.md': { text: ledger('main', FRESH), mtimeMs: NOON }, 'ledger-mine.md': { text: ledger('main', STALE), mtimeMs: NOON - 1 } })
+    w.tracked = ['.omelette/ledger-theirs.md']
+
+    expect(await $.session.compact(compact('manual'))).toEqual(SKIP)
+    expect(w.reads).toEqual(['ledger-mine.md'])
+    expect(w.gits).toEqual([LS_FILES])
+  })
+
+  test('a tracked stale ledger alone passes, told nothing', GATE, async ($, on) => {
+    const session = mock.session(on)
+    const w = world(on, { 'ledger-theirs.md': { text: ledger('main', STALE) } })
+    w.tracked = ['.omelette/ledger-theirs.md']
+
+    expect(await $.session.compact(compact('auto'))).toEqual(COMPACTED)
+    expect(told(session)).toEqual([])
+    expect(w.reads).toEqual([])
+  })
+
+  test('51 tracked fresh ledgers, all newer than the session\'s stale one, do not crowd it out: held', GATE, async ($, on) => {
+    mock.session(on)
+    const theirs = Array.from({ length: 51 }, (_, i) => `ledger-${i}.md`)
+    const w = world(on, {
+      ...Object.fromEntries(theirs.map((name, i) => [name, { text: ledger('main', FRESH), mtimeMs: NOON + i }])),
+      'ledger-mine.md': { text: ledger('main', STALE), mtimeMs: NOON - 1 },
+    })
+    w.tracked = theirs.map(name => `.omelette/${name}`)
+
+    expect(await $.session.compact(compact('manual'))).toEqual(SKIP)
+    expect(w.reads).toEqual(['ledger-mine.md'])
+  })
+
+  // As core/ledger.mjs's isTracked compares: one case, one normal form, and a submodule or a link named `.omelette` holds all that is under it.
+  for (const [what, tracked] of [
+    ['in another case', '.Omelette/LEDGER-caf\u00e9.md'],
+    ['with its accent apart', '.omelette/ledger-cafe\u0301.md'],
+    ['through a submodule or a link', '.omelette'],
+    ['through one in another case', '.OMELETTE'],
+  ]) {
+    test(`a ledger tracked ${what} is the repository's: passes`, GATE, async ($, on) => {
+      mock.session(on)
+      const w = world(on, { 'ledger-caf\u00e9.md': { text: ledger('main', STALE) } })
+      w.tracked = [tracked as string]
+
+      expect(await $.session.compact(compact('manual'))).toEqual(COMPACTED)
+    })
+  }
+
+  test('another tracked file under .omelette/, one whose name only begins like the ledger\'s included, leaves the ledger the session\'s: held', GATE, async ($, on) => {
+    mock.session(on)
+    const w = world(on, { 'ledger-x.md': { text: ledger('main', STALE) } })
+    w.tracked = ['.omelette/backlog.md', '.omelette/ledger-x.md.bak', '.omelette/archive/ledger-x.md']
+
+    expect(await $.session.compact(compact('manual'))).toEqual(SKIP)
+  })
+
+  for (const answer of [128, 'rejects', 'cut'] as const) {
+    test(`no answer to ls-files (${answer}) tracks nothing and is git's last question of the reading: a stale ledger is open, held; a fresh one passes`, GATE, async ($, on) => {
+      mock.session(on)
+      const w = world(on, { 'ledger-a.md': { text: ledger('feat/a', STALE), mtimeMs: NOON }, 'ledger-b.md': { text: ledger('feat/b', STALE), mtimeMs: NOON - 1 } }, () => 1)
+      w.tracked = answer
+
+      expect(await $.session.compact(compact('auto'))).toEqual(SKIP)
+      expect(w.gits).toEqual([LS_FILES])
+
+      w.ledgers['ledger-c.md'] = { text: ledger('feat/c', FRESH), mtimeMs: NOON - 2 }
+      expect(await $.session.compact(compact('auto')), 'a fresh one').toEqual(COMPACTED)
+      expect(w.gits, 'each reading asks anew, once').toEqual([LS_FILES, LS_FILES])
+    })
+  }
+})
+
+describe('a branch with no ref', () => {
+  test('the unborn one HEAD names is open: held', GATE, async ($, on) => {
+    mock.session(on)
+    const w = world(on, { 'ledger-x.md': { text: ledger('feat/x', STALE) } }, () => 1)
+    w.head = 'refs/heads/feat/x'
+
+    expect(await $.session.compact(compact('manual'))).toEqual(SKIP)
+    expect(w.gits).toEqual([LS_FILES, 'show-ref --verify --quiet refs/heads/feat/x', HEAD_REF])
+  })
+
+  for (const [where, head] of [['on another branch', 'refs/heads/feat/x2'], ['detached', 1], ['on no branch', 'refs/remotes/feat/x']] as const) {
+    test(`HEAD ${where}: closed, and HEAD is asked for once for all of them`, GATE, async ($, on) => {
+      mock.session(on)
+      const w = world(on, { 'ledger-a.md': { text: ledger('feat/x', FRESH), mtimeMs: NOON }, 'ledger-b.md': { text: ledger('feat/y', STALE), mtimeMs: NOON - 1 } }, () => 1)
+      w.head = head
+
+      expect(await $.session.compact(compact('manual'))).toEqual(COMPACTED)
+      expect(w.compacted.map(e => e.instructions), 'a closed ledger\'s handoff is not the session\'s').toEqual([undefined])
+      expect(w.gits).toEqual([LS_FILES, 'show-ref --verify --quiet refs/heads/feat/x', HEAD_REF, 'show-ref --verify --quiet refs/heads/feat/y'])
+    })
+  }
+
+  for (const answer of [128, 'rejects'] as const) {
+    test(`no answer about HEAD (${answer}) leaves the ledger open and ends the questions: held`, GATE, async ($, on) => {
+      mock.session(on)
+      const w = world(on, { 'ledger-a.md': { text: ledger('feat/x', STALE), mtimeMs: NOON }, 'ledger-b.md': { text: ledger('feat/y', FRESH), mtimeMs: NOON - 1 } }, () => 1)
+      w.head = answer
+
+      expect(await $.session.compact(compact('manual')), 'the fresh one after it counts as open too').toEqual(COMPACTED)
+      expect(w.gits).toEqual([LS_FILES, 'show-ref --verify --quiet refs/heads/feat/x', HEAD_REF])
+      w.ledgers['ledger-b.md'] = { text: ledger('feat/y', STALE), mtimeMs: NOON - 1 }
+      expect(await $.session.compact(compact('manual'))).toEqual(SKIP)
+    })
+  }
 })
 
 describe('what a compaction that passes tells the summarizer', () => {

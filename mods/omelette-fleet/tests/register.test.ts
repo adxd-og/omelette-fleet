@@ -1861,6 +1861,11 @@ describe('the handoff: a SessionStart entry, one copy, the compaction skip (1.8.
       const exited = (exitCode: number, stdout = '') => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
 
       if (run.argv[0] === 'git') {
+        // It tracks nothing of .omelette/, and HEAD is detached; `gits` holds the refs asked about.
+        if (run.argv.includes('ls-files') || run.argv.includes('symbolic-ref')) {
+          return exited(run.argv.includes('ls-files') ? 0 : 1)
+        }
+
         const ref = String(run.argv[run.argv.length - 1])
 
         seen.gits.push(ref)
@@ -1971,6 +1976,7 @@ describe('the handoff: a SessionStart entry, one copy, the compaction skip (1.8.
   })
 
   test('(gate) handoffGate on, a stale open ledger: a /compact is skipped once; a second one a minute later passes', { options: { handoffGate: true } }, async ($, on) => {
+    mock.env(on, { PATH: '/usr/bin' })
     const clock = mock.clock(on, { now: NOW })
     const seen = handoffOf(on, { ledgers: { 'ledger-x.md': { text: ledgerText('feat/x', STALE), mtimeMs: NOW - 5 * MIN } }, branches: ['feat/x'] })
     on('session.compact', () => COMPACTED)
@@ -2003,6 +2009,7 @@ describe('the handoff: a SessionStart entry, one copy, the compaction skip (1.8.
   })
 
   test('(gate) a closed ledger (its branch gone) newer and fresh beside an open stale one: skipped, the closed one does not count', { options: { handoffGate: true } }, async ($, on) => {
+    mock.env(on, { PATH: '/usr/bin' })
     mock.clock(on, { now: NOW })
     const seen = handoffOf(on, {
       ledgers: {
@@ -2017,7 +2024,8 @@ describe('the handoff: a SessionStart entry, one copy, the compaction skip (1.8.
     expect([...seen.gits].sort()).toEqual(['refs/heads/feat/done', 'refs/heads/feat/x'])
   })
 
-  test('(gate) a main ledger with a fresh heading: passes, and git never runs', { options: { handoffGate: true } }, async ($, on) => {
+  test('(gate) a main ledger with a fresh heading: passes, and git is asked about no branch', { options: { handoffGate: true } }, async ($, on) => {
+    mock.env(on, { PATH: '/usr/bin' })
     mock.clock(on, { now: NOW })
     const seen = handoffOf(on, { ledgers: { 'ledger-lane.md': { text: ledgerText('main', FRESH), mtimeMs: NOW } } })
     on('session.compact', () => COMPACTED)
@@ -2653,6 +2661,11 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
       const exited = (code: number, out = '') => ({ value: { exitCode: code, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
 
       if (run.argv[0] === 'git') {
+        // It tracks nothing of .omelette/, and HEAD is detached; `gits` holds the refs asked about.
+        if (run.argv.includes('ls-files') || run.argv.includes('symbolic-ref')) {
+          return exited(run.argv.includes('ls-files') ? 0 : 1)
+        }
+
         const ref = String(run.argv[run.argv.length - 1])
 
         spy.gits.push(ref)
@@ -2828,7 +2841,8 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     expect(await $.session.compact(compact('manual'))).toEqual(COMPACTED)
   })
 
-  test('a branch name git is never handed (a shell metacharacter, 129 characters) leaves the ledger open with no git run: held', GATE, async ($, on) => {
+  test('a branch name git is never handed (a shell metacharacter, 129 characters) leaves the ledger open and git is not asked about it: held', GATE, async ($, on) => {
+    mock.env(on, { PATH: '/usr/bin' })
     mock.clock(on, { now: NOON })
     const stale = '## Handoff (2020-01-01 — stale)'
     const spy = engine(on, {
@@ -2842,7 +2856,8 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
     expect(spy.gits).toEqual([])
   })
 
-  test('a headerless ledger counts as open with no git run (stale: skipped)', GATE, async ($, on) => {
+  test('a headerless ledger counts as open and git is not asked about it (stale: skipped)', GATE, async ($, on) => {
+    mock.env(on, { PATH: '/usr/bin' })
     mock.clock(on, { now: NOON })
     const spy = engine(on, { ledgers: { 'ledger-h.md': { text: ledgerOf(undefined, '## Handoff (2020-01-01 — stale)'), mtimeMs: NOON } } })
     expect(await $.session.compact(compact('manual'))).toEqual({ skip: SKIP })

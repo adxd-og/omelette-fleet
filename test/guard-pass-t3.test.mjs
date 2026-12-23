@@ -422,7 +422,7 @@ test('the git the guard runs in a project runs no program its config names: core
   assert.match(planted[0].ledger, /## Compaction <time> \(trigger: manual\) — branch \S+ · HEAD \S+/);
 });
 
-test('the git the mod runs in a project carries the same options before its subcommand', async () => {
+test('each git the mod runs in a project carries the same options before its subcommand', async () => {
   const { gateReading } = await import('../mods/omelette-fleet/hooks/handoff.mjs');
   const runs = [];
   const $ = {
@@ -430,14 +430,19 @@ test('the git the mod runs in a project carries the same options before its subc
       list: async () => [{ name: 'ledger-x.md', kind: 'file', isLink: false, size: 20, mtimeMs: 0 }],
       read: async () => 'branch: feat/x\n',
     },
-    process: { run: async (argv) => { runs.push(argv); return { exitCode: 0, stdout: '', stderr: '' }; } },
+    env: { get: async () => process.env.PATH },
+    process: { run: async (argv) => { runs.push(argv); return { exitCode: argv.includes('show-ref') ? 1 : 0, stdout: argv.includes('symbolic-ref') ? 'refs/heads/feat/x\n' : '', stderr: '' }; } },
   };
   assert.equal((await gateReading($, '/proj', 0)).hasOpen, true);
-  assert.deepEqual(runs, [[
+  const options = [
     'git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
     '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.process=', '-c', 'filter.lfs.required=false',
-    'show-ref', '--verify', '--quiet', 'refs/heads/feat/x',
-  ]]);
+  ];
+  assert.deepEqual(runs, [
+    [...options, 'ls-files', '-z', '--', ':(icase).omelette'],
+    [...options, 'show-ref', '--verify', '--quiet', 'refs/heads/feat/x'],
+    [...options, 'symbolic-ref', '--quiet', 'HEAD'],
+  ]);
 });
 
 test('xargs by any case is xargs on a case-insensitive volume: `XARGS git branch` creates the branch it is handed', () => {
