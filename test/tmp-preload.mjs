@@ -15,6 +15,12 @@
  * removal that fails is ignored. It removes only what this very process
  * created: no name pattern, no age, nothing of another process. What a bare
  * `node --test` or a killed process leaves is scripts/tmp-sweep.mjs's.
+ *
+ * It also takes the machine's own vendor CLIs off PATH: a row that hands the
+ * PATH on and names no `*_BIN` ran the real `agy`, `grok`, `codex` and `vibe`,
+ * their login checks among them, on a maintainer's machine alone. A directory
+ * that holds one of them goes whole; one that also holds a tool the suite runs
+ * (an npm prefix with `codex` beside `node`) stays, and so do its CLIs.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -46,6 +52,11 @@ fs.mkdtemp = function (...a) {
 const pm = fs.promises.mkdtemp;
 fs.promises.mkdtemp = async function (...a) { return note(await pm.apply(this, a)); };
 syncBuiltinESMExports();
+
+const VENDORS = ['agy', 'grok', 'codex', 'vibe'];
+const TOOLS = ['node', 'npm', 'git', 'python3', 'sh'];
+const holds = (dir, names) => names.some((name) => fs.existsSync(path.join(dir, name)));
+if (process.env.PATH) process.env.PATH = process.env.PATH.split(path.delimiter).filter((dir) => !holds(dir, VENDORS) || holds(dir, TOOLS)).join(path.delimiter);
 
 process.on('exit', () => {
   for (const d of made) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* best effort */ } }

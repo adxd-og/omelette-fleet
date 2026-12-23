@@ -5,7 +5,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -19,7 +19,7 @@ after(() => rmSync(B, { recursive: true, force: true }));
 
 // The fixture in a child `node --test` (NODE_TEST_CONTEXT dropped, or it would report to this one),
 // with or without the preload, its TMPDIR on `t` or on a link to it.
-const run = (mode, { preload = true, link = false } = {}) => {
+const run = (mode, { preload = true, link = false, path = process.env.PATH } = {}) => {
   const row = mkdtempSync(join(B, 'row-'));
   const t = join(row, 'tmp');
   const o = join(row, 'outside');
@@ -28,7 +28,7 @@ const run = (mode, { preload = true, link = false } = {}) => {
   mkdirSync(o);
   let tmp = t;
   if (link) { tmp = join(row, 'link'); symlinkSync(t, tmp); }
-  const env = { ...process.env, TMPDIR: tmp, FIXTURE_OUT: out, FIXTURE_OUTSIDE: o, FIXTURE_MODE: mode };
+  const env = { ...process.env, PATH: path, TMPDIR: tmp, FIXTURE_OUT: out, FIXTURE_OUTSIDE: o, FIXTURE_MODE: mode };
   delete env.NODE_TEST_CONTEXT;
   const r = spawnSync(process.execPath, [...(preload ? ['--import', PRELOAD] : []), '--test', FIXTURE], { env, timeout: 30_000, encoding: 'utf8' });
   const output = `status ${r.status} signal ${r.signal}\n${r.stdout}\n${r.stderr}`;
@@ -85,4 +85,17 @@ test('without the preload the same fixture leaves a, b and c', () => {
   const r = run('pass', { preload: false });
   assert.equal(r.status, 0, r.output);
   assert.deepEqual(exists(r.made, ['a', 'b', 'c']), { a: true, b: true, c: true });
+});
+
+test('a PATH directory that holds a vendor CLI is gone from the test process, unless it also holds a tool the suite runs', () => {
+  const dir = (name, ...files) => {
+    const d = join(B, name);
+    mkdirSync(d);
+    for (const f of files) writeFileSync(join(d, f), '');
+    return d;
+  };
+  const [plain, vendor, both] = [dir('plain', 'other'), dir('vendor', 'grok', 'other'), dir('both', 'codex', 'node')];
+  const path = [vendor, plain, both].join(':');
+  assert.equal(run('pass', { path }).made.path, [plain, both].join(':'));
+  assert.equal(run('pass', { path, preload: false }).made.path, path);
 });

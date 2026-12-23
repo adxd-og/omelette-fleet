@@ -21,7 +21,7 @@ test('the three mkdtemp forms', async () => {
   const nested = mkdtempSync(join(a, 'in-'));
   const outside = mkdtempSync(join(process.env.FIXTURE_OUTSIDE, 'out-'));
   for (const p of [a, b, c, nested, outside]) assert.ok(existsSync(p), p);
-  writeFileSync(process.env.FIXTURE_OUT, JSON.stringify({ a, b, c, nested, outside, removed }));
+  writeFileSync(process.env.FIXTURE_OUT, JSON.stringify({ a, b, c, nested, outside, removed, path: process.env.PATH }));
   const mode = process.env.FIXTURE_MODE;
   if (mode === 'fail') assert.fail('asked to fail');
   if (mode === 'exit') process.exit(3);
