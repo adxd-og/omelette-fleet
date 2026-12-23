@@ -730,8 +730,8 @@
   {
     "id": "guard-git-word-case",
     "file": "hooks/omelette-guard.mjs",
-    "find": "return /git$/i.test(word) && !/[\\w\\s]/.test(word.charAt(word.length - 4));",
-    "replace": "return word.endsWith('git') && !/[\\w\\s]/.test(word.charAt(word.length - 4));",
+    "find": "return /git$/i.test(word) && !/[\\w\\s.]/.test(word.charAt(word.length - 4));",
+    "replace": "return word.endsWith('git') && !/[\\w\\s.]/.test(word.charAt(word.length - 4));",
     "breaks": "git is git in lower case only: GIT commit -m x passes, and a case-insensitive volume runs git for it"
   },
   {
@@ -933,7 +933,7 @@
   {
     "id": "guard-rm-recursive-unread",
     "file": "hooks/omelette-guard.mjs",
-    "find": "return curatedUnder(cwd, operands, w.rel.endsWith(sep));",
+    "find": "return curatedUnder(cwd, operands, w.rel.endsWith(sep), spared);",
     "replace": "return rewritesCurated(cwd, abs) ? abs : null;",
     "breaks": "rm -r .omelette passes: a directory holding a curated file is removed whole"
   },
@@ -1003,8 +1003,8 @@
   {
     "id": "guard-find-delete-unread",
     "file": "hooks/omelette-guard.mjs",
-    "find": "if (word === '-delete') { kind = 'write'; acted = true; shown = true; }",
-    "replace": "if (false) { kind = 'write'; acted = true; shown = true; }",
+    "find": "if (word === '-delete') { kind = 'write'; acted = true; shown = true; acts('delete'); }",
+    "replace": "if (false) { kind = 'write'; acted = true; shown = true; acts('delete'); }",
     "breaks": "find .omelette -delete passes: -delete is not a write"
   },
   {
@@ -1017,7 +1017,7 @@
   {
     "id": "guard-xargs-writer-unread",
     "file": "hooks/omelette-guard.mjs",
-    "find": "for (const w of fed) fedBy.get(pipeline).set([w.word, w.kind, w.recursive === true, w.from, w.into, w.curatedOnly === true, w.top === true, w.pathspec === true, w.find === undefined ? '' : JSON.stringify(w.find)].join('\\0'), w);",
+    "find": "for (const w of fed) fedBy.get(pipeline).set([w.word, w.kind, w.recursive === true, w.from, w.into, w.curatedOnly === true, w.top === true, w.pathspec === true, w.act, w.find === undefined ? '' : JSON.stringify(w.find)].join('\\0'), w);",
     "replace": "void fed;",
     "breaks": "echo .omelette/backlog.md | xargs rm passes: no word of the pipeline is a candidate"
   },
@@ -1087,8 +1087,8 @@
   {
     "id": "guard-xargs-rm-r-not-recursive",
     "file": "hooks/omelette-guard.mjs",
-    "find": "add({ word: as(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: w.curatedOnly === true, top: w.top === true }, at, globWords.get(word), as);",
-    "replace": "add({ word: as(word), kind: w.kind, xargs: true, recursive: false, curatedOnly: w.curatedOnly === true, top: w.top === true }, at, globWords.get(word), as);",
+    "find": "add({ word: as(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: w.curatedOnly === true, top: w.top === true, act: w.act }, at, globWords.get(word), as);",
+    "replace": "add({ word: as(word), kind: w.kind, xargs: true, recursive: false, curatedOnly: w.curatedOnly === true, top: w.top === true, act: w.act }, at, globWords.get(word), as);",
     "breaks": "echo .omelette | xargs rm -rf passes: an xargs candidate is never read as rm -r reads its operand"
   },
   {
@@ -1717,7 +1717,7 @@
   {
     "id": "guard-find-printed-names-unread",
     "file": "hooks/omelette-guard.mjs",
-    "find": "if (writers.length) for (const w of findWrites(args, intoDir, { deep })) if (w.find) add({ ...w, curatedOnly: true }, at);",
+    "find": "if (writers.length) for (const w of findWrites(args, intoDir, { deep, act: writers.every((x) => x.act === writers[0].act) ? writers[0].act : undefined })) if (w.find) add({ ...w, xargs: true, curatedOnly: true }, at);",
     "replace": "void writers;",
     "breaks": "find .omelette -name backlog.md | xargs rm and find . -name '*.md' | xargs rm pass: the names a find prints into xargs <writer> are not read"
   },
@@ -1731,8 +1731,8 @@
   {
     "id": "guard-find-exec-script-unread",
     "file": "hooks/omelette-guard.mjs",
-    "find": "if (write.kind === 'write') scripted = {",
-    "replace": "if (false) scripted = {",
+    "find": "if (write.kind === 'write') { scripted = {",
+    "replace": "if (false) { scripted = {",
     "breaks": "find .omelette -name backlog.md -exec sh -c 'rm \"$1\"' _ {} \\; passes: a writer of a positional in a shell's -c script run by -exec writes nothing"
   },
   {
@@ -1997,7 +1997,7 @@
   {
     "id": "guard-xargs-find-entry-overwritten",
     "file": "hooks/omelette-guard.mjs",
-    "find": ", w.pathspec === true, w.find === undefined ? '' : JSON.stringify(w.find)].join('\\0'), w);",
+    "find": ", w.pathspec === true, w.act, w.find === undefined ? '' : JSON.stringify(w.find)].join('\\0'), w);",
     "replace": "].join('\\0'), w);",
     "breaks": "{ echo .omelette | xargs -I{} find {} -delete; echo ok | xargs rm; } passes: the second xargs' entry takes the find's place"
   },
@@ -2455,5 +2455,26 @@
     "find": "for (let k = wordSubs; k < subs.length; k++) subs[k].at = tokens.length;",
     "replace": "void wordSubs;",
     "breaks": "find .omelette -exec sh -c 'case x in (x) f=$(dirname \"$1/x\");; esac; rm \"$f/backlog.md\"' _ {} \\; passes: the substitution behind a case pattern's ) stands at the separator before its word, and nameSpelled pairs it with none"
+  },
+  {
+    "id": "guard-throwaway-xargs-spared",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "const spared = w.act === 'delete' && !w.xargs && !w.top",
+    "replace": "const spared = w.act === 'delete' && !w.top",
+    "breaks": "ls -A <a fixture in the temp directory> | xargs rm -rf passes: the names are the session's own files where xargs runs"
+  },
+  {
+    "id": "guard-throwaway-goes-elsewhere",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "if (GOES_ELSEWHERE.test(command.replace(/['\"\\\\]/g, ''))) return NONE_SPARED;",
+    "replace": "",
+    "breaks": "git -C <fixture>/lnk/.. clean -fdx passes: behind the link the .. is the session's project"
+  },
+  {
+    "id": "guard-git-discards-curated-unread",
+    "file": "hooks/omelette-guard.mjs",
+    "find": "for (const word of NAMED_PATHS.get(subcommand)?.(words) ?? []) writes.push(",
+    "replace": "for (const word of []) writes.push(",
+    "breaks": "git checkout -- docs/DECISIONS.md passes: the lines appended since the last commit are gone"
   }
 ]
