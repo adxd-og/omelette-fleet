@@ -5,7 +5,9 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { changedSince } from '../core/check.mjs';
 import * as core from '../core/clone.mjs';
+import { trackedNames } from '../core/ledger.mjs';
 import { checkDeps } from '../units/gemini/test-run.mjs';
 
 const ID = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
@@ -89,6 +91,20 @@ test('deps check on a partial clone: ls-files expanding a sparse index whose tre
   write(src, { 'dep/x.js': 'x\n' });
   promisorWithout(src, 'HEAD:out');
   assert.deepEqual(depsCheck(src, 'dep'), []);
+});
+
+// Every session start asks git what it tracks under .omelette/, and `check` diffs a commit: both in a repository somebody else may have set up.
+test('the ledger sweep and check on a partial clone: a tree git lacks starts no program of the repository\'s', () => {
+  const src = committed({ 'keep/a.txt': 'a\n', 'out/sub/b.txt': 'b\n' });
+  gitIn(src, 'sparse-checkout', 'init', '--cone', '--sparse-index');
+  gitIn(src, 'sparse-checkout', 'set', 'keep');
+  const head = gitIn(src, 'rev-parse', 'HEAD').trim();
+  promisorWithout(src, 'HEAD:out');
+  ran();
+  trackedNames(src);
+  assert.deepEqual(ran(), [], 'what the sweep asks');
+  changedSince({ hash: head, root: src });
+  assert.deepEqual(ran(), [], 'what check asks');
 });
 
 test('a submodule that is not checked out is no uncommitted work (a superproject cloned without its submodules)', () => {

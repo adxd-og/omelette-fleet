@@ -501,7 +501,7 @@ test('gitChildEnv: built, not inherited — nothing of the parent\'s git state s
     { ...env, PATH: undefined, HOME: undefined, LANG: undefined, LC_ALL: undefined },
     {
       PATH: undefined, HOME: undefined, LANG: undefined, LC_ALL: undefined,
-      GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0',
+      GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0',
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull,
     },
   );

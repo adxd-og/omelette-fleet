@@ -239,12 +239,17 @@ export function parseCommit(text) {
  *
  * @param {object} parentEnv
  * @returns {object} PATH, HOME and the locale when the parent had them, plus
- *   the five settings that switch off lazy fetches, locks, prompts and every
- *   config file outside the repository itself.
+ *   the settings that switch off lazy fetches, every transport (an empty
+ *   GIT_ALLOW_PROTOCOL beats the config's `protocol.*`), locks, prompts and
+ *   every config file outside the repository itself. The transport, because a
+ *   git that does not know GIT_NO_LAZY_FETCH fetches a missing object from the
+ *   remote the repository names and starts its `uploadpack`: `ls-files` did
+ *   for a tree of a sparse index (measured on git 2.38.1).
  */
 export function gitChildEnv(parentEnv = process.env) {
   const env = {
     GIT_NO_LAZY_FETCH: '1',
+    GIT_ALLOW_PROTOCOL: '',
     GIT_OPTIONAL_LOCKS: '0',
     GIT_TERMINAL_PROMPT: '0',
     GIT_CONFIG_NOSYSTEM: '1',
