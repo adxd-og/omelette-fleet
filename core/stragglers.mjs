@@ -96,10 +96,22 @@ function scratchNamed(command, tmpRoots) {
 }
 
 /**
- * A command run by node: its first word is `node` or `nodejs`, bare or by path, or it starts with this process's own
- * node, whose path may hold a space.
+ * A command run by node: its first word is `node` or `nodejs`, bare or by path; or it starts with this process's own
+ * node; or it opens with an absolute path that holds spaces and ends in `/node` or `/nodejs`. The words up to there are
+ * read as one path: a word among them that begins another (`/…`, `./…`, `../…`) or an option (`-c`) says they are a
+ * program and its arguments. ps quotes nothing, so `/usr/bin/vim src/node` reads as such a path too.
  */
-const isNode = (command) => /^(node|nodejs)$/.test(basename(command.split(/\s/, 1)[0] || '')) || command === process.execPath || command.startsWith(`${process.execPath} `);
+function isNode(command) {
+  if (command === process.execPath || command.startsWith(`${process.execPath} `)) return true;
+  const [first, ...words] = command.split(/\s+/);
+  if (/^(node|nodejs)$/.test(basename(first))) return true;
+  if (!first.startsWith('/')) return false;
+  for (const word of words) {
+    if (/^(?:\/|\.{1,2}\/|-\S)/.test(word)) return false;
+    if (/\/(?:node|nodejs)$/.test(word)) return true;
+  }
+  return false;
+}
 
 /**
  * The stragglers among `rows` (parsePs's), oldest first: `{ pid, ppid, ageS, kind, path }` — kind `server` (class 1,

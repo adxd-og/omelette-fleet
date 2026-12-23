@@ -64,22 +64,40 @@ test('a ps row whose command holds U+2028 is parsed, the whole command kept', ()
   assert.deepEqual(parsePs(` 4251     1 ${ME}       11:00 node /opt/a\u2028b/x.mjs\n`).map((r) => [r.pid, r.command]), [[4251, 'node /opt/a\u2028b/x.mjs']]);
 });
 
-test("a server row is a node's: `node`, or the scanner's own node at a path with a space — not an editor holding the file open", (t) => {
+test("a server row is a node's: `node`, bare or by a path that may hold a space, or the scanner's own binary — not an editor holding the file open", (t) => {
   const own = process.execPath;
   t.after(() => { process.execPath = own; });
-  process.execPath = '/opt/My Tools/bin/node';
+  process.execPath = '/opt/My Tools/bin/node22';
   const rows = parsePs([
     ` 4260     1 ${ME}       03:00 node /opt/fleet/servers/gemini.mjs`,
-    ` 4261     1 ${ME}       02:00 /opt/My Tools/bin/node /opt/fleet/servers/grok.mjs`,
+    ` 4261     1 ${ME}       02:00 /opt/My Tools/bin/node22 /opt/fleet/servers/grok.mjs`,
     ` 4262     1 ${ME}       01:00 vim /opt/fleet/servers/codex.mjs`,
   ].join('\n'));
   assert.deepEqual(classifyStragglers(rows, WHERE).map((s) => [s.pid, s.kind, s.path]), [
     [4260, 'server', '/opt/fleet/servers/gemini.mjs'],
     [4261, 'server', '/opt/fleet/servers/grok.mjs'],
   ]);
-  // The spaced node is the scanner's own only: under another one the same row is not a node's.
+  // A name that is not node's is the scanner's own only: under another one the same row is not a node's.
   process.execPath = '/usr/local/bin/node';
   assert.deepEqual(classifyStragglers(rows, WHERE).map((s) => s.pid), [4260]);
+});
+
+test('a node at any absolute path with a space is a node; a word that begins another path, an option or a bare name before it is not', () => {
+  const listed = (command) => classifyStragglers(parsePs(` 4260     1 ${ME}       03:00 ${command}`), WHERE).length === 1;
+  for (const command of [
+    '/Users/a/Library/Application Support/fnm/x/bin/node /opt/fleet/servers/grok.mjs',
+    '/Users/a/Library/Application Support/fnm/x/bin/node --no-warnings /opt/fleet/servers/grok.mjs',
+    '/Volumes/My  Big Disk/bin/nodejs /opt/fleet/servers/grok.mjs',
+  ]) assert.equal(listed(command), true, command);
+  for (const command of [
+    'vim /x/node /opt/fleet/servers/grok.mjs',
+    'sh /a/node /opt/fleet/servers/grok.mjs',
+    '/bin/sh /a/node /opt/fleet/servers/grok.mjs',
+    '/bin/sh -c node /opt/fleet/servers/grok.mjs',
+    '/usr/bin/tail -f logs/node /opt/fleet/servers/grok.mjs',
+    '/usr/bin/vim ./bin/node /opt/fleet/servers/grok.mjs',
+    '/Users/a/My Tools/node-inspect /opt/fleet/servers/grok.mjs',
+  ]) assert.equal(listed(command), false, command);
 });
 
 test('the scanning process and its ancestors are never listed, though they match', () => {
