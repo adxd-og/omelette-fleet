@@ -9,8 +9,8 @@
   {
     "id": "artifact-stale-text-path",
     "file": "core/artifact.mjs",
-    "find": "if (st.isFile() && st.mtimeMs >= since - MTIME_SKEW_MS) return p;",
-    "replace": "if (st.isFile()) return p;",
+    "find": "if (!st.isFile() || st.mtimeMs < since - MTIME_SKEW_MS) continue;\n        const fault = imageFault(p, st);",
+    "replace": "if (!st.isFile()) continue;\n        const fault = imageFault(p, st);",
     "breaks": "an image path in the answer older than the run is taken as its artifact"
   },
   {
@@ -506,21 +506,21 @@
   {
     "id": "mod-guard-no-fallback",
     "file": "mods/omelette-fleet/hooks/guard.mjs",
-    "find": "if (copy.project) sayOnce($, UNRECORDED);",
+    "find": "if (copy.project) sayOnce($, unrecordedAt(copy.path));",
     "replace": "return {};",
     "breaks": "a project copy that fails the hash check lets the call go instead of handing it to the home copy (spec T7)"
   },
   {
     "id": "guard-push-allowed",
     "file": "hooks/omelette-guard.mjs",
-    "find": "'pull', 'push', 'worktree'",
-    "replace": "'pull', 'worktree'",
+    "find": "'pull', 'push', 'update-ref'",
+    "replace": "'pull', 'update-ref'",
     "breaks": "a guarded agent may run git push"
   },
   {
     "id": "guard-quoted-span-skipped",
     "file": "hooks/omelette-guard.mjs",
-    "find": "const verdict = depth < QUOTE_DEPTH ? forbidden(spans[k], depth + 1, feeds[k], later, asZsh || k === unjoined) : pastDepth(spans[k]);",
+    "find": "const verdict = forbidden(spans[k], depth + 1, feeds[k] ?? WORDS_READ, later, asZsh || k === unjoined, isScript);",
     "replace": "const verdict = false;",
     "breaks": "git inside bash -c \"...\", $(...) or backticks passes the guard"
   },
