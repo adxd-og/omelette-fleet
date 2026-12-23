@@ -58,8 +58,9 @@ const MARGIN = 12;
 const EDGE = WIDTH - MARGIN;
 const WORDS_X = 196;
 const MODEL_X = 312;
-/** The cells of the phrase, at its own size, and what the orchestrator's activity takes at most of its row. */
+/** The cells of the phrase, at its own size, and what the orchestrator's model and its activity take at most of their row. */
 const PHRASE_CELLS = 38;
+const MODEL_CELLS = 24;
 const DOING_CELLS = 24;
 /** px: a meter's bar, and from its end to the next meter's name. */
 const METER_PX = 46;
@@ -160,14 +161,16 @@ function markSvg(x, y, status) {
 
 /** The cook, and beside it the phrase, the orchestrator with what it does, the meters. */
 function headSvg({ mood, phrase, phraseTone, main }, usage) {
-  const doingCells = Math.min(DOING_CELLS, measure(main.doing));
+  const model = main.model.join(' · ');
+  // The activity gives way to the model and the effort, which are short, and are cut for good when they are cut.
+  const doingCells = Math.min(DOING_CELLS, roomOf(EDGE - MODEL_X) - Math.min(MODEL_CELLS, measure(model)) - 2);
   return [
     cookSvg(MARGIN, 2, mood),
     textSvg(WORDS_X, 48, phrase, { room: PHRASE_CELLS, tone: phraseTone, look: { weight: 650 }, size: PHRASE_PX, isUi: true }),
     `<circle cx="${WORDS_X + 5}" cy="68" r="4" fill="${ACCENT}"/>`,
     textSvg(WORDS_X + 16, 72, 'orchestrator', { room: 12 }),
-    textSvg(MODEL_X, 72, main.model.join(' · '), { room: roomOf(EDGE - MODEL_X) - doingCells - 2, tone: 'dim' }),
-    textSvg(EDGE, 72, main.doing, { room: DOING_CELLS, tone: main.tone, anchor: 'end' }),
+    textSvg(MODEL_X, 72, model, { room: MODEL_CELLS, tone: 'dim' }),
+    textSvg(EDGE, 72, main.doing, { room: doingCells, tone: main.tone, anchor: 'end' }),
     metersSvg(WORDS_X, 104, usage),
   ].join('');
 }
@@ -316,15 +319,15 @@ function stoveSvg(units, top) {
  * The style of the motions that `body` has a class for. A host that gets a new
  * source starts its animations anew, and while the pane counts seconds it gets
  * one every second: so each is told, by its delay, to be where `now` finds it in
- * its period. Not for a cook at rest or asleep, whose drawing then stays the same
- * from one tick to the next.
+ * its period. Not for a cook at rest or asleep over units that count no seconds
+ * (`idle 0:31`): that drawing stays the same from one tick to the next.
  * @param {string} body
  * @param {number} now
  * @param {Mood} mood
  * @returns {string}
  */
 function motionCss(body, now, mood) {
-  const isStill = mood === 'resting' || mood === 'asleep';
+  const isStill = (mood === 'resting' || mood === 'asleep') && !/\d:\d\d/.test(body);
   const rules = Object.entries(MOTIONS).filter(([name]) => body.includes(`class="${name}"`)).map(([name, { ms, timing, frames, style }]) => {
     const delay = isStill ? '' : ` -${((Math.floor(now) % ms) + ms) % ms}ms`;
     return `.${name}{animation:${name} ${ms}ms ${timing}${delay} infinite${style ? `;${style}` : ''}}@keyframes ${name}{${frames}}`;

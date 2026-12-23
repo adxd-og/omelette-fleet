@@ -82,6 +82,18 @@ test('the kitchen is drawn only where a waiting agent stands unfolded too, its n
   assert.ok(!draw(18).some((row) => row.startsWith('stove')), 'one row short: the counter');
 });
 
+test('a cook asleep goes on where the last redraw was: while a unit\'s idle time counts, the snore is not started over', () => {
+  // Another session used gemini half a minute ago; this one has ordered nothing.
+  const state = run({ type: 'feed', at: T0, snapshots: [{ unit: 'gemini', active: [], lastEndedAt: T0 - 30 * SEC }] }, tick(0));
+  assert.equal(factsOf(state).mood, 'asleep');
+  const at = (now) => svgOf({ ...state, now }, { animate: true }).source;
+  const [first, second] = [at(T0), at(T0 + SEC)];
+  if (first === second) return;
+  const animations = [...second.matchAll(/animation:[\w-]+ (\d+)ms [\w-]+(?: -(\d+)ms)? infinite/g)];
+  assert.ok(animations.length > 0);
+  for (const [text, period, delay] of animations) assert.equal(Number(delay), (T0 + SEC) % Number(period), `the source changed with the tick (idle 0:30 to 0:31) and ${text} begins anew`);
+});
+
 test('a start older than the longest window begins the bar at the axis\'s start: nothing of it is drawn over the row\'s own words', () => {
   const state = stateOf([agent('old', 5, { startedAt: T0 - 5 * 60 * 60 * SEC })]);
   // floor(92 × 0.36) = 33 cells of bar, from column 59 on.
@@ -89,4 +101,12 @@ test('a start older than the longest window begins the bar at the axis\'s start:
   const row = rows.find((text) => text.startsWith('▶ old '));
   assert.match(row.slice(0, 59), /^▶ old +thinking +0:00 +$/, row);
   assert.equal(row.slice(59), '━'.repeat(33), row);
+});
+
+test('the desktop\'s orchestrator keeps its model and effort whole beside a long activity, which is what a cut takes', () => {
+  const state = stateOf([]);
+  Object.assign(state.nodes[0], { status: 'running', model: 'claude-sonnet-5-6', effort: 'medium', activity: 'Edit mod-layout-tester.test.mjs' });
+  const { source } = svgOf(state);
+  assert.match(source, />sonnet-5-6 · medium<\/text>/);
+  assert.match(source, />Edit mod-layout[^<]*…<\/text>/);
 });
