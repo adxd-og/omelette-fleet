@@ -215,6 +215,18 @@ test('an `add` that fails after a `remove` that failed too does not say the entr
   assert.equal(serversOf(s)['omelette-codex'].env.A, 'a');
 });
 
+test('the fleet home a copy makes is its owner\'s alone, and under a home that is not absolute nothing is made and nothing removed', () => {
+  const s = sandbox({ mcpServers: { 'omelette-codex': entry('codex', { env: { A: 'a' } }) } });
+  assert.equal(cli(s, ['install', '--units', 'codex'], { CLAUDE_FAILS: 'add-json' }).code, 1);
+  assert.deepEqual(copiesIn(s), ['omelette-codex.json']);
+  assert.equal(statSync(join(s.dir, 'fleet')).mode & 0o777, 0o700);
+
+  const before = readdirSync(s.dir);
+  const r = cli(s, ['install', '--units', 'codex'], { OMELETTE_HOME: 'rel-home' });
+  assert.equal(r.code, 1, r.out);
+  assert.deepEqual(readdirSync(s.dir), before);
+});
+
 test('install keeps a copy of the whole entry, for its owner alone, from before the `remove` to the end of the `add`', () => {
   const was = { ...entry('codex', { env: { TOKEN: 's3cret one' }, timeout: 5000 }), alwaysLoad: true };
   const s = sandbox({ mcpServers: { 'omelette-codex': was, 'omelette-grok': entry('grok', { env: {} }) } });
@@ -896,6 +908,24 @@ test('a directory of copies nobody may enter is said to be that, with the code, 
   const r = cli(s, ['install', '--units', 'codex']);
   assert.equal(r.code, 0, r.out + r.err);
   assert.equal(lineCount(r.out, `an older copy is there and is written over: ${copyOf(s, 'codex')}`), 1, r.out);
+});
+
+test('under CLAUDE_CONFIG_DIR every `claude mcp` command the dry runs and the project line print names that registry', () => {
+  const s = sandbox();
+  const dir = join(s.dir, "it's here");
+  mkdirSync(dir);
+  writeFileSync(join(dir, '.claude.json'), JSON.stringify({
+    mcpServers: { 'omelette-codex': entry('codex', { timeout: 1800000 }) },
+    projects: { '/work/one': { mcpServers: { 'omelette-grok': entry('grok') } } },
+  }));
+  const units = ['--units', 'codex,grok'];
+  const printed = [['install', '--dry-run', ...units], ['uninstall', '--dry-run', ...units], ['uninstall', ...units]].map((args) => {
+    const r = cli(s, args, { CLAUDE_CONFIG_DIR: dir });
+    assert.equal(r.code, 0, r.out + r.err);
+    return r.out.split('\n').filter((l) => l.includes('claude mcp '));
+  });
+  assert.deepEqual(printed.map((lines) => lines.length), [4, 3, 1]);
+  for (const l of printed.flat()) assert.ok(l.includes(`CLAUDE_CONFIG_DIR='${dir.replace("'", "'\\''")}' claude mcp `), l);
 });
 
 test('uninstall judges by the user scope: an entry in a project\'s scope alone was not registered, exit 0, and the line names the project', () => {

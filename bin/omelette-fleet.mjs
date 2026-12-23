@@ -1744,7 +1744,7 @@ function copyPath(id) {
 function writeCopy(id, entry, indent = '        ') {
   const path = copyPath(id);
   const dir = dirname(path);
-  mkdirSync(dirname(dir), { recursive: true });
+  makeFleetHome(dirname(dir));
   try { mkdirSync(dir, { mode: 0o700 }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
   if (!lstatSync(dir).isDirectory()) throw new Error(`${dir} is not a directory`);
   chmodSync(dir, 0o700); // one that was there may be wider
@@ -1877,27 +1877,35 @@ function writeConfigFromExample(plan) {
  * throwing here took the whole `--rules` phase down with it, leaving an
  * operator who asked for both halves with neither.
  *
- * @returns {number} 0, or 1 when the file was meant to be created and was not,
- *   or under `dry` would not be: a config that is broken and not absent.
+ * @returns {number} 0, or 1 when the file was meant to be created and was not.
+ *   A config that is broken and not absent never gets here (refuseOverConfig).
  */
 function createConfig(plan, { dry = false } = {}) {
   if (plan.exists) { out(`config  ${plan.target} already exists — left alone`); return 0; }
-  if (dry) {
-    const refusal = configRefusal();
-    out(refusal ? `config  would FAIL to write ${plan.target}` : `config  would write ${plan.target} (0600, copied from ${plan.source})`);
-    if (refusal) out(`        ${visible(refusal)}`);
-    return refusal ? 1 : 0;
-  }
+  if (dry) { out(`config  would write ${plan.target} (0600, copied from ${plan.source})`); return 0; }
   try { writeConfigFromExample(plan); }
   catch (e) {
     out(`config  FAILED to write ${plan.target}: ${(e && e.message) || e}`);
-    // A link that leads nowhere, a home nobody may enter: that config is broken, not absent, and no unit runs on it.
-    const refusal = configRefusal();
-    out(`        ${refusal ? visible(refusal) : 'the fleet falls back to its built-in defaults until that file exists.'}`);
+    out('        the fleet falls back to its built-in defaults until that file exists.');
     return 1;
   }
   out(`config  wrote ${plan.target} (0600, from ${plan.source})`);
   return 0;
+}
+
+/**
+ * What `install`, `uninstall` and `set` ask before they look at anything, a dry
+ * run too: under an OMELETTE_HOME that is not absolute the copies they read
+ * (readCopy) would be files of the project they run in, and the `env` of one
+ * would be registered with a unit's server.
+ * @returns {boolean} whether the command ends here, with exit 1; `unchanged` says what it did not do.
+ */
+function refuseOverConfig(command, unchanged) {
+  const refusal = configRefusal();
+  if (!refusal) return false;
+  err(`omelette-fleet ${command}: ${visible(refusal)}`);
+  err(`omelette-fleet ${command}: ${unchanged}`);
+  return true;
 }
 
 async function cmdInstall(argv) {
@@ -1906,13 +1914,7 @@ async function cmdInstall(argv) {
   const prefix = selectPrefix(flags.prefix, errors);
   const names = selectUnits(flags.units, errors);
   if (errors.length) { errors.forEach((e) => err(`omelette-fleet install: ${e}`)); return 1; }
-  // Both halves were asked for, and the second renders nothing from a config nobody can read: refused before the first.
-  const refusal = flags.rules ? configRefusal() : null;
-  if (refusal) {
-    err(`omelette-fleet install: ${visible(refusal)}`);
-    err('omelette-fleet install: no registration was changed and no file was written');
-    return 1;
-  }
+  if (refuseOverConfig('install', 'no registration was changed and no file was written')) return 1;
 
   const dry = !!flags.dryRun;
   /**
@@ -2052,9 +2054,9 @@ async function cmdInstall(argv) {
         if (p.copy.unseen || p.copy.blocked) sayCopy(p);
         else sayWrittenOver(p.id, 'would be', '        ');
       }
-      out(`        would run: ${printed(p.remove)}`);
+      out(`        would run: ${inProfile(printed(p.remove))}`);
       // A dry run is read, pasted into an issue, logged: an entry that carries something over is described, never printed.
-      out(`        would run: ${p.kept ? `claude mcp add-json -s user ${p.id} <entry>` : printed(p.add)}`);
+      out(`        would run: ${inProfile(p.kept ? `claude mcp add-json -s user ${p.id} <entry>` : printed(p.add))}`);
       if (p.kept) out(`        <entry> is node ${p.server} and what is kept, whose values are not printed`);
       sayCarried(p, 'would keep');
       registered.push(p.name);
@@ -2132,6 +2134,7 @@ async function cmdUninstall(argv) {
   const prefix = selectPrefix(flags.prefix, errors);
   const names = selectUnits(flags.units, errors);
   if (errors.length) { errors.forEach((e) => err(`omelette-fleet uninstall: ${e}`)); return 1; }
+  if (refuseOverConfig('uninstall', 'nothing was removed')) return 1;
 
   const dry = !!flags.dryRun;
   const claudePath = whichBin('claude');
@@ -2147,7 +2150,7 @@ async function cmdUninstall(argv) {
   const sayProjects = (id) => {
     const dirs = Object.entries(isObj(projects) ? projects : {})
       .filter(([, p]) => isObj(p) && isObj(p.mcpServers) && Object.hasOwn(p.mcpServers, id)).map(([dir]) => dir);
-    if (dirs.length) out(`        left alone: ${id} in the scope of project ${visible(dirs.join(', '))} — \`claude mcp remove -s local ${id}\`, run there, removes it`);
+    if (dirs.length) out(`        left alone: ${id} in the scope of project ${visible(dirs.join(', '))} — \`${inProfile(`claude mcp remove -s local ${id}`)}\`, run there, removes it`);
   };
 
   out(`FLEET UNINSTALL · prefix "${prefix}"`);
@@ -2168,7 +2171,7 @@ async function cmdUninstall(argv) {
     const cmd = ['claude', 'mcp', 'remove', '-s', 'user', id];
     const was = Object.hasOwn(entries, id);
     if (dry) {
-      out(`${pad(n, 7)} would run: ${cmd.join(' ')}${was ? '' : '   (not registered — a no-op)'}`);
+      out(`${pad(n, 7)} would run: ${inProfile(cmd.join(' '))}${was ? '' : '   (not registered — a no-op)'}`);
       if (!was) sayProjects(id);
       continue;
     }

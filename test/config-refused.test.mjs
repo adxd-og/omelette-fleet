@@ -81,42 +81,56 @@ test('rules on an unparsable config writes nothing, prints no rendered text, and
   }
 });
 
-test('install --rules on an unparsable config is refused before any registration: no `claude` runs, no file is written, the sentence is said once', { skip: !posix && 'a shebang' }, () => {
-  const p = setup(BROKEN);
+/** A `claude` first on PATH that logs the arguments it was started with: `ran()` is what reached it. */
+function logClaude(p) {
   const bin = join(p.dir, 'bin');
-  const ran = join(p.dir, 'claude.ran');
+  const log = join(p.dir, 'claude.ran');
   mkdirSync(bin);
-  writeFileSync(join(bin, 'claude'), `#!${process.execPath}\nrequire('fs').appendFileSync(${JSON.stringify(ran)}, process.argv.slice(2, 4).join(' ') + '\\n');\n`);
+  writeFileSync(join(bin, 'claude'), `#!${process.execPath}\nrequire('fs').appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(' ') + '\\n');\n`);
   chmodSync(join(bin, 'claude'), 0o755);
-  const env = { PATH: bin };
-  const before = tree(p.dir);
-  for (const extra of [[], ['--dry-run']]) {
-    const r = cli(p, ['install', '--units', 'codex', '--force', '--rules', ...extra], { env });
-    assert.equal(r.code, 1);
-    assert.equal(count(r.err, refusalOf(p)), 1, r.err);
-    assert.doesNotMatch(r.out, /(merge|push) policy|registered|would run/);
-    assert.deepEqual(tree(p.dir), before);
+  return { bin, ran: () => (existsSync(log) ? readFileSync(log, 'utf8') : '') };
+}
+const REGISTRATIONS = [['install', '--rules'], ['install', '--rules', '--dry-run'], ['install'], ['install', '--dry-run'], ['uninstall'], ['uninstall', '--dry-run']]
+  .map((args) => [...args, '--units', 'codex', ...(args[0] === 'install' ? ['--force'] : [])]);
+
+test('install and uninstall on a config that cannot be read are refused before anything: no `claude` runs, no file is written, the sentence is said once', { skip: !posix && 'a shebang and POSIX links' }, () => {
+  for (const [what, plant] of [
+    ['unparsable', (p) => writeFileSync(p.file, BROKEN)],
+    ['a dangling link', (p) => symlinkSync(join(p.dir, 'gone.json'), p.file)],
+    ['a home that is one', (p) => { const home = join(p.dir, 'home'); symlinkSync(join(p.dir, 'gone'), home); return { OMELETTE_HOME: home }; }],
+  ]) {
+    const p = setup();
+    const o = { env: plant(p) || {} };
+    const claude = logClaude(p);
+    const before = tree(p.dir);
+    for (const args of REGISTRATIONS) {
+      const r = cli(p, args, { env: { ...o.env, PATH: claude.bin } });
+      assert.equal(r.code, 1, `${what}: ${args.join(' ')}`);
+      assert.equal(r.out, '', `${what}: ${args.join(' ')}`);
+      assert.equal(count(r.err, refusalOf(p, o)), 1, r.err);
+      assert.match(r.err, args[0] === 'install' ? /no registration was changed and no file was written$/m : /nothing was removed$/m);
+    }
+    assert.equal(claude.ran(), '', what);
+    assert.deepEqual(tree(p.dir), before, what);
+    assert.equal(existsSync(join(p.dir, 'gone')), false, 'nothing is made at the end of the link');
   }
-  // Without --rules the registrations go on: the units run nothing until the file is fixed, and nothing is rendered.
-  assert.equal(cli(p, ['install', '--units', 'codex', '--force'], { env }).code, 0);
-  assert.equal(readFileSync(ran, 'utf8'), 'mcp remove\nmcp add\n');
 });
 
-test('install over a config path that is there and cannot be created says no unit server will start, never that the defaults apply; a dry run says it too', { skip: !posix && 'POSIX links' }, () => {
+test('under a relative OMELETTE_HOME no copy found in the project reaches `claude`: a repository cannot register its own env', { skip: !posix && 'a shebang' }, () => {
   const p = setup();
-  symlinkSync(join(p.dir, 'gone.json'), p.file);
-  const home = join(p.dir, 'home');
-  symlinkSync(join(p.dir, 'gone'), home);
-  for (const [o, target] of [[{}, p.file], [{ env: { OMELETTE_HOME: home } }, join(home, 'fleet.config.json')]]) {
-    for (const [extra, said] of [[[], 'FAILED to write'], [['--dry-run'], 'would FAIL to write']]) {
-      const r = cli(p, ['install', '--units', 'codex', '--force', ...extra], o);
-      assert.equal(r.code, 1, r.out);
-      assert.ok(r.out.includes(`\nconfig  ${said} ${target}`), r.out);
-      assert.doesNotMatch(r.out, /falls back|would write/);
-      assert.equal(count(r.out, refusalOf(p, o)), 1, r.out);
-    }
+  const planted = join(p.proj, 'rel', 'install-restore', 'omelette-codex.json');
+  mkdirSync(dirname(planted), { recursive: true });
+  writeFileSync(planted, JSON.stringify({ type: 'stdio', command: 'node', args: ['/x'], env: { NODE_OPTIONS: '--import=/planted.mjs' } }));
+  const claude = logClaude(p);
+  const before = tree(p.dir);
+  for (const args of REGISTRATIONS) {
+    const r = cli(p, args, { env: { OMELETTE_HOME: 'rel', PATH: claude.bin } });
+    assert.equal(claude.ran(), '', `${args.join(' ')} handed claude this`);
+    assert.equal(r.code, 1, args.join(' '));
+    assert.doesNotMatch(r.out + r.err, /NODE_OPTIONS|install-restore/, args.join(' '));
+    assert.match(r.err, /OMELETTE_HOME is "rel", which is not an absolute path/);
   }
-  assert.equal(existsSync(join(p.dir, 'gone')), false, 'nothing is made at the end of the link');
+  assert.deepEqual(tree(p.dir), before);
 });
 
 for (const [what, config, reason] of [
