@@ -404,8 +404,9 @@ test('cost: 150 000 operands, each in a .omelette/ of its own, are answered insi
   }
 });
 
-test('cost: an input-sized list of words is never spread into a call — 150 000 operands refuse the write behind them inside 2 s', () => {
+test('cost: an input-sized list of words is never spread into a call — 150 000 operands refuse the write behind them, in linear time', () => {
   // A spread of over about 120 000 arguments throws, and a throw lets the call go on (the guard's catch-all exits 0).
+  // The bound is six times the slowest shape here (0.96 s): a shared macOS runner takes two and a half times as long.
   const dir = project();
   const words = Array.from({ length: 150_000 }, (_, k) => `x${k}`).join(' ');
   const refused = [
@@ -423,12 +424,12 @@ test('cost: an input-sized list of words is never spread into a call — 150 000
     const r = answers[i];
     assert.equal(r.status, 2, `${command.slice(0, 40)}…: ${r.stderr}`);
     assert.equal(r.stderr.trim(), BASH_CURATED(B));
-    assert.ok(r.cpuMs < 2000, `${r.cpuMs} ms of CPU for ${command.slice(0, 40)}…`);
+    assert.ok(r.cpuMs < 6000, `${r.cpuMs} ms of CPU for ${command.slice(0, 40)}…`);
   }
   const [passed, last] = answers.slice(refused.length);
   assert.equal(passed.status, 0, passed.stderr);
   assert.equal(last.status, 2, last.stderr);
-  assert.ok(last.cpuMs < 2000, `${last.cpuMs} ms of CPU for ${unread.tool_input.command.slice(0, 40)}…`);
+  assert.ok(last.cpuMs < 6000, `${last.cpuMs} ms of CPU for ${unread.tool_input.command.slice(0, 40)}…`);
 });
 
 // F1 (probed in bash 3.2.57 and zsh 5.9, 2026-12-14): zsh reads `>&|` and `>&!` as clobbering both streams into a file,
