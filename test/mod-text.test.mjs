@@ -326,7 +326,7 @@ test('subjectOf Bash, a property: a marker secret never reaches the subject - as
   assert.deepEqual(leaks.slice(0, 5), [], `${leaks.length} of ${N} generated commands put the marker on screen`);
 });
 
-test('subjectOf Bash is linear: 100 000-character commands of spaces, quotes, backslashes, =, cd, separators and assignments each take under 250 ms (the defect it pins took seconds; the bound leaves room for a loaded CI machine)', () => {
+test('subjectOf Bash is linear: 100 000-character commands of spaces, quotes, backslashes, =, cd, separators and assignments each take under 250 ms of CPU (the defect it pins took seconds)', () => {
   const n = 100000;
   const cases = {
     spaces: ' '.repeat(n),
@@ -364,11 +364,12 @@ test('subjectOf Bash is linear: 100 000-character commands of spaces, quotes, ba
   for (const [name, command] of Object.entries(cases)) {
     let best = Infinity;
     for (let rep = 0; rep < 3; rep++) {
-      const t = performance.now();
+      const start = process.cpuUsage();
       subjectOf('Bash', { command });
-      best = Math.min(best, performance.now() - t);
+      const { user, system } = process.cpuUsage(start);
+      best = Math.min(best, (user + system) / 1000);
     }
-    assert.ok(best < 250, `${name}: ${best.toFixed(1)} ms for ${command.length} characters`);
+    assert.ok(best < 250, `${name}: ${best.toFixed(1)} ms of CPU for ${command.length} characters`);
   }
 });
 

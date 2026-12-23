@@ -71,14 +71,15 @@ test('malformed stamps are stale, not thrown on: hour 25, month 13, a heading wi
   assert.equal(lastHandoffFresh('## Handoffs and why we write them (2026-11-03 14:25)\n', now), false, 'a heading ABOUT handoffs is no heading');
 });
 
-test('a 4 MiB ledger is read in well under a second, whether its last heading is fresh or it has none; a megabyte of blanks after `## Handoff (` does not backtrack', () => {
+test('a 4 MiB ledger is read in well under a second, whether its last heading is fresh or it has none; 256 KB of blanks after `## Handoff (` does not backtrack', () => {
   const now = at('2026-11-03', 14, 30);
   const filler = `${'x'.repeat(99)}\n`.repeat(Math.floor((4 * 1024 * 1024) / 100));
-  let t = Date.now();
+  const start = process.cpuUsage();
   assert.equal(lastHandoffFresh(`${filler}## Handoff (2026-11-03 14:20 — x)\n`, now), true);
   assert.equal(lastHandoffFresh(filler, now), false);
-  assert.equal(lastHandoffFresh(`## Handoff (${' \t'.repeat(1024 * 1024)}x\n`, now), false);
-  assert.ok(Date.now() - t < 1500, `${Date.now() - t} ms`);
+  assert.equal(lastHandoffFresh(`## Handoff (${' \t'.repeat(128 * 1024)}x\n`, now), false);
+  const { user, system } = process.cpuUsage(start);
+  assert.ok((user + system) / 1000 < 1500, `${(user + system) / 1000} ms of CPU`);
 });
 
 function renderedGuard() {

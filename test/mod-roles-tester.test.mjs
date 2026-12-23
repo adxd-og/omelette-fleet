@@ -82,11 +82,12 @@ test('a hostile definition: a value with words, a later bad line that voids an e
 
 test('a definition with a 50 000-space value line is read in well under a second (a cloned project\'s file is the operator\'s session blocked otherwise)', () => {
   const text = `---\nname: omelette-coder\nmodel:${' '.repeat(50_000)}x\n---\n`;
-  const start = process.hrtime.bigint();
+  const start = process.cpuUsage();
   const read = frontmatterOf(text);
-  const ms = Number(process.hrtime.bigint() - start) / 1e6;
+  const { user, system } = process.cpuUsage(start);
+  const ms = (user + system) / 1000;
   assert.deepEqual(read, { model: 'x' });
-  assert.ok(ms < 1000, `${ms.toFixed(0)} ms for one 50 KB line`);
+  assert.ok(ms < 1000, `${ms.toFixed(0)} ms of CPU for one 50 KB line`);
 });
 
 test('readRoleDefinitions: a project file the read refuses (over 4 MiB, a bad link) falls through to HOME\'s; a non-text answer leaves the role with no model', async () => {
