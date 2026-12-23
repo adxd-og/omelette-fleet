@@ -37,9 +37,10 @@
  * THE LOOP — round k > 1 resumes round 1's conversation (`--conversation`)
  * with the test command's end, time and output (roundPrompt). It goes on only
  * after an answer without DONE, below `rounds`, with an id to resume, no
- * cancel and a test run that did not end exit 65 with sandbox-exec's own line
- * (the profile did not load: no round changes that); the test command runs
- * after every round but a quota, failed or cancelled one. One budget,
+ * cancel and a test run whose profile loaded (exit 65 with sandbox-exec's own
+ * line, and /usr/bin/true refused under the same profile too: no round changes
+ * that; a test command that printed the line itself is an exit 65); the test
+ * command runs after every round but a quota, failed or cancelled one. One budget,
  * gemini.testTimeoutS, at least MIN_ROUND_MS (a smaller one is refused before
  * the clone): no round, the first included, starts with less than MIN_ROUND_MS
  * left — agy's kill grace and thirty seconds of its own — and no spawn's kill
@@ -297,14 +298,17 @@ export function unavailableOf(e, step = 'taking the diff') {
 /** A round end that is a failure of the CLI itself: a failed sign-in, quota exhausted, `failed — …`. */
 const cliFailed = (end) => end === 'quota exhausted' || end.startsWith('failed');
 
-/** What to do after a first round that failed and wrote nothing. */
-function failureAdvice(end) {
+/** What to do after a first round that failed and wrote nothing; `started`: agy itself ran, and may have spent quota. */
+function failureAdvice(end, started) {
   if (end === SIGN_IN_FAILED) return 'then call again; nothing was retried';
   if (end === 'quota exhausted') return 'the Gemini pool is exhausted — call again after it resets; nothing was retried';
   if (end === CAPPED_FAILED) return 'raise gemini.outputCap (omelette-fleet set gemini.outputCap=…) or narrow the brief; nothing was retried';
   if (/\bE2BIG\b/.test(end)) return 'the brief is too large for one command line — shorten "prompt"';
-  return 'nothing ran in the copy; the call was not retried';
+  return `${started ? 'agy ran and left nothing in the copy' : 'nothing ran in the copy'}; the call was not retried`;
 }
+
+/** sandbox-exec refused to start agy: its exit when the profile did not load (65) or the program could not be executed (71), with its own line. */
+const agyNotStarted = (res) => (res.code === 65 || res.code === 71) && String(res.stderr ?? '').startsWith('sandbox-exec:');
 
 /** The most of a round's stdout or stderr kept in `out/`. */
 const ENVELOPE_MAX = 1024 * 1024;
@@ -452,13 +456,15 @@ function firstLogLine(log) {
 
 /**
  * The test run's word for the round line: cancelled; killed at the limit that
- * bound it; `not started — <line>` when sandbox-exec itself refused (exit 65
- * or 71, the output opening `sandbox-exec:`); a signal; else the exit code.
+ * bound it; `not started — <line>` when sandbox-exec itself refused (`loadStop`,
+ * the profile's line; or exit 71, the output opening `sandbox-exec:`); a signal;
+ * else the exit code.
  */
-function testEndOf(r, { budgetBound }) {
+function testEndOf(r, { budgetBound, loadStop }) {
   if (r.cancelled) return 'cancelled';
   if (r.killed) return budgetBound ? 'killed at gemini.testTimeoutS' : 'killed at gemini.testRunTimeoutS';
-  if (r.code === 65 || r.code === 71) {
+  if (loadStop !== null) return `not started — ${loadStop}`;
+  if (r.code === 71) {
     const line = firstLogLine(r.log);
     if (line.startsWith('sandbox-exec:')) return `not started — ${safeLine(line, 200)}`;
   }
@@ -467,12 +473,13 @@ function testEndOf(r, { budgetBound }) {
 }
 
 /**
- * Why the loop stops after a test run, or null: exit 65 with sandbox-exec's own
- * first line is the profile not loading, which nothing a round writes changes
- * (spec B) — sandbox-exec's line, made safe. A cancel or a kill is not; exit 71
- * names one program, which a round may fix.
+ * What a test run's end says of a profile that did not load, or null: the first
+ * line of its output, made safe, when it exited 65 and the line opens as
+ * sandbox-exec's own. A cancel or a kill is not; exit 71 names one program,
+ * which a round may fix. The test command can print the line itself, so the
+ * loop stops on it only when /usr/bin/true is refused under the same profile.
  */
-function loadStopOf(r) {
+function loadLineOf(r) {
   if (r.cancelled || r.killed || r.code !== PROFILE_NOT_LOADED) return null;
   const line = firstLogLine(r.log);
   return line.startsWith('sandbox-exec:') ? safeLine(line, 200) : null;
@@ -698,14 +705,18 @@ async function testCall(args, ctx) {
       return { bin: SANDBOX_EXEC, args: ['-f', profile, bin, ...a] };
     };
     // THE CHECK (spec B): /usr/bin/true under profile B with the test command's own profile arguments, before agy
-    // spends a round. Exit 65 with sandbox-exec's own line refuses; a timeout, another exit or a throw is not a
-    // refusal — the real command says what is wrong.
-    let loadLine = null;
-    try {
-      loadLine = profileNotLoaded(underB(run, { home, fleet, reach }, ['/usr/bin/true'], ctx.spawnSync, ['ignore', 'ignore', 'pipe']));
-    } catch (e) {
-      ctx.log(`gemini_test: the profile check could not run: ${messageOf(e)}`);
-    }
+    // spends a round and again when a test run ends as if the profile had not loaded. Exit 65 with sandbox-exec's own
+    // line, which is returned, refuses; a timeout, another exit or a throw is not a refusal — the real command says
+    // what is wrong.
+    const profileCheck = () => {
+      try {
+        return profileNotLoaded(underB(run, { home, fleet, reach }, ['/usr/bin/true'], ctx.spawnSync, ['ignore', 'ignore', 'pipe']));
+      } catch (e) {
+        ctx.log(`gemini_test: the profile check could not run: ${messageOf(e)}`);
+        return null;
+      }
+    };
+    const loadLine = profileCheck();
     if (loadLine !== null) return refuse(`${profileRefusal('gemini_test', safeLine(loadLine, 200))}${keep ? ` — run kept: ${run.runDir}` : ''}`);
 
     const rounds = [];
@@ -716,6 +727,7 @@ async function testCall(args, ctx) {
     let marker = null;
     let conversation = null;
     let prev = null;
+    let agyStarted = false;
     const own = timeoutS * 1000 + HARD_KILL_GRACE_MS;
     const limit = ctx.cfg.testRunTimeoutS * 1000;
     for (let k = 1; ; k++) {
@@ -754,6 +766,7 @@ async function testCall(args, ctx) {
         });
         keepEnvelope(run, k, res, ctx.log);
         round = readRound(res);
+        if (!agyNotStarted(res)) agyStarted = true;
       } catch (e) {
         round = { end: `failed — ${cliSafe(messageOf(e))}`, text: '', conversationId: null, denied: [], usage: null };
       }
@@ -786,8 +799,9 @@ async function testCall(args, ctx) {
             const r = await runTestCommand(ctx, run, { args: testArgs, round: k, timeoutMs, reach, home, fleet, pathDirs: needs.dirs });
             const empty = statSync(r.log).size === 0;
             testCancelled = !!r.cancelled;
-            loadStop = loadStopOf(r);
-            Object.assign(line, { testEnd: testEndOf(r, { budgetBound: timeoutMs < limit }), testMs: r.ms, tail: empty ? null : r.tail });
+            loadStop = loadLineOf(r);
+            if (loadStop !== null && profileCheck() === null) loadStop = null;
+            Object.assign(line, { testEnd: testEndOf(r, { budgetBound: timeoutMs < limit, loadStop }), testMs: r.ms, tail: empty ? null : r.tail });
           } catch (e) {
             refused = `the test command could not be run — ${messageOf(e)}`;
           }
@@ -859,7 +873,7 @@ async function testCall(args, ctx) {
     const last = rounds[rounds.length - 1];
     if (ended !== 'cancelled' && last && cliFailed(last.agyEnd)) {
       if (last.k === 1 && unavailable === null && changed.length === 0 && guards.length === 0 && ignored.length === 0) {
-        return refuse(`Error: gemini_test: ${oneSafeLine(cliSafe(last.agyEnd))} — ${failureAdvice(last.agyEnd)}${keep ? ` — run kept: ${run.runDir}` : ''}`);
+        return refuse(`Error: gemini_test: ${oneSafeLine(cliSafe(last.agyEnd))} — ${failureAdvice(last.agyEnd, agyStarted)}${keep ? ` — run kept: ${run.runDir}` : ''}`);
       }
       marker = partialMark('gemini', 'stopped', { n: last.k });
     }

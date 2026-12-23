@@ -5,7 +5,7 @@
 // Stub ctx.spawn on Darwin; the profile check before round 1 is the real one. HOME is a `neon-test-home-` dir.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -52,11 +52,16 @@ function world({ stub }) {
   const patch = join(BASE, `tp${tw}.patch`);
   writeFileSync(patch, gitIn(work, 'diff', 'HEAD'));
   const spawns = [];
+  // The profile check passes before round 1 and is refused after it, so a round's own sandbox-exec line is the profile's.
+  let checks = 0;
+  const syncStub = (bin, args, opts) => (args.at(-1) === '/usr/bin/true' && checks++ > 0
+    ? { status: 65, signal: null, stderr: Buffer.from(`${LOAD_LINE}\n`) }
+    : spawnSync(bin, args, opts));
   const unit = {
     ...gemini,
     tools: gemini.tools.map((t) => (t.name === 'gemini_test' ? {
       ...t,
-      run: (a, ctx) => t.run(a, { ...ctx, spawn: async (o) => { spawns.push(o); return stub(o, spawns.length); } }),
+      run: (a, ctx) => t.run(a, { ...ctx, spawnSync: syncStub, spawn: async (o) => { spawns.push(o); return stub(o, spawns.length); } }),
     } : t)),
   };
   const rt = createUnitRuntime(unit, { env: { PATH: process.env.PATH, HOME: home, OMELETTE_HOME: fleet, AGY_BIN: '/bin/echo' }, onResult: () => {} });

@@ -1007,7 +1007,8 @@ test('a first round that fails with nothing written is an error naming what to d
     ['sign-in', () => ({ ...testOk(1), stdout: '', stderr: 'Authentication required\n' }), `${SIGN_IN_FAILED} — then call again; nothing was retried`],
     ['quota', () => ({ ...testOk(1), stdout: '', stderr: 'RESOURCE_EXHAUSTED: quota\n' }), 'quota exhausted — the Gemini pool is exhausted — call again after it resets; nothing was retried'],
     ['E2BIG', () => { throw new Error('spawn E2BIG'); }, 'failed — spawn E2BIG — the brief is too large for one command line — shorten "prompt"'],
-    ['other', () => ({ ...testOk(2), stdout: 'plain', stderr: 'boom\n' }), 'failed — agy exited 2: boom — nothing ran in the copy; the call was not retried'],
+    ['other', () => ({ ...testOk(2), stdout: 'plain', stderr: 'boom\n' }), 'failed — agy exited 2: boom — agy ran and left nothing in the copy; the call was not retried'],
+    ['sandbox-exec refused agy', () => ({ ...testOk(71), stdout: '', stderr: "sandbox-exec: execvp() of '/x/agy' failed: Permission denied\n" }), "failed — agy exited 71: sandbox-exec: execvp() of '/x/agy' failed: Permission denied — nothing ran in the copy; the call was not retried"],
   ];
   for (const [label, stub, end] of cases) {
     const before = runs();
@@ -1328,12 +1329,29 @@ test('the real profile check passes on the real profile, once, before agy', KROW
 });
 
 test('a round whose test command still ends exit 65 with sandbox-exec\'s line ends the call there, not at rounds', STUB_ROW, async () => {
-  const w = toolWorld({ stub: scripted({ agy: [NO_DONE], test: [{ out: `${LOAD_LINE}\n`, code: 65 }] }) });
+  // The check passes before round 1 and is refused after the test run, as the profile would be.
+  const answers = [{ status: 0, signal: null, stderr: Buffer.from('') }, { status: 65, signal: null, stderr: Buffer.from(`${LOAD_LINE}\n`) }];
+  const checks = [];
+  const w = toolWorld({
+    stub: scripted({ agy: [NO_DONE], test: [{ out: `${LOAD_LINE}\n`, code: 65 }] }),
+    syncStub: (bin, args, opts) => checkStub(answers[checks.length], checks)(bin, args, opts),
+  });
   const r = await w.call({ rounds: 3 });
   assert.equal(r.isError, undefined, r.text);
   assert.equal(w.spawns.filter(isAgy).length, 1);
+  assert.equal(checks.length, 2);
+  assert.deepEqual(checks[1].args, checks[0].args, 'the same profile arguments');
   assert.ok(headerOf(r.text).includes(` · 1 of at most 3 rounds · ended: the sandbox profile did not load — ${LOAD_LINE} · `), headerOf(r.text));
   assert.match(roundLines(r.text)[0], /test command: not started — sandbox-exec: invalid data type of path filter; expected pattern, got boolean \(\d+\.\d s\)$/);
+});
+
+// Debt U5: a test command can print that line and exit 65 itself; /usr/bin/true under the same profile says whose it is.
+test('a test command that forges sandbox-exec\'s line with exit 65 is an exit 65, and the rounds go on', STUB_ROW, async () => {
+  const w = toolWorld({ stub: scripted({ agy: [NO_DONE], test: [{ out: `${LOAD_LINE}\n`, code: 65 }] }) });
+  const r = await w.call({ rounds: 2 });
+  assert.equal(w.spawns.filter(isAgy).length, 2, r.text);
+  assert.ok(headerOf(r.text).includes('ended: rounds reached'), headerOf(r.text));
+  for (const l of roundLines(r.text)) assert.match(l, /test command: exit 65 \(\d+\.\d s\)$/);
 });
 
 // Debt U5: the adapter's rule (docs/SECURITY.md, Auth and quota detection).
