@@ -483,7 +483,7 @@ function ownListNote(stderr, allow, acceptEdits) {
 /**
  * The error of a run with no answer: `lead`, the unit's words for how it ended, then why (reasonOf's `why`): the
  * refusal with ownListNote's advice, else the envelope's error, else the tail of stderr. For isDeterministic, which may
- * not go by what was cut: `refused`, read off the uncut text, marks a refusal; `unitWords` is all it reads of an error
+ * not go by what this message shows: `refused`, read off all reasonOf was given, marks a refusal; `unitWords` is all it reads of an error
  * that quotes the envelope: a word of agy's there («permission», «not found») stops no retry.
  */
 function noAnswerError(lead, why, allow, acceptEdits) {

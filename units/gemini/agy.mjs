@@ -94,7 +94,7 @@ export function parseAgyResult(out) {
  */
 const ERROR_FIELDS = ['status', 'error', 'finished_reason'];
 
-/** The most characters read of one of these fields: its first and its last half of them. */
+/** The most characters read of one of these fields: its first and its last half of them. What stands between is not read: a refusal or an empty quota named only there goes unseen. */
 const FIELD_MAX = 64 * 1024;
 
 /**
@@ -105,7 +105,9 @@ function bounded(s) {
   if (s.length <= FIELD_MAX) return s;
   const head = s.slice(0, FIELD_MAX / 2);
   const tail = s.slice(-FIELD_MAX / 2);
-  const lastSpace = Math.max(...[' ', '\n', '\t'].map((c) => head.lastIndexOf(c)));
+  // From the end back: a pattern for the last whitespace would start again at each one before it.
+  let lastSpace = head.length - 1;
+  while (lastSpace >= 0 && !/\s/.test(head[lastSpace])) lastSpace--;
   const firstSpace = tail.search(/\s/);
   return `${lastSpace < 0 ? head : head.slice(0, lastSpace)}\n[...]${firstSpace < 0 ? '' : `\n${tail.slice(firstSpace + 1)}`}`;
 }
@@ -132,10 +134,11 @@ export function refusalAt(lines) {
 /** What is shown of a line that names a refused tool call, at most `n` characters: its beginning, or, where agy's words for the refusal do not end in that, the part round them. */
 export function refusalShown(line, n) {
   const said = REFUSED.exec(line) || RULE_ADVICE.exec(line);
-  if (!said || said.index + said[0].length <= n) return line.slice(0, n);
+  // No half of a character at either end.
+  const part = (from) => line.slice(from, from + n).replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, '');
+  if (!said || said.index + said[0].length <= n) return part(0);
   const before = Math.max(0, Math.floor((n - said[0].length) / 2));
-  const from = Math.min(said.index - before, line.length - n);
-  return line.slice(from, from + n);
+  return part(Math.min(said.index - before, line.length - n));
 }
 
 /** Why an allow rule of the operator's is no way out of a refusal, for an error and an answer alike. */
@@ -168,8 +171,8 @@ const SIGN_IN = /authentication required/i;
 
 /**
  * A URL of any scheme (`https://`, `wss://`, `file://`…), to the next whitespace. The scheme is looked for 31 characters back and
- * no more: without a bound a long run of letters is read again from each of them. A longer run before `://` loses its last
- * 31 characters with the URL.
+ * no more: without a bound a long run of letters is read again from each of them. A longer run before `://` loses at most
+ * its last 31 characters with the URL, and is no URL where those hold no letter.
  */
 export const URL_RE = /[a-z][a-z0-9+.-]{0,30}:\/\/\S+/gi;
 
