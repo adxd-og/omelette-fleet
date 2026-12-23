@@ -254,6 +254,30 @@ test('curated: the refusal is the whole of stderr, one line, with a long command
   assert.equal(r.err, `${BASH_CURATED('.omelette/backlog.md')}\n`);
 });
 
+/** Each row fired from `dir` for the main thread and a role nobody guards; `sentence` is the refusal of a row that names a file. */
+function rows(dir, list, sentence, { env, ...extra } = {}) {
+  const g = guard();
+  for (const [command, file] of list) {
+    for (const agent of [undefined, 'general-purpose']) {
+      const r = fire(g, { ...bashEvent(dir, command, agent), ...extra }, dir, env);
+      assert.equal(r.code, file === undefined ? 0 : 2, `${command} (${agent || 'main thread'}): ${r.err}`);
+      assert.equal(r.err.trim(), file === undefined ? '' : sentence(file), command);
+    }
+  }
+}
+
+test("curated: BSD sed's -I rewrites as -i does, for every caller and for the reviewer's fence (the debt plan's T5.1)", () => {
+  const dir = project();
+  const B = '.omelette/backlog.md';
+  rows(dir, [
+    [`sed -I '' s/a/b/ ${B}`, B], [`sed -I.bak s/a/b/ ${B}`, B], [`sed -nI .bak -e p ${B}`, B], [`echo ${B} | xargs sed -I '' s/a/b/`, B],
+    ["sed -I '' s/a/b/ other.md"], [`sed s/I/-I/ ${B}`],
+  ], BASH_CURATED);
+  const g = guard();
+  assert.equal(fire(g, bashEvent(dir, `sed -I '' s/a/b/ ${B}`, 'omelette-coder'), dir).code, 2);
+  assert.match(fire(g, bashEvent(dir, "sed -I '' s/a/b/ outside.md", 'omelette-reviewer'), dir).err, /^omelette-reviewer writes nothing but /);
+});
+
 /**
  * `doctor`'s guard line beyond the three forms test/cli.test.mjs pins: the user
  * scope's two settings files (the local one read first, as the client reads

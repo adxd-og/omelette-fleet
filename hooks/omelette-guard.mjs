@@ -5088,7 +5088,8 @@ function teeWrites(args) {
 /**
  * `sed` rewrites its files under an in-place flag: `-i` alone or with a suffix
  * attached (`-i.bak`), `--in-place[=suffix]`, or an `i` in a short cluster
- * before a letter that takes a value (`-Ei`, `-ni`). BSD's `-i` takes its
+ * before a letter that takes a value (`-Ei`, `-ni`) — and BSD's `-I` in each
+ * place of `-i` (1.19.0; GNU sed has none). BSD's `-i` takes its
  * suffix as the next word — `sed -i '' …` — read as one when it is empty or a
  * dot and a name without a `/`. The script is the first operand unless
  * `-e`/`-f` supplied one; every other operand is a file it rewrites.
@@ -5113,7 +5114,7 @@ function sedWrites(args) {
     }
     for (let j = 1; j < word.length; j++) {
       const ch = word[j];
-      if (ch === 'i') {
+      if (ch === 'i' || ch === 'I') {
         inPlace = true;
         const suffix = args[k + 1];
         if (j === word.length - 1 && typeof suffix === 'string' && /^(?:$|\.[^/]*$)/.test(suffix)) k++;
