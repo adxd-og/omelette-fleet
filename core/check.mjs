@@ -87,8 +87,9 @@ const POINTER = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`?)([^\s`:]+):(\d+)\1 · `(
  * separator somewhere after. Its path part deliberately allows colons and its
  * line part deliberately allows zero, so `C:/x.js:3` and `a.txt:0` land here
  * rather than passing as prose; the path test is what keeps `12:30 · lunch`
- * and `key:1 · value` out, and a `://` (checked at the use site, because the
- * greedy match has already chosen the path) keeps a URL out.
+ * and `key:1 · value` out. Checked at the use site, because the greedy match
+ * has already chosen the path: a `://` keeps a URL out, no letter an address
+ * with a port, and a commit in front a line of `git show`, as in `decorated`.
  */
 const FIRST_TOKEN = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?`?([^\s`]*)/;
 /**
@@ -174,7 +175,7 @@ function parseLine(line, at) {
   // Two steps, each linear: one expression for both took 17 s on a token of 80,000 characters.
   const first = FIRST_TOKEN.exec(line);
   const path = /^(.*):\d/.exec(first[1])?.[1] || '';
-  const opens = /[./]/.test(path) && !path.includes('://') && line.slice(first[0].length).includes(' · ');
+  const opens = /[./]/.test(path) && /\p{L}/u.test(path) && !path.includes('://') && !IN_A_COMMIT.test(path) && line.slice(first[0].length).includes(' · ');
   return opens || decorated(line) ? { line: at, malformed: true, raw: line } : null;
 }
 

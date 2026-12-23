@@ -140,6 +140,9 @@ test('parsePointers: ordinary prose that happens to hold a colon and a middle do
     'key:1 · value of the first key',
     'http://example.com:80 · details of the endpoint',
     '- 1:2 · a ratio, not a pointer',
+    '- 127.0.0.1:8080 · the proxy',
+    '`127.0.0.1:8080` · the proxy',
+    '- b9d9b6b:docs/a-design.md:75 · `a line of a commit` · Ruling(binding): claim',
   ];
   assert.deepEqual(parsePointers(prose.join('\n')), [], `none of these is evidence: ${prose.join(' | ')}`);
 });
