@@ -348,16 +348,18 @@ function isGitTop(git) {
 
 /**
  * May git take another directory for the top than the one this `.git` lies in: by a `commondir`, or by a config that
- * names a worktree (run on both gits, 2026-12-23: the repository above, and `core.worktree`'s directory)? What agy
- * does there was not measured, so the walk goes on; so it does where the config cannot be read whole.
+ * sets a worktree (run on both gits, 2026-12-23: the repository above, and `core.worktree`'s directory) or may, by a
+ * file it includes? What agy does there was not measured, so the walk goes on; so it does where the config cannot be
+ * read whole. The word in a branch's name or a URL sets nothing.
  */
 function topElsewhere(git) {
   if (entryAt(join(git, 'commondir'))) return true;
   const config = join(git, 'config');
   if (!entryAt(config)) return false;
   const text = startOf(config, CONFIG_READ);
-  return text === null || text.length >= CONFIG_READ || /worktree/i.test(text);
+  return text === null || text.length >= CONFIG_READ || SETS_WORKTREE.test(text);
 }
+const SETS_WORKTREE = /(?:^|\])[ \t]*worktree\w*[ \t\r]*(?:=|$|[#;])|\[[ \t]*include/im;
 const CONFIG_READ = 65536;
 
 /** The first `n` bytes of the regular file at `path`, a character each; null for anything else. Opened without waiting: a named pipe there would hold the whole server. */
@@ -1249,7 +1251,7 @@ export default defineUnit({
           const why = [...faults.slice(0, 1).map(unlocated), miss].filter(Boolean).join('; ');
           return {
             text: `Error: gemini_image finished without a saved image on disk${why ? ` (${why})` : ''}. Raw output: `
-              + unlocated(safeOutput(out.text || '(empty)')).slice(-1000),
+              + part(unlocated(safeOutput(out.text || '(empty)')), -1000),
             isError: true,
           };
         }

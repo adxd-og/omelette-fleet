@@ -200,7 +200,7 @@ test('a HEAD is read as git reads it: its four blanks, a hash in any case, a lin
 // The late review, 2026-12-23: git takes the repository above, or the directory the config names, for the top.
 test('a .git whose commondir or config may send git to another top is no top: a hooks file above it is found', async () => {
   for (const [name, text, isTop] of [
-    ['config', '[core]\n\tbare = false\n', true], ['commondir', '/nowhere\n', false], ['config', '[core]\n\tworktree = ../..\n', false],
+    ['config', '[core]\n\tbare = false\n', true], ['config', '[branch "feat/worktree-x"]\n\tremote = worktree\n', true], ['config', '[include]\n\tpath = ../x\n', false], ['commondir', '/nowhere\n', false], ['config', '[core]\n\tworktree = ../..\n', false],
     ['config', '[core] WorkTree=/x', false], ['config', `[a]\n${'#'.repeat(70000)}\n[core]\nworktree = ../..\n`, false],
   ]) {
     const top = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-gemini-hooked-')));
