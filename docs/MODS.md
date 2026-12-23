@@ -4,8 +4,8 @@ The fleet pane: an optional Claude Code mod, shipped in this package, that draws
 
 | Question | Where |
 |---|---|
-| What does the pane show? | [What the pane shows](#what-the-pane-shows) |
-| What do the pane's notes say about a pin, an effort flag, a refusal or a touched record? | [Pins, effort flags and refusals](#pins-effort-flags-and-refusals) |
+| What does the pane show, and what does the cook's face mean? | [What the pane shows](#what-the-pane-shows), [The cook's moods](#the-cooks-moods) |
+| What do the notes under a sub-agent say about a pin, an effort flag, a refusal or a touched record? | [Pins, effort flags and refusals](#pins-effort-flags-and-refusals) |
 | How does the mod refuse a call, and which script does it run? | [The guard delivery](#the-guard-delivery) |
 | How does the handoff reach the session, and what does the compaction skip do? | [The handoff entry and the compaction skip](#the-handoff-entry-and-the-compaction-skip) |
 | How do I install it, update it, remove it? | [Install, update and removal](#install-update-and-removal) |
@@ -18,64 +18,95 @@ The fleet pane: an optional Claude Code mod, shipped in this package, that draws
 
 ## What the pane shows
 
-One pane, three zones: a header line, the graph, the history. The graph needs 71 columns: four unit boxes of 17 cells side by side with one cell between them (4 × 18 − 1). This is the pane at 71 columns:
+A kitchen: the cook says how the fleet is doing, the sub-agents are its orders, the four units the burners of its stove, and the history stands below. The drawing needs 71 columns. This is the pane at 71 (in colour the cook is an egg in a pan):
 
 ```
-ctx 31% · 5h 11% · 7d 71%
+      ▄▄▄▄▄▄
+   ▄▀▀▀▀▀▀▀▀▀▀▄
+   ▀▀▀▀▀▀▀▀▀▀▀▀         Cooking: 2 agents, 2 units
+   ▀▀▀▀▀▀▀▀▀▀▀▀         ● orchestrator  fable-5-2 · high · code_review
+ ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄
+ ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄▄▄▄   ctx ━━─── 31%  5h ━──── 11%  7d ━━━━─ 84%!
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ▀▀  ▀▀▀  ▀▀
 
-         ┌───────────────┐ ┌───────────────┐ ┌───────────────┐
-         │ ⠋ coder-medium│ │ · tester      │ │ ⠋ reviewer    │
-         │ opus · medium │ │ sonnet · high │ │ opus · xhigh  │
-         │ Bash: npm test│ │ reported 2:30 │ │ Read models.js│
-         └───────┬───────┘ └───────┬───────┘ └───────┬───────┘
-                 └─────────────────┼─────────────────┘
-                      ┌────────────┴────────────┐
-                      │ ● orchestrator          │
-                      │ fable-5-2 · high · 31%  │
-                      └────────────┬────────────┘
-        ┌─────────────────┬────────┴────────┬─────────────────┐
-┌───────┴───────┐ ┌───────┴───────┐ ┌───────┴───────┐ ┌───────┴───────┐
-│ · gemini      │ │ ⠋ grok        │ │ · codex       │ │ · mistral     │
-│ idle          │ │ code_review   │ │ idle          │ │ idle          │
-│               │ │ grok-4.7 0:00 │ │               │ │               │
-└───────────────┘ └───────────────┘ └───────────────┘ └───────────────┘
+orders ────────────────────────────────────────────────────────────────
+✓ tester         reported · sonnet · high                          2:50
+⠋ coder-medium   security_review                                   0:30
+  opus · medium  pinned haiku → claude-opus-5-6
+⠋ reviewer       Read models.js                                    0:08
+  opus · xhigh
 
-12:05:30 orchestrator → grok · code_review
-12:04:00 orchestrator → reviewer · Agent
-12:03:10 tester → orchestrator · report
+stove ─────────────────────────────────────────────────────────────────
+                   ▄▀▄ ▄▄▄ ▄▀▄ ▄▄▄                     ▄▀▄ ▄▄▄ ▄▀▄ ▄▄▄
+───────────────── ━━━━━━━━━━━━━━━━━ ───────────────── ━━━━━━━━━━━━━━━━━
+· gemini          ⠋ grok       0:17 · codex           ⠋ mistral    0:30
+  idle 12m          code_review       no feed           security_review
+                    grok-4.7                            ← coder-medium
+
+history ───────────────────────────────────────────────────────────────
+12:05:43  → grok                  code_review
+12:05:30  coder-medium → mistral  security_review
+12:04:00  → reviewer              Agent
+12:03:10  ← tester                ✓ report in 6:10
+12:02:00  → coder-medium          Agent
+11:57:00  → tester                Agent
 ```
 
 | Part | What it says |
 |---|---|
-| Header | Context fill and the five-hour and seven-day windows. A figure the engine does not have is left out. The header has no cost: on a subscription it is the API price of the tokens, not a bill. |
-| Box, line 1 | A state glyph and the role (the `omelette-` prefix dropped). |
-| Box, line 2 | Model and effort (`claude-opus-5-6` reads `opus`). A unit shows its tool here. |
-| Box, line 3 | What it is doing now (`Bash: npm test`, `Edit adapter.mjs`), or its state with a time (`reported 3:10`, `idle 12m`). A unit shows its model and the elapsed time. |
-| Lines between boxes | Who called whom. Sub-agents above, the orchestrator in the middle, the units below. A line is bold and in the accent colour while the call is live; every other line is dim. |
-| Sub-agent row | One row, as many boxes as the width holds (one box per 18 columns: four at 71, up to six). Running and waiting ones come first; the rest fold into a last box, `+N more`. A sub-agent leaves the pane 10 minutes after it reported; one the engine's list stopped naming leaves at the next list read, and a workflow's agent (never listed) counts as reported at its own turn's end, or leaves after 30 minutes with no event of its own and no call open. The history keeps its role. Forgetting runs at each tick of the pane and, open or closed, at each spawn, stop and agent list, so a pane opened again drops at once whatever reported more than 10 minutes before. |
-| History | The newest links first, as many as the pane's height leaves under the graph (on a short terminal pane that can be one; the desktop shows at least three): time, caller, callee, tool. Kept for the session, the last 200. A unit called from a sub-agent is marked `← coder-medium`. |
+| The cook and its phrase | The state in one look ([the moods](#the-cooks-moods)). The phrase says the same in words, so nothing rests on the picture or its colour. |
+| Orchestrator | Model, effort, and what it does while its turn runs: the call in flight, or `thinking`. |
+| Meters | Context fill and the five-hour and seven-day windows. From 80 % a figure is in the warning colour and ends in `!`; one the engine does not have is left out. There is no cost: on a subscription it is the API price of the tokens, not a bill. |
+| Orders | The sub-agents: role (the `omelette-` prefix dropped), what it does now (`Bash: npm test`, `Edit adapter.mjs`) or its state, and for how long; under a running one its model and effort (`claude-opus-5-6` reads `opus`) and its [notes](#pins-effort-flags-and-refusals). |
+| Time bars | From 92 columns, on the orders' right: each run from its start to now or to its end, on one axis of 5 minutes to 2 hours. |
+| Stove | The units. A burner with a fire has a call in flight: the tool (`×2` for two calls), the time, and `← coder-medium` when a sub-agent called it, else the model. Without one: `idle 12m`, or `no feed` before the unit's server wrote its status. |
+| History | The newest links first, as many as the height leaves: `→` out of the orchestrator, `←` back to it, `a → b` between two others; a report with its run's length. Kept for the session, the last 200. |
 
-State glyphs:
+A list too long for the pane ends in `… +N more`, with `, M running` when some of those run. What runs stays longest, then what waits, then the newest reports, then idle units.
+
+A sub-agent leaves the pane 10 minutes after it reported; one the engine's list stopped naming leaves at the next list read, and a workflow's agent (never listed) counts as reported at its own turn's end, or leaves after 30 minutes with no event of its own and no call open. The history keeps its role. Forgetting runs at each tick of the pane and, open or closed, at each spawn, stop and agent list, so a pane opened again drops at once whatever reported more than 10 minutes before.
+
+### The cook's moods
+
+The first that holds:
+
+| The cook | The phrase | When |
+|---|---|---|
+| Worried, over the fire | `Refused: coder-medium`, `Failed: tester` | For 30 seconds after the guard refused a call or a sub-agent failed. |
+| Cooking | `Cooking: 2 agents, 1 unit` | A sub-agent or a unit runs. |
+| Happy, on a plate | `Served: reviewer, 0:14 ago` | For a minute after a sub-agent's report. |
+| Cooking | `Cooking: orchestrator` | The main conversation's own turn runs. |
+| In the pan, no fire | `Waiting: 2 agents` | Sub-agents wait and nothing runs. |
+| On a plate | `Stove is off` | The work is done. |
+| In its shell, asleep | `Nothing ordered yet` | No sub-agent and no unit was called yet. |
+
+The cook is this project's own drawing.
+
+### The glyphs
 
 | Glyph | State |
 |---|---|
-| spinner (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`; ASCII `\|/-\`) | Running: a call or a model step is in flight. The frame is bold and in the accent colour. |
-| `·` | Idle: a unit with no call, or a sub-agent that stopped and reported. |
+| spinner (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`; ASCII `\|/-\`) | Running: a call or a model step is in flight. |
+| `✗` | The guard refused its call, or the sub-agent failed. |
 | `◌` | Waiting: an agent the engine holds (on its own background work, a plan's approval) or lists as idle without a stop, for example a teammate waiting for a message. |
+| `✓` | Reported. |
+| `·` | An idle unit, or a sub-agent that was stopped. |
 | `●` | The orchestrator. |
 
-With `animate` off the running glyph is a still `▶` and the frame keeps its accent colour. With the pane closed, one status-line entry says the same in short while anything runs (`fleet: coder-medium, grok`) and nothing when all is idle. It carries no time and leaves out a unit another session is calling: with the pane closed nothing redraws the line during a call or reads the feed.
+With `animate` off the running glyph is a still `▶`. With the pane closed, one status-line entry says the same in short while anything runs (`fleet: coder-medium, grok`) and nothing when all is idle. It carries no time and leaves out a unit another session is calling: with the pane closed nothing redraws the line during a call or reads the feed.
 
 ### Pins, effort flags and refusals
 
-Four things the mod does draw as one dim line each under the graph (the newest six, with a `+K more notes` line above them), or under the agent's name in the narrow tree:
+What the mod did or saw on a sub-agent hangs under its row:
 
 | Note | What it says |
 |---|---|
-| `coder: pinned haiku → claude-opus-5-6` | The spawn asked for a model the role's definition does not name, and the mod set the definition's. A toast `pinned <role> to <id>` came with it. A spawn on the alias of the definition's exact id (`opus` for `claude-opus-5-6`) goes down with that id too, since the client may read the alias as another generation, and so does one on the id without the context suffix the definition carries (`claude-opus-5-6[1m]`); it asked for that model, so there is no note, toast or count. A suffix the definition does not carry is pinned. |
-| `coder: effort max (definition says xhigh)` | A guarded role's step reported an effort other than its definition's, once per agent. Nothing was changed; a toast `effort <x> on <role> (definition says <y>)` came with it. |
+| `← planner` | Another sub-agent spawned it. |
+| `pinned haiku → claude-opus-5-6` | The spawn asked for a model the role's definition does not name, and the mod set the definition's. A toast `pinned <role> to <id>` came with it. A spawn on the alias of the definition's exact id (`opus` for `claude-opus-5-6`) goes down with that id too, since the client may read the alias as another generation, and so does one on the id without the context suffix the definition carries (`claude-opus-5-6[1m]`); it asked for that model, so there is no note, toast or count. A suffix the definition does not carry is pinned. |
+| `! effort max (definition says xhigh)` | A guarded role's step reported an effort other than its definition's, once per agent. Nothing was changed; a toast `effort <x> on <role> (definition says <y>)` came with it. |
 | `touched: <file> — <n> files` | The touched record the guard wrote when the agent stopped ([CONFIG](CONFIG.md#the-touched-reports)); shown on a reported agent, and cut to its file name and count when the line is too long. |
-| `refused` | Not a note: the activity of a loop whose call the guard refused, for one tick. |
+| `refused` | Not a note: what the row says for one tick after the guard refused its call. The cook's phrase keeps it for 30 seconds. |
 
 The pane keeps two counts per day in its own state, for the measurement and not drawn: refusals by delivery (the mod's), and pins. A role that runs on another model than its definition's, whether or not the spawn named one (a session that forces one sub-agent model outranks the hook), gets one toast per role and model saying so, and is not counted as a pin.
 
@@ -124,7 +155,7 @@ At session start the mod asks for the pane unasked. Claude Code seats it on its 
 | Option | Default | Effect |
 |---|---|---|
 | `autoOpen` | `true` | `false` stops the pane opening at session start. The command and the status-line entry stay. |
-| `animate` | `true` | `false` turns all motion off: no spinner, no fast tick, no moving lines on the desktop. The accent frames stay. |
+| `animate` | `true` | `false` turns all motion off: no spinner, no fast tick, a still cook and still fires. The colours stay. |
 | `handoffGate` | `false` | `true` holds a manual or automatic compaction, three times at most until one passes, while the project it reads has open ledgers and none with a fresh handoff ([The handoff entry and the compaction skip](#the-handoff-entry-and-the-compaction-skip)). |
 
 All three are rows in Claude Code's plugin config menu, not `fleet.config.json` keys.
@@ -133,18 +164,18 @@ All three are rows in Claude Code's plugin config menu, not `fleet.config.json` 
 
 | Case | What you get |
 |---|---|
-| 71 columns or more, and tall enough | The graph above. |
-| Fewer than 71 columns, or too short for the graph | The same actors as an indented tree, two lines each. The orchestrator first, then the sub-agents, then the units. |
-| `NO_COLOR` set, or `TERM=dumb` | ASCII frames and glyphs (`+ - \|`, the `\|/-\` spinner — or `>` with `animate` off — for running, `*` for the orchestrator). A running box is marked by its glyph alone, since there is no colour. |
-| Motion | The spinner turns at a 250 ms tick, only while something runs and only on a pane the terminal draws. With nothing running the tick is one second, so an idle session pays nothing extra. |
+| 71 columns or more, and tall enough for the picture and everything at work | The kitchen above, with the time bars from 92 columns. |
+| Fewer than 71 columns, or too short | The counter: the meters, the cook's face and its phrase in one line (`(o.o)~  Cooking: 2 agents`), then sub-agents and units in one list. |
+| `NO_COLOR` set, or `TERM=dumb` | Printable ASCII: the cook in line art, `=` for a lit burner and `-` for a cold one, the `\|/-\` spinner (`>` with `animate` off), `x` refused or failed, `v` reported, `o` waiting, `*` the orchestrator. |
+| Motion | The spinner, the cook and the fires move at a 250 ms tick, only while an agent or a unit runs and only on a pane the terminal draws. Otherwise the tick is one second, and the cook moves with it. |
 
-The layout is computed from the pane's own width, never the terminal's, and re-runs when it changes. Every string is cut by cells with an ellipsis.
+The drawing is computed from the pane's own width, never the terminal's, and re-runs when it changes. Every string is cut by cells with an ellipsis.
 
 ## Desktop, VS Code and mobile
 
-The same model is drawn as one SVG: boxes, real lines (a sub-agent's call to a unit is routed around the orchestrator), the live ones in the accent colour. The SVG's alt text is the terminal graph, and the history follows as text lines.
+The same kitchen as one SVG: the cook, the meters, the orders with their time bars (twelve rows at most, the last then `… +N more`), the four burners. The history follows as text lines, and the SVG's alt text is the counter form without it.
 
-Live lines run as a dashed stroke from caller to callee, and a running box's frame pulses. Both are CSS animations inside the SVG. They are off under `prefers-reduced-motion` and when `animate` is `false`.
+The cook, the fires and the marks of what runs are moved by CSS inside the SVG. It is off under `prefers-reduced-motion` and when `animate` is `false`.
 
 ## What it reads and writes
 
@@ -174,7 +205,7 @@ It writes its own pane state (`$.state`, so a reload redraws from it, and the ga
 - **A command line stays off the pane.** A Bash command shows its program, and for a short list of programs (`git`, `npm`, `node`, `docker` and a few more) one plain next word — the subcommand or the script's name. Flags, paths, environment assignments and everything after those one or two words are never shown. Whatever stands in those one or two places does show, quotes removed: a secret typed as the program's name or as that next word (`python3 'hunter2'`) would reach the pane; nothing else in a command line does.
 - **It touches no setting.** It does not edit `settings.json`, the rules file or the guard. It runs the guard and never writes it.
 
-The history records call attempts. A call that another hook refuses further down the chain still appears, because the pane sees the attempt, not the result; a call the mod's own guard refused shows `refused` for one tick.
+The history records call attempts. A call that another hook refuses further down the chain still appears, because the pane sees the attempt, not the result; a call the mod's own guard refused shows `refused` on its row for one tick and in the cook's phrase for 30 seconds.
 
 ## The tested build, and other builds
 
