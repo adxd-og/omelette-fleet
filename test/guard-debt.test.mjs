@@ -1181,6 +1181,28 @@ test("…and today's rule holds where a shell stands, where the shell itself run
   }
 });
 
+test('.git is the repository, not the program: a word that ends in it runs no git, and a path to git still does', () => {
+  rows([
+    ['rsync -a --exclude .git "$A"/ "$B"/', 0],
+    ['rsync -a --exclude=.git "$A"/ "$B"/', 0],
+    ['cp -R .git $A', 0],
+    ['cp -R "$A"/.git $B', 0],
+    ['ls -d .git $A', 0],
+    ['find . -name .git $A', 0],
+    ['git -C a.git commit -m x', 2],
+    ['git --git-dir .git commit -m x', 2],
+    ['git --bogus .git commit -m x', 2],
+  ]);
+  said([
+    ['/usr/bin/git $X', UNREAD_REFUSAL],
+    ['./git $X', UNREAD_REFUSAL],
+    ['bin/git $X', UNREAD_REFUSAL],
+    ['"$D"/git $X', UNREAD_REFUSAL],
+    ['.git/../git $X', UNREAD_REFUSAL],
+    ['git -C .git $X', UNREAD_REFUSAL],
+  ]);
+});
+
 test('the unread refusal names what was not read', () => {
   for (const [[command, what], r] of answered([
     ['git $x', 'a variable'],

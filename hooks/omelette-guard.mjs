@@ -2105,7 +2105,8 @@ const KNOWN_VALUED = new Set(['-C', '-c', '--git-dir', '--work-tree']);
  * substitution or expansion in it is read as an empty one, so `g$(echo)it`, `g${x}it` and `git$(echo)` are git words
  * (subcommandAt refuses them unread), while a word that is only one, `$(date)`, `$(which git)` or `$GIT`, ends in
  * nothing and is none — and so is a global option with its value glued on (GLUED_OPTION) that holds one, which the
- * walk reads as an option.
+ * walk reads as an option. A name that ends in `.git` is no git word (1.19.0): `.git` is the repository's directory and
+ * `a.git` a bare one's, so `cp -R .git $A` and `rsync --exclude=.git "$A"/ "$B"/` run no git; `./git` is one still.
  */
 const gitWordText = (text) => {
   let word;
@@ -2114,7 +2115,7 @@ const gitWordText = (text) => {
     if (GLUED_OPTION.test(marked)) return false;
     word = marked.replace(MARKS, '');
   } else word = unquote(text, true);
-  return /git$/i.test(word) && !/[\w\s]/.test(word.charAt(word.length - 4));
+  return /git$/i.test(word) && !/[\w\s.]/.test(word.charAt(word.length - 4));
 };
 
 /**
