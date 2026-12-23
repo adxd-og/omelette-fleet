@@ -15,7 +15,7 @@ What has actually been measured on this project, how each number was taken, and 
 | Which effort should a Fable coder run at, and what does a step above the Opus coder cost? | [The hard coders: Fable 5.2 by effort on a public index](#the-hard-coders-fable-52-by-effort-on-a-public-index) |
 | Which effort should the tester run at, and does a second pass or an advisor buy more depth? | [The tester's effort, a second pass and an advisor](#the-testers-effort-a-second-pass-and-an-advisor) |
 | What did one release cost agent by agent, and what did each tester and each review find? | [One release, agent by agent: 1.14.7](#one-release-agent-by-agent-1147) |
-| What did the session itself spend on a release, beside its sub-agents? | [The session's row: 1.15.0](#the-sessions-row-1150) |
+| What did the session itself spend on a release, beside its sub-agents? | [The session's row: 1.15.0](#the-sessions-row-1150), and one section each to 1.18.0 |
 | Where do sub-agent tokens go, by role? | [Sub-agents by role](#sub-agents-by-role) |
 | What fills a sub-agent's context — reading, its own output, the harness? | [Where a sub-agent's context goes](#where-a-sub-agents-context-goes) |
 | Who runs past 200 k tokens, and doing what? | [Past 200 k](#past-200-k) |
@@ -528,6 +528,26 @@ The window opens at the branch's first commit (`2026-12-16T19:50:25Z`) and holds
 | since 2026-12-16T19:50:25Z | 370 | 227 840 | 378 112 | 3 223 415 | 81 076 406 | 442 978 |
 
 The 49 sub-agents together read 1 130.4 M tokens from the cache, the session 81.1 M over 370 requests: 1.4 times 1.16.0's sub-agent read. The release's one fix dispatch and the four rounds after it are the five largest coders (383 k to 691 k peak, 412 M read between them); 38 of 49 crossed 200 k, and the coders read `hooks/omelette-guard.mjs` 434 times. The full suite: 4 038 tests in 170 s. Live gate on 2026-12-18: `gemini_research` and `grok_research` answered from the branch's code, `mistral_security_review` on the review panel, the replay and 54 eval calls; Codex is switched off in the fleet config and has no call. CI: two pushes, the first run lost a macOS job to GitHub's runner capacity and no test.
+
+### 1.18.0
+
+The window opens at 1.17.5's GitHub release (`2026-12-22T15:54:53Z`), not at the branch's first commit: the coders had been running for two hours by then. It closes at the tag (`2026-12-22T20:24:19Z`) and holds 24 sub-agents, eight of them of the [ladder eval](#the-ladder-medium-high-and-xhigh-on-six-tasks-2026-12-22), which ran beside the release.
+
+| Role | Agents | Mean peak context (tokens) | Mean requests | Crossed 200k |
+|---|---:|---:|---:|---:|
+| coder (Opus 5.6) | 4 | 233 506 | 23 | 3 |
+| coder-hard (Fable 5.2), the units' git isolation | 1 | 362 383 | 69 | 1 |
+| tester (Sonnet 5.6) | 8 | 206 185 | 41 | 4 |
+| reviewer (Opus 5.6), the whole-branch review and its re-review | 2 | 288 298 | 22 | 2 |
+| docs (Sonnet 5.6), the drift check | 1 | 215 389 | 12 | 1 |
+| the eval: acceptance files (Sonnet 5.6) | 2 | 273 971 | 44 | 2 |
+| the eval: blind reviews (Opus 5.6) | 6 | 219 696 | 21 | 4 |
+
+| The session (Opus 5.6) | Requests | Mean context | Peak context | Cache-write tokens Σ | Cache-read tokens Σ | Output tokens Σ |
+|---|---:|---:|---:|---:|---:|---:|
+| 2026-12-22T15:54:53Z to 20:24:19Z | 283 | 224 008 | 374 539 | 1 540 703 | 61 853 051 | 343 870 |
+
+The 24 sub-agents together read 119.1 M tokens from the cache, the release's own 16 of them 88.2 M, the session 61.9 M over 283 requests. A tenth of 1.17.0's sub-agent read: six tasks in the units and the CLI, none in `hooks/omelette-guard.mjs`, and one fix round. The full suite: 4 348 tests; three wall-clock rows of the guard went red at a load of 165 to 290 from another project's builds and were green alone. It found the one defect every per-task run had missed, a rules file eight characters over its ceiling.
 
 ## Sub-agents by role
 
