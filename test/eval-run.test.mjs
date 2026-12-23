@@ -309,6 +309,23 @@ test('a snapshot that is its commit\'s tree is reused; one that differs in a pat
   assert.equal(readFileSync(join(path, 'src', 'thing.js'), 'utf8'), 'export const thing = 1; // the reviewed state\n');
 });
 
+test('a snapshot that differs is moved aside, not deleted: a process standing in it keeps its files', () => {
+  const { repo, commit } = fixtureRepo();
+  const parent = tmp('omelette-evals-snap-');
+  const path = join(parent, commit);
+  ensureSnapshot({ repo, commit, path });
+  writeFileSync(join(path, 'notes.txt'), 'a reviewer\'s note');
+  const standing = statSync(path).ino;
+  ensureSnapshot({ repo, commit, path });
+  assert.notEqual(statSync(path).ino, standing);
+  assert.equal(existsSync(join(path, 'notes.txt')), false);
+  const [aside, ...others] = readdirSync(parent).filter((name) => name !== commit);
+  assert.deepEqual(others, []);
+  assert.match(aside, new RegExp(`^${commit}\\.old-${process.pid}-\\d+$`));
+  assert.equal(statSync(join(parent, aside)).ino, standing, 'the same directory, under another name');
+  assert.equal(readFileSync(join(parent, aside, 'notes.txt'), 'utf8'), 'a reviewer\'s note');
+});
+
 test('a directory given by --snapshot that differs from the task\'s commit is refused and left as it is, for a cwd arm and for Gemini', () => {
   const { repo, commit, earlier } = variedRepo();
   const given = (arm, task, snapshot) => prepareTasks('V', [{ id: 'v1', commit: task, file: 'src/thing.js', prompt: 'Invented brief.' }], { arm: parseArm(arm), dir: tmp('omelette-evals-'), repo, snapshot });

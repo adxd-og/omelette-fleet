@@ -315,9 +315,11 @@ function snapshotDifference({ repo, commit, path }) {
  * The tree of `commit` in `repo`, extracted at `path` with no `.git`; made when
  * absent, reused when it is still the commit's tree. One that differs (the OS's
  * temp cleaning takes files; a path can hold another commit's tree) is made
- * again, or, when `given` (the operator's own `--snapshot`), refused and left
- * as it is. With `guard` (the default) the snapshot is refused when git history
- * is reachable from it — always, for a review's cwd. Returns `path`.
+ * again, the old one moved aside to `<path>.old-<pid>-<time>`: a call that runs
+ * in it keeps its files, and nothing here removes it. When `given` (the
+ * operator's own `--snapshot`) it is refused and left as it is. With `guard`
+ * (the default) the snapshot is refused when git history is reachable from it —
+ * always, for a review's cwd. Returns `path`.
  */
 export function ensureSnapshot({ repo = ROOT, commit, path, guard = true, given = false }) {
   if (!COMMIT_RE.test(String(commit ?? ''))) throw new Error(`"${commit}" is not a commit id`);
@@ -327,7 +329,6 @@ export function ensureSnapshot({ repo = ROOT, commit, path, guard = true, given 
     const difference = snapshotDifference({ repo, commit, path });
     if (!difference) return path;
     if (given) throw new Error(`--snapshot ${path} differs from commit ${commit}: ${difference} — remove it, or name another path; it is left as it is`);
-    rmSync(path, { recursive: true });
   }
   // A file, not a pipe: a tar that stops reading at the end-of-archive marker
   // would leave the writer of a pipe with EPIPE on the padding behind it.
@@ -335,6 +336,7 @@ export function ensureSnapshot({ repo = ROOT, commit, path, guard = true, given 
   const archive = `${staging}.tar`;
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging, { recursive: true, mode: 0o700 });
+  let aside;
   try {
     // The commit's bytes, whatever line endings the operator's git writes: they are compared with its blobs later.
     const a = spawnSync('git', ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'archive', '--format=tar', `--output=${archive}`, commit], { cwd: repo, env: gitEnv(), encoding: 'utf8' });
@@ -342,9 +344,16 @@ export function ensureSnapshot({ repo = ROOT, commit, path, guard = true, given 
     const x = spawnSync('tar', ['-x', '-f', archive, '-C', staging], { encoding: 'utf8' });
     if (x.error || x.status !== 0) throw new Error(`tar could not extract the snapshot: ${(x.error && x.error.message) || x.stderr.trim()}`);
     if (guard) assertNoHistory(staging);
+    // Asked again: the temp cleaning may have taken it meanwhile.
+    if (existsSync(path)) {
+      const old = `${path}.old-${process.pid}-${Date.now()}`;
+      renameSync(path, old);
+      aside = old;
+    }
     renameSync(staging, path);
   } catch (e) {
     rmSync(staging, { recursive: true, force: true });
+    if (aside) throw new Error(`${e.message} — the snapshot that was there is at ${aside}`, { cause: e });
     throw e;
   } finally {
     rmSync(archive, { force: true });
