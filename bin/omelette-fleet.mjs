@@ -2937,7 +2937,7 @@ const matcherProblemFor = (m, event, name) => {
   }
   let re;
   try { re = new RegExp(m); }
-  catch { return `${event} matcher ${visible(JSON.stringify(m))} is not a valid regex`; }
+  catch { return `${event} matcher ${shortened(visible(JSON.stringify(m)))} is not a valid regex`; }
   return re.test(name) ? null : `${event} matcher is not ${name}`;
 };
 
@@ -2972,48 +2972,169 @@ const BASH_ONLY = '(Bash only — re-merge the PreToolUse group for Write/Edit)'
  */
 const FENCE_TOOLS = ['Write', 'Edit', 'NotebookEdit'];
 
-/** A matcher as the guard line prints it: the "everything" forms as `*`, anything else escaped. */
+/** Of a matcher, which may be a file's worth of text, no more than this is printed. */
+const MATCHER_SHOWN = 80;
+const shortened = (s) => (s.length > MATCHER_SHOWN ? `${s.slice(0, MATCHER_SHOWN - 1)}…` : s);
+
+/** A matcher as the guard line prints it, before `shortened`: the "everything" forms as `*`, anything else escaped. */
 const shownMatcher = (m) => (m === undefined || m === '' ? '*' : visible(String(m)));
 
 /**
- * Which of the guard's events one settings file calls it from. The test is the
- * script's NAME inside the command string, not an exact path: an operator may
- * quote it (the printed snippet does), wrap it, point at their own node or keep
- * the script somewhere else — all of which still run our guard, and none of
- * which we would recognise by comparing paths.
+ * The simple commands of a hook's command line, as a shell would cut them:
+ * `words` with the quotes taken off, comments dropped, and whether a pipe takes
+ * the output. Nothing is expanded: `$VAR` and `$(…)` stay as they are written.
+ * @returns {{words:string[], piped:boolean}[]|null} null when a quote is never closed.
+ */
+function simpleCommands(line) {
+  const commands = [{ words: [], piped: false }];
+  let word = null;
+  let quote = null;
+  const endWord = () => { if (word !== null) commands[commands.length - 1].words.push(word); word = null; };
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quote) {
+      if (c === quote) quote = null;
+      else if (quote === '"' && c === '\\' && line[i + 1] === '\n') i++;
+      else if (quote === '"' && c === '\\' && /["\\$`]/.test(line[i + 1] || '')) word += line[++i];
+      else word += c;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      word = word || '';
+    } else if (c === '\\' && line[i + 1] === '\n') {
+      i++; // the line goes on, and a word may go on with it
+    } else if (c === '\\') {
+      word = (word || '') + (line[++i] || '');
+    } else if (c === '#' && word === null) {
+      while (i + 1 < line.length && line[i + 1] !== '\n') i++;
+    } else if (/[;&|()\n]/.test(c)) {
+      endWord();
+      if (c === '|' && line[i - 1] !== '|' && line[i + 1] !== '|') commands[commands.length - 1].piped = true;
+      commands.push({ words: [], piped: false });
+    } else if (/\s/.test(c)) {
+      endWord();
+    } else {
+      word = (word || '') + c;
+    }
+  }
+  endWord();
+  return quote ? null : commands.filter(({ words }) => words.length);
+}
+
+/** Programs that print their arguments or drop them: a guard named to one of these is text. */
+const PRINTERS = ['echo', 'printf', 'cat', ':', 'true'];
+/** The options with which node does not run the script named after them. */
+const NODE_WITHOUT_SCRIPT = /^(-[cehpv]|-pe|--(check|eval|help|print|version)(=.*)?)$/;
+/** The options whose value is the next word, which is then not the script. */
+const NODE_TAKES_VALUE = ['-r', '--require', '--import', '--env-file', '--loader', '-C', '--conditions'];
+
+/** The script `node` runs with `args`, options skipped; undefined when it runs none. */
+function nodeScript(args) {
+  let at = 0;
+  while (at < args.length && /^-./.test(args[at])) {
+    if (NODE_WITHOUT_SCRIPT.test(args[at])) return undefined;
+    at += NODE_TAKES_VALUE.includes(args[at]) ? 2 : 1;
+  }
+  return args[at];
+}
+
+/** A word of a hook's command with the project directory and the home a shell would put at its start; any other variable stays as written. */
+const expanded = (word, cwd) => word.replace(/^\$(CLAUDE_PROJECT_DIR|\{CLAUDE_PROJECT_DIR\})(?=\/)/, () => cwd).replace(/^(~|\$HOME|\$\{HOME\})(?=\/)/, () => homedir());
+
+/**
+ * Whether the program a hook starts at `path` can start, read from `cwd` and
+ * `expanded`; null when the path holds what doctor does not expand.
+ */
+function startable(path, cwd) {
+  const at = expanded(path, cwd);
+  if (/^~|[$`]/.test(at)) return null;
+  try { accessSync(resolvePath(cwd, at), constants.X_OK); return statSync(resolvePath(cwd, at)).isFile(); } catch { return false; }
+}
+
+/**
+ * What a `hook` does with the guard. `call` is 'runs' when the script is what it
+ * runs — the program itself, or the first argument after a `node`, options
+ * skipped — 'named' when the script's name stands anywhere else in it, which may
+ * be a wrapper that runs it, and null when it has no such name, or has it only as
+ * text for one of PRINTERS, or cannot run: `dead(event)` then says why. The
+ * script is known by its NAME, not by an exact path: an operator may point at
+ * their own node or keep it somewhere else. With `args` beside it Claude Code
+ * starts `command` with no shell, each element one word, so a `~` or a `$HOME`
+ * in one stays as it is written and the script is no more than named; without,
+ * a shell reads it.
+ * @returns {{call:'runs'|'named'|null, dead?:(event:string)=>string}}
+ */
+function guardCall(hook, cwd) {
+  const command = String(hook.command || '');
+  const names = (word) => HOOK_FILES.some((f) => word.includes(f));
+  const base = (word) => word.split(/[\\/]/).pop();
+  const isGuard = (word) => word !== undefined && HOOK_FILES.includes(base(word));
+  const shell = !Array.isArray(hook.args);
+  const commands = shell ? simpleCommands(command) : [{ words: [command, ...hook.args.map(String)], piped: false }];
+  if (!commands) return { call: names(command) ? 'named' : null };
+  const naming = commands.filter(({ words }) => words.some(names));
+  if (!naming.length) return { call: null };
+  if (typeof hook.timeout === 'string') return { call: null, dead: (event) => `the "timeout" of the ${event} hook is a string, and Claude Code does not load it` };
+  const [program, ...args] = commands[0].words;
+  const literal = (word) => !shell && /^(~|\$(?!\{?CLAUDE_))/.test(word);
+  const script = nodeScript(args);
+  if (/^node(\.exe)?$/i.test(base(program)) && isGuard(script)) return { call: literal(script) ? 'named' : 'runs' };
+  // A blank in the program's name is a whole command line in one pair of quotes: no such program.
+  if (isGuard(program) && !/\s/.test(program) && !literal(program)) {
+    // The rendered guard has no `#!` line and no executable bit: it is `node`'s to run.
+    const starts = startable(program, cwd);
+    if (starts) return { call: 'runs' };
+    if (starts === false && naming.length === 1) return { call: null, dead: (event) => `${event} starts ${base(program)} with no node before it, and that is no executable file` };
+  }
+  // `cat guard.mjs | node` and `echo "$(node guard.mjs)"` do run it.
+  const text = !(shell && /\$\(|`/.test(command)) && naming.every(({ words, piped }) => !piped && PRINTERS.includes(base(words[0])));
+  return { call: text ? null : 'named' };
+}
+
+/**
+ * Which of the guard's events one settings file calls it from, by guardCall:
+ * an entry that only names the guard counts as wired, and the event is
+ * `verified` when an entry that covers it runs the script itself.
  *
- * @returns {{wired:string[], retired:string[], matcherProblem:string|null}} the
- *   events wired; the RETIRED events (RETIRED_HOOK_EVENTS) an entry still calls
+ * @returns {{wired:string[], verified:string[], retired:string[], matcherProblem:string|null, deadHook:string|null}} the
+ *   events wired, and those of them verified; the RETIRED events (RETIRED_HOOK_EVENTS) an entry still calls
  *   the guard on, which it answers with exit 0 and nothing else, so doctor names
  *   them for removal rather than as a fault; and why an entry that calls the
  *   guard will never fire on the thing its event is matched on — which looks
  *   installed from every angle and guards nothing, so it is reported instead of
- *   being counted either way. Plus, for the guard line and BASH_ONLY: whether a
+ *   being counted either way; and why a hook that names the guard cannot run it
+ *   (guardCall's `dead`), for an event nothing else wires. Plus, for the guard
+ *   line and BASH_ONLY: whether a
  *   calling PreToolUse entry sees Write (`seesWrite`), the matchers of those that
- *   see Bash or Write, each with whether it sees Bash (`guardMatchers`),
+ *   see Bash or Write, each with whether it sees Bash and runs the script (`guardMatchers`),
  *   whether a SubagentStop entry calls the guard (`subagentStop`), and the
  *   FENCE_TOOLS some calling PreToolUse entry sees (`seesTools`, 1.16.0).
  */
-function hookWiring(config) {
+function hookWiring(config, cwd) {
   const hooks = isObj(config) && isObj(config.hooks) ? config.hooks : {};
-  const calls = (h) => isObj(h) && HOOK_FILES.some((f) => String(h.command || '').includes(f));
-  const callingOn = (event) => (Array.isArray(hooks[event]) ? hooks[event] : [])
-    .filter((group) => isObj(group) && Array.isArray(group.hooks) && group.hooks.some(calls));
+  const callOf = (h) => (isObj(h) ? guardCall(h, cwd).call : null);
+  const groupsOn = (event) => (Array.isArray(hooks[event]) ? hooks[event] : []).filter((group) => isObj(group) && Array.isArray(group.hooks));
+  const callingOn = (event) => groupsOn(event).filter((group) => group.hooks.some(callOf));
+  const runs = (group) => group.hooks.some((h) => callOf(h) === 'runs');
   const wired = [];
+  const verified = [];
   let matcherProblem = null;
+  let deadHook = null;
   for (const event of HOOK_EVENTS) {
     const calling = callingOn(event);
-    if (!calling.length) continue;
+    if (!calling.length) {
+      const dead = groupsOn(event).flatMap((group) => group.hooks).filter(isObj).map((h) => guardCall(h, cwd).dead).find(Boolean);
+      if (dead) deadHook = deadHook || dead(event);
+      continue;
+    }
     // Two of the four events are matched against something; PreCompact and
     // SubagentStop are matched on nothing at all. ONE entry covering the
     // matcher is enough; when none does, the first entry's reason is the one
     // worth printing.
     const target = MATCHED_ON[event];
-    if (target) {
-      const problems = calling.map((group) => matcherProblemFor(group.matcher, event, target));
-      if (problems.every(Boolean)) { matcherProblem = matcherProblem || problems[0]; continue; }
-    }
+    const problems = calling.map((group) => (target ? matcherProblemFor(group.matcher, event, target) : null));
+    if (problems.every(Boolean)) { matcherProblem = matcherProblem || problems[0]; continue; }
     wired.push(event);
+    if (calling.some((group, i) => !problems[i] && runs(group))) verified.push(event);
   }
   // A retired event is matched on nothing either: any entry that calls the
   // guard on one is an entry to remove.
@@ -3023,10 +3144,10 @@ function hookWiring(config) {
   const sees = (group, tool) => matcherProblemFor(group.matcher, 'PreToolUse', tool) === null;
   const toolEntries = callingOn('PreToolUse');
   return {
-    wired, retired, matcherProblem, sessionSources,
+    wired, verified, retired, matcherProblem, deadHook, sessionSources,
     seesWrite: toolEntries.some((g) => sees(g, ALSO_MATCHED_ON.PreToolUse)),
     guardMatchers: toolEntries.filter((g) => sees(g, MATCHED_ON.PreToolUse) || sees(g, ALSO_MATCHED_ON.PreToolUse))
-      .map((g) => ({ matcher: shownMatcher(g.matcher), bash: sees(g, MATCHED_ON.PreToolUse) })),
+      .map((g) => ({ matcher: shownMatcher(g.matcher), bash: sees(g, MATCHED_ON.PreToolUse), runs: runs(g) })),
     subagentStop: callingOn('SubagentStop').length > 0,
     seesTools: FENCE_TOOLS.filter((tool) => toolEntries.some((g) => sees(g, tool))),
   };
@@ -3042,17 +3163,21 @@ function hookWiring(config) {
  * machine as unwired. An absent file is normal, and one we cannot read is named
  * rather than counted, because "not wired" about a file nobody could parse
  * would send an operator to re-paste something that is already there.
+ * `hooksOff` is the scope's own `disableAllHooks` and the file that sets it, null for none.
  */
 function hookWiringAt({ global = false, cwd = process.cwd(), env = process.env } = {}) {
   const unreadable = [];       // the short names the hooks line prints
   const unreadablePaths = [];  // the absolute paths doctor's settings line prints
   const wired = new Set();
+  const verified = new Set();
   const retired = new Set();
   const sessionSources = new Set();
   const guardMatchers = [];
   let matcherProblem = null;
+  let deadHook = null;
   let seesWrite = false;
   let subagentStop = false;
+  let hooksOff = null;
   const seesTools = new Set();
   for (const { name, path } of settingsTargets({ global, cwd, env })) {
     const raw = readSettingsFile(path);
@@ -3061,9 +3186,13 @@ function hookWiringAt({ global = false, cwd = process.cwd(), env = process.env }
     let config = null;
     try { config = JSON.parse(raw); } catch { config = null; }
     if (!isObj(config)) { unreadable.push(name); unreadablePaths.push(path); continue; }
-    const here = hookWiring(config);
+    // settingsTargets lists settings.json first, and the local file beats it.
+    if (typeof config.disableAllHooks === 'boolean') hooksOff = { off: config.disableAllHooks, path };
+    const here = hookWiring(config, cwd);
     matcherProblem = matcherProblem || here.matcherProblem;
+    deadHook = deadHook || here.deadHook;
     for (const event of here.wired) wired.add(event);
+    for (const event of here.verified) verified.add(event);
     for (const event of here.retired) retired.add(event);
     for (const source of here.sessionSources) sessionSources.add(source);
     guardMatchers.push(...here.guardMatchers);
@@ -3075,15 +3204,16 @@ function hookWiringAt({ global = false, cwd = process.cwd(), env = process.env }
   // missing: once the files together wire every event, the guard does see the
   // call and there is nothing for the operator to fix. Counted against
   // HOOK_EVENTS rather than against a named event, so a release that adds one
-  // needs no edit here.
-  if (wired.size === HOOK_EVENTS.length) matcherProblem = null;
+  // needs no edit here. A hook that cannot run, likewise.
+  if (wired.size === HOOK_EVENTS.length) { matcherProblem = null; deadHook = null; }
   return {
     wired: HOOK_EVENTS.filter((e) => wired.has(e)),
+    unverified: HOOK_EVENTS.filter((e) => wired.has(e) && !verified.has(e)),
     retired: RETIRED_HOOK_EVENTS.filter((e) => retired.has(e)),
-    unreadable, unreadablePaths, matcherProblem,
+    unreadable, unreadablePaths, matcherProblem, deadHook,
     sessionSources: SESSION_SOURCES.filter((s) => sessionSources.has(s)),
     bashOnly: wired.has('PreToolUse') && !seesWrite,
-    guardMatchers, subagentStop,
+    guardMatchers, subagentStop, hooksOff,
     seesTools: FENCE_TOOLS.filter((tool) => seesTools.has(tool)),
   };
 }
@@ -3175,10 +3305,15 @@ function guardCopies({ cwd, home }) {
   };
 }
 
-/** The guard line's note on a project guard the mod will not run (spec T7). */
-const PROJECT_GUARD_UNRECORDED = 'project guard not recorded by this install — the mod will not run it: run omelette-fleet rules --hooks';
-/** …and on the home guard (`$HOME/.claude/hooks/`, where the mod looks for it), 1.16.0. */
-const HOME_GUARD_UNRECORDED = 'home guard not recorded by this install — the mod will not run it: run omelette-fleet rules --global --hooks';
+/** The guard line's note on a project guard the mod will not run (spec T7), and on the home one (`$HOME/.claude/hooks/`), 1.16.0. */
+const guardUnrecorded = (which, newer) => `${which} guard not recorded by this install — the mod will not run it: ${
+  newer ? 'it is newer than this install' : `run omelette-fleet rules ${which === 'home' ? '--global ' : ''}--hooks`}`;
+
+/** `off: …` when `disableAllHooks: true` holds in the settings — the project's value, true or false, before the user's — else null. */
+function hooksOffLine(wiring) {
+  const set = wiring.project.hooksOff || wiring.global.hooksOff;
+  return set && set.off ? `off: disableAllHooks in ${visible(set.path)}` : null;
+}
 
 /**
  * THE GUARD LINE: the two deliveries of the guard's answer. The settings hook —
@@ -3189,9 +3324,9 @@ const HOME_GUARD_UNRECORDED = 'home guard not recorded by this install — the m
  * entries that see only Write are named as NOT wired, and so is a SubagentStop
  * entry with no PreToolUse entry beside it. What the entries together miss —
  * Bash, and since 1.16.0 any of FENCE_TOOLS — is named after the last of
- * them, wired or not. The half that
- * holds is printed; with neither, no line: the hooks line already says what to
- * paste. Beside either half, each guard copy the mod looks for — the project's,
+ * them, wired or not. The half that holds is printed; with neither, and a
+ * guards.json that reads, no line: the hooks line already says what to paste.
+ * Beside either half, each guard copy the mod looks for — the project's,
  * then the home's (1.16.0) — that guards.json does not record by its bytes
  * (core/guards.mjs guardRecordState) is named: the mod passes it over. The mod
  * "answers first" only when a copy it runs is there and recorded; with none, it
@@ -3199,66 +3334,92 @@ const HOME_GUARD_UNRECORDED = 'home guard not recorded by this install — the m
  * upgrade the home copy rendered before guards.json existed is unrecorded).
  * `copies`: guardCopies' answer. `rules --hooks` renders into the directory it
  * is run in, so from a subdirectory the advice names the project's root.
+ * `fault`: why guards.json does not read (guardsFault), null when it does. No
+ * copy is known as recorded then and `rules --hooks` records none, so the line
+ * names the file first, also with neither half. `off`: hooksOffLine, which is
+ * the whole line, whatever is wired: the mod's hooks do not run under it either.
  */
-function guardLine(wiring, mod, version, copies = { project: 'absent', home: 'absent' }) {
-  const entries = new Map();
-  for (const g of [...wiring.project.guardMatchers, ...wiring.global.guardMatchers]) entries.set(g.matcher, g.bash);
-  const bash = [...entries.values()].some(Boolean);
+function guardLine(wiring, mod, version, copies, fault = null, off = null) {
+  if (off) return off;
+  const guards = [...wiring.project.guardMatchers, ...wiring.global.guardMatchers];
+  const entries = new Set(guards.map((g) => g.matcher));
+  const bash = guards.some((g) => g.bash);
+  const settingsHook = !bash ? 'not wired' : guards.some((g) => g.bash && g.runs) ? 'wired' : 'wired, not verified';
   // What the PreToolUse entries leave unseen together, named once after the last of them: Bash for the git rule, and
   // the three tools the reviewer's fence and the curated files read (1.16.0).
   const seen = new Set([...(wiring.project.seesTools || []), ...(wiring.global.seesTools || [])]);
   const missed = [...(bash ? [] : ['Bash']), ...FENCE_TOOLS.filter((tool) => !seen.has(tool))];
-  const groups = entries.size ? [...entries.keys()].map((m) => `PreToolUse ${m}`) : ['no PreToolUse entry — re-merge the PreToolUse group'];
+  const groups = entries.size ? [...entries].map((m) => `PreToolUse ${shortened(m)}`) : ['no PreToolUse entry — re-merge the PreToolUse group'];
   if (entries.size && missed.length) groups[groups.length - 1] += ` — ${missed.join(', ')} not matched, re-merge the PreToolUse group`;
   const subagentStop = wiring.project.subagentStop || wiring.global.subagentStop;
   if (subagentStop) groups.push('SubagentStop');
-  const halves = entries.size || subagentStop ? [`settings hook ${bash ? 'wired' : 'not wired'} (${groups.join(', ')})`] : [];
+  const halves = entries.size || subagentStop ? [`settings hook ${settingsHook} (${groups.join(', ')})`] : [];
   if (mod) {
     const installed = mod.installed === null ? null : visible(mod.installed);
     if (!mod.enabled) halves.push(`mod omelette-fleet ${installed ? `installed ${installed}, ` : ''}not enabled — the second delivery is absent`);
     else if (!installed) halves.push('mod omelette-fleet enabled, not installed — the second delivery is absent');
     else if (compareSemver(mod.installed, version) < 0) halves.push(`mod omelette-fleet enabled, installed ${installed} (package ${version}): stale — reinstall, or the second delivery is absent`);
-    else if (copies.project !== 'recorded' && copies.home !== 'recorded') halves.push(`mod omelette-fleet enabled, installed ${installed} — no guard copy recorded by this install, the mod runs none: run omelette-fleet rules --hooks`);
+    else if (fault) halves.push(`mod omelette-fleet enabled, installed ${installed} — the mod runs no guard`);
+    else if (copies.project !== 'recorded' && copies.home !== 'recorded') halves.push(`mod omelette-fleet enabled, installed ${installed} — no guard copy recorded by this install, the mod runs none${copies.newer.project ? '' : ': run omelette-fleet rules --hooks'}`);
     else halves.push(`mod omelette-fleet enabled, installed ${installed} — the mod answers first`);
   }
-  if (halves.length && copies.project === 'unrecorded') halves.push(PROJECT_GUARD_UNRECORDED);
-  if (halves.length && copies.home === 'unrecorded') halves.push(HOME_GUARD_UNRECORDED);
+  if (!halves.length && !fault) return '';
+  if (fault) {
+    halves.push(`${visible(fault)}, so which guards this install recorded is not known: ${guardsCure(copies)}`);
+  } else {
+    if (copies.project === 'unrecorded') halves.push(guardUnrecorded('project', copies.newer.project));
+    if (copies.home === 'unrecorded') halves.push(guardUnrecorded('home', copies.newer.home));
+  }
   const line = halves.join(' · ');
   return copies.root ? line.replaceAll('run omelette-fleet rules --hooks', (advice) => `${advice} in ${visible(copies.root)}`) : line;
 }
+
+/** Where the settings snippet for the guards of `r` comes from: this install's `command`, unless it would refuse a newer guard and print none. */
+const snippetFrom = (r, command) => `from ${r.newer ? 'the newer install that rendered it' : command}`;
 
 /**
  * One scope's guard script: ours or not, at which version — and whether anything
  * ever calls it. A script nobody calls is the failure mode worth a line of its
  * own, because everything about it looks installed.
  *
- * A REASON beats a count: an unreadable settings file and a matcher aimed
- * elsewhere each explain why an event is not wired, and naming the event on top
- * of them would send the operator to paste something that is already there. Only
- * when neither applies — and something IS wired, so this is not a fresh install
- * — is the missing event named, which is exactly the 0.3.2 wiring meeting a
- * 0.3.3 guard.
+ * A REASON beats a count: an unreadable settings file, a matcher aimed
+ * elsewhere and a hook that cannot run each explain why an event is not wired,
+ * and naming the event on top of them would send the operator to paste
+ * something that is already there. Only when none applies — and something IS
+ * wired, so this is not a fresh install — is the missing event named, which is
+ * exactly the 0.3.2 wiring meeting a 0.3.3 guard.
  *
  * An entry that still calls the guard on a RETIRED event is named in either
  * case, inside the same parentheses: it does no harm, and it is not a reason
  * the guard is unwired — it is one line of a settings file to delete. A scope
  * with no guard of its own names it too: its settings may call another scope's
  * guard, and the entry is just as dead.
+ *
+ * An event whose entries only name the guard (guardCall) is said apart, as
+ * wired and not verified: it may well work, and doctor cannot see that it does.
  */
-const hooksLabel = (r, { wired, retired = [], unreadable, matcherProblem, bashOnly = false }) => {
+const hooksLabel = (r, { wired, unverified = [], retired = [], unreadable, matcherProblem, deadHook, bashOnly = false }) => {
   if (r.state === 'absent') return retired.length ? `absent (${retired.join(', ')} wired but no longer used — remove them from your settings files)` : 'absent';
   if (r.state === 'foreign') return 'foreign (no marker)';
-  const stale = r.behind ? ` [run: ${refreshCommand('hooks', r.scope)}]` : '';
+  const stale = ageNote(r, 'hooks');
   const leftover = retired.length ? ` · ${retired.join(', ')} wired but no longer used — remove them from your settings files` : '';
   // A PreToolUse entry that sees Bash and not Write is wired, and says what it misses.
-  const events = wired.map((e) => (e === 'PreToolUse' && bashOnly ? `${e} ${BASH_ONLY}` : e));
-  if (wired.length === HOOK_EVENTS.length) return `v${r.version} (wired: ${events.join(', ')}${leftover})${stale}`;
+  const events = (list) => list.map((e) => (e === 'PreToolUse' && bashOnly ? `${e} ${BASH_ONLY}` : e)).join(', ');
+  if (wired.length === HOOK_EVENTS.length) {
+    const sure = wired.filter((e) => !unverified.includes(e));
+    const groups = [
+      ...(sure.length ? [`wired: ${events(sure)}`] : []),
+      ...(unverified.length ? [`wired, not verified: ${events(unverified)} — the command names ${HOOK_FILES[0]} and may not run it`] : []),
+    ];
+    return `v${r.version} (${groups.join(' · ')}${leftover})${stale}`;
+  }
   const reasons = [];
   if (unreadable.length) reasons.push(`${unreadable.join(' and ')} unreadable`);
   if (matcherProblem) reasons.push(matcherProblem);
+  if (deadHook) reasons.push(deadHook);
   if (!reasons.length && wired.length) reasons.push(`missing ${HOOK_EVENTS.filter((e) => !wired.includes(e)).join(', ')}`);
   const why = reasons.length ? ` (${reasons.join('; ')})` : '';
-  return `v${r.version} (NOT wired${why} — paste the snippet from rules --hooks${leftover})${stale}`;
+  return `v${r.version} (NOT wired${why} — paste the snippet ${snippetFrom(r, 'rules --hooks')}${leftover})${stale}`;
 };
 
 /**
@@ -3419,6 +3580,36 @@ function omeletteReport({ cwd = process.cwd(), env = process.env } = {}) {
   const warning = hygieneWarning(hygiene);
   if (warning) rows.push(`              warning: the hygiene settings could not be read whole (${warning}) — the sweep removes no report and cuts no ledger until it is fixed`);
   return rows;
+}
+
+/** What ends a config refusal: the variable that names no home, the link that leads nowhere, the home that is none, or the file itself. */
+function configCure(env = process.env) {
+  if (!isAbsolute(fleetHome(env))) return 'set OMELETTE_HOME to an absolute path, or unset it for ~/.omelette';
+  const path = configPath(env);
+  const at = danglingLink(path);
+  // A loop, a file for a home and a home nobody may enter come back from it too: those end with another code.
+  try { if (at) statSync(at); } catch (e) {
+    if (e.code === 'ENOENT') return `bring back what the link ${visible(at)} points at, or remove the link`;
+  }
+  // Nothing in the home can be fixed or removed when the home itself is a file, or closed to this user.
+  const home = fleetHome(env);
+  try { accessSync(home, constants.X_OK); if (!statSync(home).isDirectory()) throw new Error('a file'); }
+  catch { return `make ${visible(home)} a directory you can enter`; }
+  return `fix or remove ${visible(path)}`;
+}
+
+/**
+ * What ends a guards.json that does not read, for the guard `copies` that are
+ * there: `rules --hooks` records nothing in it and exits 1, so it is no advice
+ * until the file is mended or gone. `where` follows the project's command. A
+ * copy that is newer than this install gets none: `rules --hooks` refuses it.
+ */
+function guardsCure(copies, where = '') {
+  const runs = [
+    ...((copies.project !== 'absent' || copies.home === 'absent') && !copies.newer.project ? [`omelette-fleet rules --hooks${where}`] : []),
+    ...(copies.home !== 'absent' && !copies.newer.home ? ['omelette-fleet rules --global --hooks'] : []),
+  ];
+  return `fix the file, or remove it${runs.length ? ` and run ${runs.join(' and ')}` : ''}`;
 }
 
 /**
@@ -3915,7 +4106,8 @@ async function cmdDoctor(argv) {
   // settings line below names the files this reader could not parse either.
   const wiring = { project: hookWiringAt({}), global: hookWiringAt({ global: true }) };
   const hooksReport = dirReport('hooks', PKG.version);
-  out(`hooks         ${hooksReport.map((r) => `${r.scope}: ${hooksLabel(r, r.scope === 'global' ? wiring.global : wiring.project)}`).join(' · ')}`);
+  const hooksOff = hooksOffLine(wiring);
+  out(`hooks         ${hooksOff || hooksReport.map((r) => `${r.scope}: ${hooksLabel(r, r.scope === 'global' ? wiring.global : wiring.project)}`).join(' · ')}`);
   // A SessionStart still matched on `compact` alone (the snippet before 1.7.3)
   // is wired, but the sweep misses the other sources: a line of its own.
   for (const scope of ['project', 'global']) {
@@ -3923,18 +4115,18 @@ async function cmdDoctor(argv) {
     const r = hooksReport.find((entry) => entry.scope === scope);
     if (r.state === 'absent' || r.state === 'foreign' || !w.wired.includes('SessionStart')) continue;
     const missing = SESSION_SOURCES.filter((s) => !w.sessionSources.includes(s));
-    if (missing.length) out(`              ${scope} SessionStart misses ${missing.join(', ')} — replace the SessionStart group with the snippet from ${refreshCommand('hooks', scope)}`);
+    if (missing.length) out(`              ${scope} SessionStart misses ${missing.join(', ')} — replace the SessionStart group with the snippet ${snippetFrom(r, refreshCommand('hooks', scope))}`);
   }
   // Both deliveries of the guard's answer: the settings hook and the mod.
   const copies = guardCopies({ cwd: process.cwd(), home: homedir() });
-  const guard = guardLine(wiring, modInstall({ home: homedir(), env: process.env, cwd: process.cwd() }), PKG.version, copies);
+  const guard = guardLine(wiring, modInstall({ home: homedir(), env: process.env, cwd: process.cwd() }), PKG.version, copies, guardsFault(), hooksOff);
   if (guard) out(`guard         ${guard}`);
   for (const line of hookImportLines()) out(line);
   // What the installed guard will do about the handoff — read out of the script
   // itself, so a switch changed in the config and never re-rendered reads as
   // the value that is actually in force.
   const handoff = handoffReport();
-  if (handoff) out(`handoff       ${handoff.line}`);
+  if (handoff) out(`handoff       ${hooksOff || handoff.line}`);
   // The ledger sweep runs here too (doctor writes what `ledger sweep` writes),
   // then the ledgers it left and the decisions register are counted; the
   // `.omelette` row above them is read after that sweep.
