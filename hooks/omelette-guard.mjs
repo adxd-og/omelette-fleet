@@ -5935,8 +5935,8 @@ function cleanRemovals(args) {
 /**
  * The writes of a git command that takes away what lies under each of `pathspecs`: one it cannot place is the top of the
  * repository (`top`: true), but a glob with no magic matches under the directory git runs in alone, so the other
- * directories of the repository are not looked through for it ('glob') — unless it is a full path or goes up by a `..`
- * (each run on both gits).
+ * directories of the repository are not looked through for it ('glob') — unless it is a full path, goes up by a `..`
+ * (each run on both gits) or holds an expansion, which may be either.
  */
 const takenUnder = (pathspecs) => pathspecs.map((word) => (UNPLACED_PATHSPEC.test(word)
   ? { word: '.', kind: 'write', recursive: true, top: topFor(word) }
@@ -5944,7 +5944,7 @@ const takenUnder = (pathspecs) => pathspecs.map((word) => (UNPLACED_PATHSPEC.tes
 
 /** A `git clean` pathspec the guard cannot place (cleanRemovals): a magic one, which opens with `:`, or a glob, which holds one of git's glob characters `*`, `?`, `[`, `\`. */
 const UNPLACED_PATHSPEC = /^:|[*?[\\]/;
-const topFor = (word) => (/^[:/]|(?:^|\/)\.\.(?:\/|$)/.test(word) ? true : 'glob');
+const topFor = (word) => (/^[:/~]|[$`]|(?:^|\/)\.\.(?:\/|$)/.test(word) ? true : 'glob');
 
 /** Words the shell has read already, as the tokens gitArguments reads: each quoted whole, so that none is an expansion or a glob. */
 const asTokens = (words) => words.map((word) => ({ text: `'${word.replaceAll("'", "'\\''")}'`, separator: false }));

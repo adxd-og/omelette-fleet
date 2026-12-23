@@ -190,6 +190,7 @@ test('a glob pathspec takes what lies under the directory git runs in: a curated
   answers(globs.map((command) => [b, command, BASH_CURATED('.omelette/backlog.md')]));
   // A full path, or one that goes up, reaches the other directories (run on 2.38.1 and 2.54).
   const out = [`${b}/.omelette/*`, `${outer}/*`, '../pkg-b/.omelette/*', '../*/.omelette/*.md'];
+  answers(["git clean -fdx -- ~/'x/.omelette/*'", 'git stash push -a -- "$D/*"'].map((command) => [a, command, BASH_CURATED(join(b, '.omelette', 'backlog.md'))]));
   answers(out.flatMap((word) => [`git clean -fdx -- '${word}'`, `git stash push -a -- '${word}'`, `echo '${word}' | xargs git clean -fdx`])
     .map((command) => [a, command, BASH_CURATED(join(b, '.omelette', 'backlog.md'))]));
 });
