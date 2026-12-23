@@ -115,15 +115,147 @@ test('parseAgyResult: a plain text that merely quotes JSON is still no envelope,
 
 const REFUSAL = 'a tool required the "read_file" permission that headless mode cannot prompt for.';
 
+test('a refusal far above the end of stderr is named first, then the tail, and is not retried', async () => {
+  const noise = Array.from({ length: 40 }, (_, i) => `shutting down worker ${i}`).join('\n');
+  for (const [code, lead] of [[0, 'agy produced no output'], [1, 'agy exited 1']]) {
+    const r = rig(() => res({ stderr: `start\n${REFUSAL}\n${noise}\n`, code }));
+    const out = await r.call('gemini_research', { prompt: 'q' });
+    assert.ok(out.text.startsWith(`Gemini error: ${lead}: ${REFUSAL}\n`), out.text);
+    assert.match(out.text, /shutting down worker 39 — the unit runs agy under its own allow list.*; set gemini\.allowRead=true/);
+    assert.equal(r.spawns.length, 1);
+  }
+});
+
+test('stderr in an error holds no URL, no home and no control character, and a URL the cut would open is gone too', async () => {
+  const stderr = `\u001b[31mfatal\u001b[0m\u0007 see https://host.example/${'k'.repeat(600)} in ${process.env.HOME || homedir()}/x\nlast words`;
+  for (const code of [0, 2]) {
+    const { text } = await rig(() => res({ stderr, code })).call('gemini_research', { prompt: 'q' });
+    assert.match(text, /fatal see <url removed> in ~\/x\nlast words$/);
+  }
+});
+
 // --- 4. an answer whose refused calls include a file read ---------------------------
+
+test('an answer that was refused a file read names gemini.allowRead under the count; other refusals do not', async () => {
+  const read = async (tool, config) => (await rig(() => said('text', { denied_actions: [tool] }), config).call('gemini_research', { prompt: 'q' })).text;
+  assert.match(await read('read_file(/x.png)'), /refused in this run: read_file\)_\n_\(.*set gemini\.allowRead=true in the fleet config to let it read local files\)_$/);
+  assert.match(await read('read_file', { allowRead: true }), /read_file\)_\n_\(.*gemini\.allowRead is on already, and a deny rule in settings\.json still holds\)_$/);
+  assert.doesNotMatch(await read('command(cat read_file)'), /allowRead/);
+  const r = deepRig({ alpha: said('FINDING', { denied_actions: ['read_file'] }) });
+  const out = await deep(r);
+  assert.match(out.text, /^_\(1 tool call was refused in this run: read_file\)_\n_\(.*set gemini\.allowRead=true.*\)_\n\nTHE REPORT$/);
+  // The advice is the operator's: the synthesis is told of the refusal alone.
+  assert.doesNotMatch(r.spawns.find((o) => stageOf(o) === 'synth').args.join(' '), /allowRead/);
+});
 
 // --- 5. a failed sign-in -------------------------------------------------------------
 
 const SIGN_IN_URL = 'https://accounts.google.com/o/oauth2/auth?state=s3cret';
 const SIGN_IN = `Authentication required. Please visit the URL to log in:\n  ${SIGN_IN_URL}`;
 
+test('a failed sign-in is one spawn and says to run agy and sign in, on every tool, with no URL', async () => {
+  const failures = [
+    res({ stderr: SIGN_IN, code: 1 }),
+    res({ stderr: `open ${SIGN_IN_URL}` }),
+    res({ stdout: SIGN_IN, code: 1 }),
+    res({ stdout: SIGN_IN }),
+    res({ stdout: 'waiting', stderr: SIGN_IN, code: null, killed: true }),
+    said('', { status: 'ERROR' }, { stderr: SIGN_IN, code: 1 }),
+    said('', { status: 'ERROR', error: 'authentication required' }),
+    res({ stdout: `open ${SIGN_IN_URL}`, code: 1 }),
+  ];
+  for (const failure of failures) {
+    for (const [tool, args] of [['gemini_research', { prompt: 'q' }], ['gemini_image', { prompt: 'q' }], ['gemini_deep_research', { question: 'q' }]]) {
+      const r = rig(() => failure);
+      const out = await r.call(tool, args);
+      assert.equal(out.isError, true, out.text);
+      assert.match(out.text, /run `agy` once and sign in/, `${tool}: ${out.text}`);
+      assert.doesNotMatch(out.text, /google|s3cret/);
+      assert.equal(r.spawns.length, 1, tool);
+    }
+  }
+});
+
+test('a sign-in read off a URL alone shows what agy said; a short answer that names an OAuth page is kept', async () => {
+  const hinted = await rig(() => res({ stderr: 'fetch failed: https://host.example/oauth2-guide', code: 1 })).call('gemini_research', { prompt: 'q' });
+  assert.match(hinted.text, /run `agy` once and sign in, then call again; agy said: fetch failed: <url removed>$/);
+  const answer = 'Send the user to https://host.example/login/oauth/authorize first.';
+  assert.match((await rig(() => res({ stdout: answer, code: 1 })).call('gemini_research', { prompt: 'q' })).text, new RegExp(`^${answer}\n`));
+  const noted = await rig(() => res({ stdout: 'The answer is 4.', stderr: 'mcp server foo: Authentication required' })).call('gemini_research', { prompt: 'q' });
+  assert.equal(noted.text, 'The answer is 4.');
+});
+
+test('an answer about signing in is an answer, whatever its stderr notes; a refused tool call is not a failed sign-in', async () => {
+  const about = `Authentication required means: visit ${SIGN_IN_URL}`;
+  const answers = [
+    said(about),
+    said(about, {}, { stderr: SIGN_IN }),
+    res({ stdout: `The flow, step by step: the word is "authentication required", the page ${SIGN_IN_URL}` }),
+    res({ stdout: `${SIGN_IN}\n${'long '.repeat(500)}` }),
+  ];
+  for (const run of answers) {
+    const out = await rig(() => run).call('gemini_research', { prompt: 'q' });
+    assert.ok(!out.isError, out.text);
+    assert.ok(out.text.includes(SIGN_IN_URL));
+  }
+  // An empty quota beside a note about a refreshed token is an empty quota.
+  const empty = await rig(() => said('', { status: 'ERROR' }, { stderr: `RESOURCE_EXHAUSTED\nsee ${SIGN_IN_URL}`, code: 1 })).call('gemini_research', { prompt: 'q' });
+  assert.match(empty.text, /quota exhausted/);
+  const refused = `a tool required the "read_url" permission that headless mode cannot prompt for (e.g. read_url(${SIGN_IN_URL}))`;
+  const out = await rig(() => said('', {}, { stderr: refused })).call('gemini_research', { prompt: 'q' });
+  assert.match(out.text, /agy produced no output: a tool required the "read_url" permission/);
+});
+
 // --- 7, a, b. an image run with nothing to return ----------------------------------------
 
 const image = (r) => r.call('gemini_image', { prompt: 'a cat' });
+
+test('gemini_image with no file does not name its directory, whoever does', async () => {
+  let cwd = '';
+  const missed = await image(rig((o) => { cwd = o.cwd; return said(`I meant ${o.cwd}/a.png`); }));
+  assert.match(missed.text, /^Error: gemini_image finished without a saved image on disk\. Raw output: I meant /);
+  assert.ok(!missed.text.includes(cwd), missed.text);
+  const failed = await image(rig((o) => { cwd = o.cwd; return res({ stderr: `cannot write ${o.cwd}/a.png`, code: 1 }); }));
+  assert.match(failed.text, /agy exited 1: cannot write /);
+  assert.ok(!failed.text.includes(cwd), failed.text);
+});
+
+test('gemini_image: an empty file is no image, and the error says it is empty, whether the run ended well or not', async () => {
+  for (const end of [(p) => said(`Saved to ${p}`), () => said(''), () => res({ code: 2, stderr: 'boom' })]) {
+    const out = await image(rig((o) => { const p = join(o.cwd, 'a.png'); writeFileSync(p, ''); return end(p); }));
+    assert.equal(out.isError, true, out.text);
+    assert.match(out.text, /the image file it saved is empty \(0 bytes\)/);
+  }
+});
+
+test('gemini_image: a whole image beside an empty one is answered as partial, since it may be an earlier draft', async () => {
+  let draft;
+  const r = rig((o) => {
+    draft = join(o.cwd, 'draft.png');
+    const final = join(o.cwd, 'final.png');
+    writeFileSync(draft, 'PNG');
+    writeFileSync(final, '');
+    return said(`Draft: ${draft}\nFinal: ${final}`);
+  });
+  assert.equal((await image(r)).text, draft);
+  assert.equal(r.feed().partial, true);
+});
+
+test('gemini_image: a control character in the image\'s name or in the run\'s words does not reach the answer raw', async () => {
+  for (const end of [(p) => said(`Saved to ${p}`), () => said('')]) {
+    const out = await image(rig((o) => { const p = join(o.cwd, 'a\u001b[2Jb.png'); writeFileSync(p, 'PNG'); return end(p); }));
+    assert.equal(out.isError, true, out.text);
+    assert.match(out.text, /control character in its path: \S*a\\x1b\[2Jb\.png/);
+    assert.doesNotMatch(out.text, /\u001b/);
+  }
+  assert.doesNotMatch((await image(rig(() => said('no \u001b[2J\u0007image')))).text, /[\u0007\u001b]/);
+});
+
+test('gemini_image: a saved image with a space in its path is the clean answer', async () => {
+  let p;
+  const r = rig((o) => { p = join(o.cwd, 'a cat.png'); writeFileSync(p, 'PNG'); return said(p); });
+  assert.deepEqual(await image(r), { text: p });
+  assert.equal(r.feed().partial, undefined);
+});
 
 // --- 8 and 9. deep research --------------------------------------------------------------

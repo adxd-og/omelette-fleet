@@ -67,5 +67,5 @@ test('deep research: the calls refused in the decomposition and in a gather that
     return /Question: beta$/.test(prompt) ? said('', { denied_actions: ['command'] }) : said('FINDING alpha');
   });
   const out = await call('gemini_deep_research', { question: 'the big question' });
-  assert.equal(out.text, '[gemini: 1 of 2 gathers failed: beta]\n\n_(2 tool calls were refused in this run: read_file, command)_\n\nTHE REPORT');
+  assert.equal(out.text, '[gemini: 1 of 2 gathers failed: beta]\n\n_(2 tool calls were refused in this run: read_file, command)_\n_(the unit runs agy under its own allow list: an allow-rule in settings.json changes nothing here; set gemini.allowRead=true in the fleet config to let it read local files)_\n\nTHE REPORT');
 });

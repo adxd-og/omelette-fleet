@@ -2,7 +2,8 @@
  * omelette-fleet :: units/gemini/agy.mjs
  * What every agy run of the Gemini unit reads off the CLI, shared by the
  * adapter's tools (adapter.mjs) and gemini_test (test.mjs): agy's
- * `--output-format json` envelope, the strings that mean the quota is empty,
+ * `--output-format json` envelope, the strings that mean the quota is empty or
+ * the sign-in failed,
  * and the grace the process-group kill leaves above `--print-timeout`. Its own
  * module so test.mjs never imports the adapter, which imports test.mjs.
  *
@@ -65,4 +66,21 @@ export function parseAgyResult(out) {
     }
   }
   return null;
+}
+
+/** What agy prints when it cannot sign in, and any URL. gemini_test reads the same two signs (test.mjs, asksSignIn). */
+const SIGN_IN = /authentication required/i;
+const URL_RE = /[a-z][a-z0-9+.-]*:\/\/\S+/gi;
+
+/** Does this text hold agy's sign-in phrase? */
+export const saysSignIn = (text) => SIGN_IN.test(text);
+
+/** Does this text hold a sign-in URL: its host accounts.google.com or, unless `ownHost`, `oauth` in its path or query? */
+export function holdsSignInUrl(text, { ownHost = false } = {}) {
+  return (text.match(URL_RE) || []).some((m) => {
+    try {
+      const u = new URL(m);
+      return u.hostname.toLowerCase() === 'accounts.google.com' || (!ownHost && /oauth/i.test(`${u.pathname}${u.search}`));
+    } catch { return false; }
+  });
 }

@@ -744,7 +744,7 @@ test('gemini_image: a capped run with no file on disk is an error naming gemini.
   );
   const r = await rt.callTool('gemini_image', { prompt: 'a cat' });
   assert.equal(r.isError, true);
-  assert.match(r.text, new RegExp(`gemini_image finished without a saved image on disk \\(temp dir \\S+; the run's output exceeded the ${envelopeText.length} char cap — raise gemini\\.outputCap or narrow the task\\)`));
+  assert.match(r.text, new RegExp(`gemini_image finished without a saved image on disk \\(the run's output exceeded the ${envelopeText.length} char cap — raise gemini\\.outputCap or narrow the task\\)`));
   assert.match(r.text, /Raw output: /);
 });
 

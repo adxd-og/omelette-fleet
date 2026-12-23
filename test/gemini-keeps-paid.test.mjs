@@ -20,6 +20,8 @@ const EXHAUSTED = 'Gemini quota exhausted — the Antigravity bucket is empty; t
 const res = (over = {}) => ({ stdout: '', stderr: '', code: 0, signal: null, killed: false, capped: false, cancelled: false, ...over });
 /** The same, its stdout an agy envelope. */
 const said = (response, over = {}, run = {}) => res({ stdout: JSON.stringify({ status: 'SUCCESS', response, ...over }), ...run });
+/** The line under a refusal count that has a file read in it, `gemini.allowRead` off. */
+const READ_ADVICE = '\n_(the unit runs agy under its own allow list: an allow-rule in settings.json changes nothing here; set gemini.allowRead=true in the fleet config to let it read local files)_';
 const QUOTA_FAILURE = res({ stderr: 'AGY_ERROR: {"status":"RESOURCE_EXHAUSTED"}', code: 3 });
 
 const promptOf = (o) => o.args[o.args.indexOf('-p') + 1];
@@ -209,7 +211,7 @@ test('gemini_research: an answer written after refused tool calls says how many 
   const many = rig(() => said('A description.', { denied_actions }));
   const out = await many.call('gemini_research', { prompt: 'q' });
   assert.ok(!out.isError, out.text);
-  assert.equal(out.text, 'A description.\n\n_(4 tool calls were refused in this run: read_file ×2, command, unnamed)_');
+  assert.equal(out.text, `A description.\n\n_(4 tool calls were refused in this run: read_file ×2, command, unnamed)_${READ_ADVICE}`);
   assert.equal(many.last.partial, undefined);
   assert.doesNotMatch(out.text, PARTIAL_MARK_RE);
 
@@ -373,7 +375,7 @@ test('deep research: the findings of a failed synthesis carry one refusal line, 
     const out = await deep(deepRig({ ...DENYING, beta, synth }));
     assert.deepEqual(refusals(out.text), [LINE], out.text);
     const parts = out.text.split('\n\n');
-    assert.deepEqual(parts.slice(0, 2), ['[gemini: 1 of 2 gathers failed: beta]', LINE]);
+    assert.deepEqual(parts.slice(0, 2), ['[gemini: 1 of 2 gathers failed: beta]', LINE + READ_ADVICE]);
     assert.match(parts[2], /^> \*\*The synthesis stage failed\.\*\*/);
   }
 });
@@ -394,7 +396,7 @@ test('deep research: the findings of a cancelled synthesis carry one refusal lin
     }, { cancel: 'kill' });
     const out = await r.call('gemini_deep_research', { question: 'the big question' }, { id: 1, signal: controller.signal });
     assert.deepEqual(refusals(out.text), [line], `${name}: ${out.text}`);
-    assert.ok(out.text.startsWith(`${line}\n\n> **Cancelled — `), `${name}: ${out.text}`);
+    assert.ok(out.text.startsWith(`${line}${READ_ADVICE}\n\n> **Cancelled — `), `${name}: ${out.text}`);
     assert.match(out.text, /FINDING alpha[\s\S]*FINDING beta[\s\S]*\[gemini: cancelled by the client[^\]]*\]$/, name);
   }
 });
@@ -410,5 +412,5 @@ test('gemini_research: an empty answer after refused tool calls says so under th
 test('gemini_research: an empty `tool` does not name a refused call — the next field that holds text does', async () => {
   const denied_actions = [{ tool: '', name: 'read_file' }, { tool: '   ', action: 'command(ls)' }, { tool: '', name: ' ' }];
   const out = await rig(() => said('A description.', { denied_actions })).call('gemini_research', { prompt: 'q' });
-  assert.equal(out.text, 'A description.\n\n_(3 tool calls were refused in this run: read_file, command, unnamed)_');
+  assert.equal(out.text, `A description.\n\n_(3 tool calls were refused in this run: read_file, command, unnamed)_${READ_ADVICE}`);
 });

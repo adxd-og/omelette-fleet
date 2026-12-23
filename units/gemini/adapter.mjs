@@ -114,7 +114,8 @@
  *   that was capped, hard-killed or cancelled with the file already saved
  *   returns the path ALONE and carries its incompleteness as `partial: true`
  *   into the status feed and the spooled record, and a run with no file on
- *   disk is an error naming the bound that explains it (core/artifact.mjs).
+ *   disk is an error naming the bound that explains it (core/artifact.mjs);
+ *   an empty file, or one with a control character in its path, is named there.
  *   THE FILE OUTRANKS THE REFUSAL, as it does for codex_image: agy names the
  *   file itself, so a run that saved one and then said nothing usable — an
  *   interpreter throw, an empty or cut-open answer — is answered by the newest
@@ -137,9 +138,16 @@
  * REFUSED TOOL CALLS — headless agy denies a tool call no rule allows and lists
  * it in the envelope's `denied_actions`. An answer written after one says so in
  * one line (deniedLine): how many calls, of which kind. It is still an answer:
- * the line is prose, not a partial marker, and sets no flag. An empty research
+ * the line is prose, not a partial marker, and sets no flag; under it, when a
+ * file read was refused, stands what `gemini.allowRead` would change. An empty research
  * answer carries it too, and so does whatever a deep-research call returns, once,
  * for every stage together.
+ *
+ * A FAILED SIGN-IN — one spawn, and an error that says to run `agy` and sign in.
+ * It is read only where a run has no answer (signInFailed); an answer about
+ * signing in is an answer. agy prints an OAuth URL with it: what an error shows
+ * of stderr has no URL, no home path and no control character (cliSafe), and
+ * names a refused tool call first, wherever on stderr it stands (stderrShown).
  *
  * PROMPT SIZE — the prompt travels as one argv element. On Linux one past
  * LINUX_ARG_MAX bytes is refused before the spawn; elsewhere the spawn is tried,
@@ -225,8 +233,9 @@ import { makeCatalog } from '../../core/catalog.mjs';
 import { artifactMiss, extractImagePath, newestImage, unfinishedRun } from '../../core/artifact.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { GEMINI_MODELS, GUIDE, slugOf } from './models.js';
-import { EXHAUSTED_PATTERNS, HARD_KILL_GRACE_MS, parseAgyResult } from './agy.mjs';
-import { runGeminiTest } from './test.mjs';
+import { EXHAUSTED_PATTERNS, HARD_KILL_GRACE_MS, holdsSignInUrl, parseAgyResult, saysSignIn } from './agy.mjs';
+import { cliSafe, runGeminiTest } from './test.mjs';
+import { safeOutput } from './test-run.mjs';
 
 export const catalog = makeCatalog({
   models: GEMINI_MODELS,
@@ -425,35 +434,81 @@ function deniedKinds(list) {
   });
 }
 
-/** The one line an answer carries when tool calls were refused on the way to it, or '' when none was. */
-function deniedLine(kinds) {
+/** Why an allow rule of the operator's is no way out of a refusal, for an error and an answer alike. */
+const OWN_LIST = 'the unit runs agy under its own allow list: an allow-rule in settings.json changes nothing here';
+
+/** What there is to do about a file read refused under `allow`, the list of a run that is not accept-edits. */
+const readFileAdvice = (allow) => (allow.includes(READ_ANY_FILE)
+  ? 'gemini.allowRead is on already, and a deny rule in settings.json still holds'
+  : 'set gemini.allowRead=true in the fleet config to let it read local files');
+
+/**
+ * The one line an answer carries when tool calls were refused on the way to it, or '' when none was; with the run's
+ * `allow` list, a second line when a file read was among them.
+ */
+function deniedLine(kinds, allow) {
   if (!kinds.length) return '';
   const counts = new Map();
   for (const k of kinds) counts.set(k, (counts.get(k) || 0) + 1);
   const names = [...counts].map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)).join(', ');
-  return `_(${kinds.length} tool call${kinds.length > 1 ? 's were' : ' was'} refused in this run: ${names})_`;
+  const advice = allow && counts.has('read_file') ? `\n_(${OWN_LIST}; ${readFileAdvice(allow)})_` : '';
+  return `_(${kinds.length} tool call${kinds.length > 1 ? 's were' : ' was'} refused in this run: ${names})_${advice}`;
 }
 
 /** What core/unit.mjs answers for an empty text, spelled here for the one empty answer that has a line to carry. */
 const EMPTY_RESPONSE = '(empty response from Gemini)';
 
 /** A research answer with that line under it; an empty one that was refused nothing stays empty. */
-const withDenied = (r) => (r.denied.length ? `${r.text || EMPTY_RESPONSE}\n\n${deniedLine(r.denied)}` : r.text);
+const withDenied = (r, allow) => (r.denied.length ? `${r.text || EMPTY_RESPONSE}\n\n${deniedLine(r.denied, allow)}` : r.text);
+
+/** agy's words for a refused tool call, and the advice it adds, which can stand without them (docs/SECURITY.md). */
+const REFUSED = /required the "[^"\n]+" permission/;
+const RULE_ADVICE = /allow-rule under permissions\.allow/;
+
+/** The most characters an error shows of a refusal's line, and of the rest of stderr. */
+const STDERR_SHOWN = 500;
+
+/** What an error shows of agy's stderr, `safe` (cliSafe's): the last line that names a refusal, wherever it stands, then the tail of the others. */
+function stderrShown(safe) {
+  const lines = safe.split('\n');
+  const found = [REFUSED, RULE_ADVICE].map((re) => lines.findLastIndex((l) => re.test(l))).find((i) => i >= 0);
+  if (found === undefined) return safe.slice(-STDERR_SHOWN);
+  const [refusal] = lines.splice(found, 1);
+  return [refusal.trim().slice(0, STDERR_SHOWN), lines.join('\n').trim().slice(-STDERR_SHOWN)].filter(Boolean).join('\n');
+}
 
 /**
- * What follows a piece of agy's stderr in an error when it says a tool call was refused, or advises an allow-rule in
+ * What follows agy's stderr in an error when it says a tool call was refused, or advises an allow-rule in
  * settings.json: a run under the unit's own list (`allow`) does not use the operator's. '' for any other stderr, and
  * when the caller names no list. An accept-edits run is not told of `gemini.allowRead`: it does not take that rule.
  */
 function ownListNote(stderr, allow, acceptEdits) {
-  if (!allow || !/required the "[^"\n]+" permission|allow-rule under permissions\.allow/.test(stderr)) return '';
-  const own = ' — the unit runs agy under its own allow list: an allow-rule in settings.json changes nothing here';
+  if (!allow || !(REFUSED.test(stderr) || RULE_ADVICE.test(stderr))) return '';
+  const own = ` — ${OWN_LIST}`;
   // The refused tool, not a word of its argument: `command(cat read_file.txt)` is no file read.
   if (acceptEdits || !/"read_file" permission|\(e\.g\. read_file\(/.test(stderr)) return own;
-  return allow.includes(READ_ANY_FILE)
-    ? `${own}; gemini.allowRead is on already, and a deny rule in settings.json still holds`
-    : `${own}; set gemini.allowRead=true in the fleet config to let it read local files`;
+  return `${own}; ${readFileAdvice(allow)}`;
 }
+
+/** A sign-in that failed. isDeterministic knows it by its first words. */
+const SIGN_IN_FAILED = 'agy asked for a sign-in — run `agy` once and sign in, then call again';
+
+/**
+ * Did this run end because agy is not signed in? WHERE the words stand tells it from an answer about signing in: only
+ * a run with no answer can be one, its envelope empty or, with none, its stdout short enough to be a message. There
+ * agy's phrase, or a sign-in URL, on stderr or in the envelope's error fields is agy's own; so is the phrase, or a URL
+ * of Google's sign-in host, on the stdout of a run that exited non-zero. A stdout from a clean exit must open a line with the phrase and hold the URL
+ * too, and nothing on stderr outweighs it. A run that was refused a tool call had signed in.
+ */
+function signInFailed({ stdout, stderr, code }, parsed, { answer, short, refused }) {
+  if (refused || (parsed ? answer : !short)) return false;
+  if (!parsed && answer && code === 0) return /^\W*authentication required/im.test(stdout) && holdsSignInUrl(stdout);
+  const own = `${stderr}\n${errorFieldsOf(parsed)}`;
+  return saysSignIn(own) || holdsSignInUrl(own) || (!parsed && (saysSignIn(stdout) || holdsSignInUrl(stdout, { ownHost: true })));
+}
+
+/** The tokens an envelope reports, or null: `input` and `output`, null for a side it leaves out. */
+const usageOf = (parsed) => (parsed && parsed.usage ? { input: parsed.usage.input_tokens ?? null, output: parsed.usage.output_tokens ?? null } : null);
 
 /**
  * Interpret one finished agy run. Exported for tests.
@@ -461,25 +516,27 @@ function ownListNote(stderr, allow, acceptEdits) {
  * @param {{timeoutS:number, capped?:boolean, outputCap?:number, claude?:boolean, allow?:string[], acceptEdits?:boolean}} o
  *   claude marks a run on a Claude id, so an empty bucket is named as Claude's.
  *   allow is the allow list the run was pinned to, acceptEdits whether it was an accept-edits run (ownListNote).
+ *   unlocated takes the run's own directory out of a text (gemini_image: it is gone when the error is read).
  *   capped defaults to the run's own flag; outputCap is the tail cap the run was
  *   spawned under and is quoted in the messages, because raising it is the fix.
  * @returns {{text:string, structured:*, usage:*, status:string, denied:string[], partial?:boolean, exhausted?:string}}
  *   denied: the kinds of the tool calls agy refused (deniedKinds); the text does not mention them.
  *   exhausted: the quota error a run with no text throws, on a run that kept its text (always partial); absent on every other.
  */
-export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = OUTPUT_CAP, claude = false, allow, acceptEdits = false }) {
-  const { stdout: out, stderr: errBuf, code, killed } = res;
-  const errTail = errBuf.trim().slice(-500);
+export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = OUTPUT_CAP, claude = false, allow, acceptEdits = false, unlocated = String }) {
+  const { stdout: out, code, killed } = res;
+  // Before the home is cut out of it and before any cut in length: either would leave a part of the directory's name.
+  const errBuf = unlocated(res.stderr ?? '');
+  const safeErr = cliSafe(errBuf).trim();
   const parsed = parseAgyResult(out);
   // `response` is the answer with agy's own envelope stripped; raw stdout is
   // the fallback for a payload that was not JSON at all.
   const answer = parsed ? String(parsed.response ?? '').trim() : out.trim();
   const status = parsed && typeof parsed.status === 'string' ? parsed.status : '';
-  const usage = parsed ? parsed.usage ?? null : null;
   const result = {
     text: answer,
     structured: parsed ? parsed.structured_output ?? null : null,
-    usage: usage ? { input: usage.input_tokens ?? null, output: usage.output_tokens ?? null } : null,
+    usage: usageOf(parsed),
     status: status || 'SUCCESS',
     denied: deniedKinds(parsed && parsed.denied_actions),
   };
@@ -496,12 +553,19 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
   // bucket), and neither is the stderr of a turn that succeeded.
   const emptyBucket = saysExhausted(errorFieldsOf(parsed));
   const timedOut = endedAtPrintTimeout(parsed, res);
+  // A stdout with no envelope that is no longer than a message.
+  const short = !parsed && !capped && Buffer.byteLength(out, 'utf8') <= ERROR_TEXT_MAX;
+  // Before the clean path, which takes a plain text for an answer; a cancelled run and an empty quota say so themselves.
+  if (!res.cancelled && !emptyBucket && !saysExhausted(errBuf) && signInFailed(res, parsed, { answer, short, refused: result.denied.length > 0 || REFUSED.test(safeErr) })) {
+    // A URL alone is the weaker sign: what agy said goes with it.
+    throw new Error(saysSignIn(`${errBuf}\n${errorFieldsOf(parsed)}\n${out}`) || !safeErr ? SIGN_IN_FAILED : `${SIGN_IN_FAILED}; agy said: ${stderrShown(safeErr)}`);
+  }
   if (code === 0 && answer && !killed && !fragmentOnly && !emptyBucket && !timedOut && (!status || status === 'SUCCESS')) {
     return cap(result);
   }
   // A short stdout with no envelope, from a run that exited non-zero, is agy's
   // error message. A capped one may be the end of an answer.
-  const ownMessage = !!code && !parsed && !capped && Buffer.byteLength(out, 'utf8') <= ERROR_TEXT_MAX;
+  const ownMessage = !!code && short;
   const quotaMessage = ownMessage && saysExhausted(out);
   const noAnswer = !answer || quotaMessage || (timedOut && ownMessage);
   // Failed turn — now the exhaustion patterns disambiguate the CAUSE. With text
@@ -544,7 +608,7 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
   if (fragmentOnly) {
     throw new Error(`agy output exceeded the ${outputCap} char cap and the answer envelope was lost — raise gemini.outputCap or narrow the task`);
   }
-  if (code !== 0 && !answer) throw new Error(`agy exited ${code}: ${errTail || '(no stderr)'}${ownListNote(errTail, allow, acceptEdits)}`);
+  if (code !== 0 && !answer) throw new Error(`agy exited ${code}: ${stderrShown(safeErr) || '(no stderr)'}${ownListNote(safeErr, allow, acceptEdits)}`);
   // agy says the run did not finish cleanly (status) and/or the CLI exited
   // non-zero with text. Partial text is often the useful part, so keep it —
   // but never let the caller read it as a whole answer. Both are markers with
@@ -565,7 +629,7 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
   // auto-deny: 'a tool required the "read_url" permission...') is sitting on
   // stderr. Surface it — a blank that reads as a model shrug cost a real
   // debugging session (2026-08-02).
-  if (!answer && errTail) throw new Error(`agy produced no output: ${errTail}${ownListNote(errTail, allow, acceptEdits)}`);
+  if (!answer && safeErr) throw new Error(`agy produced no output: ${stderrShown(safeErr)}${ownListNote(safeErr, allow, acceptEdits)}`);
   // Pre-existing tolerance kept: non-zero exit with SOME output resolves the
   // partial answer; exit 0 with silent empty output resolves '' (retry handles
   // it) — there is no text for a marker to attach to on that last path.
@@ -575,17 +639,17 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
 /**
  * Deterministic failures a retry cannot fix — including the cap (the same run
  * hits the same cap), a run agy ended at its own print timeout (it is as long
- * the second time), a prompt refused for its size, and a run the client
- * cancelled (nobody is waiting for it).
+ * the second time), a prompt refused for its size, a failed sign-in,
+ * and a run the client cancelled (nobody is waiting for it).
  */
-const isDeterministic = (e) => /quota exhausted|permission|hard-killed|own print timeout|not found in PATH|output exceeded|prompt is too long|would run it unasked|cancelled by the client/i.test((e && e.message) || '');
+const isDeterministic = (e) => /quota exhausted|permission|hard-killed|own print timeout|not found in PATH|output exceeded|prompt is too long|would run it unasked|asked for a sign-in|cancelled by the client/i.test((e && e.message) || '');
 
 /**
  * One agy one-shot through the runtime. The error of a run that ended with no
  * answer carries `denied`, the kinds of the tool calls agy refused in it.
  * @param {{prompt:string, model?:string, acceptEdits?:boolean, schema?:object, cwd?:string}} a
  */
-async function runAgyRaw(ctx, { prompt, model, acceptEdits = false, schema, cwd }) {
+async function runAgyRaw(ctx, { prompt, model, acceptEdits = false, schema, cwd, unlocated }) {
   const timeoutS = ctx.cfg.timeoutS;
   const size = Buffer.byteLength(prompt, 'utf8');
   if (process.platform === 'linux' && size > LINUX_ARG_MAX) {
@@ -621,7 +685,7 @@ async function runAgyRaw(ctx, { prompt, model, acceptEdits = false, schema, cwd 
   const entry = typeof model === 'string' && model.trim() ? ctx.catalog.find(model.trim()) : null;
   let r;
   try {
-    r = interpretAgy(res, { timeoutS, outputCap: ctx.cfg.outputCap, claude: !!entry && entry.family === 'claude', allow, acceptEdits });
+    r = interpretAgy(res, { timeoutS, outputCap: ctx.cfg.outputCap, claude: !!entry && entry.family === 'claude', allow, acceptEdits, unlocated });
   } catch (e) {
     const parsed = parseAgyResult(res.stdout);
     e.denied = deniedKinds(parsed && parsed.denied_actions);
@@ -813,7 +877,7 @@ async function runDeepResearch(ctx, { question, maxSubquestions, model, cwd }) {
   const rawFindings = findings.map((f) => f.text).join(RULE);
   // What stands above any text returned from here on: the headers that apply, then the refusals of every stage
   // (`flat` skips the hole of a stage that never ran).
-  const head = (...headers) => [...headers, deniedLine(denied.flat())].filter(Boolean).map((h) => `${h}\n\n`).join('');
+  const head = (...headers) => [...headers, deniedLine(denied.flat(), pinnedAllow(ctx.cfg))].filter(Boolean).map((h) => `${h}\n\n`).join('');
 
   if (cancelled()) {
     ctx.log('deep research · cancelled — the synthesis stage was not started');
@@ -1021,7 +1085,7 @@ export default defineUnit({
           // run that came back empty may still have made its edits. Codex's
           // codex_code_review follows the same rule.
           const r = acceptEdits ? await runAgy(ctx, a) : await runAgyWithRetry(ctx, a);
-          return { text: withDenied(r), usage: r.usage, ...(r.partial ? { partial: true } : {}) };
+          return { text: withDenied(r, acceptEdits ? undefined : pinnedAllow(ctx.cfg)), usage: r.usage, ...(r.partial ? { partial: true } : {}) };
         } finally {
           if (!c.cwd) releaseWorkDir(cwd);
         }
@@ -1062,7 +1126,12 @@ export default defineUnit({
         // did not get to say), a file it saved there is the artifact this tool
         // promised — the same "the file outranks the refusal" rule codex_image
         // has, with a scan instead of a fixed name, because agy chooses it.
-        const saved = () => newestImage(cwd, since);
+        const faults = [];
+        const saved = () => newestImage(cwd, since, faults);
+        // agy's words in an error with no file do not send the caller to a directory that is gone. By real path first,
+        // because the other spelling can end it.
+        const dirs = [realpathSync(cwd), cwd];
+        const unlocated = (s) => dirs.reduce((t, d) => t.replaceAll(d, '<run directory>'), s);
         let out;
         let res;
         try {
@@ -1071,6 +1140,7 @@ export default defineUnit({
             model: ctx.model,
             acceptEdits: true,
             cwd,
+            unlocated,
           }));
         } catch (e) {
           // interpretAgy refused the run — a kill with nothing salvaged, an
@@ -1078,7 +1148,7 @@ export default defineUnit({
           // not finish; and with no file, the refusal is the answer, naming
           // the bound it already names.
           const file = saved();
-          if (!file) throw e;
+          if (!file) throw new Error([unlocated((e && e.message) || String(e)), ...faults.slice(0, 1)].join(' — '));
           ctx.log(`gemini_image · artifact=${file} (the run itself failed: ${(e && e.message) || e})`);
           return { text: file, partial: true };
         } finally {
@@ -1091,7 +1161,7 @@ export default defineUnit({
         // agy's prose — and any marker interpretAgy appended to it — stops
         // here, and a path the model asserts but never wrote is not an
         // artifact, which is what extractImagePath's stat is for.
-        const artifact = extractImagePath(out.text, '', since);
+        const artifact = extractImagePath(out.text, '', since, faults);
         if (!artifact) {
           // An answer with no artifact in it is not the end of the story
           // either: an empty or unsalvageable one is exactly the run that
@@ -1110,17 +1180,19 @@ export default defineUnit({
             // quotes — an operator raising `timeoutS` moves both.
             timeoutS: ctx.cfg.timeoutS + HARD_KILL_GRACE_MS / 1000,
           });
+          const why = [...faults.slice(0, 1), miss].filter(Boolean).join('; ');
           return {
-            text: `Error: gemini_image finished without a saved image on disk (temp dir ${cwd}${miss ? `; ${miss}` : ''}). Raw output: `
-              + ((out.text || '(empty)').slice(-1000)),
+            text: `Error: gemini_image finished without a saved image on disk${why ? ` (${why})` : ''}. Raw output: `
+              + unlocated(safeOutput(out.text || '(empty)')).slice(-1000),
             isError: true,
           };
         }
         ctx.log(`gemini_image · artifact=${artifact}`);
         // A run agy itself called unfinished — a non-SUCCESS status, a non-zero
         // exit — carries that in `partial`, because the marker interpretAgy put
-        // on the text is exactly what the bare-path contract drops.
-        const partial = !!out.partial || unfinishedRun(res) || (!!out.status && out.status !== 'SUCCESS');
+        // on the text is exactly what the bare-path contract drops. So does one
+        // whose other image was empty: this file may be an earlier draft.
+        const partial = !!out.partial || faults.length > 0 || unfinishedRun(res) || (!!out.status && out.status !== 'SUCCESS');
         return { text: artifact, usage: out.usage, ...(partial ? { partial: true } : {}) };
       },
     },
