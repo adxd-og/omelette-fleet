@@ -1450,9 +1450,11 @@ export const OMELETTE_WARN_BYTES = 50 * 1024 * 1024;
  * Spec D, what doctor says about a project's `.omelette/`: its regular files
  * and their bytes — a walk that follows no link, under the reports step's
  * deadline (`partial` when it stopped) — the regular files in `reports/` and
- * how many of them are past their keep, and the largest standing ledger. null
- * where the sweep would not look: no `.omelette`, one that is a link or not a
- * directory, the fleet home.
+ * how many of them are past their keep, and the largest standing ledger. The
+ * reports and the ledgers git tracks are left out of those, as the sweep leaves
+ * them; when git cannot say, none is known to be tracked. null where the sweep
+ * would not look: no `.omelette`, one that is a link or not a directory, the
+ * fleet home.
  * @returns {null|{files:number, bytes:number, partial:boolean, reports:number, pastKeep:number,
  *   lane:null|{name:string, bytes:number}, laneMaxKB:number}}
  */
@@ -1465,6 +1467,7 @@ export function omeletteStats(projectDir, { now = new Date(), env = process.env,
     return null;
   }
   if (isFleetHome(dir, env)) return null;
+  const tracked = trackedNames(projectDir, { env });
   const started = clock();
   let files = 0;
   let bytes = 0;
@@ -1492,7 +1495,7 @@ export function omeletteStats(projectDir, { now = new Date(), env = process.env,
       for (const name of readdirSync(reportsDir)) {
         let st;
         try { st = lstatSync(join(reportsDir, name)); } catch { continue; }
-        if (!st.isFile()) continue;
+        if (!st.isFile() || isTracked(tracked, `.omelette/reports/${name}`)) continue;
         reports++;
         if (isPastKeep(name, st.mtimeMs, nowMs, hygiene)) pastKeep++;
       }
@@ -1505,7 +1508,7 @@ export function omeletteStats(projectDir, { now = new Date(), env = process.env,
     const path = join(dir, name);
     let st;
     try { st = lstatSync(path); } catch { continue; }
-    if (!st.isFile()) continue;
+    if (!st.isFile() || isTracked(tracked, `.omelette/${name}`)) continue;
     const text = readBoundedFile(path, HEADER_READ_BYTES);
     if (text === null || !STANDING_BRANCHES.includes(parseLedgerHeader(text))) continue;
     if (!lane || st.size > lane.bytes) lane = { name, bytes: st.size };

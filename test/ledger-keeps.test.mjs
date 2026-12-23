@@ -451,3 +451,19 @@ test('git that cannot say whether the register is tracked, or what HEAD names: n
   }
 });
 
+test('omeletteStats leaves a tracked ledger and tracked reports out of its counts, by one git call; when git cannot say, nothing is known to be tracked', { skip: GIT_SKIP || POSIX }, () => {
+  const p = project();
+  p.write('.omelette/ledger-theirs.md', ledger('main', 'x'.repeat(5000)));
+  old(p, '.omelette/reports/theirs.md');
+  p.git(['add', '-f', '.omelette']);
+  p.write('.omelette/ledger-ours.md', ledger('main'));
+  old(p, '.omelette/reports/ours.md');
+  p.write('.omelette/reports/new.md', 'x\n');
+  const calls = join(p.dir, 'calls');
+  const stats = (how) => omeletteStats(p.dir, { now: NOW, hygiene: H, env: gitFailing('ls-files', how) });
+  const s = stats(`echo x >> '${calls}'`);
+  assert.deepEqual([s.files, s.reports, s.pastKeep, s.lane.name], [5, 2, 1, 'ledger-ours.md']);
+  assert.equal(readFileSync(calls, 'utf8'), 'x\n');
+  const blind = stats('exit 128');
+  assert.deepEqual([blind.reports, blind.pastKeep, blind.lane.name], [3, 2, 'ledger-theirs.md']);
+});
