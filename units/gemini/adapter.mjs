@@ -342,24 +342,42 @@ function isGitTop(git) {
       // As git asks: a directory it may not search is no repository's.
       accessSync(join(git, name), constants.X_OK);
     }
-    return isHead(join(git, 'HEAD'));
+    return isHead(join(git, 'HEAD')) && !topElsewhere(git);
   } catch { return false; }
+}
+
+/**
+ * May git take another directory for the top than the one this `.git` lies in: by a `commondir`, or by a config that
+ * names a worktree (run on both gits, 2026-12-23: the repository above, and `core.worktree`'s directory)? What agy
+ * does there was not measured, so the walk goes on; so it does where the config cannot be read whole.
+ */
+function topElsewhere(git) {
+  if (entryAt(join(git, 'commondir'))) return true;
+  const config = join(git, 'config');
+  if (!entryAt(config)) return false;
+  const text = startOf(config, CONFIG_READ);
+  return text === null || text.length >= CONFIG_READ || /worktree/i.test(text);
+}
+const CONFIG_READ = 65536;
+
+/** The first `n` bytes of the regular file at `path`, a character each; null for anything else. Opened without waiting: a named pipe there would hold the whole server. */
+function startOf(path, n) {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  try {
+    if (!fstatSync(fd).isFile()) return null;
+    const buf = Buffer.alloc(n);
+    return buf.subarray(0, readSync(fd, buf, 0, n, 0)).toString('latin1');
+  } finally { closeSync(fd); }
 }
 
 /**
  * Is the file at `path` a repository's HEAD to git (run on 2.38.1 and 2.54, 2026-12-23)? A link by what it names, never
  * by what lies there; a file by its first 255 bytes, `ref:`, git's own four blanks and `refs/`, or a hash. What git
- * would not take is no HEAD: the walk goes on, and a hooks file above is found. Opened without waiting: a named pipe
- * there would hold the whole server.
+ * would not take is no HEAD: the walk goes on, and a hooks file above is found.
  */
 function isHead(path) {
   if (lstatSync(path).isSymbolicLink()) return readlinkSync(path).startsWith('refs/');
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
-  try {
-    if (!fstatSync(fd).isFile()) return false;
-    const buf = Buffer.alloc(255);
-    return /^(?:ref:[ \t\r\n]*refs\/|[0-9a-fA-F]{40})/.test(buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)).toString('latin1'));
-  } finally { closeSync(fd); }
+  return /^(?:ref:[ \t\r\n]*refs\/|[0-9a-fA-F]{40})/.test(startOf(path, 255) ?? '');
 }
 
 /**

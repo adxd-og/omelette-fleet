@@ -197,6 +197,23 @@ test('a HEAD is read as git reads it: its four blanks, a hash in any case, a lin
   }
 });
 
+// The late review, 2026-12-23: git takes the repository above, or the directory the config names, for the top.
+test('a .git whose commondir or config may send git to another top is no top: a hooks file above it is found', async () => {
+  for (const [name, text, isTop] of [
+    ['config', '[core]\n\tbare = false\n', true], ['commondir', '/nowhere\n', false], ['config', '[core]\n\tworktree = ../..\n', false],
+    ['config', '[core] WorkTree=/x', false], ['config', `[a]\n${'#'.repeat(70000)}\n[core]\nworktree = ../..\n`, false],
+  ]) {
+    const top = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-gemini-hooked-')));
+    file(join(top, '.agents', 'hooks.json'));
+    repo(join(top, '.git'));
+    repo(join(top, 'a', '.git'));
+    writeFileSync(join(top, 'a', '.git', name), text);
+    const { rt, spawns } = recordingRuntime();
+    const r = await rt.callTool('gemini_research', { prompt: 'q', cwd: join(top, 'a') });
+    assert.equal(spawns.length, isTop ? 1 : 0, `${name} ${text.slice(0, 40)}: ${r.text}`);
+  }
+});
+
 // Debt FU, Neon 6: a file past what one read can hold is a HEAD to git, which reads its first bytes.
 test('a repository is known by the first bytes of its HEAD, however long the file is', async () => {
   const top = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-gemini-hooked-')));
