@@ -154,9 +154,8 @@ test('the counter draws the pin and the effort flag under their agent\'s own row
   assert.deepEqual(notesIn(drawn(fleetOf(), 52)), []);
 });
 
-test('the Svg draws the pin and the effort flag in its dim group under the units; neither, no note', () => {
-  const { source } = svgOf(fleetOf({ pinned: true, flagged: true }));
-  const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  assert.match(source, new RegExp(`<g opacity="0\\.5"><text x="\\d+" y="\\d+">coder: ${literal(PIN)}</text><text x="\\d+" y="\\d+">coder: ${literal(FLAG.slice(2))}</text></g>`));
-  assert.equal(/pinned|definition says/.test(svgOf(fleetOf()).source), false);
+test('the Svg hangs the pin, dim, and the effort flag, a warning, under their agent; neither, no note', () => {
+  const notes = (state) => [...svgOf(state).source.matchAll(/<text\b([^>]*)>([^<]*)<\/text>/g)].filter(([, , body]) => isNote(body)).map(([, attrs, body]) => [body, attrs.match(/ (?:opacity|fill)="[^"]*"/)?.[0]]);
+  assert.deepEqual(notes(fleetOf({ pinned: true, flagged: true })), [[PIN, ' opacity="0.6"'], [FLAG, ' fill="#c58a14"']]);
+  assert.deepEqual(notes(fleetOf()), []);
 });

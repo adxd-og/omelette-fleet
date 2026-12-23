@@ -33,7 +33,7 @@ import { isBusy } from './facts.mjs'
 import { parseSnapshot, snapshotNames } from './feed.mjs'
 import { askGuard, findGuardScript, printHandoff, toPreToolUse, touchedLine, touchedPath } from './guard.mjs'
 import { gateReading, HANDOFF_MARKER, heldNote, ledgerProject, writtenInstructions } from './handoff.mjs'
-import { headerRow, historyRows, layout, statusLine } from './layout.mjs'
+import { historyRows, layout, statusLine } from './layout.mjs'
 import { initialState, MAIN, reduce, roleOf } from './model.mjs'
 import { projectDirs, sessionRoot } from './project.mjs'
 import { ALIASES, namesModel, readRoleDefinitions, ROLES, runsOn, unsuffixed } from './roles.mjs'
@@ -1094,17 +1094,15 @@ export const register: Register = (on, options) => {
     const columns = e.props.bodyColumns
     const bodyRows = e.props.scroll?.bodyRows ?? e.viewport?.rows ?? 24
 
-    // The desktop, VS Code and mobile draw the graph as one Svg, between the header and the history as text.
+    // The desktop, VS Code and mobile draw the kitchen as one Svg, over the history as text.
     if (e.surface !== 'terminal') {
       const { Box, Svg, Text } = $.ui.resolve(e)
-      const drawing = svgOf(state, { tzOffsetAt, animate: options.animate !== false })
-      const header = headerRow(state, { columns }).map(segment => segment.text).join('')
+      const drawing = svgOf(state, { animate: options.animate !== false })
       // How tall the Svg is in rows is the surface's to say: the history gets the pane's rows, at least three.
       const history = historyRows(state, { columns, count: Math.max(3, bodyRows), tzOffsetAt })
 
       return (
         <Box flexDirection="column">
-          {header ? <Text wrap="truncate-end">{header}</Text> : null}
           <Svg source={drawing.source} alt={drawing.alt} width={drawing.width} />
           {history.length > 0 ? (
             <Box flexDirection="column" marginTop={1}>

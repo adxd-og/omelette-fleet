@@ -11,7 +11,7 @@
 import { MAIN, forgottenRole } from './model.mjs';
 import { duration, familyOf, shortModel, shortRole } from './text.mjs';
 
-/** @import { FleetNode, FleetState } from './model.mjs' */
+/** @import { FleetNode, FleetState, FleetUsage } from './model.mjs' */
 /** @typedef {'worried'|'cooking'|'happy'|'waiting'|'resting'|'asleep'} Mood */
 /** @typedef {'plain'|'strong'|'dim'|'faint'|'live'|'ok'|'warn'|'bad'} Tone */
 /** @typedef {{ text: string, tone: Tone }} Note */
@@ -35,6 +35,11 @@ const OTHER = 'other';
 /** How long a refusal or a failure worries the cook, and how long a report pleases it. */
 const WORRIED_MS = 30_000;
 const HAPPY_MS = 60_000;
+/** A usage figure from here on is a warning. */
+const HIGH_PERCENT = 80;
+/** The windows of the time bars, in minutes. */
+const WINDOWS = Object.freeze([5, 10, 15, 20, 30, 45, 60, 120]);
+const MINUTE_MS = 60_000;
 
 const byOrder = (nodes) => [...nodes].sort((a, b) => a.order - b.order);
 
@@ -206,6 +211,45 @@ export function factsOf(state) {
     ran: Number.isFinite(link.ranMs) ? duration(link.ranMs) : '',
   }));
   return { now: state.now, ...moodOf(state, agents, units), main: mainFact(nodes.find((n) => n.id === MAIN)), agents, units, history };
+}
+
+/**
+ * The usage figures that are known: each one's name, its value for a bar, and
+ * its words, a high one a warning in tone and by its `!`.
+ * @param {FleetUsage} usage
+ * @returns {{ name: string, value: number, text: string, tone: Tone }[]}
+ */
+export function figuresOf(usage) {
+  const figures = /** @type {[string, number | undefined][]} */ ([['ctx', usage.contextPercent], ['5h', usage.fiveHour], ['7d', usage.sevenDay]]);
+  return figures.flatMap(([name, value]) => {
+    if (value === undefined || !Number.isFinite(value)) return [];
+    const percent = Math.round(value);
+    const isHigh = percent >= HIGH_PERCENT;
+    return [{ name, value, text: `${percent}%${isHigh ? '!' : ''}`, tone: /** @type {Tone} */ (isHigh ? 'warn' : 'plain') }];
+  });
+}
+
+/**
+ * The window of the time bars, in minutes: the shortest that holds the start of
+ * every one of `actors`; `middle` is its axis's middle mark, 0 on one too short for it.
+ * @param {number} now
+ * @param {Actor[]} actors
+ * @returns {{ minutes: number, middle: number }}
+ */
+export function windowOf(now, actors) {
+  const oldest = Math.min(now, ...actors.map((a) => a.startedAt));
+  const minutes = WINDOWS.find((m) => m * MINUTE_MS >= now - oldest) ?? WINDOWS[WINDOWS.length - 1];
+  return { minutes, middle: minutes > WINDOWS[0] ? Math.round(minutes / 2) : 0 };
+}
+
+/**
+ * Where an actor's time bar ends: now while it runs or waits, else when it ended.
+ * @param {Actor} actor
+ * @param {number} now
+ * @returns {number}
+ */
+export function endOf(actor, now) {
+  return actor.isRunning || actor.status === 'waiting' ? now : actor.since;
 }
 
 /** Who keeps a place in a list too long for it, the first first: what runs, who waits, the other agents, idle units. */

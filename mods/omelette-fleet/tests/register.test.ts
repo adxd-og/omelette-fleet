@@ -1280,7 +1280,7 @@ describe('the pane', () => {
     await pane.unmount()
   })
 
-  test('on the desktop, VS Code and mobile: the header, one Svg of the graph with its alt and width, then the history as Text', async ($, on) => {
+  test('on the desktop, VS Code and mobile: one Svg of the kitchen with its alt and width, then the history as Text, and no other row', async ($, on) => {
     worldOf(on)
     mock.clock(on, { now: NOW })
     mock.env(on, { HOME })
@@ -1296,9 +1296,9 @@ describe('the pane', () => {
       expect(String(svgs[0]?.props.source)).toMatch(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" [^>]*>.*<\/svg>$/)
       expect(String(svgs[0]?.props.alt)).toContain('▶ coder-medium   thinking')
       expect(typeof svgs[0]?.props.width).toBe('number')
-      expect(await pane.find({ type: 'Text', text: 'ctx 31% · 5h 11% · 7d 71%' }), surface).toBeDefined()
+      expect(String(svgs[0]?.props.source), 'the meters are in the drawing').toMatch(/>ctx<.*>31%<.*>5h<.*>11%<.*>7d<.*>71%</)
       expect(await pane.find({ type: 'Text', text: /^\d\d:\d\d:\d\d orchestrator → coder-medium · Agent$/ }), surface).toBeDefined()
-      expect(await pane.find({ type: 'Text', text: '┌───────────────┐' }), 'no terminal frame drawn as text').toBeUndefined()
+      expect((await pane.findAll({ type: 'Text' })).length, 'the history\'s one row is the only text').toBe(1)
       await pane.unmount()
     }
   })
@@ -1414,7 +1414,7 @@ describe('the pane on a surface that draws an Svg', () => {
     return texts.map((t: any) => String(t.text)).filter((t: string) => /^\d\d:\d\d:\d\d /.test(t))
   }
 
-  test('the history under the Svg is the pane\'s rows (at least three), newest first, each row within the pane\'s columns', async ($, on) => {
+  test('the history under the Svg is the pane\'s rows (at least three), newest first, each row within the pane\'s columns; the alt leaves it out', async ($, on) => {
     await seeded($, on)
 
     for (const [bodyRows, expected] of [[2, 3], [5, 5], [40, 6]] as const) {
@@ -1427,7 +1427,7 @@ describe('the pane on a surface that draws an Svg', () => {
       expect(rows.every((row: string) => [...row].length <= 40), 'within bodyColumns').toBe(true)
       const [svg] = await pane.findAll({ type: 'Svg' })
 
-      expect(String(svg?.props.alt), 'the alt\'s history in the host\'s zone too').toContain(`${local(NOW)}  ← coder-medium`)
+      expect(String(svg?.props.alt), 'the alt has no history').not.toMatch(/history|\d\d:\d\d:\d\d/)
       await pane.unmount()
     }
   })

@@ -6,21 +6,20 @@
  * orders (with time bars on a wide pane), the units as the stove's burners, the
  * history. The counter, on any other pane: the cook's face in one line and every
  * actor in one list. What either says is facts.mjs's; here is only where it
- * stands. Also the status-line text for a closed pane, and the header, the
- * history rows and the graph's boxes for the desktop (svg.mjs, register.tsx).
+ * stands. Also the status-line text for a closed pane, and the history rows the
+ * desktop shows under its drawing (svg.mjs, register.tsx).
  * Pure, no imports but its neighbours; every string is cleaned of the characters
  * a terminal acts on before it is measured (`clean`), and every width is
  * measured in terminal cells (`cells`, `cut`), never in string length.
  */
 import { COOK_ROWS, FACES, FRAMES, drawCook, drawFire } from './cook.mjs';
-import { factsOf, fold, isBusy, nameOf } from './facts.mjs';
-import { MAIN } from './model.mjs';
-import { cells, clean, clock, cut, duration, familyOf, shortModel, shortRole } from './text.mjs';
+import { endOf, factsOf, figuresOf, fold, isBusy, nameOf, windowOf } from './facts.mjs';
+import { cells, clean, clock, cut, shortRole } from './text.mjs';
 
 /** @import { Actor, Facts, HistoryFact, Tone } from './facts.mjs' */
-/** @import { FleetNode, FleetState, FleetUsage } from './model.mjs' */
+/** @import { FleetState, FleetUsage } from './model.mjs' */
 /** @typedef {{ text: string, tone: Tone, fg?: string, bg?: string }} Segment  `fg` and `bg` (hex) on the cook's pixels and the fire's alone, which have no tone of their own */
-/** @typedef {{ columns: number, rows: number, isAscii?: boolean, tzOffsetAt?: (at: number) => number, animate?: boolean, isCompact?: boolean }} LayoutOptions */
+/** @typedef {{ columns: number, rows: number, isAscii?: boolean, tzOffsetAt?: (at: number) => number, animate?: boolean, isCompact?: boolean, hasHistory?: boolean }} LayoutOptions */
 /** @typedef {[text: string, tone?: Tone]} Part  a piece of a row, drawn after the one before it */
 /** @typedef {{ canvas: Canvas, facts: Facts, usage: FleetUsage, sym: typeof SYMBOLS.unicode, frame: number, tzOffsetAt: (at: number) => number }} Pen  what every part of the drawing needs */
 
@@ -46,11 +45,7 @@ const TIME_CELLS = 6;
 const INDENT = 4;
 /** The narrowest burner that still names `security_review` whole. */
 const BURNER_MIN = 17;
-/** The windows of the time bars, in minutes. */
-const WINDOWS = Object.freeze([5, 10, 15, 20, 30, 45, 60, 120]);
 const MINUTE_MS = 60_000;
-/** A figure from here on is a warning. */
-const HIGH_PERCENT = 80;
 /** The status line's width. */
 const STATUS_CELLS = 60;
 /** A unit call by another session, as the model writes `callerId`. */
@@ -62,8 +57,8 @@ const SPIN_MS = 250;
 const IDLE_MS = 1000;
 
 const SYMBOLS = Object.freeze({
-  unicode: { orchestrator: '●', running: '▶', waiting: '◌', idle: '·', done: '✓', bad: '✗', sep: ' · ', to: '→', from: '←', more: '…', times: '×' },
-  ascii: { orchestrator: '*', running: '>', waiting: 'o', idle: '.', done: 'v', bad: 'x', sep: ' - ', to: '->', from: '<-', more: '~', times: 'x' },
+  unicode: { orchestrator: '●', running: '▶', waiting: '◌', idle: '·', done: '✓', bad: '✗', sep: ' · ', to: '→', more: '…' },
+  ascii: { orchestrator: '*', running: '>', waiting: 'o', idle: '.', done: 'v', bad: 'x', sep: ' - ', to: '->', more: '~' },
 });
 
 /** The drawing's own characters in the ASCII form: what is alive keeps a heavier line than what is not. */
@@ -72,16 +67,17 @@ const TO_ASCII = Object.freeze({ '→': '->', '←': '<-', '×': 'x', '…': '~'
 /**
  * The pane as rows of segments, never more than `rows` of them and none wider
  * than `columns` cells: the kitchen where it fits, else, or with `isCompact`,
- * the counter. `tzOffsetAt(at)` is `Date.prototype.getTimezoneOffset` at that
- * instant, so each history time is shown in the zone it fell in. With
- * `animate`, the spinner, the cook and the fire show their frame for
- * `state.now`, so the drawing stays a function of the state; without it a
- * static ▶ and their first.
+ * the counter; without its history when `hasHistory` is false, for a surface
+ * that shows it elsewhere. `tzOffsetAt(at)` is
+ * `Date.prototype.getTimezoneOffset` at that instant, so each history time is
+ * shown in the zone it fell in. With `animate`, the spinner, the cook and the
+ * fire show their frame for `state.now`, so the drawing stays a function of the
+ * state; without it a static ▶ and their first.
  * @param {FleetState} state
  * @param {LayoutOptions} options
  * @returns {Segment[][]}
  */
-export function layout(state, { columns, rows, isAscii = false, tzOffsetAt = () => 0, animate = false, isCompact = false }) {
+export function layout(state, { columns, rows, isAscii = false, tzOffsetAt = () => 0, animate = false, isCompact = false, hasHistory = true }) {
   const width = Math.floor(columns);
   const height = Math.floor(rows);
   if (!(width > 0) || !(height > 0)) return [];
@@ -97,21 +93,8 @@ export function layout(state, { columns, rows, isAscii = false, tzOffsetAt = () 
   };
   const ordersRoom = isCompact || width < KITCHEN_MIN ? -1 : ordersRoomOf(pen.facts, height);
   const y = ordersRoom < 0 ? drawCounter(pen, height) : drawKitchen(pen, ordersRoom);
-  drawHistory(pen, y, height - y);
+  if (hasHistory) drawHistory(pen, y, height - y);
   return pen.canvas.rows().slice(0, height);
-}
-
-/**
- * The header row: `ctx 31% · 5h 11% · 7d 71%`, each figure left out when
- * absent, cut to `columns`; an empty row when there is no figure. The
- * session's cost is not shown: on a subscription it is an API price, not a bill.
- * @param {FleetState} state
- * @param {{ columns: number, isAscii?: boolean }} options
- * @returns {Segment[]}
- */
-export function headerRow(state, { columns, isAscii = false }) {
-  const sym = isAscii ? SYMBOLS.ascii : SYMBOLS.unicode;
-  return textRow(fitted(headerText(state.usage ?? {}, sym), Math.floor(columns), sym));
 }
 
 /**
@@ -179,7 +162,7 @@ export function statusLine(state) {
 
 /**
  * `text` cleaned (roles, models and file names come from outside), then cut to
- * `width` cells; in the ASCII form the cut's ellipsis is '~'. The header and the
+ * `width` cells; in the ASCII form the cut's ellipsis is '~'. The desktop's
  * history rows pass here; what the two forms draw passes the canvas.
  */
 function fitted(raw, width, sym) {
@@ -190,16 +173,6 @@ function fitted(raw, width, sym) {
 
 /** One row of one plain segment; an empty text is an empty row. */
 const textRow = (text) => (text ? [{ text, tone: /** @type {Tone} */ ('plain') }] : []);
-
-/** `ctx 31% · 5h 11% · 7d 71%`, each figure left out when absent. */
-function headerText(usage, sym) {
-  const percent = (value) => `${Math.round(value)}%`;
-  const parts = [];
-  if (Number.isFinite(usage.contextPercent)) parts.push(`ctx ${percent(usage.contextPercent)}`);
-  if (Number.isFinite(usage.fiveHour)) parts.push(`5h ${percent(usage.fiveHour)}`);
-  if (Number.isFinite(usage.sevenDay)) parts.push(`7d ${percent(usage.sevenDay)}`);
-  return parts.join(sym.sep);
-}
 
 /** The spinner's frame for the model's time `now`: the next frame every 250 ms. */
 function spinnerOf(now, isAscii) {
@@ -375,13 +348,7 @@ function drawOrchestrator({ canvas, facts, sym }, y, x) {
  * else of five, else none, whichever is the first to fit what is left of the row.
  */
 function drawMeters({ canvas, usage, sym }, y, x) {
-  const figures = [['ctx', usage.contextPercent], ['5h', usage.fiveHour], ['7d', usage.sevenDay]]
-    .filter(([, value]) => Number.isFinite(value))
-    .map(([name, value]) => {
-      const percent = Math.round(value);
-      const isHigh = percent >= HIGH_PERCENT;
-      return { name, value, text: `${percent}%${isHigh ? '!' : ''}`, tone: /** @type {Tone} */ (isHigh ? 'warn' : 'plain') };
-    });
+  const figures = figuresOf(usage);
   const withBars = (size, gap) => figures.flatMap(({ name, value, text, tone }, i) => {
     const filled = Math.min(size, Math.max(value > 0 ? 1 : 0, Math.round((value / 100) * size)));
     return /** @type {Part[]} */ ([[i > 0 ? ' '.repeat(gap) : ''], [`${name} `, 'dim'], ['━'.repeat(filled), tone], ['─'.repeat(size - filled), 'faint'], [` ${text}`, tone]]);
@@ -491,26 +458,23 @@ function drawStacks({ canvas, sym }, y, list) {
 
 /**
  * The time bars, `width` cells from column `x`: their axis, for the section's
- * rule, and an actor's own bar, from its start to now or to its end. The window
- * is the shortest that holds the start of every one of `actors`.
+ * rule, and an actor's own bar, from its start to now or to its end, in the
+ * window that holds every one of `actors` (`windowOf`).
  */
 function barsOf({ canvas, facts, sym }, x, width, actors) {
   const { now } = facts;
-  const oldest = Math.min(now, ...actors.map((a) => a.startedAt));
-  const minutes = WINDOWS.find((m) => m * MINUTE_MS >= now - oldest) ?? WINDOWS[WINDOWS.length - 1];
+  const { minutes, middle } = windowOf(now, actors);
   const columnOf = (at) => x + Math.max(0, Math.min(width - 1, Math.round((1 - (now - at) / (minutes * MINUTE_MS)) * (width - 1))));
   return {
     axis(y) {
       canvas.put(y, x - 1, ' '.repeat(width + 1));
       canvas.put(y, x, `-${minutes}m`, 'dim');
-      const middle = Math.round(minutes / 2);
-      if (minutes > WINDOWS[0]) canvas.put(y, columnOf(now - middle * MINUTE_MS) - 1, `-${middle}m`, 'dim');
+      if (middle > 0) canvas.put(y, columnOf(now - middle * MINUTE_MS) - 1, `-${middle}m`, 'dim');
       canvas.right(y, x + width, 'now', 'dim');
     },
     bar(y, actor) {
       const from = columnOf(actor.startedAt);
-      const isAlive = actor.isRunning || actor.status === 'waiting';
-      const span = columnOf(isAlive ? now : actor.since) - from + 1;
+      const span = columnOf(endOf(actor, now)) - from + 1;
       if (actor.status === 'waiting') canvas.put(y, from, '┄'.repeat(span));
       else if (actor.status === 'refused') canvas.put(y, from, `${'━'.repeat(span - 1)}${sym.bad}`, 'bad');
       else if (actor.isRunning) canvas.put(y, from, '━'.repeat(span), 'live');
@@ -566,135 +530,4 @@ function drawHistory(pen, y, room) {
     const what = link.isReport ? /** @type {Part[]} */ ([[`${sym.done} `, 'ok'], [link.ran ? `report in ${link.ran}` : 'report', 'dim']]) : /** @type {Part[]} */ ([[link.label, 'dim']]);
     canvas.parts(row, whoX + whoCells + gap, what);
   });
-}
-
-// ---------------------------------------------------------------------------
-// The desktop's graph (svg.mjs): the terminal draws none of it
-
-/** An agent's or a unit's box as the terminal drew it, 17 cells, and the one cell to the next. */
-const STEP = 18;
-/** The most agent boxes one row holds. */
-const ROW_MAX = 6;
-/** The notes under the graph at most: the newest, under a `+K more notes` line. */
-const NOTES_MAX = 6;
-
-/**
- * The notes under the desktop's graph: each agent's (notesOf), in the
- * agents' order, the newest NOTES_MAX under a `+K more notes` line; none
- * when no agent has one.
- * @param {FleetState} state
- * @param {typeof SYMBOLS.unicode} [sym]
- * @returns {string[]}
- */
-export function noteLines(state, sym = SYMBOLS.unicode) {
-  const lines = agentsOf(state).flatMap((n) => notesOf(n, sym));
-  return lines.length > NOTES_MAX ? [`+${lines.length - NOTES_MAX} more notes`, ...lines.slice(-NOTES_MAX)] : lines;
-}
-
-const agentsOf = (state) => byOrder(state.nodes.filter((n) => n.kind === 'agent'));
-const unitsOf = (state) => byOrder(state.nodes.filter((n) => n.kind === 'unit'));
-const orchestratorOf = (state) => state.nodes.find((n) => n.id === MAIN) ?? { id: MAIN, kind: 'orchestrator', role: 'orchestrator', status: 'idle', since: state.now, order: 0 };
-
-const isActive = (n) => n.status === 'running' || n.status === 'waiting';
-/** A box that is idle or reported is dim. */
-const isDim = (n) => n.status === 'idle' || n.status === 'reported';
-/** A reported agent's touched record line, or ''; a running agent's is its last run's, not drawn. */
-const touchedOf = (n) => (n.status === 'reported' && typeof n.touched === 'string' ? n.touched : '');
-
-/**
- * An agent's notes, in order: the model its spawn was pinned from and to
- * (1.8.0), the effort a step reported against its definition's (1.8.0), its
- * touched record (guard v2); each led by the role as its box names it.
- */
-function notesOf(n, sym) {
-  const role = shortRole(n.role);
-  return [
-    n.pinned ? `${role}: pinned ${n.pinned.from} ${sym.to} ${n.pinned.to}` : '',
-    n.effortFlag ? `${role}: effort ${n.effortFlag.effort} (definition says ${n.effortFlag.expected})` : '',
-    touchedOf(n),
-  ].filter(Boolean);
-}
-
-/** A unit with a call in flight from the orchestrator (any of its open calls): its link is drawn live. */
-const isLiveUnit = (n) => n.status === 'running' && (n.openCalls?.length ? n.openCalls.some((c) => c.callerId === MAIN) : n.callerId === MAIN);
-
-/** An agent's three lines: glyph and role; model family · effort; what it does, or its state with a duration. */
-function agentLines(node, now, sym) {
-  const glyph = node.status === 'running' ? sym.running : node.status === 'waiting' ? sym.waiting : sym.idle;
-  const kind = [node.model ? familyOf(node.model) : '', node.effort ?? ''].filter(Boolean).join(sym.sep);
-  let doing = node.activity ?? '';
-  if (!doing && node.status === 'reported') doing = `reported ${duration(now - node.since)}`;
-  if (!doing && node.status === 'waiting') doing = `waiting ${duration(now - node.since)}`;
-  return [`${glyph} ${shortRole(node.role)}`, kind, doing];
-}
-
-/** A unit's three lines: glyph and name; its tool, or how long idle; who called it, or model and duration. */
-function unitLines(state, node, now, sym) {
-  if (node.status !== 'running') {
-    const idle = Number.isFinite(node.lastEndedAt) ? `idle ${duration(now - node.lastEndedAt)}` : node.feed === 'ok' ? 'idle' : 'no feed';
-    return [`${sym.idle} ${node.role}`, idle, ''];
-  }
-  const open = node.openCalls?.length ?? 0;
-  const tool = `${node.activity ?? ''}${open > 1 ? ` ${sym.times}${open}` : ''}`;
-  const caller = node.callerId && node.callerId !== MAIN ? `${sym.from} ${nameOf(state, node.callerId)}` : [node.model, duration(now - node.since)].filter(Boolean).join(' ');
-  return [`${sym.running} ${node.role}`, tool, caller];
-}
-
-/** The orchestrator's two lines; the context fill rides with its model. */
-function orchestratorLines(node, usage, sym) {
-  const pct = Number.isFinite(usage.contextPercent) ? `${Math.round(usage.contextPercent)}%` : '';
-  return [`${sym.orchestrator} orchestrator`, [node.model ? shortModel(node.model) : '', node.effort ?? '', pct].filter(Boolean).join(sym.sep)];
-}
-
-/**
- * The agents one row shows: all of them when they fit; otherwise the first
- * `n - 1` by running and waiting first, then reported by newest `since`, the
- * rest folded into a last `+K more` box. Within the row, by `order`.
- */
-function agentRow(agents, n) {
-  if (agents.length <= n) return { shown: agents, hidden: [] };
-  const rest = agents.filter((a) => !isActive(a)).sort((a, b) => b.since - a.since);
-  const keep = new Set([...agents.filter(isActive), ...rest].slice(0, n - 1));
-  return { shown: agents.filter((a) => keep.has(a)), hidden: agents.filter((a) => !keep.has(a)) };
-}
-
-/** @typedef {{ actor: FleetNode, lines: string[], tone: Tone, isLive: boolean }} GraphBox */
-/** @typedef {{ hidden: FleetNode[], lines: string[], tone: Tone, isLive: boolean }} FoldBox */
-
-/**
- * The graph's boxes: the agent row (at most `perRow` boxes; past that its first
- * `perRow - 1` and a last `+K more` box folding the rest), the orchestrator and
- * the units, by `order`. Each box has its lines as the model gives them (not yet
- * cleaned or cut), its tone, and whether its link to the orchestrator is live —
- * an agent's or the fold's when one it draws runs, a unit's when the
- * orchestrator calls it.
- * @param {FleetState} state
- * @param {number} [perRow]
- * @param {typeof SYMBOLS.unicode} [sym]
- * @returns {{ agents: GraphBox[], fold: FoldBox | undefined, orchestrator: GraphBox, units: GraphBox[] }}
- */
-export function graphBoxes(state, perRow = ROW_MAX, sym = SYMBOLS.unicode) {
-  const now = state.now;
-  const toneOf = (n) => /** @type {Tone} */ (isDim(n) ? 'dim' : 'plain');
-  const { shown, hidden } = agentRow(agentsOf(state), Math.min(ROW_MAX, perRow));
-  const agents = shown.map((actor) => ({ actor, lines: agentLines(actor, now, sym), tone: toneOf(actor), isLive: actor.status === 'running' }));
-  let fold;
-  if (hidden.length) {
-    const runs = hidden.filter((a) => a.status === 'running').length;
-    fold = { hidden, lines: [`+${hidden.length} more`, runs ? `${runs} running` : '', ''], tone: /** @type {Tone} */ (hidden.every(isDim) ? 'dim' : 'plain'), isLive: runs > 0 };
-  }
-  const main = orchestratorOf(state);
-  const orchestrator = { actor: main, lines: orchestratorLines(main, state.usage ?? {}, sym), tone: /** @type {Tone} */ ('plain'), isLive: false };
-  const units = unitsOf(state).map((actor) => ({ actor, lines: unitLines(state, actor, now, sym), tone: toneOf(actor), isLive: isLiveUnit(actor) }));
-  return { agents, fold, orchestrator, units };
-}
-
-/**
- * The columns the Svg's alt, the terminal's drawing, is made at for `boxes`
- * boxes in its agent row: the kitchen's 71 at least.
- * @param {number} boxes
- * @returns {number}
- */
-export function graphColumns(boxes) {
-  return Math.max(KITCHEN_MIN, Math.floor(boxes) * STEP - 1);
 }
