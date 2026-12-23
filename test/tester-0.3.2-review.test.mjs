@@ -98,18 +98,19 @@ test('doctor recognises a guard wired through the WINDOWS-quoted snippet, run on
   // form an operator on Windows would actually have: double quotes, and the
   // backslashes of a REAL Windows path doubled by the JSON layer. The POSIX
   // path this checkout's guard actually lives at has no backslashes to double,
-  // so this uses a synthetic Windows path with the same basename — `hookWiring`
-  // matches on the script's NAME as a substring, never on the path resolving.
-  const winPath = `C:\\Users\\me\\.claude\\hooks\\${basename(guardPath)}`;
+  // so this uses a file whose own name is a Windows path with the same basename:
+  // doctor knows the script by its NAME, and looks whether it is there.
+  const winPath = join(proj, `C:\\Users\\me\\.claude\\hooks\\${basename(guardPath)}`);
+  writeFileSync(winPath, '');
   const winLines = hookSettingsSnippet(winPath, 'win32');
   const winSnippet = winLines.join('\n');
   assert.match(winSnippet, /\\\\/, 'sanity: the win32 snippet really is backslash-doubled');
   writeFileSync(join(proj, '.claude', 'settings.json'), winSnippet);
 
   const out = doctorIn(proj, dir);
-  // "hookWiringAt keeps matching on the script name" (spec §5) — the check is a
-  // substring match on the script's basename, so the win32 quoting must not
-  // make a real doctor run (on THIS host's platform) report it as unwired.
+  // "hookWiringAt keeps matching on the script name" (spec §5): the win32
+  // quoting must not make a real doctor run (on THIS host's platform) report it
+  // as unwired.
   assert.match(
     out,
     /^hooks {9}project: v\d+\.\d+\.\d+\S* \(wired: PreToolUse, PreCompact, SessionStart, SubagentStop\)/m,

@@ -20,7 +20,7 @@ function fixture() {
   mkdirSync(join(proj, '.claude'), { recursive: true });
   const gone = join(dir, 'no-such-cli');
   const env = { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0', AGY_BIN: gone, GROK_BIN: gone, CODEX_BIN: gone, VIBE_BIN: gone };
-  const run = (args) => spawnSync(process.execPath, [BIN, ...args], { cwd: proj, encoding: 'utf8', env });
+  const run = (args, cwd = proj) => spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: 'utf8', env });
   const written = run(['rules', '--hooks']);
   assert.equal(written.status, 0, written.stderr);
   const lines = written.stdout.split('\n');
@@ -99,11 +99,13 @@ test('doctor: the mod answers first only when a copy it runs is recorded — aft
 
   assert.ok(f.guardLine().endsWith(first), `the project copy recorded: ${f.guardLine()}`);
   unlinkSync(projectCopy);
-  assert.ok(f.guardLine().endsWith(none), `no copy at all: ${f.guardLine()}`);
+  // The settings hook starts that copy: with it gone the mod is all there is.
+  const alone = (line) => line.replace(' · ', 'guard         ');
+  assert.equal(f.guardLine(), alone(none), 'no copy at all');
   rules('--global', '--hooks');
-  assert.ok(f.guardLine().endsWith(first), `the home copy recorded: ${f.guardLine()}`);
+  assert.equal(f.guardLine(), alone(first), 'the home copy recorded');
   appendFileSync(homeCopy, '// rendered before guards.json\n');
-  assert.ok(f.guardLine().endsWith(`${none}${home}`), `the home copy unrecorded, no project copy: ${f.guardLine()}`);
+  assert.equal(f.guardLine(), alone(`${none}${home}`), 'the home copy unrecorded, no project copy');
   rules('--hooks');
   assert.ok(f.guardLine().endsWith(`${first}${home}`), `the project copy recorded again: ${f.guardLine()}`);
 });
@@ -113,6 +115,16 @@ test('doctor: the guard is wired when its script is what the command runs, not v
   const script = join(f.proj, '.claude', 'hooks', 'omelette-guard.mjs');
   const TOOLS = 'PreToolUse Bash|Write|Edit|NotebookEdit, SubagentStop';
   const EVENTS = 'PreToolUse, PreCompact, SessionStart, SubagentStop';
+  const HOOKS = '"$CLAUDE_PROJECT_DIR"/.claude/hooks';
+  for (const dir of [join(f.dir, 'x'), join(f.dir, 'a b'), join(f.proj, 'bare')]) {
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'omelette-guard.mjs'), '');
+  }
+  writeFileSync(join(f.proj, 'omelette-guard.mjs'), '');
+  chmodSync(join(f.proj, 'omelette-guard.mjs'), 0o755);
+  const NODE = join(f.dir, 'my node', 'bin', 'node');
+  mkdirSync(join(NODE, '..'), { recursive: true });
+  writeFileSync(NODE, '');
   const seen = (hook) => {
     const command = JSON.stringify(hook);
     f.settingsWith(hook);
@@ -128,11 +140,20 @@ test('doctor: the guard is wired when its script is what the command runs, not v
     'node "$HOME"/x/omelette-guard.mjs',
     `node -r a.mjs --require b.mjs --import c.mjs --env-file .env --loader l.mjs --conditions dev -C dev --no-warnings ${script}`,
     { command: 'node', args: ['--no-warnings', script] },
-    { command: '/opt/my node/bin/node', args: ['-r', 'a.mjs', '/a b/omelette-guard.mjs'] },
+    { command: NODE, args: ['-r', 'a.mjs', join(f.dir, 'a b', 'omelette-guard.mjs')] },
+    { command: 'node', args: ['${CLAUDE_PROJECT_DIR}/.claude/hooks/omelette-guard.mjs'] },
+    'node ~/x/omelette-guard.mjs',
+    'node ${HOME}/x/omelette-guard.mjs;',
+    'node ~/"a b"/omelette-guard.mjs',
+    `node "${join(f.dir, 'a b')}/omelette-guard.mjs"`,
+    'node .claude/hooks/omelette-guard.mjs',
+    `node ${HOOKS}/omelette-guard.mjs 2>&1`,
+    `node ${HOOKS}/omelette-guard.mjs >&2`,
+    `node ${HOOKS}/omelette-guard.mjs &>/dev/null`,
+    `2>/dev/null node ${HOOKS}/omelette-guard.mjs`,
     `node "$CLAUDE_PROJECT_DIR"/.claude/hooks/omelette-guard.mjs`,
-    `/opt/my node/bin/node '${script}'`.replace('/opt/my node/bin/node', '"/opt/my node/bin/node"'),
+    `"${NODE}" '${script}'`,
     `node --no-warnings --max-old-space-size=200 -- ${script} 2>/dev/null`,
-    `node ${script} || true`,
   ]) {
     const s = seen(command);
     assert.ok(s.hooks.includes(`(wired: ${EVENTS})`), `${JSON.stringify(command)}: ${s.hooks}`);
@@ -148,16 +169,32 @@ test('doctor: the guard is wired when its script is what the command runs, not v
     `node "${script}`,
     `node --import ${script}`,
     `node -r a.mjs --check ${script}`,
-    `"node ${script}"`,
-    `"echo ${script}"`,
     { command: 'sh', args: ['-c', `node ${script}`] },
-    { command: `node ${script}`, args: [] },
+    // It runs, and what it answered can be lost.
+    `node ${script} || true`,
+    `node ${script}; exit 0`,
+    `node ${script} | tee log`,
+    `node ${script} &`,
+    { command: `node ${script}`, async: true },
+    { command: 'node', args: [script], async: true },
+    { command: `node ${script}`, asyncRewake: true },
+    // A node that an upgrade took away starts nothing.
+    `"${NODE}-24" ${script}`,
+    { command: `${NODE}-24`, args: [script] },
+    `cat ${script} 2>&1 | node`,
+    `node < ${script}`,
+    // Which file that is, doctor does not know.
+    'node "$ELSEWHERE"/omelette-guard.mjs',
+    'node .claude/*/omelette-guard.mjs',
+    'node.exe "C:\\Users\\me\\omelette-guard.mjs"',
+    'node $CLAUDE_PROJECT_DIR/$SUB/omelette-guard.mjs',
     { command: 'node', args: [`"${script}"`] },
     { command: 'node', args: ['$HOME/x/omelette-guard.mjs'] },
+    { command: 'node', args: ['$CLAUDE_PROJECT_DIR/.claude/hooks/omelette-guard.mjs'] },
     { command: '~/x/omelette-guard.mjs', args: [] },
   ]) {
     const s = seen(command);
-    assert.ok(s.hooks.includes(`(wired, not verified: ${EVENTS} — the command names omelette-guard.mjs and may not run it)`), `${JSON.stringify(command)}: ${s.hooks}`);
+    assert.ok(s.hooks.includes(`(wired, not verified: ${EVENTS} — the command names omelette-guard.mjs and may not run it, or may lose its exit code)`), `${JSON.stringify(command)}: ${s.hooks}`);
     assert.equal(s.guard, `guard         settings hook wired, not verified (${TOOLS})`, command);
     assert.doesNotMatch(s.next, /hooks snippet/, `${command}: nothing to paste`);
   }
@@ -168,11 +205,61 @@ test('doctor: the guard is wired when its script is what the command runs, not v
     `: ${script}`,
     `true # node ${script}`,
     { command: 'echo', args: ['$(node', script] },
+    `echo '$(node ${script})'`,
   ]) {
     const s = seen(command);
     assert.match(s.hooks, /\(NOT wired — paste the snippet/, JSON.stringify(command));
     assert.equal(s.guard, '', JSON.stringify(command));
   }
+  const gone = join(f.dir, 'moved', 'omelette-guard.mjs');
+  for (const [command, why] of [
+    [`node ${gone}`, `runs node on ${gone}, and no such file is there`],
+    [`node ${gone} || true`, `runs node on ${gone}, and no such file is there`],
+    [{ command: 'node', args: [gone] }, `runs node on ${gone}, and no such file is there`],
+    ['node "$CLAUDE_PROJECT_DIR"/hooks/omelette-guard.mjs', 'runs node on $CLAUDE_PROJECT_DIR/hooks/omelette-guard.mjs, and no such file is there'],
+    [`node "${join(f.dir, '\u001b[2Jx')}/omelette-guard.mjs"`, `runs node on ${f.dir}/\\u001b[2Jx/omelette-guard.mjs, and no such file is there`],
+    ['node "~/x/omelette-guard.mjs"', 'runs node on ~/x/omelette-guard.mjs, and the shell does not expand ~ in quotes'],
+    [`node '$HOME/x/omelette-guard.mjs'`, 'runs node on $HOME/x/omelette-guard.mjs, and the shell does not expand $HOME in single quotes'],
+    [`node '\${CLAUDE_PROJECT_DIR}/.claude/hooks/omelette-guard.mjs'`, 'runs node on ${CLAUDE_PROJECT_DIR}/.claude/hooks/omelette-guard.mjs, and the shell does not expand ${CLAUDE_PROJECT_DIR} in single quotes'],
+    [`'node ${script}'`, `starts "node ${script}" as one program with no node before it, and that is no executable file`],
+    [{ command: `node ${script}`, args: [] }, `starts "node ${script}" as one program with no node before it, and that is no executable file`],
+    [`"${join(f.dir, 'a b')}/omelette-guard.mjs"`, `starts "${join(f.dir, 'a b')}/omelette-guard.mjs" as one program with no node before it, and that is no executable file`],
+    // A name with no slash is looked for on PATH, and the executable one in the project is not there.
+    ['omelette-guard.mjs', 'starts omelette-guard.mjs with no node before it, and that is no executable file'],
+  ]) {
+    const s = seen(command);
+    assert.ok(s.hooks.includes(`(NOT wired (PreToolUse ${why}) — paste the snippet`), `${JSON.stringify(command)}: ${s.hooks}`);
+    assert.equal(s.guard, '', JSON.stringify(command));
+  }
+});
+
+test('doctor below the project\'s root: a hook on the root\'s own copy is not called missing', () => {
+  const f = fixture();
+  const sub = join(f.proj, 'packages', 'a');
+  mkdirSync(join(f.proj, '.git'));
+  mkdirSync(join(sub, '.claude'), { recursive: true });
+  assert.equal(f.run(['rules', '--global', '--hooks']).status, 0);
+  for (const command of ['node "$CLAUDE_PROJECT_DIR"/.claude/hooks/omelette-guard.mjs', 'node .claude/hooks/omelette-guard.mjs']) {
+    f.settingsWith(command);
+    writeFileSync(join(f.dir, '.claude', 'settings.json'), readFileSync(f.projectSettings));
+    const hooks = f.run(['doctor'], sub).stdout.split('\n').find((l) => l.startsWith('hooks '));
+    assert.match(hooks, /global: .*\(wired, not verified: /, command);
+    assert.doesNotMatch(hooks, /no such file/, command);
+  }
+});
+
+test('doctor: a hook that cannot run is named only for an event no other settings file wires', () => {
+  const f = fixture();
+  const local = join(f.proj, '.claude', 'settings.local.json');
+  f.settings([f.group()]);
+  const good = JSON.parse(readFileSync(f.projectSettings, 'utf8'));
+  const dead = (event) => writeFileSync(local, JSON.stringify({ hooks: { [event]: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `node ${join(f.dir, 'moved', 'omelette-guard.mjs')}` }] }] } }));
+  delete good.hooks.SubagentStop;
+  writeFileSync(f.projectSettings, JSON.stringify(good));
+  dead('PreToolUse');
+  assert.doesNotMatch(f.line('hooks'), /no such file/, 'settings.json wires PreToolUse');
+  dead('SubagentStop');
+  assert.match(f.line('hooks'), /SubagentStop runs node on .*, and no such file is there/);
 });
 
 test('doctor: a hook that starts the script with no node before it is not wired and says why, until the file is executable', { skip: process.platform === 'win32' && 'POSIX mode bits' }, () => {
@@ -189,7 +276,7 @@ test('doctor: a hook that starts the script with no node before it is not wired 
   chmodSync(script, 0o755);
   for (const hook of bare) {
     f.settingsWith(hook);
-    assert.match(f.guardLine(), /settings hook wired \(/, JSON.stringify(hook));
+    assert.match(f.guardLine(), String(hook).includes('||') ? /settings hook wired, not verified \(/ : /settings hook wired \(/, JSON.stringify(hook));
   }
 });
 
@@ -236,10 +323,21 @@ test('doctor: disableAllHooks turns the guard line off and names the file, the p
   f.settings(all);
   writeFileSync(user, JSON.stringify({ disableAllHooks: true }));
   assert.equal(f.guardLine(), off(user));
-  assert.equal(f.line('hooks'), `hooks         off: disableAllHooks in ${user}`);
+  const hooks = f.line('hooks');
+  assert.match(hooks, /^hooks {9}project: .*\(wired: PreToolUse, PreCompact, SessionStart, SubagentStop\) · global: /, 'each file\'s state all the same');
+  assert.ok(hooks.endsWith(` · off: disableAllHooks in ${user}`), hooks);
   assert.equal(f.line('handoff'), `handoff       off: disableAllHooks in ${user}`);
   writeFileSync(f.projectSettings, '{}');
   assert.equal(f.guardLine(), off(user), 'whatever is wired: the mod\'s hooks do not run either');
+  // A SessionStart matched on compact alone is no news while nothing runs.
+  f.settings(all);
+  const compact = JSON.parse(readFileSync(f.projectSettings, 'utf8'));
+  compact.hooks.SessionStart[0].matcher = 'compact';
+  writeFileSync(f.projectSettings, JSON.stringify(compact));
+  assert.doesNotMatch(f.run(['doctor']).stdout, /SessionStart misses/);
+  writeFileSync(user, '{}');
+  assert.match(f.run(['doctor']).stdout, /SessionStart misses/);
+  writeFileSync(user, JSON.stringify({ disableAllHooks: true }));
   f.settings(all, { disableAllHooks: false });
   assert.match(f.line('handoff'), /stamp and print on/);
   assert.match(f.guardLine(), /settings hook wired/, 'a false in the project overrides the user\'s true');
@@ -250,6 +348,19 @@ test('doctor: disableAllHooks turns the guard line off and names the file, the p
   assert.match(f.guardLine(), /settings hook wired/);
   writeFileSync(local, JSON.stringify({ disableAllHooks: 'yes' }));
   assert.equal(f.guardLine(), off(f.projectSettings), 'what is no boolean sets nothing');
+});
+
+test('doctor: while disableAllHooks is in force, the step that merges the snippet takes it out of its file first', () => {
+  const f = fixture();
+  const user = join(f.dir, '.claude', 'settings.json');
+  mkdirSync(join(f.dir, '.claude'));
+  assert.equal(f.run(['rules', '--agents']).status, 0);
+  writeFileSync(join(f.dir, '.claude.json'), JSON.stringify({ mcpServers: { 'omelette-codex': { command: 'node', args: [join(import.meta.dirname, '..', 'servers', 'codex.mjs')] } } }));
+  writeFileSync(join(f.dir, 'fleet.config.json'), JSON.stringify({ units: { gemini: { enabled: false }, grok: { enabled: false }, codex: { enabled: false }, mistral: { enabled: false } } }));
+  const merge = 'merge the hooks snippet into .claude/settings.json (rules --hooks prints it)';
+  assert.equal(f.line('next'), `next          ${merge}`);
+  writeFileSync(user, JSON.stringify({ disableAllHooks: true }));
+  assert.equal(f.line('next'), `next          take disableAllHooks out of ${user}, which switches every hook off, then ${merge}`);
 });
 
 test('doctor over a guards.json that does not read names the file and why, and its advice works', () => {
@@ -265,6 +376,8 @@ test('doctor over a guards.json that does not read names the file and why, and i
   assert.doesNotMatch(f.run(['doctor']).stdout, /s3cret|not recorded by this install/);
   // Nothing calls the guard, no mod is named and no unit is registered: the line names the file all the same.
   const kept = readFileSync(f.projectSettings);
+  f.settings([f.group()], { disableAllHooks: true });
+  assert.equal(f.guardLine(), `guard         off: disableAllHooks in ${f.projectSettings} · ${fault}, so which guards this install recorded is not known: fix the file, or remove it and run omelette-fleet rules --hooks`);
   writeFileSync(f.projectSettings, '{}');
   rmSync(join(f.dir, '.claude.json'));
   assert.equal(f.guardLine(), `guard         ${fault}, so which guards this install recorded is not known: fix the file, or remove it and run omelette-fleet rules --hooks`);

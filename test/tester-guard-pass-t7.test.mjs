@@ -200,14 +200,15 @@ test('rules --hooks keeps the records of a guards.json of exactly the cap and re
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(f.G, 'utf8'))).sort(), [other, '/dots/../x', f.P].sort(), 'relative, upper-case and proto keys are dropped');
 });
 
-test('doctor: a wired project with no project guard at all says nothing about records; one that is a directory is named', () => {
+test('doctor: settings that call a project guard that is not there are said to on the hooks line, and nothing about records; one that is a directory is named', () => {
   const f = cliFixture();
   assert.equal(f.cli('rules', '--hooks').status, 0);
   writeFileSync(join(f.proj, '.claude', 'settings.json'), hookSettingsSnippet(f.P).join('\n'));
   assert.equal(f.guardLine()?.includes('not recorded'), false, f.guardLine());
   unlinkSync(f.P);
-  assert.notEqual(f.guardLine(), null, 'the settings hook is still wired');
-  assert.equal(f.guardLine().includes('not recorded'), false, f.guardLine());
+  assert.equal(f.guardLine(), null, 'no half of it runs');
+  const hooks = f.cli('doctor').stdout.split('\n').find((line) => line.startsWith('hooks '));
+  assert.ok(hooks.includes(`project: absent (NOT wired: PreToolUse runs node on ${f.P}, and no such file is there)`), hooks);
   mkdirSync(f.P);
   assert.ok(f.guardLine().includes('project guard not recorded'), f.guardLine());
 });
