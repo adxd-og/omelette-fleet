@@ -66,10 +66,10 @@
  * changed — from the second round on a dependency copy is the command's to
  * write.
  *
- * DROP — the workspace config paths agy honours, removed from the clone as
- * Mistral drops `.vibe`. G0 (2026-11-24, agy 1.5.16) found none: settings
- * files planted at seven candidate paths granted nothing. Empty; the constant
- * stays for the day a release of agy adds one.
+ * DROP — workspace config paths removed from the clone whole, as Mistral drops
+ * `.vibe`. Empty: settings files planted at seven candidate paths granted agy
+ * nothing (G0, 2026-11-24, agy 1.5.16). What agy does run from a workspace, its
+ * hooks, MCP servers and plugins, leaves the clone file by file (AGY_RUNS).
  *
  * Zero deps.
  */
@@ -92,7 +92,7 @@ export const TEST_RUNS = 'omelette-gemini-test';
 /** The one parent of every gemini_test run: `<OS temp>/omelette-gemini-test`, 0700, the operator's. */
 export const testRunsRoot = () => runsRootAt(TEST_RUNS, 'gemini');
 
-/** Workspace config paths agy honours, dropped from the clone: G0 found none (agy 1.5.16). */
+/** Workspace config paths dropped from the clone whole: none, for no settings file there granted agy anything (agy 1.5.16). What agy runs from a workspace is AGY_RUNS. */
 export const DROP = [];
 
 /**
