@@ -93,7 +93,7 @@ import { INVISIBLE_CHARS } from '../../core/log.mjs';
 import { PROFILE_NOT_LOADED, SANDBOX_EXEC, assertNodeReach, profileNotLoaded, profileRefusal, sandboxExecFound } from '../../core/seatbelt.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { endRun, sweepRuns } from '../../core/runs.mjs';
-import { EXHAUSTED_PATTERNS, HARD_KILL_GRACE_MS, parseAgyResult } from './agy.mjs';
+import { HARD_KILL_GRACE_MS, errorFieldsOf, holdsSignInUrl, isMessage, parseAgyResult, saysExhausted, saysSignIn } from './agy.mjs';
 import { slugOf } from './models.js';
 import {
   TEST_RUNS, WALK_MAX, checkDeps, checkTestCommand, copyDeps, discardRun, findRunLink, parsePrograms, pathWithoutDenied, prepareTestRun, profileBArgs, programNeeds, resolveProgram,
@@ -362,26 +362,6 @@ export function cliSafe(s) {
   return out;
 }
 
-/** What agy prints when it cannot sign in (a locked login Keychain, no login at all). */
-const SIGN_IN = /authentication required/i;
-
-/**
- * A failed sign-in on stderr: agy's own phrase, whatever else the round holds —
- * or, for a round that did not answer (`byUrl`), a URL whose host is
- * accounts.google.com or whose path or query holds `oauth`. The URL alone is a
- * weaker sign: a round that answered may mention one in a note.
- */
-function asksSignIn(stderr, byUrl) {
-  if (SIGN_IN.test(stderr)) return true;
-  if (!byUrl) return false;
-  return (stderr.match(URL_RE) || []).some((m) => {
-    try {
-      const u = new URL(m);
-      return u.hostname.toLowerCase() === 'accounts.google.com' || /oauth/i.test(`${u.pathname}${u.search}`);
-    } catch { return false; }
-  });
-}
-
 /** A round whose stdout passed the output cap: core's spawn kept the tail, and the envelope's start went with the rest. */
 export const CAPPED_FAILED = 'failed — agy\'s output passed gemini.outputCap and its answer envelope was lost';
 
@@ -417,21 +397,24 @@ export function isDone(text) {
  * id to resume (null when absent or not of CONVERSATION_ID's shape); `denied`;
  * `usage`. A cancel first; then a failed sign-in, named whatever the envelope
  * says; a kill keeps what the envelope held; with no envelope, the quota
- * patterns, then a stdout the output cap cut (`capped`: CAPPED_FAILED), else
- * the exit and stderr's last non-empty line, normally the error itself, cut to
- * 200 characters; an envelope with no response checks the quota first.
+ * (read off stderr, the envelope's error fields and, after a non-zero exit with
+ * none, a short stdout — never off `response`, which is Neon's), then a stdout
+ * the output cap cut (`capped`: CAPPED_FAILED), else the exit and stderr's last
+ * non-empty line, normally the error itself, cut to 200 characters; an envelope with no response checks the quota first.
  * @param {{stdout?: string, stderr?: string, code?: number|null, killed?: boolean, cancelled?: boolean}} res
  */
 export function readRound(res) {
   const stdout = String(res.stdout || '');
   const stderr = String(res.stderr || '');
   const parsed = parseAgyResult(stdout);
-  const quota = () => EXHAUSTED_PATTERNS.some((re) => re.test(`${stderr}\n${stdout}`));
+  const message = !parsed && !!res.code && !res.capped && isMessage(stdout) ? stdout : '';
+  const quota = () => saysExhausted(`${stderr}\n${errorFieldsOf(parsed)}\n${message}`);
   const none = { text: '', conversationId: null, denied: [], usage: usageOf(parsed) };
   if (res.cancelled) return { ...none, end: 'cancelled' };
-  // A round that answered is not a failed sign-in for a URL its stderr mentions (a note about a refreshed token names an oauth URL).
+  // Off stderr: agy's own phrase, whatever else the round holds (a locked login Keychain, no login at all), or a sign-in
+  // URL from a round that did not answer — one that did may mention such a URL in a note about a refreshed token.
   const answered = !!parsed && (typeof parsed.status !== 'string' || !parsed.status || parsed.status === 'SUCCESS') && String(parsed.response ?? '').trim() !== '';
-  if (asksSignIn(stderr, !answered)) return { ...none, end: SIGN_IN_FAILED };
+  if (saysSignIn(stderr) || (!answered && holdsSignInUrl(stderr))) return { ...none, end: SIGN_IN_FAILED };
   if (!parsed) {
     if (res.killed) return { ...none, end: 'hard-killed' };
     if (quota()) return { ...none, end: 'quota exhausted' };

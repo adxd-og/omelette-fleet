@@ -235,7 +235,7 @@ import { makeCatalog } from '../../core/catalog.mjs';
 import { artifactMiss, extractImagePath, newestImage, unfinishedRun } from '../../core/artifact.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { GEMINI_MODELS, GUIDE, slugOf } from './models.js';
-import { EXHAUSTED_PATTERNS, HARD_KILL_GRACE_MS, holdsSignInUrl, parseAgyResult, saysSignIn } from './agy.mjs';
+import { HARD_KILL_GRACE_MS, errorFieldsOf, holdsSignInUrl, isMessage, parseAgyResult, saysExhausted, saysSignIn } from './agy.mjs';
 import { cliSafe, runGeminiTest } from './test.mjs';
 import { safeOutput } from './test-run.mjs';
 
@@ -379,7 +379,7 @@ function agyRunsUnasked(cwd) {
   return '';
 }
 
-// parseAgyResult, EXHAUSTED_PATTERNS and HARD_KILL_GRACE_MS live in agy.mjs, shared with gemini_test (test.mjs).
+// What a run is read by (parseAgyResult, errorFieldsOf, saysExhausted, saysSignIn, HARD_KILL_GRACE_MS) lives in agy.mjs, shared with gemini_test (test.mjs).
 export { parseAgyResult };
 
 /**
@@ -399,28 +399,12 @@ const promptTooLong = (size, why) =>
   new Error(`the prompt is too long: ${size} bytes with the unit's own preamble, and ${why} — shorten it or split the task`);
 
 /**
- * Where agy's JSON envelope says how a run ended, as against `response`, what the model wrote: agy's changelog names
- * `error` (1.5.22) and `finished_reason` (1.4.11). `error` is read whole, whatever its shape.
- */
-const ERROR_FIELDS = ['status', 'error', 'finished_reason'];
-
-/** What the envelope's error fields say, a line each; '' with no envelope. */
-const errorFieldsOf = (parsed) => (parsed ? ERROR_FIELDS.map((k) => parsed[k]).filter(Boolean) : [])
-  .map((v) => (typeof v === 'string' ? v : JSON.stringify(v))).join('\n');
-
-/**
  * Did agy end this run itself, at the `--print-timeout` it was handed? By its changelog that is exit 3 with
  * `[agy] print timeout` on stderr (1.5.0) or an envelope with `finished_reason: print_timeout` (1.4.11); an older agy
  * said `status: TIMEOUT`. Exit 3 alone is not one: an empty quota shares it.
  */
 const endedAtPrintTimeout = (parsed, { code, stderr }) => (code === 3 && /\[agy\] print timeout/.test(stderr))
   || (!!parsed && (parsed.finished_reason === 'print_timeout' || parsed.status === 'TIMEOUT'));
-
-/** The most bytes of a stdout with no envelope that are an error message: one is short, an answer that was paid for is not. */
-const ERROR_TEXT_MAX = 2048;
-
-/** Does this text say the quota is empty? For what a run says of itself — never for an answer (QUOTA above). */
-const saysExhausted = (text) => EXHAUSTED_PATTERNS.some((re) => re.test(text));
 
 /**
  * The kind of every tool call agy refused, one per entry of `denied_actions`: an entry that is a string, or the first
@@ -567,7 +551,7 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
   const emptyBucket = saysExhausted(errorFieldsOf(parsed));
   const timedOut = endedAtPrintTimeout(parsed, res);
   // A stdout with no envelope that is no longer than a message.
-  const short = !parsed && !capped && Buffer.byteLength(out, 'utf8') <= ERROR_TEXT_MAX;
+  const short = !parsed && !capped && isMessage(out);
   // Before the clean path, which takes a plain text for an answer; a cancelled run and an empty quota say so themselves.
   if (!res.cancelled && !emptyBucket && !saysExhausted(errBuf) && signInFailed(res, parsed, { answer, short, refused: result.denied.length > 0 || REFUSED.test(safeErr) })) {
     // A URL alone is the weaker sign: what agy said goes with it.

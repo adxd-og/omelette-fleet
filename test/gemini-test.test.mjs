@@ -1325,6 +1325,20 @@ test('a round whose test command still ends exit 65 with sandbox-exec\'s line en
   assert.match(roundLines(r.text)[0], /test command: not started — sandbox-exec: invalid data type of path filter; expected pattern, got boolean \(\d+\.\d s\)$/);
 });
 
+// Debt U5: the adapter's rule (docs/SECURITY.md, Auth and quota detection).
+test('the quota is read off stderr, the envelope\'s error fields and a short stdout with no envelope, never off what Neon wrote', () => {
+  const said = (o) => readRound({ stdout: '', stderr: '', code: 0, killed: false, capped: false, cancelled: false, ...o }).end;
+  const about = 'the test covers a quota that was exceeded';
+  assert.equal(said({ stdout: `"response":"${about}"}`, capped: true }), CAPPED_FAILED, 'a cut envelope');
+  assert.equal(said({ stdout: `${about}\n${'x'.repeat(2048)}`, code: 1, stderr: 'boom' }), 'failed — agy exited 1: boom', 'a long plain text');
+  assert.equal(said({ stdout: about, code: 1 }), 'quota exhausted', 'a short one is agy\'s own message');
+  assert.equal(said({ stdout: about }), 'failed — agy exited 0: ', 'after exit 0 it is not an error message');
+  assert.equal(said({ stdout: JSON.stringify({ status: 'SUCCESS', response: '', denied_actions: [`write_file(${about})`] }) }).startsWith('no output (denied: '), true);
+  for (const field of ['status', 'error', 'finished_reason']) {
+    assert.equal(said({ stdout: JSON.stringify({ response: '', [field]: field === 'error' ? { code: 'RESOURCE_EXHAUSTED' } : 'RESOURCE_EXHAUSTED' }) }), 'quota exhausted', field);
+  }
+});
+
 // ─── honest-runs A (spec git show 376fc0a:docs/superpowers/specs/2026-12-09-honest-runs-design.md) ───────────────────────────
 // A round needs agy's kill grace and thirty seconds (MIN_ROUND_MS, 90 s); a budget below it is refused before the copy.
 

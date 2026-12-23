@@ -2,16 +2,15 @@
  * omelette-fleet :: units/gemini/agy.mjs
  * What every agy run of the Gemini unit reads off the CLI, shared by the
  * adapter's tools (adapter.mjs) and gemini_test (test.mjs): agy's
- * `--output-format json` envelope, the strings that mean the quota is empty or
- * the sign-in failed,
- * and the grace the process-group kill leaves above `--print-timeout`. Its own
- * module so test.mjs never imports the adapter, which imports test.mjs.
+ * `--output-format json` envelope with its error fields, the strings that mean
+ * the quota is empty or the sign-in failed, and the grace the process-group
+ * kill leaves above `--print-timeout`. Its own module so test.mjs never imports the adapter, which imports test.mjs.
  *
  * Zero deps.
  */
 
-/** Exhaustion strings => quota is empty. Matched on what a run says of itself, a successful turn included (adapter.mjs, QUOTA); gemini_test scans its round's whole output. */
-export const EXHAUSTED_PATTERNS = [
+/** Exhaustion strings => quota is empty (saysExhausted). */
+const EXHAUSTED_PATTERNS = [
   /RESOURCE_EXHAUSTED/i,
   /exhausted your (?:current )?quota/i,
   /\bquota\b.*\b(exceeded|exhausted|reached|limit)\b/i,
@@ -68,7 +67,26 @@ export function parseAgyResult(out) {
   return null;
 }
 
-/** What agy prints when it cannot sign in, and any URL. gemini_test reads the same two signs (test.mjs, asksSignIn). */
+/**
+ * Where agy's JSON envelope says how a run ended, as against `response`, what the model wrote: agy's changelog names
+ * `error` (1.5.22) and `finished_reason` (1.4.11). `error` is read whole, whatever its shape.
+ */
+const ERROR_FIELDS = ['status', 'error', 'finished_reason'];
+
+/** What the envelope's error fields say, a line each; '' with no envelope. */
+export const errorFieldsOf = (parsed) => (parsed ? ERROR_FIELDS.map((k) => parsed[k]).filter(Boolean) : [])
+  .map((v) => (typeof v === 'string' ? v : JSON.stringify(v))).join('\n');
+
+/** The most bytes of a stdout with no envelope that are an error message: one is short, an answer that was paid for is not. */
+const ERROR_TEXT_MAX = 2048;
+
+/** Is a stdout with no envelope, whole, short enough to be agy's error message? */
+export const isMessage = (stdout) => Buffer.byteLength(stdout, 'utf8') <= ERROR_TEXT_MAX;
+
+/** Does this text say the quota is empty? For what a run says of itself, a successful turn included — never for an answer (adapter.mjs, QUOTA; test.mjs, readRound). */
+export const saysExhausted = (text) => EXHAUSTED_PATTERNS.some((re) => re.test(text));
+
+/** What agy prints when it cannot sign in, and any URL. */
 const SIGN_IN = /authentication required/i;
 const URL_RE = /[a-z][a-z0-9+.-]*:\/\/\S+/gi;
 
