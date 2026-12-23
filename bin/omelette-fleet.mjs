@@ -54,7 +54,7 @@
 import { createHash } from 'node:crypto';
 import { accessSync, chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve as resolvePath } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { absolutePathEntries, killLiveGroups, runProcess } from '../core/spawn.mjs';
 import { describeStraggler, scanStragglers, stragglerNote } from '../core/stragglers.mjs';
@@ -2898,7 +2898,7 @@ function dirState({ kind, current, global = false, cwd = process.cwd(), env = pr
     const text = readSettingsFile(path);
     if (text === null || text === UNREADABLE) return { name, state: 'absent', version: null };
     const version = spec.parse(text);
-    return version ? { name, state: 'ours', version, kept: keptAsNewer(kind, path, version, current) } : { name, state: 'foreign', version: null };
+    return version ? { name, state: 'ours', version, kept: keptAsNewer(kind, path, version, current) } : { name, path, state: 'foreign', version: null };
   });
   const ours = found.filter((f) => f.state === 'ours');
   const oldest = ours.reduce((a, f) => (a === null || compareSemver(f.version, a) < 0 ? f.version : a), null);
@@ -2914,6 +2914,7 @@ function dirState({ kind, current, global = false, cwd = process.cwd(), env = pr
     // beside the matching release is reported rather than read as current.
     behind: !newer && ours.some((f) => f.version !== current),
     newer,
+    unmarked: found.filter((f) => f.state === 'foreign').map((f) => f.path),
   };
 }
 
@@ -2946,6 +2947,9 @@ function dirReport(kind, current) {
     { scope: 'global', ...dirState({ kind, current, global: true }) },
   ];
 }
+
+/** The files with no marker of ours among those of `kinds` (rulesReport, dirState), as paths from the cwd. */
+const unmarkedIn = (kinds) => kinds.flatMap((k) => (k.kind ? k.unmarked : k.state === 'foreign' ? [k.path] : [])).map((path) => visible(relative(process.cwd(), path)));
 
 /** Every kind that lives in a directory of its own — the rules file is the one that does not. */
 const DIR_KINDS = Object.keys(KINDS).filter((k) => k !== 'rules');
@@ -3833,16 +3837,18 @@ function nextStep({ prefix, refused, registeredHere, shadowing, copies, hooksOff
   const claims = kinds.filter((k) => k.newer && k.kind !== 'hooks');
   if (claims.length || (kinds.some((k) => k.newer) && states.some((state) => state !== 'ours'))) {
     const agents = claims.some((k) => k.kind);
-    // The command takes every file it covers, one with no marker too.
-    const unmarked = kinds.some((k) => k.state === 'foreign' && k.kind !== 'hooks' && (agents || !k.kind));
-    const force = `inspect it${unmarked ? ' and the file with no omelette-fleet marker' : ''}, then \`omelette-fleet rules${agents ? ' --agents' : ''} --force\` replaces ${unmarked ? 'both' : 'it'}`;
+    // The command takes every file it covers, those with no marker too.
+    const unmarked = unmarkedIn(kinds.filter((k) => k.kind !== 'hooks' && (agents || !k.kind)));
+    const force = `inspect it${unmarked.length ? ` and what has no omelette-fleet marker (${unmarked.join(', ')})` : ''}, then \`omelette-fleet rules${agents ? ' --agents' : ''} --force\` replaces ${unmarked.length ? 'all of them' : 'it'}`;
     return `a managed file is newer than this install (see the rules/agents/skills/hooks lines) — ${claims.length ? `${NEWER_CURE} ${force}` : 'run omelette-fleet update'}`;
   }
   // A file at one of those paths without our marker is not ours to replace, and
   // `rules --agents --hooks` would refuse it — sending the operator into a
   // refusal is not a next step. Say what is in the way, and which flag ends it.
   if (states.includes('foreign')) {
-    return 'a managed file has no omelette-fleet marker (see the rules/agents/skills/hooks lines) — inspect it, then `omelette-fleet rules --agents --hooks --force` replaces it';
+    const unmarked = unmarkedIn(kinds);
+    const [what, it] = unmarked.length > 1 ? ['managed files have', 'them'] : ['a managed file has', 'it'];
+    return `${what} no omelette-fleet marker (${unmarked.join(', ')}) — inspect ${it}, then \`omelette-fleet rules --agents --hooks --force\` replaces ${it}`;
   }
   if (states.some((state) => state !== 'ours')) return 'omelette-fleet rules --agents --hooks';
   // Past here the guard script IS ours, so the only thing that can still be

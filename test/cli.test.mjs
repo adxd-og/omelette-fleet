@@ -2507,8 +2507,14 @@ test('doctor: the next step carries the prefix it was asked about, and a FOREIGN
   assert.equal(foreign.code, 0, foreign.out);
   assert.match(foreign.out, /^rules {9}project: foreign \(no marker\)/m, 'sanity: the file really reads as foreign');
   assert.deepEqual(nextLines(foreign.out), [
-    'next          a managed file has no omelette-fleet marker (see the rules/agents/skills/hooks lines) — inspect it, then `omelette-fleet rules --agents --hooks --force` replaces it',
+    'next          a managed file has no omelette-fleet marker (.claude/rules/omelette-fleet.md) — inspect it, then `omelette-fleet rules --agents --hooks --force` replaces it',
   ]);
+  mkdirSync(join(proj, '.claude', 'hooks'));
+  writeFileSync(join(proj, '.claude', 'hooks', 'omelette-guard.mjs'), 'mine\n');
+  assert.deepEqual(nextLines(doctor().out), [
+    'next          managed files have no omelette-fleet marker (.claude/rules/omelette-fleet.md, .claude/hooks/omelette-guard.mjs) — inspect them, then `omelette-fleet rules --agents --hooks --force` replaces them',
+  ], 'the command takes both');
+  rmSync(join(proj, '.claude', 'hooks'), { recursive: true });
 
   // A SYMLINK at a managed path is a third state again: `rules` refuses to
   // write through one at all — before the marker is even read, and `--force`
@@ -3972,12 +3978,12 @@ test('a scope with one newer file among older ones and one missing gets no refre
   assert.equal(line('next '), 'next          a managed file is newer than this install (see the rules/agents/skills/hooks lines) — run omelette-fleet update; when no newer omelette-fleet of yours wrote it, inspect it, then `omelette-fleet rules --agents --force` replaces it');
   // A file of nobody's beside the newer one hides neither, and `next` names it when its command would take it too.
   const next = () => cliIn(proj, dir, ['doctor']).out.split('\n').find((l) => l.startsWith('next '));
-  const both = 'inspect it and the file with no omelette-fleet marker, then `omelette-fleet rules --agents --force` replaces both';
-  plantManaged(proj, { 'agents/omelette-coder.md': 'mine\n' });
+  const all = (...names) => `inspect it and what has no omelette-fleet marker (${names.map((n) => join('.claude', n)).join(', ')}), then \`omelette-fleet rules --agents --force\` replaces all of them`;
+  plantManaged(proj, { 'agents/omelette-coder.md': 'mine\n', 'agents/omelette-coder-hard.md': 'mine\n' });
   assert.match(cliIn(proj, dir, ['doctor']).out, /^agents +project: foreign \(no marker\) \[v99\.1\.0 is newer than this install\] · global/m);
-  assert.ok(next().endsWith(both), next());
-  plantManaged(proj, { 'agents/omelette-coder.md': files['agents/omelette-coder.md'], 'rules/omelette-fleet.md': 'mine\n' });
-  assert.ok(next().endsWith(both), next());
+  assert.ok(next().endsWith(all('agents/omelette-coder.md', 'agents/omelette-coder-hard.md')), next());
+  plantManaged(proj, { 'agents/omelette-coder.md': files['agents/omelette-coder.md'], 'agents/omelette-coder-hard.md': files['agents/omelette-coder-hard.md'], 'rules/omelette-fleet.md': 'mine\n' });
+  assert.ok(next().endsWith(all('rules/omelette-fleet.md')), next());
   plantManaged(proj, { 'rules/omelette-fleet.md': files['rules/omelette-fleet.md'], 'hooks/omelette-guard.mjs': 'mine\n' });
   assert.ok(next().endsWith('inspect it, then `omelette-fleet rules --agents --force` replaces it'), `not the guard's: ${next()}`);
 });
