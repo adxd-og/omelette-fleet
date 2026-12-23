@@ -83,7 +83,7 @@ defineUnit({
   auth: { detect: (stderr) => bool, help: 'run `codex login`' },           // checked on empty-stdout runs only
   pairedEffort: true,                  // codex only: an omitted effort takes the model's catalog pairing unless the operator configured an effort (core/unit.mjs, EFFORT)
   measured: '0.166.0',                 // the vendor CLI version this release was live-gated on: doctor notes a newer one
-  floor: { version: '1.5.14', need: '…' },   // optional (gemini's): the oldest CLI whose flags the unit passes; doctor faults an older one
+  floor: { version: '1.5.14', need: '…' },   // optional (gemini's and mistral's): the oldest CLI whose flags the unit passes; doctor faults an older one
   catalog: makeCatalog({ models, efforts, guide, title }),
   tools: [{ name, description, inputSchema, kind, mutateGate?, run(args, ctx) }],
 })
@@ -108,7 +108,7 @@ The picture is the shape of the call; the list under it is the detail the pictur
 3. **Catalog short-circuit.** If the tool's kind is `catalog`, the rendered catalog is returned. No config, no spawn, no status entry. A `local` tool takes a similar exit one step later: once step 4 has resolved the config, the runtime runs it in-process with a reduced `ctx` and answers. It skips everything below — the `enabled` check, the feed and the spool — which is how `<unit>_result` answers while a unit is disabled.
 4. **Config.** `unitConfig()` resolves every key: built-in default → file `defaults` → file `units.<unit>` → environment. Warnings are logged once per process, never repeated per call.
 5. **Ceiling.** `effectiveMode()` has already run inside the config resolution: a requested `workspace-write` survives only if the unit implements it *and* the machine env lists the unit in `OMELETTE_ALLOW_WRITE`. Otherwise it is narrowed to `read-only` with a warning.
-6. **Model / effort selection.** An explicit `model` argument wins; otherwise the configured default is used *if* it is in the catalog (an unknown configured default is ignored with a warning and the vendor default applies). A unit that ignores its vendor's config file — Codex — pins the catalog head here instead of leaving the model unset.
+6. **Model / effort selection.** An explicit `model` argument wins; otherwise the configured default is used *if* it is in the catalog (an unknown configured default is ignored, and the warning names the model that runs instead). With no model left to pass, a unit that never leaves the choice to its CLI — Codex, which ignores its vendor's config file, and Mistral — takes the catalog head; the others leave the model to the vendor's default.
 7. **Status start.** `status.start()` opens an `active` entry and appends a `start` line to the log. It runs before the disabled check and before validation on purpose, so a refused call still produces a matching `end` event.
 8. **Disabled unit, then catalog validation.** `enabled: false` fails the call here, after the feed has started it, so a disabled unit writes a `start`/`end` pair and a spooled record. Then an explicit model or effort that is not in the allowlist is a hard error with the allowed ids listed — no process is spawned to be told the same thing.
 9. **Mutate gate.** For tools declaring `mutateGate`, git/deploy/publish intent in the prompt is rejected here.
