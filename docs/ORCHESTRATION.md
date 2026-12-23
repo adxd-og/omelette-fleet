@@ -435,7 +435,7 @@ The most common case is the tester running out of turns on a big diff. `maxTurns
 | Image generation | **Gemini** → `gemini_image`, **Grok** → `grok_image`, or **Codex** → `codex_image` (gpt-image-2) | All three save outside your project — a temp directory, or Grok's session directory — and return an absolute path you import by hand |
 | Image-to-image editing | **Grok** → `grok_image_edit` | The only unit in the fleet that edits images |
 | Architecture, planning, UI/front-end taste, long-horizon engineering | **Claude** (your session, or its sub-agents) | Grok is explicitly contraindicated for architecture and UI; Codex is a strong reviewer but not a source of record |
-| Any file edit, git operation, deploy or publish | **Claude**, under your approval | The only mutating path. The three research tools reject git/deploy intent before spawn, the others mostly cannot act on it |
+| Any file edit, git operation, deploy or publish | **Claude**, under your approval | The only mutating path. The three research tools reject git/deploy intent before spawn where the unit may write files (`workspace-write`); in read-only mode the prompt goes on, and the run can write no file and start no command. The others mostly cannot act on it |
 | A client timeout, a cancellation or a restart dropped an answer | **The same unit** → `<unit>_result` (no id = the newest, plus the last ten) | The answer was spooled before the response was sent, so it is on disk. Fetching it starts no run and costs nothing; re-asking the question pays for it twice |
 
 Ask a unit's `<unit>_models` tool when you are unsure whether a task belongs on it at all — the catalogs carry "route to / route away" advice, not just ids.
