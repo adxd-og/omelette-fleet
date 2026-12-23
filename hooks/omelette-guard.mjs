@@ -5772,7 +5772,7 @@ function findWrites(args, intoDir, printed = null) {
     else find.all = true;
   }
   const covered = byScript === null || (kind === 'write' && find.all === byScript.all && find.deep === byScript.deep);
-  return [...own, ...points.map((word) => ({ word, kind, find, ...(act && !links ? { act } : {}), ...(shown ? {} : { curatedOnly: true }) })), ...(covered ? [] : scriptEntries())];
+  return [...own, ...points.map((word) => ({ word, kind, find, ...(act && !(links && act === 'delete') ? { act } : {}), ...(shown ? {} : { curatedOnly: true }) })), ...(covered ? [] : scriptEntries())];
 }
 
 /** Is an `rm` option recursive: `-r`, `-R`, `--recursive`, or a prefix of it GNU rm reads as it (`--rec`, 1.16.0)? */

@@ -214,6 +214,25 @@ test('git rm in a dry run removes nothing and passes; the last of --dry-run and 
 
 // ─── the sentence of a find that follows links ───────────────────────────────
 
+test("a find that hands git a curated file is refused with git's sentence, through links as well; the sparing of a delete stays off there", () => {
+  const dir = fresh();
+  const B = '.omelette/backlog.md';
+  backlog(dir);
+  answers([
+    'find -L . -exec git rm {} +', 'find -H . -exec git rm {} +', 'find . -follow -exec git rm {} +', "find -L . -name '*.md' -exec git checkout -- {} ';'", 'find -L . | xargs git rm', 'find . -exec git rm {} +',
+  ].map((command) => [dir, command, GIT_CURATED(B)]));
+  answers(['find -L . -delete', 'find -L . -exec rm {} +', 'find -L . -exec git rm {} + -exec rm {} +'].map((command) => [dir, command, BASH_CURATED(B)]));
+  const root = fresh();
+  const own = join(root, 'own');
+  const F = backlog(join(root, 'temp', 'fixture'));
+  backlog(own);
+  const env = { ...ENV, TMPDIR: join(root, 'temp') };
+  answers([
+    [own, `find ${root}/temp/fixture -delete`], [own, `find -L ${root}/temp/fixture -delete`, BASH_CURATED(F)], [own, `find ${root}/temp/fixture -follow -exec rm {} +`, BASH_CURATED(F)],
+    [own, `find -L ${root}/temp/fixture -exec git rm {} +`, GIT_CURATED(F)],
+  ], { env });
+});
+
 // ─── characters nobody sees ──────────────────────────────────────────────────
 
 test('a refusal shows the bidi, zero-width and tag characters of a path as escapes; a name in Cyrillic stays as it is', () => {
