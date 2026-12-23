@@ -109,4 +109,7 @@ test('the desktop\'s orchestrator keeps its model and effort whole beside a long
   const { source } = svgOf(state);
   assert.match(source, />sonnet-5-6 · medium<\/text>/);
   assert.match(source, />Edit mod-layout[^<]*…<\/text>/);
+  // A model of any length leaves the activity its place.
+  Object.assign(state.nodes[0], { model: 'x'.repeat(200), activity: 'code_review' });
+  assert.match(svgOf(state).source, />code_review<\/text>/);
 });
