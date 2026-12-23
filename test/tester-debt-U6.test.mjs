@@ -118,3 +118,22 @@ test('an export.json that is a directory, or may not be read, is named without t
     assert.ok(outDir && !r.text.includes(outDir), r.text);
   }
 });
+
+test('a run that died on a signal other than the kill prints that signal, in the refusal and on the line over repro\'s diff', async () => {
+  const signalled = ran({ code: null, signal: 'SIGSEGV' });
+  const { r } = await review(async () => signalled);
+  assert.ok(r.text.includes('mistral: Vibe wrote no export.json (exit signal SIGSEGV)'), r.text);
+  const wrapper = '/w/shell.sh';
+  const exp = {
+    outcome: 'finished', error: null,
+    config: {
+      active_model: 'omelette-mistral-large-4-0-3', outside_workdir: 'deny', enable_mcp: false, enable_connectors: false,
+      enabled_tools: ['bash'], tools: { bash: { shell: wrapper } },
+    },
+  };
+  // What reproOnce puts over the clone's diff when the run left no final text: the refusal's `ended` line.
+  assert.throws(() => extractResult(signalled, exp, { requested: 'mistral-large-4-0-3', profile: 'repro', timeoutS: 2400, wrapper }), (e) => {
+    assert.match(e.unfinished.ended, /the run ended with no final text — outcome=finished, exit=signal SIGSEGV;/);
+    return true;
+  });
+});

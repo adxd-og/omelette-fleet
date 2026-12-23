@@ -387,6 +387,16 @@ test('a run with no usable export.json names the file and what is wrong with it,
 });
 
 // Debt U6.6: a signalled child has no exit code.
+test('a run that died on a signal prints it where the exit code would stand: no answer, the log line, no export', async () => {
+  const w = world({ edit: (s) => { s.answer = ''; s.signal = 'SIGKILL'; } });
+  const r = await w.review();
+  assert.ok(r.text.includes('mistral: produced no answer (outcome=finished, exit=signal SIGKILL)'), r.text);
+  assert.ok(w.logs.some((l) => l.startsWith('vibe done · outcome=finished · exit=signal SIGKILL · ')), w.logs.join('\n'));
+  const bare = world({ edit: (s) => { s.answer = ''; s.signal = 'SIGKILL'; s.export = null; s.meta = null; } });
+  const none = await bare.review();
+  assert.ok(none.text.includes('mistral: Vibe wrote no export.json (exit signal SIGKILL)'), none.text);
+});
+
 test('a run killed after it wrote export.json returns its answer with the killed marker, once', async () => {
   const w = world({ hardKillMs: 2000, edit: (s) => { s.sleepMs = 30000; } });
   const r = await w.review();

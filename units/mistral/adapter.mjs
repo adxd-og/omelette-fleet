@@ -330,6 +330,9 @@ function vibeText(value, { tail = false } = {}) {
 /** A count from the export (`steps`, the cost, the tokens): a finite number as it is, anything else through vibeText. */
 const vibeCount = (value) => (typeof value === 'number' && Number.isFinite(value) ? String(value) : vibeText(value));
 
+/** How a run ended, as `exit=` prints it: its code, or the signal it died on, which leaves it none. */
+const exitOf = (res) => (res.code === null && res.signal ? `signal ${res.signal}` : String(res.code));
+
 /** How the backend-failure refusal opens: isDeterministic knows it by this before it reads its never-re-run list. */
 const BACKEND_FAILED = "mistral: Vibe's backend failed";
 
@@ -489,7 +492,7 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
 
   const refusal = (message, how, status) => {
     const kept = r.partial ? r : withPartial(r, partialMark('mistral', 'status', { status }));
-    const ended = `_(vibe: the run ended ${how} — outcome=${vibeText(exp.outcome)}, exit=${res.code}; what it changed in the clone is below)_`;
+    const ended = `_(vibe: the run ended ${how} — outcome=${vibeText(exp.outcome)}, exit=${exitOf(res)}; what it changed in the clone is below)_`;
     return Object.assign(new Error(message), { unfinished: { ...kept, ended } });
   };
   // Vibe's backend, not the run, failed: review runs it once more (isDeterministic knows it by BACKEND_FAILED, before
@@ -498,7 +501,7 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
     const why = vibeText(error.message || exp.outcome);
     throw refusal(`${BACKEND_FAILED} (${why}) — ${profile === 'repro' ? 'not retried: a repro run is never re-run' : 'retried'}`, `on a backend failure (${why})`, 'backend failure');
   }
-  if (!answer) throw refusal(`mistral: produced no answer (outcome=${vibeText(exp.outcome)}, exit=${res.code})`, 'with no final text', 'no final text');
+  if (!answer) throw refusal(`mistral: produced no answer (outcome=${vibeText(exp.outcome)}, exit=${exitOf(res)})`, 'with no final text', 'no final text');
   return r;
 }
 
@@ -511,7 +514,7 @@ function answerFrom(ctx, res, { outDir, requested, profile, timeoutS, wrapper })
   const got = readExport(outDir);
   if (!got.ok) {
     if (res.cancelled) throw new Error('mistral cancelled by the client');
-    const how = res.killed ? `hard-killed after ${timeoutS}s` : `exit ${res.code}`;
+    const how = res.killed ? `hard-killed after ${timeoutS}s` : `exit ${exitOf(res)}`;
     // The last of what Vibe wrote, made safe: its own text, not the unit's.
     const tail = vibeText(String(res.stderr || '').trim(), { tail: true });
     throw new Error(`mistral: ${got.reason} (${how}) — the run left no record, so no answer is returned${tail ? `; stderr: ${tail}` : ''}`);
@@ -523,7 +526,7 @@ function answerFrom(ctx, res, { outDir, requested, profile, timeoutS, wrapper })
   const journal = readJournal({ outDir, sessionId: exp.session_id });
   if (!journal) ctx.log(`no session record under ${join(outDir, 'session')} (session logging is off in the unit's home) — the fallback check rests on export.json alone`);
   const u = exp.usage || {};
-  ctx.log(`vibe done · outcome=${vibeText(exp.outcome)} · exit=${res.code} · steps=${vibeCount(exp.steps)} · est. $${vibeCount(exp.cost_usd)} · tokens in=${vibeCount(u.input_tokens)} (cached ${vibeCount(u.cached_input_tokens)}) out=${vibeCount(u.output_tokens)}`);
+  ctx.log(`vibe done · outcome=${vibeText(exp.outcome)} · exit=${exitOf(res)} · steps=${vibeCount(exp.steps)} · est. $${vibeCount(exp.cost_usd)} · tokens in=${vibeCount(u.input_tokens)} (cached ${vibeCount(u.cached_input_tokens)}) out=${vibeCount(u.output_tokens)}`);
   let realHome = '';
   try { realHome = realpathSync(dirname(wrapper)); } catch { /* the wrapper's spelling alone */ }
   const ownDirs = [outDir];
