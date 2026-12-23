@@ -401,13 +401,26 @@ const DATE_SEGMENT = new RegExp(`${REGISTER_HEAD}\\d{4}-\\d{2}-\\d{2} · `);
 const STRUCK_LINE = new RegExp(`${REGISTER_HEAD}~~`);
 /** The `~~` that opens a strike over the whole ruling after its marker, with or without a strike's words behind it. */
 const STRUCK_RULING = /(Ruling\(binding\): *)~~(?=[^~]+(?:~[^~]+)*~~(?:\s*$|[^\p{L}\p{N}]*superseded by))/iu;
-const JOINS = /[\s.,;:·•…—–→>=\/\-([{~*_|`]/;
+const JOINS = /[\s.,;:·•…—–→\-([{~*_|`]/;
 
-/** `text` without its end: a full stop, or what joins a strike to the ruling before it. A sign that says something stays: `C++`, `10%`. */
+/** `text` without its end: a full stop, or what joins a strike to the ruling before it. A sign that says something stays: `C++`, `10%`, `~/`. */
 function unjoined(text) {
   let end = text.length;
   while (end && JOINS.test(text[end - 1])) end--;
   return text.slice(0, end);
+}
+
+/**
+ * What stands before a `superseded by`, without what joins the two: the signs from the `~~` that closes the strike on,
+ * whatever they are, or with no `~~` the last sign or signs a blank sets off (`C++ => superseded by`).
+ */
+function beforeStrike(text) {
+  let at = text.length;
+  while (at && !/[\p{L}\p{N}]/u.test(text[at - 1])) at--;
+  const signs = text.slice(at).trimEnd();
+  const close = signs.indexOf('~~');
+  const blank = close < 0 ? signs.search(/\s\S*$/) : close;
+  return unjoined(blank < 0 ? text : text.slice(0, at + blank));
 }
 
 /** A register line without the `~~` that strikes it: the one that opens the line, or the one right before the marker or right after it. The one that closes it stays. */
@@ -430,7 +443,7 @@ function withoutTildes(line) {
  */
 function rulingKeys(line) {
   const text = withoutTildes(line).replace(DATE_SEGMENT, '- ');
-  return { whole: unjoined(text), struck: Array.from(text.matchAll(/superseded by/gi), (m) => unjoined(text.slice(0, m.index))) };
+  return { whole: unjoined(text), struck: Array.from(text.matchAll(/superseded by/gi), (m) => beforeStrike(text.slice(0, m.index))) };
 }
 
 /**
