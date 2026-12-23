@@ -528,7 +528,7 @@ test('a relative OMELETTE_HOME makes no directory, whoever writes', () => {
   process.chdir(cwd);
   try {
     for (const write of [() => writeFleetConfig({}, env), () => recordGuard('/x/guard.mjs', 'x', '1.0.0', env), () => makeFleetHome(fleetHome(env))]) {
-      assert.throws(write, /~\/fleet-c2 is not an absolute path/);
+      assert.throws(write, /~\/fleet-c2(", which)? is not an absolute path(?!.*fix the file)/);
     }
     assert.deepEqual(readdirSync(cwd), []);
   } finally { process.chdir(from); }

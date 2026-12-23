@@ -126,6 +126,8 @@ export function guardKeys(path) {
  * would lose the record of every other project.
  */
 export function recordGuard(path, text, version, env = process.env) {
+  const noHome = homeError(env); // no file to mend: the variable is
+  if (noHome) throw new Error(noHome);
   let records;
   try { records = validRecords(readGuardsFile(env)); }
   catch (e) { throw new Error(`${e.message}; nothing was written, so the other guards recorded in it are not lost — fix the file, or remove it and render each guard again`); }
