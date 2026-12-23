@@ -20,7 +20,9 @@
  *   openCalls?: { callId: string, callerId: string, tool: string, since: number }[],
  *   loopCalls?: { callId: string, subject: string, since: number }[],
  *   refusedAt?: number, touched?: string, pinned?: { from: string, to: string },
- *   effortFlag?: { effort: string, expected: string }, unlistedSeenAt?: number }} FleetNode
+ *   effortFlag?: { effort: string, expected: string }, unlistedSeenAt?: number,
+ *   startedAt?: number, outcome?: 'failed'|'killed' }} FleetNode
+ *   `status`, the orchestrator's: running while the main conversation's turn runs.
  *   `openCalls`: a unit's calls of this session still out; the unit shows the newest.
  *   `loopCalls`: a loop's own calls still out (the main loop's or an agent's); the loop shows the newest.
  *   `refusedAt`: when the guard refused the loop's call, while its row shows `refused` (until a tick has drawn it).
@@ -28,11 +30,13 @@
  *   `pinned`: the model the spawn asked for and the definition's it was pinned to (1.8.0).
  *   `effortFlag`: the first effort a step reported that is not the definition's, and the definition's (1.8.0).
  *   `unlistedSeenAt`: on a workflow's agent alone, which the engine's list never names: its last sign of life, any event of its own.
+ *   `startedAt`: when an agent's present run began: its spawn, its first sight in the engine's list, or the moment it ran again after a report.
+ *   `outcome`: how an agent's run ended when the engine's list says it was no plain report.
  */
-/** @typedef {{ at: number, from: string, to: string, label: string, fromRole?: string, toRole?: string }} FleetLink  node ids, or a SendMessage's raw target; a forgotten agent's end keeps its role */
+/** @typedef {{ at: number, from: string, to: string, label: string, fromRole?: string, toRole?: string, ranMs?: number }} FleetLink  node ids, or a SendMessage's raw target; a forgotten agent's end keeps its role; `ranMs`: on a report, how long the run took */
 /** @typedef {{ contextPercent?: number, fiveHour?: number, sevenDay?: number }} FleetUsage */
 /** @typedef {{ day: string, refusals: { mod?: number, hook?: number }, pins?: number }} FleetCounts  the day's counts (UTC `YYYY-MM-DD`), started again on a new day; refusals by delivery, spawns pinned */
-/** @typedef {{ nodes: FleetNode[], history: FleetLink[], usage: FleetUsage, now: number, isOpen: boolean, forgotten?: ({ id: string, role: string } | string)[], counts?: FleetCounts }} FleetState  `forgotten`: the agents dropped after their report or once the engine's list stopped naming them, newest last (a bare id from an older build) */
+/** @typedef {{ nodes: FleetNode[], history: FleetLink[], usage: FleetUsage, now: number, isOpen: boolean, forgotten?: ({ id: string, role: string } | string)[], counts?: FleetCounts, lastRefusal?: { at: number, role: string } }} FleetState  `forgotten`: the agents dropped after their report or once the engine's list stopped naming them, newest last (a bare id from an older build); `lastRefusal`: the guard's newest refusal, which outlives the row's `refusedAt` */
 /**
  * @typedef {{ type: 'spawn', at: number, agentId: string, role: string, parentId?: string, model?: string, workflow?: boolean }
  *   | { type: 'step', at: number, agentId: string, model?: string, effort?: string }
@@ -44,6 +48,7 @@
  *   | { type: 'settle', at: number, agentId: string }
  *   | { type: 'stop', at: number, agentId: string, touched?: string }
  *   | { type: 'turn-end', at: number, agentId: string }
+ *   | { type: 'main-turn', at: number, isRunning: boolean }
  *   | { type: 'agents', at: number, askedAt?: number, list: { id: string, type: string, status: string, parentId?: string }[] }
  *   | { type: 'feed', at: number, snapshots: FleetSnapshot[] }
  *   | { type: 'usage', at: number, usage: FleetUsage }
@@ -93,6 +98,8 @@ const AGENT_STATUS = Object.freeze({
   failed: 'reported',
   killed: 'reported',
 });
+/** The ends the pane tells apart from a report. */
+const OUTCOMES = Object.freeze(['failed', 'killed']);
 
 const unitId = (unit) => `unit:${unit}`;
 
@@ -177,6 +184,9 @@ function countsOn(state, at) {
   return state.counts?.day === day ? state.counts : { day, refusals: {} };
 }
 
+/** What changes on an agent at `at`, beside its status, when an ended one runs again: its run starts anew and how the last one ended is over. */
+const revived = (agent, at) => (agent.kind === 'agent' && agent.status === 'reported' ? { startedAt: at, outcome: undefined } : {});
+
 /** What a node shows once its calls are over. */
 const NO_ACTIVITY = Object.freeze({ activity: undefined, activityCallId: undefined, loopCalls: undefined, refusedAt: undefined });
 /** A unit with no call running. */
@@ -243,7 +253,7 @@ const ON = {
     const parentId = e.parentId || MAIN;
     const known = findAgent(state, e.agentId);
     if (!known && find(state, e.agentId)) return state;
-    const fields = { role: e.role || known?.role || 'agent', parentId, model: e.model ?? known?.model, status: 'running', since: e.at, unlistedSeenAt: e.workflow ? e.at : undefined };
+    const fields = { role: e.role || known?.role || 'agent', parentId, model: e.model ?? known?.model, status: 'running', since: e.at, startedAt: e.at, outcome: undefined, unlistedSeenAt: e.workflow ? e.at : undefined };
     const next = known
       ? withNode(state, e.agentId, fields)
       : { ...state, nodes: [...state.nodes, patched({ id: e.agentId, kind: 'agent', ...fields, order: nextOrder(state) }, {})] };
@@ -253,7 +263,7 @@ const ON = {
   step(state, e) {
     const loop = find(state, e.agentId);
     if (!loop || loop.kind === 'unit') return state;
-    const resumed = loop.status === 'reported' ? { status: 'running', since: e.at } : {};
+    const resumed = loop.status === 'reported' ? { status: 'running', since: e.at, ...revived(loop, e.at) } : {};
     return withNode(state, loop.id, { model: e.model, effort: e.effort, ...resumed });
   },
 
@@ -265,7 +275,7 @@ const ON = {
       const subject = e.subject || e.tool;
       // Held open until its return, like a unit's; a call with no id could never be matched by its return, so it only shows.
       const open = e.callId ? { loopCalls: [...(loop.loopCalls ?? []), { callId: e.callId, subject, since: e.at }].slice(-OPEN_CALLS_CAP) } : {};
-      next = withNode(next, loop.id, { ...open, activity: subject, activityCallId: e.callId, refusedAt: undefined, status: 'running', since: e.at });
+      next = withNode(next, loop.id, { ...open, activity: subject, activityCallId: e.callId, refusedAt: undefined, status: 'running', since: e.at, ...revived(loop, e.at) });
     }
     if (unit) {
       const to = unitId(unit.unit);
@@ -286,17 +296,22 @@ const ON = {
     if (!e.callId) return state;
     let next = state;
     const loop = find(state, e.agentId);
-    if (loop && loop.kind !== 'unit') next = withLoopCalls(next, loop, (c) => c.callId !== e.callId);
+    if (loop && loop.kind !== 'unit') {
+      next = withLoopCalls(next, loop, (c) => c.callId !== e.callId);
+      // Its last open call is back: the loop thinks from now on, not since that call began.
+      if (next !== state && !find(next, loop.id).loopCalls) next = withNode(next, loop.id, { since: e.at });
+    }
     return withUnitCalls(next, (c) => c.callId !== e.callId, { lastEndedAt: e.at });
   },
 
-  // The guard refused a call before it ran (guard v2): counted for the day by delivery; the loop's row shows `refused`.
+  // The guard refused a call before it ran (guard v2): counted for the day by delivery and kept as the last one; the loop's row shows `refused`.
   refused(state, e) {
     if (e.by !== 'mod' && e.by !== 'hook') return state;
     const today = countsOn(state, e.at);
-    let next = { ...state, counts: { ...today, refusals: { ...today.refusals, [e.by]: (today.refusals?.[e.by] ?? 0) + 1 } } };
+    const role = e.agentId === MAIN ? 'orchestrator' : roleOf(state, e.agentId) ?? 'agent';
+    let next = { ...state, lastRefusal: { at: e.at, role }, counts: { ...today, refusals: { ...today.refusals, [e.by]: (today.refusals?.[e.by] ?? 0) + 1 } } };
     const loop = find(next, e.agentId);
-    if (loop && loop.kind !== 'unit') next = withNode(next, loop.id, { activity: 'refused', activityCallId: e.callId, refusedAt: e.at, status: 'running', since: e.at });
+    if (loop && loop.kind !== 'unit') next = withNode(next, loop.id, { activity: 'refused', activityCallId: e.callId, refusedAt: e.at, status: 'running', since: e.at, ...revived(loop, e.at) });
     return next;
   },
 
@@ -333,7 +348,14 @@ const ON = {
     let next = withNode(state, agent.id, { ...NO_ACTIVITY, status: 'reported', since: e.at, touched });
     // A unit call of the stopped agent that never returned is over with it.
     next = withUnitCalls(next, (c) => c.callerId !== agent.id);
-    return forget(withLink(next, { at: e.at, from: agent.id, to: agent.parentId || MAIN, label: 'report' }), e.at);
+    const ran = Number.isFinite(agent.startedAt) ? { ranMs: e.at - agent.startedAt } : {};
+    return forget(withLink(next, { at: e.at, from: agent.id, to: agent.parentId || MAIN, label: 'report', ...ran }), e.at);
+  },
+
+  // The main conversation's turn began or ended: a call sets the orchestrator running, and only this says that it stopped.
+  'main-turn'(state, e) {
+    const status = e.isRunning ? 'running' : 'idle';
+    return find(state, MAIN)?.status === status ? state : withNode(state, MAIN, { status, since: e.at });
   },
 
   // The end of an agent's turn: a workflow's agent has no other end to see; any other's is its SubagentStop.
@@ -348,18 +370,24 @@ const ON = {
     for (const listed of e.list) {
       if (!listed || typeof listed.id !== 'string' || !listed.id) continue;
       const status = AGENT_STATUS[listed.status];
+      const outcome = OUTCOMES.includes(listed.status) ? listed.status : undefined;
       const known = find(next, listed.id);
       if (!known) {
         // A forgotten agent comes back only running again: the engine lists a finished teammate as idle, an ended one as completed.
         if (status !== 'running' && forgottenRole(next, listed.id) !== undefined) continue;
-        const added = patched({ id: listed.id, kind: 'agent', role: listed.type || 'agent', parentId: listed.parentId || MAIN, status: status ?? 'running', since: e.at, order: nextOrder(next) }, {});
+        const added = patched({ id: listed.id, kind: 'agent', role: listed.type || 'agent', parentId: listed.parentId || MAIN, status: status ?? 'running', since: e.at, startedAt: e.at, outcome, order: nextOrder(next) }, {});
         next = { ...next, nodes: [...next.nodes, added] };
         continue;
       }
-      if (known.kind !== 'agent' || !status || status === known.status) continue;
+      if (known.kind !== 'agent' || !status) continue;
+      if (status === known.status) {
+        // The stop came first; the list says why only now, and the end stays when it was.
+        if (outcome && outcome !== known.outcome) next = withNode(next, known.id, { outcome });
+        continue;
+      }
       // SubagentStop said it reported; the engine lists a finished teammate as idle.
       if (known.status === 'reported' && listed.status === 'idle') continue;
-      next = withNode(next, known.id, { ...(status === 'reported' ? NO_ACTIVITY : {}), status, since: e.at });
+      next = withNode(next, known.id, { ...(status === 'reported' ? { ...NO_ACTIVITY, outcome } : revived(known, e.at)), status, since: e.at });
     }
     if (!Number.isFinite(e.askedAt)) return forget(next, e.at);
     const named = new Set(e.list.map((listed) => listed?.id));

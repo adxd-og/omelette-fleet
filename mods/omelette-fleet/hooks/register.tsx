@@ -29,6 +29,7 @@ import { read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, Frozen, FsEntry, PluginOptions, Register, SessionUsage, Timer } from 'claude-code'
 
 import type { FleetState, GateHold } from '../types'
+import { isBusy } from './facts.mjs'
 import { parseSnapshot, snapshotNames } from './feed.mjs'
 import { askGuard, findGuardScript, printHandoff, toPreToolUse, touchedLine, touchedPath } from './guard.mjs'
 import { gateReading, HANDOFF_MARKER, heldNote, ledgerProject, writtenInstructions } from './handoff.mjs'
@@ -246,7 +247,7 @@ const sourcesNow = async ($: EngineInterface, gen: number): Promise<ModelEvent[]
 
 /** Whether the pane's spinner moves now: it is drawn, last on the terminal, motion is on, and an agent or a unit runs. */
 const isMoving = (state: FleetState | undefined, isAnimated: boolean): boolean =>
-  isAnimated && drawnOn === 'terminal' && state?.isOpen === true && state.nodes.some(node => node.kind !== 'orchestrator' && node.status === 'running')
+  isAnimated && drawnOn === 'terminal' && state?.isOpen === true && isBusy(state)
 
 /**
  * The pane is drawn, for the chain of `gen`: the model knows it, its clock
@@ -734,6 +735,21 @@ const isBetweenTurns = async ($: EngineInterface): Promise<boolean> =>
       )
     : mainTurn === null
 
+/**
+ * Tells the model whether the main conversation's turn runs, as `mainTurn` has
+ * it: the orchestrator's row goes by it. With no turn heard (a reload's start)
+ * only an engine that says it is idle ends what the state holds. Written only
+ * while that turn is still the last one heard, so an end cannot land over the
+ * start that followed it. Never throws.
+ */
+const noteMainTurn = async ($: EngineInterface): Promise<void> => {
+  const turn = mainTurn
+
+  if (turn !== undefined || (await isBetweenTurns($).catch(() => false))) {
+    await apply($, [{ type: 'main-turn', isRunning: typeof turn === 'string' }], () => mainTurn === turn)
+  }
+}
+
 /** What the gate answers: `skip` holds the compaction; `fresh` is the handoff one that passes stands on; neither, it passes as it came. */
 type GateAnswer = { readonly skip?: string; readonly fresh?: { readonly name: string; readonly stamp: string } }
 
@@ -832,6 +848,7 @@ export const register: Register = (on, options) => {
     // Not awaited: a step waits for the definitions, the session's start does not.
     definitions = definitionsNow($).catch(() => ({ roles: new Map() }))
     await start($, options)
+    await noteMainTurn($)
     await noticeEffortLevel($)
 
     return next(e)
@@ -898,6 +915,7 @@ export const register: Register = (on, options) => {
     }
 
     mainTurn = e.turnId
+    await noteMainTurn($)
 
     try {
       return await next(e)
@@ -905,6 +923,7 @@ export const register: Register = (on, options) => {
       // Refused beneath: the turn never runs, so no `turn.complete` ends it.
       if (mainTurn === e.turnId) {
         mainTurn = null
+        await noteMainTurn($)
       }
 
       throw error
@@ -917,6 +936,7 @@ export const register: Register = (on, options) => {
     } else if (mainTurn === undefined || mainTurn === e.turnId) {
       // An interrupted turn's end may come after the next one's start: that one still runs.
       mainTurn = null
+      await noteMainTurn($)
     }
 
     return next(e)

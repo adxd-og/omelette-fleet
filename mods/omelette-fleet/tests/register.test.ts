@@ -3186,6 +3186,76 @@ describe('tester 1.8.0 Task 9: the handoff entry, the one copy and the compactio
   })
 })
 
+// pane-kitchen, Task 1
+describe('the orchestrator\'s row goes by the main conversation\'s turn', () => {
+  const CLOSED = { options: { autoOpen: false } }
+  const begun = (turnId: string, agentId?: string) => ({ turnId, text: 'go on', ...(agentId && { agentId }) }) as never
+  const over = (turnId: string, isAborted = false) => ({ turnId, answer: '', durationMs: 1, isAborted, reason: 'answer' }) as never
+
+  /** The world with turns beneath the plugin, `refused` among them never starting, and an engine that says `status`. */
+  function turnsOf(on: On, { status = 'busy', refused = '' } = {}): World {
+    const world = worldOf(on)
+
+    mock.clock(on, { now: NOW })
+    mock.env(on, { HOME })
+    on('turn.start', ($, e) => {
+      if (e.turnId === refused) {
+        throw new Error('not now')
+      }
+
+      return { turnId: e.turnId }
+    })
+    on('turn.complete', ($, e) => ({ text: e.answer }))
+    on('tool.call', () => BASH_RESULT)
+    on('session.info', () => ({ value: { state: { status } } }) as never)
+
+    return world
+  }
+
+  test('running from the turn\'s start to its end, an interrupted one\'s too; the late end of the turn before stops nothing, nor does an agent\'s turn start anything', CLOSED, async ($, on) => {
+    const world = turnsOf(on)
+    const status = () => nodeOf(world, 'main')?.status
+
+    await $.session.start(SESSION)
+    await $.turn.start(begun('a1', 'agent-c1'))
+    expect(status(), 'an agent\'s turn').toBe('idle')
+    await $.turn.start(begun('t1'))
+    expect(status()).toBe('running')
+    await $.turn.start(begun('t2'))
+    await $.turn.complete(over('t1', true))
+    expect(status(), 'the next turn runs').toBe('running')
+    await $.turn.complete(over('t2', true))
+    expect(status(), 'interrupted').toBe('idle')
+  })
+
+  test('a turn whose start is refused beneath leaves it idle, and is still a refusal', CLOSED, async ($, on) => {
+    const world = turnsOf(on, { refused: 't1' })
+
+    await $.session.start(SESSION)
+    await expect($.turn.start(begun('t1'))).rejects.toThrow()
+    expect(nodeOf(world, 'main')?.status).toBe('idle')
+  })
+
+  for (const [status, want] of [['idle', 'idle'], ['busy', 'running']] as const) {
+    test(`a start with no turn heard yet (a reload) and an engine that says ${status}: a row left running is ${want}`, CLOSED, async ($, on) => {
+      const world = turnsOf(on, { status })
+
+      await $.tool.call({ tool: 'Bash', command: 'npm test' } as never)
+      expect(nodeOf(world, 'main')?.status, 'a call sets it running').toBe('running')
+      await $.session.start(SESSION)
+      expect(nodeOf(world, 'main')?.status).toBe(want)
+    })
+  }
+
+  test('a session that starts over a turn with no end is idle', CLOSED, async ($, on) => {
+    const world = turnsOf(on)
+
+    await $.turn.start(begun('t1'))
+    await $.session.start(SESSION)
+    expect(nodeOf(world, 'main')?.status).toBe('idle')
+  })
+})
+
 // tester 1.8.0 release fix, the mod's SessionStart entry
 describe('tester 1.8.0 release fix: the SessionStart entry at the engine edge', () => {
   const CWD = '/home/op/work'

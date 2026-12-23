@@ -12,6 +12,7 @@ export type FleetNode = {
   parentId?: string
   model?: string
   effort?: string
+  /** The orchestrator's: running while the main conversation's turn runs. */
   status: 'running' | 'waiting' | 'idle' | 'reported'
   activity?: string
   activityCallId?: string
@@ -34,18 +35,22 @@ export type FleetNode = {
   effortFlag?: { effort: string; expected: string }
   /** On a workflow's agent alone, which the engine's list never names: its last sign of life. */
   unlistedSeenAt?: number
+  /** When an agent's present run began: its spawn, its first sight in the engine's list, or the moment it ran again after a report. */
+  startedAt?: number
+  /** How an agent's run ended when the engine's list says it was no plain report. */
+  outcome?: 'failed' | 'killed'
 }
 
-/** Node ids, or a SendMessage's raw target; a forgotten agent's end keeps its role. */
-export type FleetLink = { at: number; from: string; to: string; label: string; fromRole?: string; toRole?: string }
+/** Node ids, or a SendMessage's raw target; a forgotten agent's end keeps its role; `ranMs`: on a report, how long the run took. */
+export type FleetLink = { at: number; from: string; to: string; label: string; fromRole?: string; toRole?: string; ranMs?: number }
 
 export type FleetUsage = { contextPercent?: number; fiveHour?: number; sevenDay?: number }
 
 /** The day's counts (UTC `YYYY-MM-DD`), started again on a new day: the guard's refusals by delivery, the spawns pinned. */
 export type FleetCounts = { day: string; refusals: { mod?: number; hook?: number }; pins?: number }
 
-/** `forgotten`: the agents dropped after their report or once the engine's list stopped naming them, newest last (a bare id from an older build). */
-export type FleetState = { nodes: FleetNode[]; history: FleetLink[]; usage: FleetUsage; now: number; isOpen: boolean; forgotten?: ({ id: string; role: string } | string)[]; counts?: FleetCounts }
+/** `forgotten`: the agents dropped after their report or once the engine's list stopped naming them, newest last (a bare id from an older build). `lastRefusal`: the guard's newest refusal, which outlives the row's `refusedAt`. */
+export type FleetState = { nodes: FleetNode[]; history: FleetLink[]; usage: FleetUsage; now: number; isOpen: boolean; forgotten?: ({ id: string; role: string } | string)[]; counts?: FleetCounts; lastRefusal?: { at: number; role: string } }
 
 /** The compaction gate's hold: when the model was last told and the skips since a compaction last passed; `skips: 0` is no hold. */
 export type GateHold = { at: number; skips: number }

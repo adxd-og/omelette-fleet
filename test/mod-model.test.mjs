@@ -72,7 +72,7 @@ test('spawn: adds a running agent under the main loop, with its role and model, 
   const s = reduce(initialState(T0), spawn(T0 + SEC, CODER, 'omelette-coder-medium', { model: 'claude-opus-5-5' }));
   assert.deepEqual(node(s, CODER), {
     id: CODER, kind: 'agent', role: 'omelette-coder-medium', parentId: 'main', model: 'claude-opus-5-5',
-    status: 'running', since: T0 + SEC, order: 5,
+    status: 'running', since: T0 + SEC, startedAt: T0 + SEC, order: 5,
   });
   assert.deepEqual(s.history, [{ at: T0 + SEC, from: 'main', to: CODER, label: 'Agent' }]);
   const second = reduce(s, spawn(T0 + 2 * SEC, TESTER, 'omelette-tester', { model: 'claude-sonnet-5-5', parentId: '' }));
@@ -416,7 +416,7 @@ test('stop: the agent is reported since the stop, its activity cleared, and link
   assert.equal('activity' in node(s, TESTER), false);
   assert.equal('activityCallId' in node(s, TESTER), false);
   assert.equal('loopCalls' in node(s, TESTER), false);
-  assert.deepEqual(s.history.at(-1), { at: T0 + 4 * MIN, from: TESTER, to: 'main', label: 'report' });
+  assert.deepEqual(s.history.at(-1), { at: T0 + 4 * MIN, from: TESTER, to: 'main', label: 'report', ranMs: 4 * MIN });
 });
 
 test('a nested spawn hangs under the agent that spawned it, and its report link goes back to that agent', () => {
@@ -428,7 +428,7 @@ test('a nested spawn hangs under the agent that spawned it, and its report link 
   assert.deepEqual(s.history, [
     { at: T0, from: 'main', to: CODER, label: 'Agent' },
     { at: T0 + MIN, from: CODER, to: HELPER, label: 'Agent' },
-    { at: T0 + 2 * MIN, from: HELPER, to: CODER, label: 'report' },
+    { at: T0 + 2 * MIN, from: HELPER, to: CODER, label: 'report', ranMs: MIN },
   ]);
 });
 
@@ -446,8 +446,8 @@ test('agents (Review Focus 1): agents the model never saw spawn appear with role
       { id: HELPER, type: 'Explore', status: 'running', parentId: CODER },
     ],
   });
-  assert.deepEqual(node(s, CODER), { id: CODER, kind: 'agent', role: 'omelette-coder-medium', parentId: 'main', status: 'running', since: T0 + MIN, order: 5 });
-  assert.deepEqual(node(s, TESTER), { id: TESTER, kind: 'agent', role: 'omelette-tester', parentId: 'main', status: 'waiting', since: T0 + MIN, order: 6 });
+  assert.deepEqual(node(s, CODER), { id: CODER, kind: 'agent', role: 'omelette-coder-medium', parentId: 'main', status: 'running', since: T0 + MIN, startedAt: T0 + MIN, order: 5 });
+  assert.deepEqual(node(s, TESTER), { id: TESTER, kind: 'agent', role: 'omelette-tester', parentId: 'main', status: 'waiting', since: T0 + MIN, startedAt: T0 + MIN, order: 6 });
   assert.equal(node(s, HELPER).parentId, CODER);
   assert.equal(node(s, HELPER).status, 'running');
   assert.deepEqual(s.history, [], 'a listed agent is not a spawn the session saw');
@@ -458,7 +458,7 @@ test('agents (Review Focus 1): agents the model never saw spawn appear with role
   assert.equal(node(s, CODER).effort, 'medium');
   assert.equal(node(s, CODER).activity, 'Edit adapter.mjs');
   s = reduce(s, { type: 'stop', at: T0 + 3 * MIN, agentId: HELPER });
-  assert.deepEqual(s.history.at(-1), { at: T0 + 3 * MIN, from: HELPER, to: CODER, label: 'report' }, 'a listed agent reports to its listed parent');
+  assert.deepEqual(s.history.at(-1), { at: T0 + 3 * MIN, from: HELPER, to: CODER, label: 'report', ranMs: 2 * MIN }, 'a listed agent reports to its listed parent');
 });
 
 test('agents: a known agent takes the engine\'s status, except that a reported one stays reported while the engine says idle', () => {
@@ -673,6 +673,8 @@ test('reduce never mutates its input: every event type on deep-frozen state and 
       { unit: 'codex', pid: 2, active: [{ id: '2-1', tool: 'codex_research', model: 'gpt-6.1-sol', effort: 'xhigh', startedAt: T0 }], updatedAt: T0, isStale: false },
     ] },
     { type: 'return', at: T0 + 4 * SEC, agentId: CODER, callId: 'u1' },
+    { type: 'refused', at: T0 + 4 * SEC, agentId: MAIN, by: 'hook' },
+    { type: 'main-turn', at: T0 + 4 * SEC, isRunning: false },
     { type: 'agents', at: T0 + 5 * SEC, list: [{ id: CODER, type: 'omelette-coder-medium', status: 'idle' }, { id: TESTER, type: 'omelette-tester', status: 'running' }] },
     { type: 'stop', at: T0 + 6 * SEC, agentId: HELPER },
     { type: 'usage', at: T0 + 6 * SEC, usage: { contextPercent: 40 } },
@@ -797,4 +799,75 @@ test('forget: an agent forgotten again replaces its earlier entry, a bare id fro
     { type: 'stop', at: T0 + MIN, agentId: CODER },
     { type: 'tick', at: T0 + MIN + FORGET_MS + 1 });
   assert.deepEqual(s.forgotten, [{ id: CODER, role: 'omelette-coder' }]);
+});
+
+// ---- what the kitchen reads (pane-kitchen, Task 1)
+
+const listed = (at, id, status) => ({ type: 'agents', at, list: [{ id, type: 'omelette-coder', status }] });
+const stop = (at, agentId) => ({ type: 'stop', at, agentId });
+const step = (at, agentId) => ({ type: 'step', at, agentId, model: 'claude-opus-5-5', effort: 'high' });
+const refused = (at, agentId) => ({ type: 'refused', at, agentId, by: 'mod' });
+
+test('lastRefusal: who was refused last and when, the main loop, an agent, a forgotten one or one never seen; it outlives the row\'s own tick', () => {
+  let s = run(initialState(T0), spawn(T0, CODER, 'omelette-coder'), refused(T0 + SEC, CODER));
+  assert.deepEqual(s.lastRefusal, { at: T0 + SEC, role: 'omelette-coder' });
+  s = run(s, { type: 'tick', at: T0 + 2 * SEC }, { type: 'tick', at: T0 + 3 * SEC });
+  assert.equal('refusedAt' in node(s, CODER), false, 'the row says it for one tick');
+  assert.deepEqual(s.lastRefusal, { at: T0 + SEC, role: 'omelette-coder' });
+  assert.deepEqual(reduce(s, refused(T0 + MIN, MAIN)).lastRefusal, { at: T0 + MIN, role: 'orchestrator' });
+  assert.deepEqual(reduce(s, refused(T0 + MIN, 'ffff0000')).lastRefusal, { at: T0 + MIN, role: 'agent' });
+  s = run(s, stop(T0 + MIN, CODER), { type: 'tick', at: T0 + MIN + FORGET_MS + 1 }, refused(T0 + HOUR, CODER));
+  assert.equal(node(s, CODER), undefined, 'forgotten');
+  assert.deepEqual(s.lastRefusal, { at: T0 + HOUR, role: 'omelette-coder' });
+});
+
+test('outcome: failed or killed from the engine\'s list, before the stop, after it without moving since, or at first sight; completed sets none', () => {
+  const spawned = run(initialState(T0), spawn(T0, CODER, 'omelette-coder'));
+  for (const status of ['failed', 'killed']) {
+    const byList = node(reduce(spawned, listed(T0 + MIN, CODER, status)), CODER);
+    assert.deepEqual([byList.status, byList.since, byList.outcome], ['reported', T0 + MIN, status]);
+    const late = node(run(spawned, stop(T0 + MIN, CODER), listed(T0 + 2 * MIN, CODER, status)), CODER);
+    assert.deepEqual([late.status, late.since, late.outcome], ['reported', T0 + MIN, status], 'the stop came first');
+    assert.equal(node(reduce(initialState(T0), listed(T0, CODER, status)), CODER).outcome, status, 'first seen ended');
+  }
+  assert.equal('outcome' in node(run(spawned, stop(T0 + MIN, CODER), listed(T0 + 2 * MIN, CODER, 'completed')), CODER), false);
+});
+
+test('an ended agent that runs again, whichever event says so, drops its outcome and starts anew; one that still runs keeps its start', () => {
+  const failed = run(initialState(T0), spawn(T0, CODER, 'omelette-coder'), listed(T0 + MIN, CODER, 'failed'));
+  const at = T0 + 5 * MIN;
+  for (const event of [spawn(at, CODER, 'omelette-coder'), step(at, CODER), call(at, CODER, 'k1', 'Read'), refused(at, CODER), listed(at, CODER, 'running')]) {
+    const again = node(reduce(failed, event), CODER);
+    assert.deepEqual([again.status, again.startedAt, 'outcome' in again], ['running', at, false], event.type);
+  }
+  const going = run(initialState(T0), spawn(T0, CODER, 'omelette-coder'), step(at, CODER), call(at, CODER, 'k1', 'Read'), listed(at, CODER, 'waiting'), listed(at + MIN, CODER, 'running'));
+  assert.equal(node(going, CODER).startedAt, T0);
+});
+
+test('ranMs: a report says how long the run took, the second one its own; an agent of an older state, with no start kept, says none', () => {
+  const s = run(initialState(T0), spawn(T0, CODER, 'omelette-coder'), stop(T0 + 3 * MIN, CODER), step(T0 + 10 * MIN, CODER), stop(T0 + 11 * MIN, CODER));
+  assert.deepEqual(s.history.filter((l) => l.label === 'report').map((l) => l.ranMs), [3 * MIN, MIN]);
+  const older = run(initialState(T0), spawn(T0, CODER, 'omelette-coder'));
+  const { startedAt, ...bare } = node(older, CODER);
+  assert.equal(startedAt, T0);
+  const report = reduce({ ...older, nodes: older.nodes.map((n) => (n.id === CODER ? bare : n)) }, stop(T0 + MIN, CODER)).history.at(-1);
+  assert.equal('ranMs' in report, false);
+});
+
+test('main-turn: the orchestrator runs while its turn does, since the change alone; a call it made does not leave it running after the turn', () => {
+  const turn = (at, isRunning) => ({ type: 'main-turn', at, isRunning });
+  const s = run(initialState(T0), turn(T0 + SEC, true));
+  assert.deepEqual([node(s, MAIN).status, node(s, MAIN).since], ['running', T0 + SEC]);
+  assert.equal(reduce(s, turn(T0 + MIN, true)), s, 'already running: as given');
+  const over = run(s, call(T0 + 2 * SEC, MAIN, 'k1', 'Read'), { type: 'return', at: T0 + 3 * SEC, agentId: MAIN, callId: 'k1' }, turn(T0 + MIN, false));
+  assert.deepEqual([node(over, MAIN).status, node(over, MAIN).since], ['idle', T0 + MIN]);
+});
+
+test('return: a loop thinks since its last open call came back, not since that call began; with another still out, since that one\'s start', () => {
+  let s = run(initialState(T0), spawn(T0, CODER, 'omelette-coder'), call(T0 + SEC, CODER, 'k1', 'Bash'), call(T0 + 2 * SEC, CODER, 'k2', 'Read'));
+  s = reduce(s, { type: 'return', at: T0 + MIN, agentId: CODER, callId: 'k2' });
+  assert.equal(node(s, CODER).since, T0 + SEC);
+  s = reduce(s, { type: 'return', at: T0 + 2 * MIN, agentId: CODER, callId: 'k1' });
+  assert.equal(node(s, CODER).since, T0 + 2 * MIN);
+  assert.equal(reduce(s, { type: 'return', at: T0 + 3 * MIN, agentId: CODER, callId: 'k1' }), s, 'a second return of the same call moves nothing');
 });
