@@ -1185,20 +1185,23 @@ function idleWall({ longest, cwd = process.cwd(), env = process.env, read = read
  * hard-kill margin, in milliseconds. Unset means the client's documented ~28 h,
  * which no fleet call reaches — reported as ok rather than as a finding.
  * A per-server `timeout` on the registration overrides the env for that ONE
- * server, so it gets its own line instead of moving the shared one.
+ * server, so it gets its own line and its unit is no part of `needed`; with one
+ * on every enabled unit the variable bounds none of them, and `needed` is null.
  *
  * DEEP RESEARCH is a bound of its own and deliberately NOT part of `needed`:
  * `gemini_deep_research` is documented as a tool to run deliberately, and
- * sizing every session's wall for it would be advice nobody asked for.
+ * sizing every session's wall for it would be advice nobody asked for. So are
+ * `gemini_test` and `mistral_security_repro`, each with a budget key of its own.
  *
  * @param {object} o
- * @param {{unit:string, enabled:boolean, timeoutS:number, testTimeoutS?:number}[]} o.units
- *   every unit, enabled or not; gemini's carries `testTimeoutS`.
+ * @param {{unit:string, enabled:boolean, timeoutS:number, testTimeoutS?:number, reproTimeoutS?:number}[]} o.units
+ *   every unit, enabled or not; gemini's carries `testTimeoutS`, mistral's `reproTimeoutS`.
  * @param {object} o.registration our registration records keyed by unit —
  *   `registration[unit].entry.timeout` is the client's per-server override,
  *   `.name` and `.scope` are what the line calls it.
  * @returns {{wall:object|null, idle:object|null, deep:object|null,
  *            test:{seconds:number, ok:boolean}|null,
+ *            repro:{seconds:number, ok:boolean}|null,
  *            lines:string[], next:string|null, snippet:string|null,
  *            unreadable:string[]}} `unreadable` holds the absolute path of
  *   every settings file the two env lookups could not parse, each named once.
@@ -1207,27 +1210,37 @@ function timeoutWalls({ units = [], registration = {}, cwd = process.cwd(), env 
   const enabled = units.filter((u) => u.enabled);
   // No enabled unit, no call to bound: an empty report rather than a line about
   // limits nothing can reach.
-  if (!enabled.length) return { wall: null, idle: null, deep: null, test: null, lines: [], next: null, snippet: null, unreadable: [] };
+  if (!enabled.length) return { wall: null, idle: null, deep: null, test: null, repro: null, lines: [], next: null, snippet: null, unreadable: [] };
 
   const needFor = (u) => toolBoundS(u.unit, null, u) * 1000;
   const because = (u) => (u.unit === 'gemini'
     ? `gemini.timeoutS=${u.timeoutS} s + ${GEMINI_HARD_KILL_S} s hard kill`
     : `${u.unit}.timeoutS=${u.timeoutS} s`);
-  const worst = enabled.reduce((a, b) => (needFor(b) > needFor(a) ? b : a));
-  const needed = needFor(worst);
+  /** The registration's own `timeout`: undefined for none, null for a value the client ignores. */
+  const ownTimeout = (u) => {
+    const reg = registration[u.unit];
+    const raw = reg && isObj(reg.entry) ? reg.entry.timeout : undefined;
+    if (raw === undefined) return undefined;
+    return typeof raw === 'number' ? msValue(raw, { min: MIN_SERVER_TIMEOUT_MS }) : null; // digits in quotes are no number to the client
+  };
+  const shared = enabled.filter((u) => !ownTimeout(u));
+  const worst = shared.length ? shared.reduce((a, b) => (needFor(b) > needFor(a) ? b : a)) : null;
+  const needed = worst && needFor(worst);
 
   const { value, source, unreadable: wallUnreadable } = read(WALL_ENV, { cwd, env });
   const parsed = value === null ? null : msValue(value);
   // Absent, or set to something that is not milliseconds: the client falls back
   // to its own default, and nothing here can reach it.
   const effective = parsed;
-  const ok = effective === null || effective >= needed;
+  const ok = effective === null || needed === null || effective >= needed;
   const clause = value === null
     ? `${WALL_ENV} unset (${WALL_DEFAULT_NOTE})`
     : parsed === null
       ? `${WALL_ENV}=${visible(value)} (${envSource(source)}) is not a whole number of ms — ignored, ${WALL_DEFAULT_NOTE}`
       : `${WALL_ENV}=${parsed} ms (${envSource(source)})`;
-  const lines = [`wall-clock: ${clause} ${ok ? '≥' : '<'} ${needed} needed${ok ? '' : ` (${because(worst)})`} · ${ok ? 'ok' : 'TOO LOW'}`];
+  const lines = [needed === null
+    ? `wall-clock: ${clause} bounds no enabled unit, each registration has a "timeout" of its own · ok`
+    : `wall-clock: ${clause} ${ok ? '≥' : '<'} ${needed} needed${ok ? '' : ` (${because(worst)})`} · ${ok ? 'ok' : 'TOO LOW'}`];
 
   // The snippet follows the line it answers, where the eye already is. It is a
   // paste, never a write: this CLI does not edit settings files.
@@ -1236,14 +1249,13 @@ function timeoutWalls({ units = [], registration = {}, cwd = process.cwd(), env 
 
   const servers = [];
   for (const u of enabled) {
+    const own = ownTimeout(u);
+    if (own === undefined) continue;
     const reg = registration[u.unit];
-    const raw = reg && isObj(reg.entry) ? reg.entry.timeout : undefined;
-    if (raw === undefined) continue;
-    const own = msValue(raw, { min: MIN_SERVER_TIMEOUT_MS });
     const need = needFor(u);
     if (own === null) {
       servers.push({ unit: u.unit, name: reg.name, ms: null, ok: true });
-      lines.push(`${visible(reg.name)} "timeout": ${visible(JSON.stringify(raw))} is not an integer ≥ ${MIN_SERVER_TIMEOUT_MS} ms — the client ignores it`);
+      lines.push(`${visible(reg.name)} "timeout": ${visible(JSON.stringify(reg.entry.timeout))} is not an integer ≥ ${MIN_SERVER_TIMEOUT_MS} ms — the client ignores it`);
       continue;
     }
     const fits = own >= need;
@@ -1251,22 +1263,35 @@ function timeoutWalls({ units = [], registration = {}, cwd = process.cwd(), env 
     lines.push(`${visible(reg.name)} "timeout": ${own} ms (${visible(reg.scope)}) overrides it for that server ${fits ? '≥' : '<'} ${need} needed${fits ? '' : ` (${because(u)})`} · ${fits ? 'ok' : 'TOO LOW'}`);
   }
 
+  /** One long `tool` against the wall its server's calls have, and the end of its line, which names the `key` to lower. */
+  const against = (u, tool, key) => {
+    const seconds = toolBoundS(u.unit, tool, u);
+    const own = servers.find((s) => s.unit === u.unit && s.ms !== null);
+    const wall = own ? own.ms : effective;
+    const fits = wall === null || seconds * 1000 <= wall;
+    const raise = own ? `the "timeout" of ${visible(own.name)}` : WALL_ENV;
+    return { seconds, wall, fits, tail: fits ? ' · within the wall-clock limit' : ` · ABOVE the wall-clock limit (${wall} ms) — lower ${key} or raise ${raise}` };
+  };
   const gemini = enabled.find((u) => u.unit === 'gemini');
   let deep = null;
   let test = null;
   if (gemini) {
-    const seconds = toolBoundS('gemini', 'gemini_deep_research', gemini);
-    const own = servers.find((s) => s.unit === 'gemini' && s.ms !== null);
-    const wall = own ? own.ms : effective;
-    const fits = wall === null || seconds * 1000 <= wall;
+    const { seconds, wall, fits } = against(gemini, 'gemini_deep_research', 'gemini.timeoutS');
     deep = { stages: DEEP_STAGES, attempts: DEEP_ATTEMPTS, timeoutS: gemini.timeoutS, seconds, ok: fits };
     lines.push(`deep research: gemini_deep_research worst case: ${DEEP_STAGES} stages × ${DEEP_ATTEMPTS} attempts × (${gemini.timeoutS} + ${GEMINI_HARD_KILL_S} s) = ${seconds} s${fits ? ' · within the wall-clock limit' : ` · ABOVE the wall-clock limit (${wall} ms) — run it deliberately`}`);
     // gemini_test: one budget for the whole call, then the diff and the cleanup.
     // Against the same wall as deep research, and like it not part of `needed`.
-    const testSeconds = toolBoundS('gemini', 'gemini_test', gemini);
-    const testFits = wall === null || testSeconds * 1000 <= wall;
-    test = { seconds: testSeconds, ok: testFits };
-    lines.push(`gemini_test: worst case gemini.testTimeoutS = ${gemini.testTimeoutS} s + ${TEST_TAIL_S} s for the diff and the cleanup = ${testSeconds} s${testFits ? ' · within the wall-clock limit' : ` · ABOVE the wall-clock limit (${wall} ms) — lower gemini.testTimeoutS or raise ${WALL_ENV}`}`);
+    const bound = against(gemini, 'gemini_test', 'gemini.testTimeoutS');
+    test = { seconds: bound.seconds, ok: bound.fits };
+    lines.push(`gemini_test: worst case gemini.testTimeoutS = ${gemini.testTimeoutS} s + ${TEST_TAIL_S} s for the diff and the cleanup = ${bound.seconds} s${bound.tail}`);
+  }
+  // mistral_security_repro: a budget of its own too, against the same wall and not part of `needed`.
+  const mistral = enabled.find((u) => u.unit === 'mistral');
+  let repro = null;
+  if (mistral) {
+    const bound = against(mistral, 'mistral_security_repro', 'mistral.reproTimeoutS');
+    repro = { seconds: bound.seconds, ok: bound.fits };
+    lines.push(`mistral_security_repro: worst case mistral.reproTimeoutS = ${bound.seconds} s${bound.tail}`);
   }
 
   const idle = idleWall({ longest: enabled.reduce((a, b) => (b.timeoutS > a.timeoutS ? b : a)), cwd, env, read });
@@ -1284,8 +1309,8 @@ function timeoutWalls({ units = [], registration = {}, cwd = process.cwd(), env 
       : null;
 
   return {
-    wall: { needed, neededBy: worst.unit, value, source, effective, ok, servers },
-    idle, deep, test, lines, next, snippet,
+    wall: { needed, neededBy: worst && worst.unit, value, source, effective, ok, servers },
+    idle, deep, test, repro, lines, next, snippet,
     // Both env lookups walked the same files; the caller wants each named once.
     unreadable: mergeUnreadable(wallUnreadable, idle.unreadable),
   };
@@ -3744,7 +3769,7 @@ async function cmdDoctor(argv) {
   // timeoutS before the per-unit blocks print, and the blocks below reuse these
   // same objects so the report cannot describe two different resolutions.
   const cfgs = Object.fromEntries(UNIT_ORDER.map((n) => [n, cfgFor(n)]));
-  const unitBounds = UNIT_ORDER.map((n) => ({ unit: n, enabled: cfgs[n].values.enabled, timeoutS: cfgs[n].values.timeoutS, testTimeoutS: cfgs[n].values.testTimeoutS }));
+  const unitBounds = UNIT_ORDER.map((n) => ({ unit: n, enabled: cfgs[n].values.enabled, timeoutS: cfgs[n].values.timeoutS, testTimeoutS: cfgs[n].values.testTimeoutS, reproTimeoutS: cfgs[n].values.reproTimeoutS }));
   // Every registration of ours this project can see, found by where it POINTS,
   // and the prefix that follows from it. `install` and `uninstall` still work
   // by name (findRegistration) — only the diagnosis looks wider.

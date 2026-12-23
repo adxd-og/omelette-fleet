@@ -294,6 +294,60 @@ test('doctor: a per-server "timeout" on our registration overrides the env for t
     lineStartingWith(at().out, 'omelette-codex '),
     'omelette-codex "timeout": "20m" is not an integer ≥ 1000 ms — the client ignores it',
   );
+  // The digits in quotes are no number either: the unit stays on the shared wall.
+  register('2000000');
+  const quoted = at({ [WALL]: '300000' });
+  assert.equal(lineStartingWith(quoted.out, 'omelette-codex '), 'omelette-codex "timeout": "2000000" is not an integer ≥ 1000 ms — the client ignores it');
+  assert.match(lineStartingWith(quoted.out, 'wall-clock:'), / < 600000 needed .* TOO LOW$/);
+});
+
+test('doctor: a unit with a valid "timeout" of its own is no part of what the shared wall needs, nor of `next`', () => {
+  const s = sandbox();
+  writeConfig(s.dir, { units: { gemini: { enabled: false }, grok: { timeoutS: 1800 }, codex: { timeoutS: 600 }, mistral: { enabled: false } } });
+  const env = { CODEX_BIN: fakeBin(s.dir), GROK_BIN: fakeBin(s.dir), [WALL]: '900000' };
+  const register = (grok, codex) => writeFileSync(join(s.dir, '.claude.json'), JSON.stringify({ mcpServers: {
+    'omelette-grok': { command: 'node', args: [join(ROOT, 'servers', 'grok.mjs')], ...grok },
+    'omelette-codex': { command: 'node', args: [join(ROOT, 'servers', 'codex.mjs')], ...codex },
+  } }));
+  const rules = spawnSync(process.execPath, [BIN, 'rules', '--agents', '--hooks'], { cwd: s.proj, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: s.dir, OMELETTE_HOME: s.dir, OMELETTE_UPDATE_CHECK: '0' } });
+  writeSettings(s.proj, snippetFrom(rules.stdout));
+
+  register({ timeout: 2000000 }, {});
+  const own = doctor(s, { env });
+  assert.equal(lineStartingWith(own.out, 'wall-clock:'), `wall-clock: ${WALL}=900000 ms (process env) ≥ 600000 needed · ok`);
+  assert.deepEqual(nextLines(own.out), []);
+
+  // A value the client ignores leaves the unit under the shared wall.
+  register({ timeout: 500 }, {});
+  assert.equal(lineStartingWith(doctor(s, { env }).out, 'wall-clock:'), `wall-clock: ${WALL}=900000 ms (process env) < 1800000 needed (grok.timeoutS=1800 s) · TOO LOW`);
+
+  // Every unit on its own: the variable bounds none, and a short one is `next` by its own name.
+  register({ timeout: 2000000 }, { timeout: 300000 });
+  const all = doctor(s, { env: { ...env, [WALL]: '1000' } });
+  assert.equal(all.code, 0, all.out);
+  assert.equal(lineStartingWith(all.out, 'wall-clock:'), `wall-clock: ${WALL}=1000 ms (process env) bounds no enabled unit, each registration has a "timeout" of its own · ok`);
+  assert.equal(lineStartingWith(all.out, 'raise it:'), undefined);
+  assert.match(nextLines(all.out).join('\n'), /^next {10}the omelette-codex registration caps its own calls at 300000 ms/);
+});
+
+test('doctor: mistral_security_repro has its line against the same wall while mistral is enabled, and only then', () => {
+  const s = sandbox();
+  const units = (mistral) => writeConfig(s.dir, { units: { gemini: { enabled: false }, grok: { enabled: false }, codex: { timeoutS: 600 }, mistral } });
+  const head = 'mistral_security_repro:';
+  units({ timeoutS: 300, reproTimeoutS: 2000 });
+  assert.equal(lineStartingWith(doctor(s).out, head), `${head} worst case mistral.reproTimeoutS = 2000 s · within the wall-clock limit`);
+  const tight = doctor(s, { env: { [WALL]: '1000000' } });
+  assert.equal(lineStartingWith(tight.out, head), `${head} worst case mistral.reproTimeoutS = 2000 s · ABOVE the wall-clock limit (1000000 ms) — lower mistral.reproTimeoutS or raise ${WALL}`);
+  assert.equal(lineStartingWith(tight.out, 'wall-clock:'), `wall-clock: ${WALL}=1000000 ms (process env) ≥ 600000 needed · ok`, 'not part of what is needed');
+
+  // The registration's own timeout is the wall then, and the field to raise.
+  writeFileSync(join(s.dir, '.claude.json'), JSON.stringify({ mcpServers: { 'omelette-mistral': { command: 'node', args: [join(ROOT, 'servers', 'mistral.mjs')], timeout: 400000 } } }));
+  assert.equal(
+    lineStartingWith(doctor(s, { env: { [WALL]: '9000000' } }).out, head),
+    `${head} worst case mistral.reproTimeoutS = 2000 s · ABOVE the wall-clock limit (400000 ms) — lower mistral.reproTimeoutS or raise the "timeout" of omelette-mistral`,
+  );
+  units({ enabled: false });
+  assert.equal(lineStartingWith(doctor(s).out, head), undefined);
 });
 
 test('doctor: the deep-research bound is reported while gemini is enabled, and only then', () => {
