@@ -55,7 +55,8 @@ test('each git run of the gate is in the project read, under a 2 s clock, with n
     process: { run: async (argv, init) => { inits.push(init); return { exitCode: argv.includes('ls-files') ? 0 : 1, stdout: '', stderr: '' }; } },
   };
   await gateReading($, '/proj', 0);
-  assert.deepEqual(inits, Array(3).fill({ cwd: '/proj', timeoutMs: 2000, env: { GIT_ALLOW_PROTOCOL: '', PATH: '/a:/c' } }), 'ls-files, show-ref, symbolic-ref');
+  const env = { GIT_ALLOW_PROTOCOL: '', GIT_LITERAL_PATHSPECS: '0', GIT_GLOB_PATHSPECS: '0', GIT_NOGLOB_PATHSPECS: '0', GIT_ICASE_PATHSPECS: '0', PATH: '/a:/c' };
+  assert.deepEqual(inits, Array(3).fill({ cwd: '/proj', timeoutMs: 2000, env }), 'ls-files, show-ref, symbolic-ref');
 });
 
 test('the gate asks git for the branch core reads from a header, and for no other', async () => {

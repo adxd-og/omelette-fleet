@@ -17,8 +17,8 @@ const STALE = 'branch: main\n\n## Handoff (2020-01-01 — old)\n';
 const GIT_ENV = { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull };
 const git = (cwd, args) => spawnSync('git', args, { cwd, env: GIT_ENV, encoding: 'utf8', timeout: 5000 });
 
-/** The engine over the real disk and the real git, for a session that started at `root`. */
-const realEngine = (root) => ({
+/** The engine over the real disk and the real git, for a session that started at `root` in an environment with `hostEnv`. */
+const realEngine = (root, hostEnv = {}) => ({
   fs: {
     list: async (dir) => readdirSync(dir).map((name) => {
       const st = lstatSync(join(dir, name));
@@ -31,7 +31,7 @@ const realEngine = (root) => ({
   session: { root: async () => root },
   process: {
     run: async ([command, ...args], init) => {
-      const ran = spawnSync(command, args, { cwd: init.cwd, env: { ...GIT_ENV, ...init.env }, encoding: 'utf8', timeout: init.timeoutMs });
+      const ran = spawnSync(command, args, { cwd: init.cwd, env: { ...GIT_ENV, ...hostEnv, ...init.env }, encoding: 'utf8', timeout: init.timeoutMs });
       if (ran.error) throw ran.error;
       return { exitCode: ran.status, stdout: ran.stdout, stderr: ran.stderr, isStdoutTruncated: false, isStderrTruncated: false };
     },
@@ -52,6 +52,19 @@ test('the shell in a subdirectory: the tracked names are the project\'s, so its 
   assert.deepEqual(await read(), { dir: `${root}/.omelette`, hasOpen: false });
   writeFileSync(join(root, '.omelette', 'ledger-mine.md'), STALE);
   assert.equal((await read()).hasOpen, true);
+});
+
+test('the pathspec variables Claude Code was started with change nothing of what git is found to track', { skip: !hasGit && 'no git' }, async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'gate-m6-')));
+  assert.equal(git(root, ['init', '-q']).status, 0);
+  mkdirSync(join(root, '.omelette'));
+  writeFileSync(join(root, '.omelette', 'ledger-theirs.md'), STALE);
+  assert.equal(git(root, ['add', '-f', '.omelette']).status, 0);
+  // GLOB with NOGLOB, and LITERAL with any other, are errors of git's own: exit 128.
+  const [literal, glob, noglob, icase] = ['LITERAL', 'GLOB', 'NOGLOB', 'ICASE'].map((name) => ({ [`GIT_${name}_PATHSPECS`]: '1' }));
+  for (const hostEnv of [literal, { ...glob, ...noglob }, { ...literal, ...icase }]) {
+    assert.equal((await gateReading(realEngine(root, hostEnv), root, Date.now())).hasOpen, false, JSON.stringify(hostEnv));
+  }
 });
 
 /** The engine for one ledger `name` reading `text`, each git run answered by `git(args)`. */

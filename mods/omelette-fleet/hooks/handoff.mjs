@@ -118,10 +118,15 @@ const GIT_READ_CONFIG = [
 ];
 
 /**
- * No transport, as core/clone.mjs's NO_TRANSPORT: in a partial clone `ls-files` over a sparse index may miss a tree, and
- * git 2.38.1 then ran the `uploadpack` the repository names for its remote. Set over the host's environment.
+ * Set over the host's environment, the rest of which git gets as it is. No transport, as core/clone.mjs's NO_TRANSPORT:
+ * in a partial clone `ls-files` over a sparse index may miss a tree, and git 2.38.1 then ran the `uploadpack` the
+ * repository names for its remote. And the four variables that change how a pathspec is read, off: under
+ * GIT_LITERAL_PATHSPECS=1 `:(icase).omelette` is a file's name and matches nothing.
  */
-const GIT_READ_ENV = { GIT_ALLOW_PROTOCOL: '' };
+const GIT_READ_ENV = {
+  GIT_ALLOW_PROTOCOL: '',
+  GIT_LITERAL_PATHSPECS: '0', GIT_GLOB_PATHSPECS: '0', GIT_NOGLOB_PATHSPECS: '0', GIT_ICASE_PATHSPECS: '0',
+};
 
 /**
  * The branch git is asked about for a ledger, or null for a ledger that is
