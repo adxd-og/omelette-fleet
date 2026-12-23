@@ -18,26 +18,30 @@ import { GIT_SKIP, ledger, project } from './fixtures/ledger-1.7.3.mjs';
 const POSIX = process.platform === 'win32' && 'POSIX paths, symlinks and a fake git';
 const FENCE = '`'.repeat(3);
 
-/** A fake `git` first on an absolute PATH: logs every argv, behaves as `mode` says. */
+/**
+ * A fake `git` first on an absolute PATH: logs every argv, behaves as `mode` says. A shell, not node: it logs its call
+ * within a few ms of its start, well before a timeout of 300 ms ends it.
+ */
 function fakeGit(mode) {
   const bin = mkdtempSync(join(tmpdir(), 'omelette-fakegit-'));
-  writeFileSync(join(bin, 'mode'), mode);
-  writeFileSync(join(bin, 'git'), `#!${process.execPath}
-const fs = require('fs'), path = require('path');
-const dir = path.dirname(process.argv[1]);
-fs.appendFileSync(path.join(dir, 'calls.log'), JSON.stringify(process.argv.slice(2)) + '\\n');
-const mode = fs.readFileSync(path.join(dir, 'mode'), 'utf8').trim();
-if (mode === 'notrepo') { process.stderr.write('fatal: not a git repository (or any of the parent directories): .git\\n'); process.exit(128); }
-if (mode === 'fail') { process.stderr.write('fatal: something else\\n'); process.exit(2); }
-if (mode === 'hang') { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000); process.exit(0); }
-if (mode === 'branch-unicode') { process.stdout.write('feat/\\u00fc\\n'); process.exit(0); }
-process.exit(1);
+  writeFileSync(join(bin, 'mode'), `${mode}\n`);
+  writeFileSync(join(bin, 'git'), `#!/bin/sh
+dir=\${0%/*}
+IFS='\t'
+echo "$*" >> "$dir/calls.log"
+read -r mode < "$dir/mode"
+case $mode in
+  notrepo) echo 'fatal: not a git repository (or any of the parent directories): .git' >&2; exit 128 ;;
+  fail) echo 'fatal: something else' >&2; exit 2 ;;
+  hang) exec /bin/sleep 60 ;;
+esac
+exit 1
 `);
   chmodSync(join(bin, 'git'), 0o755);
   return {
     env: { PATH: bin },
-    mode: (m) => writeFileSync(join(bin, 'mode'), m),
-    calls: () => (existsSync(join(bin, 'calls.log')) ? readFileSync(join(bin, 'calls.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []),
+    mode: (m) => writeFileSync(join(bin, 'mode'), `${m}\n`),
+    calls: () => (existsSync(join(bin, 'calls.log')) ? readFileSync(join(bin, 'calls.log'), 'utf8').trim().split('\n').map((l) => l.split('\t')) : []),
   };
 }
 

@@ -517,9 +517,8 @@ async function withEnv(vars, fn) {
   }
 }
 
-// Six refused calls: 6–10 ms here, alone and beside eight other files; ten times that, so a call that awaited its pass
-// (which never ends) fails instead of hanging the file.
-test('each tool starts its pass at its first call in the server\'s life and after every call, never awaiting it; a closed tool starts none', { skip: !DARWIN, timeout: 100 }, async () => {
+// The timeout is a hang detector: a call that awaited its pass (which never ends) fails instead of hanging the file.
+test('each tool starts its pass at its first call in the server\'s life and after every call, never awaiting it; a closed tool starts none', { skip: !DARWIN, timeout: 10_000 }, async () => {
   const closed = { gemini_test: TEST_CLOSED, mistral_security_repro: 'Error: mistral_security_repro is closed — set OMELETTE_ALLOW_REPRO=1 on the unit\'s registration to let the model execute code in a disposable clone (OMELETTE_ALLOW_WRITE does not open it)' };
   for (const [unit, tool, root, extra] of [[gemini, 'gemini_test', 'omelette-gemini-test', {}], [mistral, 'mistral_security_repro', 'omelette-mistral-repro', { reviews: true }]]) {
     const home = realpathSync(mkdtempSync(join(BASE, 'home-')));

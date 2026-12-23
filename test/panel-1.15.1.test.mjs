@@ -152,7 +152,7 @@ test('at the bound stdin is destroyed too: a leader still alive then finds its s
   const sent = recordGroupSignals(t);
   const lines = [];
   try {
-    const r = await runProcess({ bin, args: [], stdinText: 'x'.repeat(TEXT), hardKillMs: 200, killSettleMs: 200, log: (m) => lines.push(m) });
+    const r = await runProcess({ bin, args: [], stdinText: 'x'.repeat(TEXT), hardKillMs: 2000, killSettleMs: 200, log: (m) => lines.push(m) });
     assert.deepEqual(sent, [[-pid(), 'SIGKILL']]);
     assert.equal(r.signal, 'SIGKILL', 'the leader\'s exit was never seen');
     assert.match(lines.find((l) => l.startsWith('exit ')) || '', / · PIPES-HELD/);

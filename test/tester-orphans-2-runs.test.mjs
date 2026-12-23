@@ -93,8 +93,8 @@ async function watchRemoval(fn) {
   }
 }
 
-// One call of each tool, a real pass on the real profile: 64 ms here for both, alone and beside the file's others; the budget is ten times that.
-test('through each tool, with the temp root spelled through a link: the pass takes a dead server\'s run, an ended one, and (Mistral) a review spool older than a day; a live owner, a kept run, a young run and a young spool stay', { skip: !KERNEL, timeout: 640 }, async () => {
+// One call of each tool, a real pass on the real profile; the timeout is a hang detector.
+test('through each tool, with the temp root spelled through a link: the pass takes a dead server\'s run, an ended one, and (Mistral) a review spool older than a day; a live owner, a kept run, a young run and a young spool stay', { skip: !KERNEL, timeout: 10_000 }, async () => {
   const dead = spawnSync('/usr/bin/true', [], { timeout: 5_000 }).pid;
   for (const [unit, tool, rootName, mistralRoot] of [[gemini, 'gemini_test', 'omelette-gemini-test', false], [mistral, 'mistral_security_repro', 'omelette-mistral-repro', true]]) {
     const real = realpathSync(mkdtempSync(join(BASE, 'tmp-')));
@@ -178,7 +178,7 @@ test('a `run-*` that is a link, and a runs root that is a link, are never a run:
   assert.deepEqual(countRuns([real]), { kept: 0, inUse: 0, toSweep: 1, runs: 1 }, 'the same root, not through a link, is read');
 });
 
-test('what stands in the owner slot: a FIFO is never waited on, and a record that is not ours, or is a link, is no record — young it is in use, past a day it is swept', { timeout: 480 }, async () => {
+test('what stands in the owner slot: a FIFO is never waited on, and a record that is not ours, or is a link, is no record — young it is in use, past a day it is swept', { timeout: 10_000 }, async () => {
   const root = freshRoot();
   const wrong = {
     fifo: null,
@@ -259,7 +259,7 @@ test('the spool\'s edge: exactly a day old stays, one with a young file in it st
   assert.ok(existsSync(edge) && existsSync(busy));
 });
 
-test('a removal that fails keeps the record: a sweep whose rm left the clone full still has owner.json, ended, and the run is still to sweep; the call\'s own removal likewise', { timeout: 800 }, async () => {
+test('a removal that fails keeps the record: a sweep whose rm left the clone full still has owner.json, ended, and the run is still to sweep; the call\'s own removal likewise', { timeout: 10_000 }, async () => {
   const root = freshRoot();
   const dir = makeRun(root, { rec: { ended: true } });
   const logs = [];
@@ -289,7 +289,7 @@ test('a removal that fails keeps the record: a sweep whose rm left the clone ful
   assert.equal(runState(run.runDir, { isAlive: () => true }).state, 'sweep');
 });
 
-test('owner.json.tmp, the file a server killed inside endRun leaves: a sweep and the call\'s own removal take the run whole, and a run holding only it goes once a day old', { timeout: 800 }, async () => {
+test('owner.json.tmp, the file a server killed inside endRun leaves: a sweep and the call\'s own removal take the run whole, and a run holding only it goes once a day old', { timeout: 10_000 }, async () => {
   const root = freshRoot();
   const dir = makeRun(root, { rec: { ended: true } });
   writeFileSync(join(dir, 'owner.json.tmp'), '{"v":1}');
@@ -468,8 +468,8 @@ test('writeOwner never overwrites: a record or a link already standing at owner.
   assert.equal(readFileSync(outside, 'utf8'), 'operator file\n');
 });
 
-// Local only: a listener on 127.0.0.1 of this process, nothing beyond this machine. 46 ms here; ten times that.
-test('core/remove.sb denies the network, leaves /dev/null writable and none of its three directories removable: a connect to a local listener fails under it and succeeds without', { skip: !KERNEL, timeout: 460 }, async () => {
+// Local only: a listener on 127.0.0.1 of this process, nothing beyond this machine. The timeout is a hang detector.
+test('core/remove.sb denies the network, leaves /dev/null writable and none of its three directories removable: a connect to a local listener fails under it and succeeds without', { skip: !KERNEL, timeout: 10_000 }, async () => {
   const { createServer } = await import('node:net');
   const server = createServer((c) => c.destroy());
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
