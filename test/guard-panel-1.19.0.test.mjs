@@ -67,6 +67,29 @@ function reports(rows) {
   });
 }
 
+test('the reviewer in a linked worktree: its root and the recorded main checkout take the report, a subdirectory with no .omelette/ takes none', () => {
+  const { main, wt } = checkout();
+  const src = join(wt, 'src');
+  const deep = join(src, 'deep');
+  reports([
+    [wt, wt, 0], [wt, main, 0], [wt, src, 2],
+    [src, wt, 0], [src, main, 0], [src, src, 2], [src, deep, 2],
+    [deep, wt, 0], [deep, deep, 2], [deep, src, 2],
+  ]);
+  // It stays fenced, and one that holds an .omelette/ is a project as before.
+  answers([[src, 'echo x > a.js', FENCE], [src, `echo x > ${wt}/a.js`, FENCE], [src, 'echo x > .omelette/reports/x-review.md', FENCE]], { agent: 'omelette-reviewer' });
+  mkdirSync(join(src, '.omelette'));
+  reports([[src, src, 0], [src, wt, 0], [deep, src, 0], [deep, deep, 2]]);
+  const claimed = checkout({ recorded: false });
+  reports([[join(claimed.wt, 'src'), claimed.main, 2], [join(claimed.wt, 'src'), claimed.wt, 0], [join(claimed.wt, 'src'), join(claimed.wt, 'src'), 2]]);
+});
+
+test('the reviewer in a directory with no .omelette/ and no worktree: the directory it runs in takes the report, as before', () => {
+  const dir = fresh();
+  mkdirSync(join(dir, 'src'));
+  reports([[dir, dir, 0], [dir, join(dir, 'src'), 2], [join(dir, 'src'), join(dir, 'src'), 0]]);
+});
+
 // ─── a throwaway project under /tmp ──────────────────────────────────────────
 
 // ─── a struck ruling ─────────────────────────────────────────────────────────

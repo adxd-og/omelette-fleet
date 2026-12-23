@@ -7589,19 +7589,22 @@ function linkedWorktrees(cwd) {
 
 /**
  * The reviewer's projects from `cwd`: `fenced`, where its writes are refused — the project (projectRoot), each linked
- * worktree the cwd lies in and its main checkout — and `reports`, where its report is accepted: those (the cwd itself is
- * the project where no `.omelette/` lies at or above it). A subdirectory takes none: the `.omelette/` a report there
- * would make is a project of its own, and the fence would end at it. A main checkout that does not record the worktree is fenced and takes no
- * report: what a `.git` file claims may refuse a write, never allow one.
+ * worktree the cwd lies in and its main checkout — and `reports`, where its report is accepted: those, and the cwd itself
+ * where no `.omelette/` lies at or above it and it is in no linked worktree. A subdirectory of a worktree takes none: the
+ * `.omelette/` a report there would make is a project of its own, and the fence would end at it. A main checkout that
+ * does not record the worktree is fenced and takes no report: what a `.git` file claims may refuse a write, never allow
+ * one.
  */
 function reviewerProjects(cwd) {
   if (!reviewerCache.has(cwd)) {
     const worktrees = linkedWorktrees(cwd);
     const mains = worktrees.filter(({ main }) => main !== null);
-    const own = [projectRoot(cwd).root, ...worktrees.map(({ root }) => root)];
+    const { root, omelette } = projectRoot(cwd);
+    const trees = worktrees.map((tree) => tree.root);
+    const own = omelette || !trees.length ? [root] : [];
     reviewerCache.set(cwd, {
-      fenced: [...new Set([...own, ...mains.map(({ main }) => main)])],
-      reports: [...new Set([...own, ...mains.filter(({ recorded }) => recorded).map(({ main }) => main)])],
+      fenced: [...new Set([root, ...trees, ...mains.map(({ main }) => main)])],
+      reports: [...new Set([...own, ...trees, ...mains.filter(({ recorded }) => recorded).map(({ main }) => main)])],
     });
   }
   return reviewerCache.get(cwd);
