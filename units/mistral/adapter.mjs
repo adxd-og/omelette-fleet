@@ -705,7 +705,7 @@ async function reproOnce(ctx, { prompt, cwd, requested }) {
   let fix = null;
   let clear = null;
   try {
-    const dirtyLine = run.dirty ? `_(the clone is HEAD ${run.head}; uncommitted changes in ${cwd} were not in it)_\n\n` : '';
+    const dirtyLine = run.dirty ? `_(the clone is HEAD ${run.head}; uncommitted changes in ${printedPath(cwd)} were not in it)_\n\n` : '';
     // The model is told without the path: the work tree is not its to look for (the profile denies it, SRC).
     const dirtyPrompt = run.dirty ? `_(the clone is HEAD ${run.head}; the work tree had uncommitted changes, which are not in this clone)_\n\n` : '';
     // Vibe stands at the clone's top whatever directory the call named: both are told which it was, without the work tree's path.

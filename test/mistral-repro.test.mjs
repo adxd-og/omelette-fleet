@@ -262,6 +262,15 @@ test('the clone is HEAD only and the answer says the tree was dirty', { skip: !D
   assert.equal(s.reflog, false, 'the clone keeps no reflog, whose clone line names the work tree');
 });
 
+// The panel of 1.19.0 (Mistral, F5): the line prints the caller's path, and a repository chooses the names of its directories.
+test('the line about the dirty tree prints no control character of the directory the call named', { skip: !DARWIN }, async () => {
+  const w = world({ files: { 'a\u001b[2Jb/x.txt': 'x\n' }, uncommitted: { 'wip.txt': 'x\n' } });
+  const r = await w.repro({ cwd: join(w.work, 'a\u001b[2Jb') });
+  assert.equal(r.isError, undefined, r.text);
+  assert.ok(!r.text.includes('\u001b'), JSON.stringify(r.text.slice(0, 400)));
+  assert.match(r.text.split('\n')[0], /uncommitted changes in ".*\/a\\u001b\[2Jb" were not in it/);
+});
+
 // Debt U2: a call on a subdirectory works at the top, and says so to both; a removed link is said in the answer.
 test('repro called on a subdirectory names it to the model and in the answer, with the clone at the repository\'s top', { skip: !DARWIN }, async () => {
   const w = world({ files: { 'units/x/a.mjs': 'export {};\n' }, uncommitted: { 'wip.txt': 'x\n' } });
