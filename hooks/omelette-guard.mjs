@@ -4417,19 +4417,16 @@ const GOES_ELSEWHERE = /(?<![\w.])\.\.(?![\w.])|--work-tree|\bGIT_WORK_TREE\b|co
 /**
  * THE TOP OF THE REPOSITORY a whole-repository form of git takes (1.19.0): nothing above it is reached, so `git stash -a`
  * in a worktree under <proj>/.omelette/worktrees/ leaves the project's files (run on 2.38.1 and 2.54). The answer to «at
- * `abs`, which directory is it?»: the nearest at or above it with a `.git`, a file or a repository's directory
- * (isGitDirectory) and no link — or null,
- * where the reading stays wide: none is found; `abs` does not resolve, or by its real path lies in another repository (git
+ * `abs`, which directory is it?»: `top`, the nearest at or above it with a `.git`, a file or a repository's directory
+ * (isGitDirectory) and no link, or null; and `sure`, false where the reading stays wide, each project above read as well:
+ * none is found; `abs` does not resolve, or by its real path lies in another repository (git
  * runs behind the link); or the `command` may run git elsewhere than its words say (GOES_ELSEWHERE, RUNS_ELSEWHERE), a
  * directory change that is no `cd` to a path written out anywhere in it (MOVES_UNREAD), one the walk did not follow
  * (`followed` is false), one a function may make, and one to a full path in another repository, wherever it stands.
  */
 function repositoryTops(command) {
   const text = command.replace(/['"\\]/g, '');
-  if (GOES_ELSEWHERE.test(text) || RUNS_ELSEWHERE.test(text)) return () => null;
-  if (MOVES_UNREAD.test(command.replace(CD_READ, '').replace(/['"\\]/g, ''))) return () => null;
   const moves = /\bcd\b/.test(text);
-  if (moves && FUNCTION_DEFINED.test(text)) return () => null;
   const nearest = (from) => {
     for (let dir = from; ; dir = dirname(dir)) {
       let git;
@@ -4439,15 +4436,15 @@ function repositoryTops(command) {
     }
   };
   const targets = new Set(moves ? [...command.matchAll(CD_READ)].map(([cd]) => cd.replace(/^cd[ \t]+/, '').replace(/^(["'])(.*)\1$/, '$2')).filter(isAbsolute) : []);
-  if (targets.size > CD_DIRS_MAX) return () => null;
+  const wide = GOES_ELSEWHERE.test(text) || RUNS_ELSEWHERE.test(text) || targets.size > CD_DIRS_MAX
+    || MOVES_UNREAD.test(command.replace(CD_READ, '').replace(/['"\\]/g, '')) || (moves && FUNCTION_DEFINED.test(text));
   let tops;
   return (abs, followed) => {
-    if (moves && !followed) return null;
     const top = nearest(abs);
+    if (wide || top === null || (moves && !followed)) return { top, sure: false };
     tops ??= [...targets].map((path) => nearest(resolve(path)));
-    if (tops.some((other) => other !== top)) return null;
-    const real = top === null ? null : realOrNull(abs);
-    return real !== null && nearest(real) === realOrNull(top) ? top : null;
+    const real = tops.some((other) => other !== top) ? null : realOrNull(abs);
+    return { top, sure: real !== null && nearest(real) === realOrNull(top) };
   };
 }
 /** A `cd` to a path written out, which the walk follows; not to an option, `-` or a home. */
@@ -5931,8 +5928,9 @@ function cleanRemovals(args) {
 
 /**
  * The writes of a git command that takes away what lies under each of `pathspecs`: one it cannot place is the top of the
- * repository (`top`: true), but a glob with no magic matches under the directory git runs in alone (run on both gits), so
- * the other directories of the repository are not looked through for it ('glob').
+ * repository (`top`: true), but a glob with no magic matches under the directory git runs in alone, so the other
+ * directories of the repository are not looked through for it ('glob') — unless it is a full path or goes up by a `..`
+ * (each run on both gits).
  */
 const takenUnder = (pathspecs) => pathspecs.map((word) => (UNPLACED_PATHSPEC.test(word)
   ? { word: '.', kind: 'write', recursive: true, top: topFor(word) }
@@ -5940,7 +5938,7 @@ const takenUnder = (pathspecs) => pathspecs.map((word) => (UNPLACED_PATHSPEC.tes
 
 /** A `git clean` pathspec the guard cannot place (cleanRemovals): a magic one, which opens with `:`, or a glob, which holds one of git's glob characters `*`, `?`, `[`, `\`. */
 const UNPLACED_PATHSPEC = /^:|[*?[\\]/;
-const topFor = (word) => (word.startsWith(':') ? true : 'glob');
+const topFor = (word) => (/^[:/]|(?:^|\/)\.\.(?:\/|$)/.test(word) ? true : 'glob');
 
 /** Words the shell has read already, as the tokens gitArguments reads: each quoted whole, so that none is an expansion or a glob. */
 const asTokens = (words) => words.map((word) => ({ text: `'${word.replaceAll("'", "'\\''")}'`, separator: false }));
@@ -7348,8 +7346,8 @@ function bashTruncates(cwd, found, throwaway, topOf) {
     const firstPresent = (paths) => paths.filter((p) => rewritesCurated(cwd, p) && !spared(p)).sort()[0] ?? null;
     if (w.find !== undefined) return findReaches(cwd, base, w, spared);
     if (w.top) {
-      const top = topOf(abs, w.name !== undefined);
-      const within = (dir) => top === null || dir === top || dir.startsWith(top.endsWith(sep) ? top : top + sep);
+      const { top, sure } = topOf(abs, w.name !== undefined);
+      const within = (dir) => !sure || dir === top || dir.startsWith(top.endsWith(sep) ? top : top + sep);
       const places = [abs, ...projectRoots(abs)].filter(within);
       const under = (dirs) => curatedUnder(cwd, dirs.map((path) => ({ path, link: false })), true, spared);
       // The top last and by itself: a walk is bounded, and what the others reach is found as before.
