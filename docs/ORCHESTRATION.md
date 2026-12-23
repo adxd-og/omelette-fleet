@@ -342,9 +342,9 @@ A technique, not a rule. Before a release of several packages is planned by fres
 
 ## Spawning sub-agents: model and effort
 
-Two things decide how hard a sub-agent thinks, its model and its effort, and each can come from the agent definition or from the `Agent` call.
+Two things decide how hard a sub-agent thinks, its model and its effort. Each can come from the agent definition or from the `Agent` call; a fleet session takes both from the definition and leaves them out of the call.
 
-**The model** is set on the `Agent` call. **Effort comes from an *agent definition*** — a markdown file with YAML frontmatter, in `.claude/agents/<name>.md` for the project or `~/.claude/agents/<name>.md` for the user, the project's copy winning a name clash. The call can carry an effort of its own; a fleet session leaves it unset. Accepted values: `low`, `medium`, `high`, `xhigh`, `max`.
+**Both sit in an *agent definition*** — a markdown file with YAML frontmatter, in `.claude/agents/<name>.md` for the project or `~/.claude/agents/<name>.md` for the user, the project's copy winning a name clash. The `model:` key holds an exact id, the `effort:` key one of `low`, `medium`, `high`, `xhigh`, `max`.
 
 Effort resolves in this order (code.claude.com/docs/en/model-config, sub-agents): the **`CLAUDE_CODE_EFFORT_LEVEL` environment variable** beats every agent definition; otherwise the **`effort:` key** of the definition. A definition without the key does not simply inherit the session level (Claude Code 2.1.316–2.1.317): `CLAUDE_CODE_SUBAGENT_EFFORT` may name one, and a sub-agent on another model than the session takes that model's saved or default level. Never export either variable in a fleet session — the first would silently flatten every definition you ship — and set `effort:` in every definition.
 
