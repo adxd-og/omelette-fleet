@@ -132,6 +132,16 @@ test('the loader never runs a copy for a hash that is not the lowercase hex of i
   assert.equal(loader(file).status, 64);
 });
 
+test('the loader takes the whole event before it exits 64: one of 1 MB breaks no pipe, whatever is wrong with the copy', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-t7-pipe-')));
+  const file = join(dir, 'guard.mjs');
+  writeFileSync(file, 'process.exitCode = 0;\n');
+  for (const [path, hash] of [[file, 'ab'], [dir, 'ab'], [join(dir, 'none.mjs'), 'ab']]) {
+    const r = spawnSync(process.execPath, ['-e', VERIFY_SOURCE, path, hash], { input: 'x'.repeat(1 << 20), encoding: 'utf8', timeout: 5000, env: { PATH: process.env.PATH } });
+    assert.deepEqual([r.status, r.error?.code, r.stderr], [64, undefined, ''], path);
+  }
+});
+
 test('cwd equal to HOME: one copy, the home one (HOME is never a project), not asked twice', async () => {
   const { findGuardScript, askGuard } = await fresh();
   const f = fixture({ projName: 'home' });

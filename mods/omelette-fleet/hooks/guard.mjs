@@ -58,13 +58,15 @@ const GUARD_READ_MAX = 4 * 1024 * 1024;
  * goes through one descriptor opened read-only and non-blocking (a FIFO cannot
  * park the open) and refuses, with exit 64, an open that fails, anything that
  * does not fstat as a regular file (a FIFO, a device, a directory), a file past
- * GUARD_READ_MAX bytes, and a read that fails or comes back short.
+ * GUARD_READ_MAX bytes, and a read that fails or comes back short. It reads the
+ * event to its end before that exit: left unread, one longer than a pipe holds
+ * breaks the engine's write, and the next copy is never asked.
  * The rendered guard imports only Node's builtin modules statically and loads
  * the package's own modules by absolute file URL, which a data: module may do.
  * The word is split because the engine may refuse a module whose text holds a
  * dynamic import, and this text is node's program, not the mod's.
  */
-export const VERIFY_SOURCE = "const [f,h]=process.argv.slice(1);const fs=require('fs');let b;try{const d=fs.openSync(f,fs.constants.O_RDONLY|fs.constants.O_NONBLOCK),s=fs.fstatSync(d);if(!s.isFile()||s.size>" + GUARD_READ_MAX + ")process.exit(64);b=Buffer.alloc(s.size);if(fs.readSync(d,b,0,s.size,0)!==s.size)process.exit(64);fs.closeSync(d)}catch{process.exit(64)}if(require('crypto').createHash('sha256').update(b).digest('hex')!==h)process.exit(64);" + IMPORT + "('data:text/javascript;base64,'+b.toString('base64'))";
+export const VERIFY_SOURCE = "const [f,h]=process.argv.slice(1);const fs=require('fs');let b;try{const d=fs.openSync(f,fs.constants.O_RDONLY|fs.constants.O_NONBLOCK),s=fs.fstatSync(d);if(!s.isFile()||s.size>" + GUARD_READ_MAX + ")throw 0;b=Buffer.alloc(s.size);if(fs.readSync(d,b,0,s.size,0)!==s.size)throw 0;fs.closeSync(d)}catch{b=null}if(b&&require('crypto').createHash('sha256').update(b).digest('hex')===h)" + IMPORT + "('data:text/javascript;base64,'+b.toString('base64'));else{process.exitCode=64;process.stdin.on('error',()=>{}).resume()}";
 
 /** The rendered copy, never the package's template (`{{marker}}` on its line 1), under the project, then the user's home. */
 const SCRIPT = '.claude/hooks/omelette-guard.mjs';
