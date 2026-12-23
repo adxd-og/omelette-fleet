@@ -1555,6 +1555,8 @@ function curatedProject() {
 const BASH_CURATED = (file) => `${file} is appended to, never rewritten; to replace it on purpose, move it first`;
 const WRITE_CURATED = (file) => `${file} is appended to, never rewritten: Edit for an in-place change (the harness checks it has not moved since your read), append otherwise; to replace it on purpose, move it first`;
 
+const GIT_CURATED = (file) => `${file} is appended to, never rewritten: its uncommitted lines would be lost — use Edit, or move it first`;
+
 /** The main thread (no agent_type), a guarded role and a role nobody guards: the curated rule holds for all three. */
 const EVERY_AGENT = [undefined, 'omelette-coder', 'general-purpose'];
 /** Each row once per agent of EVERY_AGENT, the agent in front of it. */
@@ -1563,7 +1565,7 @@ const byAgent = (rows) => rows.flatMap((row) => EVERY_AGENT.map((agent) => [agen
 test('curated: a truncating Bash write to a curated file is refused for every agent, the main thread included; appends and reads pass', () => {
   const g = guard();
   const { dir } = curatedProject();
-  for (const [[agent, command, code, file], r] of fireRows(g.path, byAgent([
+  for (const [[agent, command, code, file, sentence = BASH_CURATED], r] of fireRows(g.path, byAgent([
     ['cat > .omelette/ledger-x.md', 2, '.omelette/ledger-x.md'],
     ['echo x >> .omelette/ledger-x.md', 0],
     ['tee .omelette/backlog.md', 2, '.omelette/backlog.md'],
@@ -1587,9 +1589,11 @@ test('curated: a truncating Bash write to a curated file is refused for every ag
     ['cd .omelette && cat > ledger-x.md', 2, 'ledger-x.md'],
     ['cat > .omelette/notes.md', 0],
     ['cat > .omelette/ledger-x.md.bak', 0],
+    // Since 1.19.0 git's own forms are refused by the file they name (the debt plan's T5.3).
+    ['git rm .omelette/backlog.md', 2, '.omelette/backlog.md', GIT_CURATED],
   ]), ([agent, command]) => preToolUse({ agent_type: agent, cwd: dir, tool_input: { command } }), dir)) {
     assert.equal(r.code, code, `${command} (${agent || 'main thread'}) should exit ${code}: ${r.out}${r.err}`);
-    assert.equal(r.err.trim(), code === 2 ? BASH_CURATED(file) : '', `${command} (${agent || 'main thread'})`);
+    assert.equal(r.err.trim(), code === 2 ? sentence(file) : '', `${command} (${agent || 'main thread'})`);
   }
 });
 

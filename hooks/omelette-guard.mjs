@@ -5827,6 +5827,67 @@ const takenUnder = (pathspecs) => pathspecs.map((word) => (UNPLACED_PATHSPEC.tes
 /** A `git clean` pathspec the guard cannot place (cleanRemovals): a magic one, which opens with `:`, or a glob, which holds one of git's glob characters `*`, `?`, `[`, `\`. */
 const UNPLACED_PATHSPEC = /^:|[*?[\\]/;
 
+/** Words the shell has read already, as the tokens gitArguments reads: each quoted whole, so that none is an expansion or a glob. */
+const asTokens = (words) => words.map((word) => ({ text: `'${word.replaceAll("'", "'\\''")}'`, separator: false }));
+
+/** …read by gitArguments: the options, and every word git takes for a path, those behind `--` included. */
+function pathWords(words, spec) {
+  const { options, positionals, paths } = gitArguments(asTokens(words), spec);
+  return { options, paths: paths > 0 ? positionals.concat(words.slice(-paths)) : positionals };
+}
+
+/** The options of `git stash push` and `save` (2.38.1; `--unified` and `--inter-hunk-context` are later), as gitArguments reads them. */
+const STASH_ARGUMENTS = {
+  longs: [
+    'all', 'include-untracked', 'inter-hunk-context', 'keep-index', 'message', 'patch', 'pathspec-file-nul',
+    'pathspec-from-file', 'quiet', 'staged', 'unified',
+  ],
+  valued: new Set(['inter-hunk-context', 'message', 'pathspec-from-file', 'unified']),
+  shortValued: new Set([...'mU']),
+};
+
+/**
+ * What a `git stash` with `-a`/`--all` takes out of the tree (1.19.0), read as cleanRemovals reads a `clean -x`: the
+ * ignored files go into the stash, an ignored `.omelette/` with them. `git stash -a`, `push -a` and `save -a`, in a
+ * cluster (`-qa`) or abbreviated, a `--no-all` undoing nothing (fail-closed). A push takes what its pathspecs name and,
+ * with none, the whole repository from any directory in it, where a clean starts at its own; so does a save, whose words
+ * are a message, and a push whose pathspecs are in a file.
+ */
+function stashRemovals(words) {
+  const verb = words.length === 0 || words[0].startsWith('-') ? null : words[0];
+  if (verb !== null && verb !== 'push' && verb !== 'save') return [];
+  const { options, paths } = pathWords(verb === null ? words : words.slice(1), STASH_ARGUMENTS);
+  if (!options.some((option) => option === 'a' || (option?.name === 'all' && !option.negated))) return [];
+  const whole = verb === 'save' || paths.length === 0 || options.some((option) => option?.name === 'pathspec-from-file');
+  return whole ? [{ word: '.', kind: 'write', recursive: true, top: true }] : takenUnder(paths);
+}
+
+const RM_ARGUMENTS = {
+  longs: ['cached', 'dry-run', 'force', 'ignore-unmatch', 'pathspec-file-nul', 'pathspec-from-file', 'quiet', 'sparse'],
+  valued: new Set(['pathspec-from-file']),
+  shortValued: new Set(),
+};
+const MV_ARGUMENTS = { longs: ['dry-run', 'force', 'sparse', 'verbose'], valued: new Set(), shortValued: new Set() };
+
+/**
+ * THE FILES A GIT COMMAND NAMES AND TAKES BACK (1.19.0): `checkout`, `restore` and `rm` leave the committed file,
+ * another one or none where a curated file stood, and the lines appended since the last commit are gone — the sweep
+ * leaves such lines in the register. A `git mv` onto one does the same, read as `mv` is (gitWrites); one that moves it
+ * away keeps every line, and passes as `mv` does. Each path word of the command is one, whatever git makes of it (a branch's name
+ * is no curated file's); a `restore` that moves the index alone (restoreDiscards) and an `rm --cached` leave the file.
+ * A file is read by its name alone: a directory, a `.`, a pathspec git matches itself (a quoted `'*.md'`, `:/…`) and a
+ * `--pathspec-from-file` name none.
+ */
+const NAMED_PATHS = new Map([
+  ['checkout', (words) => pathWords(words, CHECKOUT_ARGUMENTS).paths],
+  ['restore', (words) => (restoreDiscards(asTokens(words)) ? pathWords(words, RESTORE_ARGUMENTS).paths : [])],
+  ['rm', (words) => {
+    const { options, paths } = pathWords(words, RM_ARGUMENTS);
+    const cached = options.filter((option) => option?.name === 'cached');
+    return cached.length > 0 && !cached.some(({ negated }) => negated) ? [] : paths;
+  }],
+]);
+
 /**
  * The files `git archive` writes (1.17.0, spec T2.2): `-o <file>`, `-o<file>`, `--output <file>` and
  * `--output=<file>`, wherever they stand among the tree-ish and the paths, read in ONE WALK of the options as git's
@@ -5963,13 +6024,14 @@ function gluedConfigFile(word) {
  * included (`rev-parse`, `status`: nothing real is lost), and `git stash list`'s past the first `--`, which list drops
  * before it hands the rest to `git log` (run on 2.38.1 and 2.54: `git stash list -- --output=f` writes f); `git
  * archive -o` (archiveFiles); the file of `git bundle create` (bundleFile) and of a `git config -f` that writes
- * (configFile); the pathspecs of a `git clean` that reaches `.omelette/` (cleanRemovals). Past git's global options
+ * (configFile); the pathspecs of a `git clean` that reaches `.omelette/` (cleanRemovals) and of a `git stash -a`
+ * (stashRemovals), the files a `checkout`, `restore` or `rm` names (NAMED_PATHS) and what a `mv` lands on (1.19.0). Past git's global options
  * (GLOBAL_VALUED with its value, GLOBAL_FLAG, GLOBAL_NO_VALUE), each `-C <dir>` taken in turn, a file or a pathspec
  * lies relative to the last directory they name (run: `git -C sub log --output=o` writes sub/o).
  * Every write but a log-family reader's `--output` (OUTPUT_READERS) is `curatedOnly`: the reviewer's fence and the
  * touched record read what they read before 1.17.0, and a guarded role keeps the git rule's refusal (spec T2).
  */
-function gitWrites(args) {
+function gitWrites(args, intoDir) {
   let dir = '';
   const under = (next) => (dir && !isAbsolute(next) ? join(dir, next) : next);
   // A file under the last `-C`, spelled as written where that is the cwd (inDir; release fix B2): a glob word is looked
@@ -5998,6 +6060,9 @@ function gitWrites(args) {
   else if (subcommand === 'config') appendAll(files, configFile(words));
   const writes = writesOf(files.map((file) => into(file)));
   if (subcommand === 'clean') for (const removal of cleanRemovals(words)) writes.push({ ...removal, word: into(removal.word) });
+  if (subcommand === 'stash') for (const removal of stashRemovals(words)) writes.push({ ...removal, word: into(removal.word) });
+  for (const word of NAMED_PATHS.get(subcommand)?.(words) ?? []) writes.push({ word: into(word), kind: 'write', act: 'discard' });
+  if (subcommand === 'mv') for (const write of copyLikeWrites(['--', ...pathWords(words, MV_ARGUMENTS).paths.map(into)], intoDir)) writes.push({ ...write, act: 'discard' });
   if (!OUTPUT_READERS.includes(subcommand)) for (const write of writes) write.curatedOnly = true;
   return writes;
 }

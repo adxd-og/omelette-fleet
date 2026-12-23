@@ -23,6 +23,8 @@ const PKG_RE = PKG_VERSION.replace(/\./g, '\\.');
 const BASH_CURATED = (file) => `${file} is appended to, never rewritten; to replace it on purpose, move it first`;
 const WRITE_CURATED = (file) => `${file} is appended to, never rewritten: Edit for an in-place change (the harness checks it has not moved since your read), append otherwise; to replace it on purpose, move it first`;
 
+const GIT_CURATED = (file) => `${file} is appended to, never rewritten: its uncommitted lines would be lost — use Edit, or move it first`;
+
 /** The main thread (no agent_type), a guarded role and a role nobody guards. */
 const EVERY_AGENT = [undefined, 'omelette-coder', 'general-purpose'];
 
@@ -111,7 +113,7 @@ test('curated: appends, reads, moving away, copying from, names that merely cont
     `echo x > /tmp/zz-out; echo y >> ${L}`, `tee /tmp/zz-out >> ${B}`, `cat > notes.md && echo y >> ${B}`,
     `echo x >> ${B}`, `echo x &>> ${B}`, `echo x 2>> ${B}`, `echo x >> ${L}`, `tee --append ${B}`, `tee -a ${B} .omelette/notes.md`, `echo x | tee -a ${B}`,
     `cat ${B}`, `sed -n p ${B}`, `sed s/a/b/ ${B}`, `sed -i s/a/b/ other.md`, `perl -ne print ${B}`, `perl -e 1 ${B}`, `sort ${B} -o out`, `sort ${B}`,
-    `mv ${B} /tmp/x`, `mv ${L} .omelette/archive/`, `cp ${B} ${B}.bak`, `cp ${B} /tmp/x`, `git mv ${B} y`, `git mv x ${B}`,
+    `mv ${B} /tmp/x`, `mv ${L} .omelette/archive/`, `cp ${B} ${B}.bak`, `cp ${B} /tmp/x`, `git mv ${B} y`, `git mv ${L} .omelette/archive/`,
     `cat > ${B}.bak`, `cat > ${L}.bak`, 'cat > .omelette/notes.md', 'cat > .omelette/ledger-a/b.md', 'cat > .omelette/sub/ledger-a.md', 'cat > .omelette/archive/ledger-a.md',
     'cat > backlog.md', 'cat > sub/.omelette/backlog.md', 'cat > docs/notes.md', 'echo x 2>/dev/null', 'echo x >&2', 'echo x 2>&1',
     // An expansion the guard does not perform is not a known path.
@@ -276,6 +278,40 @@ test("curated: BSD sed's -I rewrites as -i does, for every caller and for the re
   const g = guard();
   assert.equal(fire(g, bashEvent(dir, `sed -I '' s/a/b/ ${B}`, 'omelette-coder'), dir).code, 2);
   assert.match(fire(g, bashEvent(dir, "sed -I '' s/a/b/ outside.md", 'omelette-reviewer'), dir).err, /^omelette-reviewer writes nothing but /);
+});
+
+test("curated: a stash of the ignored files takes .omelette/ with it, as git clean -fdx does (the debt plan's T5.2)", () => {
+  const dir = project();
+  const B = '.omelette/backlog.md';
+  rows(dir, [
+    ['git stash -a', B], ['git stash --all', B], ['git stash push -a', B], ['git stash save -a wip on x', B],
+    ['git stash -qa', B], ['git stash push --al -m x', B], ['git -C sub stash -a', B], // the whole repository, from anywhere in it
+    ['git stash push -a .', B], ['git stash push -a -- .omelette', B], ["git stash push -a -- ':/'", B], ['git stash push -a --pathspec-from-file=list', B],
+    ['git stash'], ['git stash -u'], ['git stash push -m -a'], ['git stash push -ma'], ['git stash push -a -- docs/x sub'], ['git stash list'], ['git stash show -a'],
+  ], BASH_CURATED);
+  const bare = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-curated2-')));
+  rows(bare, [['git stash -a']], BASH_CURATED);
+});
+
+test("curated: git checkout, restore and rm are refused by the curated file they name, a git mv by the one it lands on; a directory or the index alone passes (the debt plan's T5.3)", () => {
+  const dir = project();
+  const B = '.omelette/backlog.md';
+  const D = 'docs/DECISIONS.md';
+  rows(dir, [
+    [`git checkout -- ${B}`, B], [`git checkout HEAD -- ${D}`, D], [`git checkout HEAD ${D}`, D], [`git checkout ${D}`, D], [`git checkout --ours ${D}`, D],
+    [`git restore ${D}`, D], [`git restore -s HEAD ${D}`, D], [`git restore -SW ${D}`, D], [`git restore --staged --worktree -- ${D}`, D],
+    [`git rm ${D}`, D], [`git rm -f -- ${D}`, D], [`git rm --cached --no-cached ${D}`, D],
+    [`git mv -f x ${B}`, B], ['git mv -f src/backlog.md .omelette', B], ['git -C docs mv -f y DECISIONS.md', D],
+    ['git -C docs checkout -- DECISIONS.md', D], ['cd docs && git restore DECISIONS.md', 'DECISIONS.md'], ['git restore docs/*.md', D],
+    [`echo ${D} | xargs git rm`, D], ["find docs -name '*.md' -exec git restore {} +", D],
+    [`git restore --staged ${D}`], [`git restore -S -- ${D}`], [`git rm --cached ${D}`], [`git rm -r --cached .omelette docs`],
+    ['git checkout .'], ['git checkout -- .omelette docs'], ['git restore .'], ['git rm -r docs'], ['git mv docs papers'],
+    ['git checkout main'], [`git checkout -b ${D}`], ['git checkout -- .omelette/ledger-new.md docs/OTHER.md'], [`git diff ${D}`], [`git add ${D}`],
+  ], GIT_CURATED);
+  // A role keeps the git rule's own sentence where that rule refuses, and gets this one where it does not.
+  const g = guard();
+  assert.match(fire(g, bashEvent(dir, `git checkout -- ${D}`, 'omelette-coder'), dir).err, /never discards work in the tree/);
+  assert.equal(fire(g, bashEvent(dir, `git rm ${D}`, 'omelette-coder'), dir).err, `${GIT_CURATED(D)}\n`);
 });
 
 test("curated: a project under the temp directory or the event's scratchpad may be deleted from a project elsewhere, and only deleted (the debt plan's T5.4)", () => {
