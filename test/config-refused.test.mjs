@@ -285,6 +285,11 @@ test('an OMELETTE_HOME that is not an absolute path is refused by name everywher
     assert.notEqual(cli(p, ['set', 'codex.timeoutS=700'], o).code, 0);
     assert.equal(cli(p, ['install', '--rules'], o).code, 1);
     assert.deepEqual(readdirSync(p.proj), [], home);
+    for (const args of [['results'], ['results', 'codex', '--stats'], ['results', '20260908T142501Z-19312-1']]) {
+      const r = cli(p, args, o);
+      assert.deepEqual([r.code, r.out], [1, ''], args.join(' '));
+      assert.match(r.err, /^omelette-fleet results: OMELETTE_HOME is .*not an absolute path.* — there is no spool to read\n$/);
+    }
     const { ran, env } = registerFakeCodex(p);
     const d = cli(p, ['doctor', '--probe-sandbox'], { env: { ...env, ...o.env } });
     assert.equal(d.code, 1, d.out);
@@ -457,23 +462,42 @@ test('set writes through a symlink, relative links and a chain included, and lea
   assert.deepEqual(readdirSync(dotfiles).sort(), ['current.json', 'fleet.json'], 'no temporary file is left');
 });
 
-test('set through a link whose target does not exist yet creates the target, and says why when it cannot', { skip: !posix && 'POSIX symlinks' }, () => {
+test('set through a link in a home that is a link writes the target, and is refused once the target is gone', { skip: !posix && 'POSIX symlinks' }, () => {
   const p = setup();
   // The fleet home itself is a link: the config link's `..` starts from the real directory, not from the spelling.
   const home = join(p.dir, 'dotfiles', 'omelette');
   mkdirSync(home, { recursive: true });
   symlinkSync(home, join(p.dir, 'home'));
   symlinkSync(join('..', 'fleet.json'), join(home, 'fleet.config.json'));
+  const target = join(p.dir, 'dotfiles', 'fleet.json');
+  writeFileSync(target, '{}');
   const env = { OMELETTE_HOME: join(p.dir, 'home') };
   const r = cli(p, ['set', 'codex.timeoutS=900'], { env });
   assert.equal(r.code, 0, r.err);
   assert.equal(lstatSync(join(home, 'fleet.config.json')).isSymbolicLink(), true);
-  assert.equal(JSON.parse(readFileSync(join(p.dir, 'dotfiles', 'fleet.json'), 'utf8')).units.codex.timeoutS, 900);
+  assert.equal(JSON.parse(readFileSync(target, 'utf8')).units.codex.timeoutS, 900);
 
-  const q = setup();
-  symlinkSync(join(q.dir, 'gone', 'fleet.json'), q.file);
-  const failed = cli(q, ['set', 'codex.timeoutS=900']);
-  assert.equal(failed.code, 1);
-  assert.match(failed.err, /^omelette-fleet set: [^\n]*gone[^\n]*\n$/, 'one line, no stack');
-  assert.equal(lstatSync(q.file).isSymbolicLink(), true);
+  rmSync(target);
+  const refused = cli(p, ['set', 'codex.timeoutS=900'], { env });
+  assert.equal(refused.code, 1);
+  assert.match(refused.err, /a symbolic link to [^\n]*fleet\.json, which does not exist/);
+  assert.equal(existsSync(target), false);
+});
+
+test('set on a config that cannot be read says the one sentence and writes nothing, under a relative OMELETTE_HOME too', { skip: !posix && 'POSIX links' }, () => {
+  for (const [what, plant] of [
+    ['unparsable', (p) => writeFileSync(p.file, BROKEN)],
+    ['a dangling link', (p) => symlinkSync(join(p.dir, 'gone.json'), p.file)],
+    ['a dangling home', (p) => { const home = join(p.dir, 'home'); symlinkSync(join(p.dir, 'gone'), home); return { OMELETTE_HOME: home }; }],
+    ['a relative home', (p) => { mkdirSync(join(p.proj, 'rel')); writeFileSync(join(p.proj, 'rel', 'fleet.config.json'), GOOD); return { OMELETTE_HOME: 'rel' }; }],
+  ]) {
+    const p = setup();
+    const o = { env: plant(p) || {} };
+    const before = tree(p.dir);
+    const r = cli(p, ['set', 'codex.timeoutS=700'], o);
+    assert.equal(r.code, 1, what);
+    assert.equal(r.out, '', what);
+    assert.equal(r.err, `omelette-fleet set: ${refusalOf(p, o)}\nomelette-fleet set: nothing was written\n`, what);
+    assert.deepEqual(tree(p.dir), before, what);
+  }
 });

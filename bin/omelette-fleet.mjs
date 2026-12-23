@@ -4592,7 +4592,7 @@ function cmdSet(argv) {
     if (parts.length !== 2 || parts.some((p) => !p)) { errors.push(`"${a}" is not ${SET_SHAPE}`); continue; }
     const name = parts[0].toLowerCase();
     const key = parts[1];
-    if (!Object.hasOwn(UNITS, name)) { errors.push(`unknown unit "${name}" — known units: ${UNIT_ORDER.join(', ')}`); continue; }
+    if (!isUnit(name)) { errors.push(`unknown unit "${name}" — known units: ${UNIT_ORDER.join(', ')}`); continue; }
     const schema = schemaFor(name);
     if (!Object.hasOwn(schema, key)) { errors.push(`unknown key "${key}" for unit "${name}" — known keys: ${Object.keys(schema).join(', ')}`); continue; }
     const c = coerce(schema[key], raw);
@@ -4606,9 +4606,17 @@ function cmdSet(argv) {
       errors.push(`invalid value for ${name}.effort: ${JSON.stringify(raw)} — expected one of the catalog's effort levels: ${efforts.join(' | ')}`);
       continue;
     }
+    // gemini_test refuses every call on a testModel its catalog does not list, and on a Claude id; an unlisted `model` is only ignored (the note below).
+    const { catalog } = UNITS[name];
+    const testIds = catalog.ids.filter((id) => (catalog.find(id) || {}).family !== 'claude');
+    if (key === 'testModel' && testIds.length && (!catalog.isAllowedModel(c.value) || (catalog.find(c.value) || {}).family === 'claude')) {
+      errors.push(`invalid value for ${name}.testModel: ${visible(JSON.stringify(raw))} — expected one of the catalog's Gemini models: ${testIds.join(' | ')}`);
+      continue;
+    }
     assignments.push({ name, key, value: c.value });
   }
   if (errors.length) { errors.forEach((e) => err(`omelette-fleet set: ${e}`)); return 1; }
+  if (refuseOverConfig('set', 'nothing was written')) return 1;
 
   const file = readConfigRaw();
   if (file.config === null) {
@@ -4696,11 +4704,20 @@ function cmdSet(argv) {
   try { written = writeFleetConfig(next); }
   catch (e) { err(`omelette-fleet set: ${(e && e.message) || e}`); return 1; }
 
+  const rerender = (key) => `  note: \`omelette-fleet rules\` re-renders the rules file with the new ${key}.`;
   for (const a of assignments) {
     const cfg = before.get(a.name);
     out(`${a.name}.${a.key}  ${fmtValue(cfg.values[a.key])} [${cfg.sources[a.key]}] → ${fmtValue(a.value)} [file]`);
     if (cfg.sources[a.key].startsWith('env:')) {
       out(`  note: ${cfg.sources[a.key].slice(4)} is set in this environment and still wins over the file.`);
+    }
+    // The definitions, the guard and the rules file on disk were rendered from
+    // the OLD value: until they are re-rendered, the config and what the session
+    // reads disagree. A unit's `enabled` is in the rules file's routing table.
+    if (a.key === 'enabled') out(rerender(`${a.name}.enabled`));
+    const { catalog } = UNITS[a.name];
+    if (a.key === 'model' && a.value && catalog.ids.length && !catalog.isAllowedModel(a.value)) {
+      out(`  note: ${visible(a.value)} is not in the catalog's list: ${a.name} calls will ignore it.`);
     }
     if (a.key === 'mode' && a.value !== 'read-only') {
       out(`  note: mode=${a.value} takes effect ONLY when the MCP server's environment sets`);
@@ -4713,36 +4730,22 @@ function cmdSet(argv) {
   for (const a of agentAssignments) {
     out(`agents.${a.role}.${a.key}  ${fmtValue(beforeAgents[a.role][a.key])} [${beforeAgents.sources[a.role][a.key]}] → ${fmtValue(a.value)} [file]`);
   }
-  // The definitions on disk were rendered from the OLD value: until they are
-  // re-rendered, the config and what the session reads disagree.
   if (agentAssignments.length) out('  note: `omelette-fleet rules --agents` re-renders the definitions with the new value.');
   for (const a of handoffAssignments) {
     out(`handoff.${a.key}  ${fmtValue(beforeHandoff[a.key])} [${beforeHandoff.sources[a.key]}] → ${fmtValue(a.value)} [file]`);
   }
-  // The guard on disk was rendered from the OLD value: until it is re-rendered,
-  // the config and the hook that is actually running disagree — and `doctor`
-  // reports the hook's value, not this one.
+  // `doctor` reports the value of the guard on disk, not this one.
   if (handoffAssignments.length) out('  note: `omelette-fleet rules --hooks` re-renders the guard with the new value.');
   for (const a of workflowAssignments) {
     out(`workflow.${a.key}  ${fmtValue(beforeWorkflow[a.key])} [${beforeWorkflow.sources[a.key]}] → ${fmtValue(a.value)} [file]`);
-  }
-  // The rules file on disk was rendered from the OLD value: until it is written
-  // again, the sentence the session reads is the other one — and so is the
-  // routing table, which drops a unit switched off by its `enabled`. One note
-  // for both.
-  if (workflowAssignments.length || assignments.some((a) => a.key === 'enabled')) {
-    out('  note: `omelette-fleet rules` re-renders the rules file with the new value.');
+    out(rerender(`workflow.${a.key}`));
   }
   for (const a of hygieneAssignments) {
     out(`hygiene.${a.key}  ${fmtValue(beforeHygiene[a.key])} [${beforeHygiene.sources[a.key]}] → ${fmtValue(a.value)} [file]`);
   }
   for (const a of fleetAssignments) {
     out(`${a.key}  ${fmtValue(beforeFleet[a.key])} [${beforeFleet.sources[a.key]}] → ${fmtValue(a.value)} [file]`);
-  }
-  // The same shape of trap as the two blocks above, one step earlier: the
-  // servers that are running read `contract` when they STARTED.
-  if (fleetAssignments.some((a) => a.key === 'contract')) {
-    out('  note: a unit server reads `contract` when it STARTS — restart Claude Code (or just the MCP servers) for it to reach `initialize`.');
+    if (a.key === 'contract') out('  note: a unit server reads `contract` when it STARTS — restart Claude Code (or just the MCP servers) for it to reach `initialize`.');
   }
   out();
   out(`wrote ${written}`);
@@ -4940,7 +4943,7 @@ function cmdResults(argv) {
   const idOnly = positional.length === 1 && isValidResultId(positional[0]);
   const [name, id] = idOnly ? [undefined, positional[0]] : positional;
   if (positional.length > 2) errors.push(`unexpected argument: ${visible(positional[2])}`);
-  if (name !== undefined && !UNITS[name]) {
+  if (name !== undefined && !isUnit(name)) {
     errors.push(`unknown unit "${visible(name)}" — known units: ${UNIT_ORDER.join(', ')} (usage: omelette-fleet results [<unit>] [<id>] [--path] [--stats [--since <when>]])`);
   }
   // The id is validated before any path is built, here as in the tool.
@@ -4964,6 +4967,9 @@ function cmdResults(argv) {
     }
   }
   if (errors.length) { errors.forEach((e) => err(`omelette-fleet results: ${e}`)); return 1; }
+  // A relative one would list what lies under that name in this directory: a repository's own files, as answers of the units.
+  const noHome = homeError();
+  if (noHome) { err(`omelette-fleet results: ${noHome} — there is no spool to read`); return 1; }
 
   if (flags.stats) return statsReport(name, sinceMs);
 

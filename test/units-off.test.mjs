@@ -217,12 +217,12 @@ test('`enabled` as the config schema reads it: the true/false words count, any o
   }
 });
 
-test('set <unit>.enabled says once that `rules` re-renders the rules file, also beside a workflow key; another unit key says nothing of it', () => {
-  const NOTE = '  note: `omelette-fleet rules` re-renders the rules file with the new value.';
-  const notes = (r) => { assert.equal(r.code, 0, r.err); return r.out.split('\n').filter((l) => l === NOTE); };
+test('set <unit>.enabled says that `rules` re-renders the rules file and names the key, as a workflow key beside it does; another unit key says nothing of it', () => {
+  const note = (key) => `  note: \`omelette-fleet rules\` re-renders the rules file with the new ${key}.`;
+  const notes = (r) => { assert.equal(r.code, 0, r.err); return r.out.split('\n').filter((l) => l.includes('re-renders the rules file')).sort(); };
   const p = setup();
-  assert.deepEqual(notes(cli(p, ['set', 'codex.enabled=false'])), [NOTE]);
-  assert.deepEqual(notes(cli(p, ['set', 'grok.enabled=false', 'workflow.push=session', 'codex.enabled=true'])), [NOTE]);
+  assert.deepEqual(notes(cli(p, ['set', 'codex.enabled=false'])), [note('codex.enabled')]);
+  assert.deepEqual(notes(cli(p, ['set', 'grok.enabled=false', 'workflow.push=session', 'codex.enabled=true'])), ['codex.enabled', 'grok.enabled', 'workflow.push'].map(note));
   assert.deepEqual(notes(cli(p, ['set', 'codex.timeoutS=300'])), []);
 });
 

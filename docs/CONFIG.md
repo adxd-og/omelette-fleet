@@ -642,11 +642,12 @@ An invalid value does not poison the key — it warns and falls through to the n
 | A two-part path with `handoff`, `workflow` or `hygiene` in front | `omelette-fleet set handoff.enabled=false`, `omelette-fleet set workflow.merge=pr`, `omelette-fleet set hygiene.reportsKeepDays=0` | The [handoff](#handoff-settings), [workflow](#workflow-settings) or [hygiene](#hygiene-settings) block | `rules --hooks` (handoff), `rules` (workflow), the next sweep (hygiene: nothing to re-render) |
 | A bare `key=value` with no dot at all | `omelette-fleet set contract=short` | A [fleet-wide key](#top-level-settings) | The next server start (`contract`; `updateCheck` also on the next `doctor` or `update`) |
 
-`agents`, `handoff`, `workflow` and `hygiene` are the only words accepted in the first position that are not unit names, and the only bare keys accepted are `contract` and `updateCheck`. Three refusals:
+`agents`, `handoff`, `workflow` and `hygiene` are the only words accepted in the first position that are not unit names, and the only bare keys accepted are `contract` and `updateCheck`. Four refusals:
 
 - A name that is not declared in the schema is refused whatever it is, an inherited one (`constructor`, `toString`) included.
 - An `effort` the unit's catalog does not list is refused with the list, as a call refuses it: codex takes `low`…`ultra`, grok `low`…`xhigh`, mistral `low`…`max` (`low | medium | high | max`), and gemini, whose catalog declares no levels, any string; an empty value (`set <unit>.effort=`) writes an empty string, which the runtime reads as unset — `show` prints `(unset) file`. A value written by hand (a 1.6.0 config may hold `none`) is marked by `show` and `doctor` — `effort  none  file — not in the catalog's list: ignored at call time, the model's pairing applies` (grok: the vendor default applies).
-- It refuses to touch a file it cannot merge into — one that is not valid JSON, or whose `units` / `agents` / `handoff` / `workflow` / `hygiene` (or the `units.<unit>` / `agents.<agent>` it would edit) is something other than an object — because writing there would delete what is present rather than edit it. Fix those by hand.
+- A `gemini.testModel` the catalog does not list is refused with the list, as `gemini_test` refuses every call on it. A `<unit>.model` it does not list is written, with a note that calls will ignore it.
+- It refuses to touch a file it cannot merge into — a broken one ([Live reload](#live-reload)), a relative `OMELETTE_HOME` or a link whose end does not exist included, or one whose `units` / `agents` / `handoff` / `workflow` / `hygiene` (or the `units.<unit>` / `agents.<agent>` it would edit) is something other than an object — because writing there would delete what is present rather than edit it. Fix those by hand.
 
 On success it prints the before/after with sources:
 

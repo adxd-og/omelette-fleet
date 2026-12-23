@@ -16,7 +16,6 @@ import { fileURLToPath } from 'node:url';
 const BIN = join(dirname(dirname(fileURLToPath(import.meta.url))), 'bin', 'omelette-fleet.mjs');
 
 const NOT_RERENDERED = 'config; rules not re-rendered — run rules';
-const NOTE = '  note: `omelette-fleet rules` re-renders the rules file with the new value.';
 
 /** A temp fleet home with a project inside it; HOME is the home, so the global file is <dir>/.claude/rules. */
 function setup(config) {
@@ -105,16 +104,16 @@ test('set --help names a unit\'s `enabled` among what `omelette-fleet rules` re-
   assert.match(help, /`enabled` on the next `omelette-fleet rules`, which re-render/);
 });
 
-test('set: the note comes once however many `enabled` and `workflow` keys the call carries, and not when the call is refused', () => {
+test('set: the rules note comes once for each `enabled` and `workflow` key the call carries, naming it, and not when the call is refused', () => {
   const p = setup({ version: 1 });
-  const notes = (r) => r.out.split('\n').filter((l) => l === NOTE);
+  const notes = (r) => [...r.out.matchAll(/^  note: `omelette-fleet rules` re-renders the rules file with the new (\S+)\.$/gm)].map((m) => m[1]).sort();
   const r = cli(p, ['set', 'codex.enabled=false', 'grok.enabled=false', 'workflow.merge=pr', 'workflow.push=session']);
   assert.equal(r.code, 0, r.err);
-  assert.deepEqual(notes(r), [NOTE]);
-  // `enabled` set beside an agents key and a hygiene key: still the one rules note, and the `--agents` note stays its own.
+  assert.deepEqual(notes(r), ['codex.enabled', 'grok.enabled', 'workflow.merge', 'workflow.push']);
+  // `enabled` set beside an agents key and a hygiene key: still one rules note, and the `--agents` note stays its own.
   const s = cli(p, ['set', 'gemini.enabled=true', 'agents.tester.maxTurns=40']);
   assert.equal(s.code, 0, s.err);
-  assert.deepEqual(notes(s), [NOTE]);
+  assert.deepEqual(notes(s), ['gemini.enabled']);
   assert.ok(s.out.includes('`omelette-fleet rules --agents` re-renders the definitions'), s.out);
   // A refused value writes nothing and says nothing of re-rendering.
   const bad = cli(p, ['set', 'codex.enabled=maybe']);

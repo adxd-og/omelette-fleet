@@ -3217,7 +3217,7 @@ test('set workflow.merge edits the top-level block, show prints it, and a bad va
   const s = cli(['set', 'workflow.merge=pr'], { dir });
   assert.equal(s.code, 0, s.err);
   assert.match(s.out, /workflow\.merge\s+session \[default\] → pr \[file\]/);
-  assert.match(s.out, /note: `omelette-fleet rules` re-renders the rules file with the new value\./,
+  assert.match(s.out, /note: `omelette-fleet rules` re-renders the rules file with the new workflow\.merge\./,
     'a changed policy is only in the rules file after a re-render');
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'fleet.config.json'), 'utf8')).workflow, { merge: 'pr' });
 
@@ -3541,7 +3541,7 @@ test('install: a dangling link where fleet.config.json should be is refused, nev
     symlinkSync(victim, join(dir, 'fleet.config.json'));
     const r = cli(['install', '--units', 'codex'], { dir, env: { PATH: join(dir, 'empty'), CODEX_BIN: fake } });
     assert.equal(r.code, 1, r.out + r.err);
-    assert.match(r.out, /^config {2}FAILED to write .*fleet\.config\.json: EEXIST/m, r.out);
+    assert.match(r.err, /fleet\.config\.json: a symbolic link to .*install\.txt, which does not exist/);
     assert.equal(existsSync(victim), false, 'the link was followed and its target created');
     assert.equal(lstatSync(join(dir, 'fleet.config.json')).isSymbolicLink(), true);
   });
@@ -3733,6 +3733,21 @@ test('a name an object inherits is an unknown unit or command: the usual error, 
   assert.equal(cli(['help', 'set'], { dir }).out, cli(['set', '--help'], { dir }).out);
 });
 
+test('set: each note stands under the line it is about, and a re-render note names the key', () => {
+  const dir = home();
+  const r = cli(['set', 'contract=short', 'updateCheck=false', 'gemini.enabled=false', 'gemini.timeoutS=900', 'workflow.merge=pr', 'workflow.push=session'], { dir });
+  assert.equal(r.code, 0, r.err);
+  const lines = r.out.split('\n');
+  const notes = lines.flatMap((l, i) => (l.startsWith('  note: ') ? [[lines[i - 1].split(' ')[0], l]] : []));
+  assert.deepEqual(notes, [
+    ['gemini.enabled', '  note: `omelette-fleet rules` re-renders the rules file with the new gemini.enabled.'],
+    ['workflow.merge', '  note: `omelette-fleet rules` re-renders the rules file with the new workflow.merge.'],
+    ['workflow.push', '  note: `omelette-fleet rules` re-renders the rules file with the new workflow.push.'],
+    ['contract', '  note: a unit server reads `contract` when it STARTS — restart Claude Code (or just the MCP servers) for it to reach `initialize`.'],
+  ]);
+});
+
+/** A package root at `version`, and an env in which the release check runs `answer`, a JS statement, and no request leaves. */
 function npmRoot(version, answer) {
   const root = mkdtempSync(join(tmpdir(), 'omelette-npm-'));
   writePkg(root, version);

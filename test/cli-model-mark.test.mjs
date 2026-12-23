@@ -8,7 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,4 +50,29 @@ test('show gemini: no configured model carries no mark', () => {
 test('show codex: a stale id carries the same unit-neutral mark', () => {
   const row = modelRow('codex', { codex: { model: 'gpt-0-nope' } });
   assert.ok(row.endsWith(MARK), row);
+});
+
+test('set: a model outside the catalog is written with the note under its line, gemini.testModel outside it is refused', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'omelette-model-set-'));
+  const file = join(dir, 'fleet.config.json');
+  const set = (...args) => {
+    const r = spawnSync(process.execPath, [BIN, 'set', ...args], {
+      cwd: dir, encoding: 'utf8', timeout: 5000, env: { PATH: process.env.PATH, HOME: dir, OMELETTE_HOME: dir, OMELETTE_UPDATE_CHECK: '0' },
+    });
+    return { code: r.status, err: r.stderr, lines: r.stdout.split('\n') };
+  };
+  for (const args of [['gemini.testModel=Gemini 0 Nope'], ['gemini.testModel='], ['gemini.testModel=Claude Opus 5.5 (High)'], ['gemini.testModel=nope', 'codex.timeoutS=900']]) {
+    const refused = set(...args);
+    assert.equal(refused.code, 1, args.join(' '));
+    assert.match(refused.err, /invalid value for gemini\.testModel: ".*" — expected one of the catalog's Gemini models: (?!.*Claude).*Gemini 4 Neon \(High\)/);
+    assert.equal(existsSync(file), false, args.join(' '));
+  }
+  const r = set('codex.model=gpt-0-nope', 'codex.timeoutS=900', 'grok.model=');
+  assert.equal(r.code, 0, r.err);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).units.codex.model, 'gpt-0-nope');
+  assert.deepEqual(r.lines.flatMap((l, i) => (l.startsWith('  note: ') ? [[r.lines[i - 1].split(' ')[0], l]] : [])),
+    [['codex.model', "  note: gpt-0-nope is not in the catalog's list: codex calls will ignore it."]]);
+  const known = set('gemini.testModel=Gemini 4 Neon (High)', 'gemini.model=Gemini Helium (High)');
+  assert.equal(known.code, 0, known.err);
+  assert.equal(known.lines.some((l) => l.includes('note:')), false);
 });
