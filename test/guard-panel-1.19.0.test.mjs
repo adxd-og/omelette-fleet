@@ -160,6 +160,82 @@ function nested(at, { file = false } = {}) {
   return { outer, inner };
 }
 
+test('a form of git that takes the whole repository reaches nothing above its top, and all below it, from a subdirectory too', () => {
+  for (const { outer, inner } of [nested('inner'), nested('.omelette/worktrees/w', { file: true })]) {
+    const from = [inner, join(inner, 'src')];
+    const forms = [...WHOLE, "git clean -fdx '*.md'", `git -C ${inner} stash -a`, `cd ${inner} && git stash -a`, `(cd ${inner}/src; git clean -xf :/)`];
+    answers(from.flatMap((cwd) => forms.map((command) => [cwd, command])));
+    answers([[outer, `git -C ${inner} stash -a`], [outer, `cd ${inner} && git clean -fdx :/`]]);
+    // The outer repository's own top and a subdirectory of it.
+    answers([outer, join(outer, 'src')].flatMap((cwd) => WHOLE.map((command) => [cwd, command, BASH_CURATED('.omelette/backlog.md')])));
+    // A curated file in the inner repository: beside the subdirectory, then at the top.
+    const beside = backlog(join(inner, 'lib'));
+    const named = (file) => (cwd, command) => [cwd, command, BASH_CURATED(file)];
+    answers(from.flatMap((cwd) => WHOLE.map((command) => named(beside.slice(outer.length + 1))(cwd, command))));
+    rmSync(join(inner, 'lib'), { recursive: true });
+    backlog(inner);
+    answers(from.flatMap((cwd) => WHOLE.map((command) => named('.omelette/backlog.md')(cwd, command))));
+  }
+});
+
+test('a glob pathspec takes what lies under the directory git runs in: a curated file beside it is out of its reach, below it is not', () => {
+  const { outer } = nested('inner');
+  rmSync(join(outer, '.omelette'), { recursive: true });
+  const [a, b] = ['pkg-a', 'pkg-b'].map((name) => join(outer, name));
+  mkdirSync(a);
+  backlog(b);
+  const globs = ["git clean -fdx '*.log'", "git clean -fdx -- 'build*'", "git stash push -a -- '*.log'", "echo '*.log' | xargs git clean -fdx"];
+  answers(globs.map((command) => [a, command]));
+  answers([[a, "git clean -fdx ':/*.log'", BASH_CURATED(join(b, '.omelette', 'backlog.md'))]]);
+  answers(globs.map((command) => [b, command, BASH_CURATED('.omelette/backlog.md')]));
+});
+
+test('a form of git that takes the whole repository is read as before where git may run elsewhere than the words say, or no .git is found', () => {
+  const { outer, inner } = nested('inner');
+  symlinkSync(join(outer, 'src'), join(inner, 'lnk')); // git -C lnk runs in the outer repository
+  const file = '.omelette/backlog.md';
+  answers([
+    'git -C lnk stash -a', 'git -C lnk/.. stash -a', 'git -C .. clean -fdx :/', `git -C ${outer} stash -a`,
+    `git --work-tree=${outer} clean -fdx :/`, `git "--work-tree" ${outer} clean -fdx :/`, `GIT_WORK_TREE=${outer} git clean -fdx :/`, `git -c core.worktree=${outer} clean -fdx :/`,
+    `env -C ${outer} git stash -a`, `env --chdir=${outer} git clean -fdx :/`, `find ${outer} -maxdepth 1 -name src -execdir git stash -a ';'`,
+    'rm -rf .git && git clean -fdx :/', `eval cd ${outer}; git stash -a`, `echo :/ | xargs -I{} git -C ${outer} clean -fdx {}`,
+  ].map((command) => [inner, command, BASH_CURATED(file)]));
+  // A change of directory that is no `cd` to a path written out, anywhere in the command: the first form is read wide too.
+  answers([`cd ${inner} && git stash -a && cd - && git stash -a`, `cd . && git stash -a; popd; git clean -fdx :/`, `cd . && . ./env.sh; git stash -a`, `CDPATH=${outer} cd src; git stash -a`]
+    .map((command) => [inner, command, BASH_CURATED('backlog.md')]));
+  answers(['source env.sh; git clean -fdx :/', '. ./env.sh && git stash -a'].map((command) => [inner, command, BASH_CURATED(file)]));
+  answers([`cd ${outer} && git stash -a`, `cd ${outer}/src && git clean -fdx :/`, `case x in x) cd ${outer};; esac; git stash -a`].map((command) => [inner, command, BASH_CURATED('backlog.md')]));
+  // A link named .git is none that is counted, nor is a cwd that is a link into another repository.
+  const linked = join(outer, 'linked');
+  mkdirSync(linked);
+  symlinkSync(join(inner, '.git'), join(linked, '.git'));
+  symlinkSync(join(outer, 'src'), join(inner, 'cwd'));
+  answers([linked, join(inner, 'cwd')].flatMap((cwd) => WHOLE.map((command) => [cwd, command, BASH_CURATED(file)])));
+  // A repository whose config or `commondir` may give it another top.
+  const config = join(inner, '.git', 'config');
+  put(config, '[core]\n\tworktree = ../..\n');
+  answers(WHOLE.map((command) => [inner, command, BASH_CURATED(file)]));
+  put(config, '[core]\n\tbare = false\n');
+  answers(WHOLE.map((command) => [inner, command]));
+  put(join(inner, '.git', 'commondir'), '/nowhere\n');
+  answers(WHOLE.map((command) => [inner, command, BASH_CURATED(file)]));
+  // A `.git` directory git looks past: empty, with a HEAD alone, or with a HEAD that names nothing.
+  const past = join(outer, 'past');
+  const passed = () => answers(WHOLE.map((command) => [past, command, BASH_CURATED(file)]));
+  mkdirSync(join(past, '.git'), { recursive: true });
+  passed();
+  put(join(past, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  passed();
+  gitDirectory(join(past, '.git'));
+  answers(WHOLE.map((command) => [past, command]));
+  put(join(past, '.git', 'HEAD'), 'nothing\n');
+  passed();
+  const none = fresh(); // no .git at or above it
+  mkdirSync(join(none, 'src'));
+  backlog(none);
+  answers([none, join(none, 'src')].flatMap((cwd) => WHOLE.map((command) => [cwd, command, BASH_CURATED(file)])));
+});
+
 // ─── what a role may read ────────────────────────────────────────────────────
 
 test('a role reads notes, replace refs and a bisection behind an option; a verb that writes, a word not read and an option not known stay refused', () => {

@@ -52,6 +52,37 @@ function answers(rows, agent) {
 
 const WHOLE = ['git stash -a', 'git clean -fdx :/'];
 
+test('a .git with a HEAD and only one of refs and objects is gone past, as git goes past it', () => {
+  for (const parts of [['refs'], ['objects']]) {
+    const { inner } = nested(parts);
+    answers(WHOLE.map((command) => [inner, command, CURATED]));
+  }
+});
+
+test('a .git whose objects or refs cannot be searched is gone past, as git goes past it', { skip: process.getuid?.() === 0 && 'root searches every directory' }, () => {
+  for (const [name, mode] of [['objects', 0o000], ['refs', 0o644]]) {
+    const { inner } = nested();
+    answers(WHOLE.map((command) => [inner, command])); // searchable: the inner repository is the top
+    chmodSync(join(inner, '.git', name), mode);
+    try {
+      answers(WHOLE.map((command) => [inner, command, CURATED])); // git's top is the outer one now
+    } finally {
+      chmodSync(join(inner, '.git', name), 0o755);
+    }
+  }
+});
+
+test('a directory change the walk did not follow is read wide after a followed cd too', () => {
+  const { outer, inner } = nested();
+  answers([
+    `cd . && eval cd ${outer}; git stash -a`,
+    `cd . && f(){ cd ${outer}; }; f; git stash -a`,
+    `cd . && function f { cd lnk; }; f; git clean -fdx :/`,
+    `cd . && coproc cd ${outer}; git stash -a`,
+    `cd . ; eval cd ${outer}; git clean -fdx :/`,
+  ].map((command) => [inner, command, CURATED.replace('.omelette/', '')])); // after a `cd` the bare name
+});
+
 test('a brace in the value of git notes --ref can put a verb that writes before the read verb: refused for a role', () => {
   // bash and zsh make `--ref x add list` of the first: `git notes add` on the object `list`.
   answers([[fresh(), 'git notes --ref {x,add} list', HISTORY], [fresh(), 'git notes --ref {x,remove} list', HISTORY]], 'omelette-coder');

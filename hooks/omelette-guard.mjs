@@ -93,7 +93,7 @@
  * Zero dependencies, Node >= 20, ESM — it is spawned as `node <this file>`.
  */
 import { execFileSync } from 'node:child_process';
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter as PATH_DELIMITER, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -4414,6 +4414,72 @@ const NONE_SPARED = () => false;
  */
 const GOES_ELSEWHERE = /(?<![\w.])\.\.(?![\w.])|--work-tree|\bGIT_WORK_TREE\b|core\.worktree/i;
 
+/**
+ * THE TOP OF THE REPOSITORY a whole-repository form of git takes (1.19.0): nothing above it is reached, so `git stash -a`
+ * in a worktree under <proj>/.omelette/worktrees/ leaves the project's files (run on 2.38.1 and 2.54). The answer to «at
+ * `abs`, which directory is it?»: the nearest at or above it with a `.git`, a file or a repository's directory
+ * (isGitDirectory) and no link — or null,
+ * where the reading stays wide: none is found; `abs` does not resolve, or by its real path lies in another repository (git
+ * runs behind the link); or the `command` may run git elsewhere than its words say (GOES_ELSEWHERE, RUNS_ELSEWHERE), a
+ * directory change that is no `cd` to a path written out anywhere in it (MOVES_UNREAD), one the walk did not follow
+ * (`followed` is false), one a function may make, and one to a full path in another repository, wherever it stands.
+ */
+function repositoryTops(command) {
+  const text = command.replace(/['"\\]/g, '');
+  if (GOES_ELSEWHERE.test(text) || RUNS_ELSEWHERE.test(text)) return () => null;
+  if (MOVES_UNREAD.test(command.replace(CD_READ, '').replace(/['"\\]/g, ''))) return () => null;
+  const moves = /\bcd\b/.test(text);
+  if (moves && FUNCTION_DEFINED.test(text)) return () => null;
+  const nearest = (from) => {
+    for (let dir = from; ; dir = dirname(dir)) {
+      let git;
+      try { git = lstatSync(join(dir, '.git'), { throwIfNoEntry: false }); } catch { /* not ours to see: none */ }
+      if (git?.isFile() || (git?.isDirectory() && isGitDirectory(join(dir, '.git')))) return dir;
+      if (dirname(dir) === dir) return null;
+    }
+  };
+  const targets = new Set(moves ? [...command.matchAll(CD_READ)].map(([cd]) => cd.replace(/^cd[ \t]+/, '').replace(/^(["'])(.*)\1$/, '$2')).filter(isAbsolute) : []);
+  if (targets.size > CD_DIRS_MAX) return () => null;
+  let tops;
+  return (abs, followed) => {
+    if (moves && !followed) return null;
+    const top = nearest(abs);
+    tops ??= [...targets].map((path) => nearest(resolve(path)));
+    if (tops.some((other) => other !== top)) return null;
+    const real = top === null ? null : realOrNull(abs);
+    return real !== null && nearest(real) === realOrNull(top) ? top : null;
+  };
+}
+/** A `cd` to a path written out, which the walk follows; not to an option, `-` or a home. */
+const CD_READ = /(?<![\w.$~\/-])cd[ \t]+(?:"(?![-~])[^"$`\\\n]+"|'(?![-~])[^'\n]+'|(?![-~])[\w./+@%:,=-]+)(?=\s*(?:$|[;&|()\n]))/g;
+/** …and every other way a line may change its directory, the text of an `eval` and a sourced file among them. */
+const MOVES_UNREAD = /(?<![\w.\/-])(?:cd|chdir|pushd|popd|eval|source|CDPATH)(?![\w.\/-])|(?:^|[\s;&|(){])\.\s/;
+/** …and a function's definition, whose body the walk does not read. */
+const FUNCTION_DEFINED = /\(\s*\)|\bfunction\b/;
+/**
+ * Is the directory `dir`, a `.git`, one git stops at, with its top the directory `dir` lies in? With `refs` and `objects`
+ * it may search and a HEAD that names a ref or a commit; past any other git looks further up (run on 2.38.1 and 2.54:
+ * past an empty one, one with a HEAD alone, one whose `objects` is closed). One with a `commondir`, or whose config names
+ * a worktree, may have another top.
+ */
+function isGitDirectory(dir) {
+  const small = (path) => {
+    const st = lstatSync(path, { throwIfNoEntry: false });
+    return st === undefined ? '' : st.isFile() && st.size <= 65536 ? readFileSync(path, 'utf8') : null;
+  };
+  try {
+    for (const name of ['refs', 'objects']) {
+      if (!lstatSync(join(dir, name)).isDirectory()) return false;
+      accessSync(join(dir, name), constants.X_OK);
+    }
+    const config = small(join(dir, 'config'));
+    return /^(?:ref:\s*refs\/|[0-9a-f]{40})/.test(small(join(dir, 'HEAD')) ?? '')
+      && config !== null && !/worktree/i.test(config) && lstatSync(join(dir, 'commondir'), { throwIfNoEntry: false }) === undefined;
+  } catch { return false; }
+}
+/** …a command that runs git in a directory of its own (`env -C`, `sudo -D`, find's `-execdir`), or names a `.git`, which it may take away. */
+const RUNS_ELSEWHERE = /\b(?:env|sudo)\b|-(?:exec|ok)dir\b|\.git(?![\w.-])/i;
+
 /** …and a bare name whose directory a `cd` made unknown: curated when it is a curated file's name or a register redirect's. */
 function isCuratedName(cwd, name) {
   return isCuratedFileName(name) || [...registerTargets(cwd)].some((path) => basename(path) === name);
@@ -5863,13 +5929,18 @@ function cleanRemovals(args) {
   return takenUnder(pathspecs.length ? pathspecs : dirs ? ['.'] : []).map((write) => ({ ...write, act: 'delete' }));
 }
 
-/** The writes of a git command that takes away what lies under each of `pathspecs`: one it cannot place is the top of the repository. */
+/**
+ * The writes of a git command that takes away what lies under each of `pathspecs`: one it cannot place is the top of the
+ * repository (`top`: true), but a glob with no magic matches under the directory git runs in alone (run on both gits), so
+ * the other directories of the repository are not looked through for it ('glob').
+ */
 const takenUnder = (pathspecs) => pathspecs.map((word) => (UNPLACED_PATHSPEC.test(word)
-  ? { word: '.', kind: 'write', recursive: true, top: true }
+  ? { word: '.', kind: 'write', recursive: true, top: topFor(word) }
   : { word, kind: 'write', recursive: true, pathspec: true }));
 
 /** A `git clean` pathspec the guard cannot place (cleanRemovals): a magic one, which opens with `:`, or a glob, which holds one of git's glob characters `*`, `?`, `[`, `\`. */
 const UNPLACED_PATHSPEC = /^:|[*?[\\]/;
+const topFor = (word) => (word.startsWith(':') ? true : 'glob');
 
 /** Words the shell has read already, as the tokens gitArguments reads: each quoted whole, so that none is an expansion or a glob. */
 const asTokens = (words) => words.map((word) => ({ text: `'${word.replaceAll("'", "'\\''")}'`, separator: false }));
@@ -6918,7 +6989,7 @@ function bashWrites(command, cwd, interpreters = null) {
     // and `-J %` both run `printf '[%s]' -C .omelette clean` as three words). What that reading writes beside the first
     // is the curated rule's alone (`curatedOnly`): `xargs -I{} git -C {} clean -fdx` runs git in the directory handed.
     if (replace.length) {
-      const shape = (w) => [w.word, w.kind, w.recursive === true, w.from, w.into, w.top === true, w.act].join('\0');
+      const shape = (w) => [w.word, w.kind, w.recursive === true, w.from, w.into, w.top, w.act].join('\0');
       const known = new Set(literal.concat(fed).map(shape));
       const oneWord = fedWrites(runs, fedArgs(1), intoDir);
       for (const write of oneWord.literal) if (!known.has(shape(write))) literal.push({ ...write, curatedOnly: true });
@@ -6929,7 +7000,7 @@ function bashWrites(command, cwd, interpreters = null) {
     // a find's and a pathspec's apart from a plain one of the same name (release fix C2: `{ echo .omelette | xargs -I{}
     // find {} -delete; echo ok | xargs rm; }` removes the backlog, run 2026-12-17; the rm's entry took the find's place).
     if (fed.length && !fedBy.has(pipeline)) fedBy.set(pipeline, new Map());
-    for (const w of fed) fedBy.get(pipeline).set([w.word, w.kind, w.recursive === true, w.from, w.into, w.curatedOnly === true, w.top === true, w.pathspec === true, w.act, w.find === undefined ? '' : JSON.stringify(w.find)].join('\0'), w);
+    for (const w of fed) fedBy.get(pipeline).set([w.word, w.kind, w.recursive === true, w.from, w.into, w.curatedOnly === true, w.top, w.pathspec === true, w.act, w.find === undefined ? '' : JSON.stringify(w.find)].join('\0'), w);
   }
   // A name a FED source lands as in a directory is that name's last component there (copyLikeWrites); a glob word's
   // patterns land as the word does.
@@ -6955,7 +7026,7 @@ function bashWrites(command, cwd, interpreters = null) {
   const fedFurther = (word, w, at, own) => {
     const as = landing(w);
     if (w.find !== undefined && w.kind === 'write') add({ word: as(word), kind: 'write', find: w.find, xargs: true, curatedOnly: true, act: w.act }, at, globWords.get(word), as);
-    if (w.pathspec === true && !own && UNPLACED_PATHSPEC.test(word)) add({ word: as('.'), kind: w.kind, recursive: true, xargs: true, curatedOnly: true, top: true, act: w.act }, at);
+    if (w.pathspec === true && !own && UNPLACED_PATHSPEC.test(word)) add({ word: as('.'), kind: w.kind, recursive: true, xargs: true, curatedOnly: true, top: topFor(word), act: w.act }, at);
   };
   let nextSub = 0; // the first of tokenize's `subs` not yet given to a command
   let nextInput = 0; // …and of its `inputs`
@@ -7023,9 +7094,9 @@ function bashWrites(command, cwd, interpreters = null) {
       for (const w of fedHere.values()) {
         spendPair(w, word);
         const as = landing(w);
-        add({ word: as(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: w.curatedOnly === true, top: w.top === true, act: w.act }, at, globWords.get(word), as);
+        add({ word: as(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: w.curatedOnly === true, top: w.top, act: w.act }, at, globWords.get(word), as);
         const zshAs = zshLanding(w, word);
-        if (zshAs !== null) add({ word: zshAs(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: w.curatedOnly === true, top: w.top === true, act: w.act }, at, globWords.get(word), zshAs);
+        if (zshAs !== null) add({ word: zshAs(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: w.curatedOnly === true, top: w.top, act: w.act }, at, globWords.get(word), zshAs);
         fedFurther(word, w, at, folded === 'xargs');
       }
     }
@@ -7036,7 +7107,7 @@ function bashWrites(command, cwd, interpreters = null) {
         // round 4: one in 2 048 spellings, built in 1 500 pipelines that each hand the name it is built of, took 5.6 s)
         const built = landing(w)(word);
         spendPairs((globWords.get(built)?.size ?? 0) * Math.ceil(built.length / FED_PAIR_LENGTH));
-        add({ word: built, kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: true, top: w.top === true, act: w.act }, at);
+        add({ word: built, kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: true, top: w.top, act: w.act }, at);
         fedFurther(word, w, at, false);
       }
     }
@@ -7247,8 +7318,9 @@ function findMayReachCurated(cwd, w) {
  * the names it expands to under the directory it goes into (1.16.0); a start
  * point of a `find` that deletes, by what it reaches (findReaches, 1.16.0); a
  * `git clean` pathspec the guard cannot place (`top`, 1.17.0), as a recursive
- * operand that is the directory git runs in and each project it lies in
- * (projectRoots) — the answer the file hit. After a `cd` the path is resolved against each directory
+ * operand that is the directory git runs in, each project it lies in
+ * (projectRoots) and the top of its repository, nothing above that top
+ * (repositoryTops, 1.19.0) — the answer the file hit. After a `cd` the path is resolved against each directory
  * the shell may be in (`dirs`, 1.16.0) — the event's cwd only when it is one of
  * them — and the answer is the bare name of the file hit. Where the guard
  * cannot say where the shell is (`dirs` null: a `cd` it cannot follow, or more
@@ -7267,14 +7339,22 @@ function findMayReachCurated(cwd, w) {
  * one, unless its word holds a `..`, its place is the top of a repository, or
  * xargs hands it over: what `ls -A <there> | xargs rm -rf` removes lies where
  * xargs runs, and so does what `(cd <there> && find .) | xargs rm` does.
+ * `topOf`: the command's repositoryTops.
  */
-function bashTruncates(cwd, found, throwaway) {
+function bashTruncates(cwd, found, throwaway, topOf) {
   const hitAt = (base, w) => {
     const abs = resolve(base, w.rel);
     const spared = w.act === 'delete' && !w.xargs && !w.top && !w.rel.split(sep).includes('..') ? throwaway : NONE_SPARED;
     const firstPresent = (paths) => paths.filter((p) => rewritesCurated(cwd, p) && !spared(p)).sort()[0] ?? null;
     if (w.find !== undefined) return findReaches(cwd, base, w, spared);
-    if (w.top) return curatedUnder(cwd, [abs, ...projectRoots(abs)].map((path) => ({ path, link: false })), true, spared);
+    if (w.top) {
+      const top = topOf(abs, w.name !== undefined);
+      const within = (dir) => top === null || dir === top || dir.startsWith(top.endsWith(sep) ? top : top + sep);
+      const places = [abs, ...projectRoots(abs)].filter(within);
+      const under = (dirs) => curatedUnder(cwd, dirs.map((path) => ({ path, link: false })), true, spared);
+      // The top last and by itself: a walk is bounded, and what the others reach is found as before.
+      return under(places) ?? (w.top === 'glob' || top === null || places.includes(top) ? null : under([top]));
+    }
     if (w.from !== undefined) {
       const into = resolve(base, w.into);
       // A source whose bracket holds a `/` lands under zsh's last component of it, read as a pattern in the directory
@@ -7302,7 +7382,7 @@ function bashTruncates(cwd, found, throwaway) {
   const answers = new Map();
   const hitOnce = (base, w) => {
     if (w.find !== undefined) return hitAt(base, w);
-    const key = [base, w.rel, w.pattern, w.glob, w.recursive, w.from, w.into, w.top, w.act, w.xargs].join('\0');
+    const key = [base, w.rel, w.pattern, w.glob, w.recursive, w.from, w.into, w.top, w.act, w.xargs, w.name === undefined].join('\0');
     if (!answers.has(key)) answers.set(key, hitAt(base, w));
     return answers.get(key);
   };
@@ -7423,14 +7503,15 @@ async function curatedRefusal(event, input, cwd) {
     if (!found.some(({ kind }) => kind === 'write')) return null;
     await loadLedgerModule(REGISTER_UNREAD);
     const throwaway = throwaways(cwd, str(event.scratchpad_dir), command);
+    const topOf = repositoryTops(command);
     const holds = GUARDED_AGENTS.has(str(event.agent_type)) && found.some((w) => w.curatedOnly);
     let hit;
-    try { hit = bashTruncates(cwd, holds ? found.filter((w) => !w.curatedOnly) : found, throwaway); } catch (e) {
+    try { hit = bashTruncates(cwd, holds ? found.filter((w) => !w.curatedOnly) : found, throwaway, topOf); } catch (e) {
       if (e instanceof TooMuchToRead) return tooMuch(e, agent);
       throw e;
     }
     if (hit || !holds) return hit;
-    try { hit = bashTruncates(cwd, found.filter((w) => w.curatedOnly), throwaway); } catch (e) {
+    try { hit = bashTruncates(cwd, found.filter((w) => w.curatedOnly), throwaway, topOf); } catch (e) {
       if (e instanceof TooMuchToRead) return { held: tooMuch(e, agent) };
       throw e;
     }

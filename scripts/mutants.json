@@ -1017,7 +1017,7 @@
   {
     "id": "guard-xargs-writer-unread",
     "file": "hooks/omelette-guard.mjs",
-    "find": "for (const w of fed) fedBy.get(pipeline).set([w.word, w.kind, w.recursive === true, w.from, w.into, w.curatedOnly === true, w.top === true, w.pathspec === true, w.act, w.find === undefined ? '' : JSON.stringify(w.find)].join('\\0'), w);",
+    "find": "for (const w of fed) fedBy.get(pipeline).set([w.word, w.kind, w.recursive === true, w.from, w.into, w.curatedOnly === true, w.top, w.pathspec === true, w.act, w.find === undefined ? '' : JSON.stringify(w.find)].join('\\0'), w);",
     "replace": "void fed;",
     "breaks": "echo .omelette/backlog.md | xargs rm passes: no word of the pipeline is a candidate"
   },
@@ -1087,8 +1087,8 @@
   {
     "id": "guard-xargs-rm-r-not-recursive",
     "file": "hooks/omelette-guard.mjs",
-    "find": "add({ word: as(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: w.curatedOnly === true, top: w.top === true, act: w.act }, at, globWords.get(word), as);",
-    "replace": "add({ word: as(word), kind: w.kind, xargs: true, recursive: false, curatedOnly: w.curatedOnly === true, top: w.top === true, act: w.act }, at, globWords.get(word), as);",
+    "find": "add({ word: as(word), kind: w.kind, xargs: true, recursive: w.recursive === true, curatedOnly: w.curatedOnly === true, top: w.top, act: w.act }, at, globWords.get(word), as);",
+    "replace": "add({ word: as(word), kind: w.kind, xargs: true, recursive: false, curatedOnly: w.curatedOnly === true, top: w.top, act: w.act }, at, globWords.get(word), as);",
     "breaks": "echo .omelette | xargs rm -rf passes: an xargs candidate is never read as rm -r reads its operand"
   },
   {
