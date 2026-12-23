@@ -51,7 +51,9 @@
  *       review prompt. (b) The
  *       fleet's MUTATE_RE intent GATE runs on grok_research prompts only — it
  *       is deliberately skipped for grok_code_review, where "review the last
- *       git commit" is a legitimate read-only ask. Weakest layer either way;
+ *       git commit" is a legitimate read-only ask — and refuses only where a
+ *       run may write files: this unit has no such mode, so a match is logged
+ *       and the prompt goes on. Weakest layer either way;
  *       L1/L2 are what actually guarantee read-only, and L1-L5 hold for
  *       review exactly as they do for research.
  *

@@ -326,7 +326,7 @@
     "file": "core/unit.mjs",
     "find": "if (tool.mutateGate) {",
     "replace": "if (false) {",
-    "breaks": "a git push / deploy / publish prompt reaches a research unit"
+    "breaks": "a git push / deploy / publish prompt reaches a research unit whose mode lets it write files"
   },
   {
     "id": "unit-result-refused-disabled",

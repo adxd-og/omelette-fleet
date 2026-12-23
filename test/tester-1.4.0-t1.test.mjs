@@ -94,22 +94,30 @@ test('grok_research under webSearch:true (default) spawns end-to-end with the we
   assert.equal(existsSync(marker), true);
 });
 
-test('the MUTATE_RE intent gate refuses grok_research on git/deploy intent before any spawn, but never touches grok_code_review', async () => {
+test('the MUTATE_RE intent gate lets grok_research run on git/deploy intent, read-only as Grok always is, and never touches grok_code_review', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-t1-mutate-'));
   const fake = join(dir, 'fake-grok.mjs');
   const marker = join(dir, 'ran.marker');
   writeArgvEcho(fake, marker);
   const rt = wrapGrok(dir, fake, {});
   const prompt = 'please run git push to publish this branch';
-  const research = await rt.callTool('grok_research', { prompt });
-  assert.equal(research.isError, true);
-  assert.match(research.text, /cannot run git \/ deploy \/ publish work \("git push"\)/);
-  assert.equal(existsSync(marker), false, 'research must not spawn once the gate refuses it');
-  // The identical prompt is a legitimate read-only ask on review — no gate there.
-  const review = await rt.callTool('grok_code_review', { prompt });
-  assert.equal(review.isError, undefined, review.text);
-  assert.match(review.text, /--tools read_file,grep,list_dir\b/);
-  assert.equal(existsSync(marker), true, 'review must still spawn on the same prompt');
+  let logged = '';
+  const write = process.stderr.write;
+  process.stderr.write = (chunk) => { logged += chunk; return true; };
+  try {
+    const research = await rt.callTool('grok_research', { prompt });
+    assert.equal(research.isError, undefined, research.text);
+    assert.match(research.text, /--tools web_search,web_fetch\b/);
+    assert.equal(existsSync(marker), true, 'research must spawn: the run has no shell and no edit tool');
+    assert.equal(logged.split('prompt names "git push"').length - 1, 1, 'research logs the words once');
+    // The identical prompt is a legitimate read-only ask on review — no gate there.
+    logged = '';
+    const review = await rt.callTool('grok_code_review', { prompt });
+    assert.equal(review.isError, undefined, review.text);
+    assert.match(review.text, /--tools read_file,grep,list_dir\b/);
+    assert.doesNotMatch(logged, /prompt names/);
+  } finally { process.stderr.write = write; }
+  assert.equal(readFileSync(marker, 'utf8'), 'xx', 'one run each');
 });
 
 test('a bad cwd is refused before the web-only check even under webSearch:false — the cwd contract holds regardless', async () => {

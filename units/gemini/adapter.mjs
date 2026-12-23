@@ -64,8 +64,9 @@
  * is auto-denied headless (and the reason lands on stderr — surfaced here as a
  * loud error, see the "produced no output" branch; agy's advice there names
  * the operator's settings.json, and ownListNote says what holds instead).
- * Git/deploy intent is rejected before spawn (mutateGate, gemini_research
- * alone) and every read-only research prompt opens with NO_GIT_PREFIX; an
+ * Git/deploy intent is rejected before spawn where the mode is workspace-write
+ * (mutateGate, gemini_research alone; in read-only mode the prompt goes on),
+ * and every read-only research prompt opens with NO_GIT_PREFIX; an
  * accept-edits research run has EDIT_PREFIX, the image run IMAGE_PREFIX.
  *   AN ACCEPT-EDITS SPAWN (gemini_image, workspace-write research) passes
  * `--mode accept-edits` and the same settings less `agentMode`, the allow list

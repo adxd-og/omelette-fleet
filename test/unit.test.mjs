@@ -5,7 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineUnit, createUnitRuntime, boundedRetry, makeResultId, MUTATE_RE, PROGRESS_EVERY_MS, TOOL_KINDS } from '../core/unit.mjs';
+import { defineUnit, createUnitRuntime, boundedRetry, makeResultId, PROGRESS_EVERY_MS, TOOL_KINDS } from '../core/unit.mjs';
 import { makeCatalog } from '../core/catalog.mjs';
 import { createHandler } from '../core/jsonrpc.mjs';
 import { createResultStore, parseResult } from '../core/results.mjs';
@@ -178,13 +178,57 @@ test('explicit model arg is validated hard; an invalid configured default is ign
   assert.match(eff.text, /unknown effort "xhigh"/);
 });
 
-test('mutate gate blocks git/deploy intent on gated tools only', async () => {
-  const rt = createUnitRuntime(fakeUnit(), env(null));
-  const r = await rt.callTool('fake_research', { prompt: 'please git push this' });
-  assert.equal(r.isError, true);
-  assert.match(r.text, /cannot run git/);
-  assert.ok(MUTATE_RE.test('npm publish now'));
-  assert.ok(!MUTATE_RE.test('read the git log'));
+/** One call, with the stderr lines it logged. */
+async function callLogged(rt, tool, args) {
+  const lines = [];
+  const write = process.stderr.write;
+  process.stderr.write = (chunk) => { lines.push(String(chunk)); return true; };
+  try { return { r: await rt.callTool(tool, args), lines }; } finally { process.stderr.write = write; }
+}
+const spawned = (lines) => lines.some((l) => l.startsWith('[fake] spawn · '));
+const gateLines = (lines) => lines.filter((l) => l.includes('prompt names'));
+const gateRefusal = (words) => `Fake cannot run git / deploy / publish work ("${words}") — that goes to Claude.`;
+
+test('mutate gate, read-only: the prompt reaches the spawn and one log line names its words', async () => {
+  const write = { units: { fake: { mode: 'workspace-write' } } };
+  for (const [label, e] of [
+    ['the default', env(null)],
+    ['workspace-write under a closed ceiling', env(write, { OMELETTE_ALLOW_WRITE: '' })],
+  ]) {
+    const { r, lines } = await callLogged(createUnitRuntime(fakeUnit(), e), 'fake_research', { prompt: 'please git \n push this' });
+    assert.equal(r.isError, undefined, label);
+    assert.equal(r.text, 'mode=read-only;model=;effort=;key=undefined;secret=undefined', label);
+    assert.equal(spawned(lines), true, label);
+    assert.deepEqual(gateLines(lines), ['[fake] prompt names "git push" — this run is read-only, so it goes on\n'], label);
+  }
+  const plain = await callLogged(createUnitRuntime(fakeUnit(), env(null)), 'fake_research', { prompt: 'read the git log' });
+  assert.equal(plain.r.isError, undefined);
+  assert.deepEqual(gateLines(plain.lines), [], 'a prompt without the words logs nothing');
+});
+
+test('mutate gate, workspace-write: git/deploy intent is refused before the spawn, on gated tools only', async () => {
+  const rt = createUnitRuntime(fakeUnit(), env({ units: { fake: { mode: 'workspace-write' } } }, { OMELETTE_ALLOW_WRITE: 'fake' }));
+  for (const [prompt, words] of [
+    ['please git push this', 'git push'],
+    ['please git  push this', 'git push'],
+    ['please git\npush this', 'git push'],
+    ['npm\tpublish now', 'npm publish'],
+    ['then Deploy it', 'Deploy'],
+  ]) {
+    const { r, lines } = await callLogged(rt, 'fake_research', { prompt });
+    assert.deepEqual(r, { text: gateRefusal(words), isError: true }, JSON.stringify(prompt));
+    assert.equal(spawned(lines), false, JSON.stringify(prompt));
+  }
+  assert.equal((await rt.callTool('fake_wait', { prompt: 'git push', ms: 1 })).text, 'waited', 'an ungated tool is not asked');
+});
+
+test('mutate gate fails closed: a resolved mode the code does not know refuses', async () => {
+  const unit = fakeUnit({ extraSchema: { mode: { type: 'string', default: 'someday' } }, supportedModes: { 'read-only': true, someday: true } });
+  const rt = createUnitRuntime(unit, env(null, { OMELETTE_ALLOW_WRITE: 'fake' }));
+  assert.match((await rt.callTool('fake_research', { prompt: 'x' })).text, /^mode=someday;/, 'the mode under test is the resolved one');
+  const { r, lines } = await callLogged(rt, 'fake_research', { prompt: 'git push' });
+  assert.deepEqual(r, { text: gateRefusal('git push'), isError: true });
+  assert.equal(spawned(lines), false);
 });
 
 test('disabled unit refuses every spawning call but still serves its catalog', async () => {
@@ -596,7 +640,7 @@ test('results: false writes nothing; the feed being off does not stop the spool'
 });
 
 test('a refusal before the spawn is an answer too — spooled as an error; a catalog read never is', async () => {
-  const { dir, env: e } = env(null);
+  const { dir, env: e } = env({ units: { fake: { mode: 'workspace-write' } } }, { OMELETTE_ALLOW_WRITE: 'fake' });
   const rt = createUnitRuntime(fakeUnit(), { env: e });
   assert.equal((await rt.callTool('fake_research', { prompt: 'x', model: 'm-nope' })).isError, true);
   assert.equal((await rt.callTool('fake_research', { prompt: 'please git push this' })).isError, true);

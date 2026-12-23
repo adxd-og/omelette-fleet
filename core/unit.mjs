@@ -6,7 +6,7 @@
  * what is vendor-specific; this module does everything that is not:
  *   config resolution + the write ceiling   (core/config.mjs)
  *   model / effort validation                (core/catalog.mjs)
- *   the git/deploy intent gate               (MUTATE_RE, per tool)
+ *   the git/deploy intent gate               (MUTATE_RE, per tool; it refuses unless the unit's mode is read-only)
  *   status feed start/end                    (core/status.mjs)
  *   bounded spawn with the env allowlist + billing scrub + auth check (core/spawn.mjs)
  *   JSON-RPC                                 (core/jsonrpc.mjs)
@@ -141,8 +141,13 @@ export function makeResultId(seq, now = new Date()) {
   return `${stamp}-${process.pid}-${seq}`;
 }
 
-/** Git/deploy/publish intent stays with the manager — units are research and review peers. */
-export const MUTATE_RE = /\bgit (push|commit|merge|rebase|reset|tag)\b|\bnpm publish\b|\bdeploy\b/i;
+/**
+ * Git/deploy/publish intent stays with the manager — units are research and
+ * review peers. A `mutateGate` tool refuses a prompt that matches, before the
+ * spawn, unless the RESOLVED mode (after the write ceiling) is exactly
+ * `read-only`: then the prompt goes on and one log line names the words.
+ */
+export const MUTATE_RE = /\bgit\s+(push|commit|merge|rebase|reset|tag)\b|\bnpm\s+publish\b|\bdeploy\b/i;
 
 /**
  * The `model:` a result is filed under when nobody named one. Grok and gemini
@@ -675,7 +680,11 @@ export function createUnitRuntime(unit, { env = process.env, progressEveryMs = P
     }
     if (tool.mutateGate) {
       const m = MUTATE_RE.exec(typeof args.prompt === 'string' ? args.prompt : '');
-      if (m) return finish(`${unit.label} cannot run git / deploy / publish work ("${m[0]}") — that goes to Claude.`, true);
+      if (m) {
+        const words = m[0].replace(/\s+/g, ' ');
+        if (cfg.values.mode !== 'read-only') return finish(`${unit.label} cannot run git / deploy / publish work ("${words}") — that goes to Claude.`, true);
+        log(`prompt names "${words}" — this run is read-only, so it goes on`);
+      }
     }
 
     const ctx = {
