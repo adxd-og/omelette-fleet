@@ -30,3 +30,5 @@ for (const [i, input] of events.entries()) {
   writeFileSync(3, `${JSON.stringify({ status: process.exitCode ?? 0, ...got, cpuMs: (used.user + used.system) / 1000 })}\n`);
 }
 process.exitCode = 0;
+// What the guard says after its last event's turn is in no answer: it goes where the helper fails on it.
+for (const s of ['stdout', 'stderr']) process[s].write = (t) => { writeFileSync(2, `written after the last answer: ${t}`); return true; };
