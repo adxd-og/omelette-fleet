@@ -24,7 +24,10 @@ test('handoffStamp reads the heading\'s date, time and title; a heading with no 
   assert.deepEqual(handoffStamp('## Handoff (2026-12-05 — no time)'), { date: '2026-12-05', time: null, title: 'no time' });
   assert.deepEqual(handoffStamp('## handoff (2026-12-05 21:03Z - utc (with parens))'), { date: '2026-12-05', time: '21:03Z', title: 'utc (with parens)' });
   assert.deepEqual(handoffStamp('## Handoff (2026-12-05)'), { date: '2026-12-05', time: null, title: '' });
-  for (const none of ['## Handoff', '## Handoff (2026-12-051 - x)', '## Handoffs (2026-12-05)', 'text']) assert.equal(handoffStamp(none), null, none);
+  assert.deepEqual(handoffStamp('## Handoff (2026-12-05 00:93 — no such time)'), { date: '2026-12-05', time: null, title: 'no such time' });
+  assert.deepEqual(handoffStamp('## Handoff (2026-12-05 24:10 — no such hour)'), { date: '2026-12-05', time: null, title: 'no such hour' });
+  assert.deepEqual(handoffStamp('## Handoff (2028-02-29)'), { date: '2028-02-29', time: null, title: '' });
+  for (const none of ['## Handoff (2026-99-01)', '## Handoff (2026-02-29 — no such day)', '## Handoff', '## Handoff (2026-12-051 - x)', '## Handoffs (2026-12-05)', 'text']) assert.equal(handoffStamp(none), null, none);
 });
 
 test('handoffStamp reads the times the compaction gate reads: seconds and their fraction read past, one digit of hour, a T before the time; 9:05 is before 10:00', () => {

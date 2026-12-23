@@ -119,8 +119,11 @@ function branchAsker(projectDir, opts, failure = null) {
   };
 }
 
-/** A name as two of them are compared: NFC, lower case — a name in another case is the same name. */
-const fold = (s) => String(s).normalize('NFC').toLowerCase();
+/**
+ * A name as two of them are compared: NFC, in one case — a name in another case is the same name. Through upper case
+ * first, which a case-insensitive volume folds by too: it opens `deci\u017fions.md` (a long s) as `decisions.md`.
+ */
+const fold = (s) => String(s).normalize('NFC').toUpperCase().toLowerCase();
 
 /**
  * What git tracks under the project's `.omelette/` — the repository's files,
@@ -309,11 +312,13 @@ const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
 function fencedLines(lines) {
   const fenced = new Array(lines.length).fill(false);
   const marks = lines.map((line) => FENCE.exec(line));
-  // The longest run of each character from a line on: an opener nothing below can close is passed without a look at every line.
+  // A line with anything but blanks behind its run opens a fence (```bash) and closes none.
+  const closes = (i, mark, length) => marks[i]?.[1][0] === mark && marks[i][1].length >= length && !lines[i].slice(marks[i][0].length).trim();
+  // The longest run that closes, of each character, from a line on: an opener nothing below can close is passed without a look at every line.
   const longest = { '`': [], '~': [] };
   for (const [mark, runs] of Object.entries(longest)) {
     runs[lines.length] = 0;
-    for (let i = lines.length - 1; i >= 0; i--) runs[i] = Math.max(runs[i + 1], marks[i]?.[1][0] === mark ? marks[i][1].length : 0);
+    for (let i = lines.length - 1; i >= 0; i--) runs[i] = Math.max(runs[i + 1], closes(i, mark, 1) ? marks[i][1].length : 0);
   }
   for (let i = 0; i < lines.length; i++) {
     if (!marks[i]) continue;
@@ -322,7 +327,7 @@ function fencedLines(lines) {
     if (run[0] === '`' && lines[i].includes('`', opening.length)) continue;
     if (longest[run[0]][i + 1] < run.length) continue;
     let end = i + 1;
-    while (!(marks[end]?.[1][0] === run[0] && marks[end][1].length >= run.length)) end++;
+    while (!closes(end, run[0], run.length)) end++;
     fenced.fill(true, i, end + 1);
     i = end;
   }
@@ -377,12 +382,12 @@ export function registerLine({ ruling, date, plan, pointer }) {
  * ` · <plan> · `, after the pointer when the line opens with one.
  */
 const DATE_SEGMENT = /^(- (?:[^\s`:]+:\d+ · `[^`]+` · )?)\d{4}-\d{2}-\d{2} · /;
-const WORD_CHAR = /[\p{L}\p{N}]/u;
+const JOINS = /[\s.,;:·•…—–→\-([{~*_|`]/;
 
-/** `text` without what stands after its last letter or digit: a full stop, or whatever joins a strike to the ruling before it. */
+/** `text` without its end: a full stop, or what joins a strike to the ruling before it. A sign that says something stays: `C++`, `10%`. */
 function unjoined(text) {
   let end = text.length;
-  while (end && !WORD_CHAR.test(text[end - 1])) end--;
+  while (end && JOINS.test(text[end - 1])) end--;
   return text.slice(0, end);
 }
 
@@ -887,19 +892,27 @@ const ARCHIVE_TAIL_MAX = 1024 * 1024;
  */
 const HANDOFF_STAMP = /^##[ \t]+handoff[ \t]*\([ \t]*(\d{4}-\d{2}-\d{2})(?:(?:[ \t]+|T)(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(Z)?)?(?![\d:])(.*)$/i;
 
+/** Is `YYYY-MM-DD` a day of the calendar? `Date` rolls a mistyped one over into another. */
+function isDay(date) {
+  const [year, month, day] = date.split('-').map(Number);
+  const at = new Date(Date.UTC(year, month - 1, day));
+  return at.getUTCMonth() === month - 1 && at.getUTCDate() === day;
+}
+
 /**
  * A handoff heading's date, time and title — `## Handoff (2026-12-05 21:03 — release out)` reads
  * `{ date: '2026-12-05', time: '21:03', title: 'release out' }` — or null for a heading with no date (as HANDOFF_DATE:
- * a date followed by a digit is none). `time` is `HH:MM` (`9:05` reads `09:05`, seconds dropped), `Z` after it when
- * the heading has one, null when the heading has none; the title is what follows the stamp, a leading dash and the
+ * a date followed by a digit is none) or with one no calendar holds (`2026-13-01`). `time` is `HH:MM` (`9:05` reads
+ * `09:05`, seconds dropped), `Z` after it when the heading has one, null when the heading has none or no clock shows it
+ * (`00:93`); the title is what follows the stamp, a leading dash and the
  * closing parenthesis taken off, '' when nothing is left.
  * @returns {{date:string, time:string|null, title:string}|null}
  */
 export function handoffStamp(line) {
   const m = HANDOFF_STAMP.exec(String(line ?? ''));
-  if (!m) return null;
+  if (!m || !isDay(m[1])) return null;
   const title = m[5].replace(/^[ \t]*[—–-]+[ \t]*/, '').replace(/[ \t]*\)[ \t]*$/, '').trim();
-  const time = m[2] === undefined ? null : `${m[2].padStart(2, '0')}:${m[3]}${m[4] ? 'Z' : ''}`;
+  const time = m[2] === undefined || Number(m[2]) > 23 || Number(m[3]) > 59 ? null : `${m[2].padStart(2, '0')}:${m[3]}${m[4] ? 'Z' : ''}`;
   return { date: m[1], time, title };
 }
 

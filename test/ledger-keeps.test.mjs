@@ -184,6 +184,14 @@ test('a struck ruling is never appended again, from a closed ledger or a standin
   }
 });
 
+test('two rulings that differ in their last sign alone are two', () => {
+  const p = project({ git: false });
+  const rulings = ['C', 'C++', '10', '10%'].map((end) => `Ruling(binding): a — why — ${end}`);
+  p.write('.omelette/ledger-lane.md', ledger('main', ...rulings.map((r) => `- 2026-12-01 ${r}`)));
+  sweep(p);
+  for (const r of rulings) assert.ok(p.read(REGISTER).includes(`· ${r}\n`), r);
+});
+
 test('the register is appended to, never rewritten: the same file, its earlier bytes kept even where they are not UTF-8, a last line without its newline ended first', { skip: POSIX }, () => {
   const p = project({ git: false });
   const path = p.write(REGISTER, '');
@@ -240,8 +248,9 @@ test('a move cut short between its link and its unlink is finished: the archive 
 
 test('an inline span at the start of a line opens no fence, and a fence that never closes hides nothing after it — for the rulings and the handoffs alike', () => {
   const inline = [`${FENCE}npm test${FENCE} is green`, R('a'), '## Handoff (2026-12-01)'].join('\n');
+  const nested = [FENCE, 'x', `${FENCE}bash`, R('quoted'), FENCE, R('a'), '## Handoff (2026-12-01)'].join('\n'); // a line with an info string closes nothing
   const open = [`${FENCE}sh`, 'npm test', R('a'), '~~~', R('quoted'), '~~~', '## Handoff (2026-12-01)'].join('\n');
-  for (const text of [inline, open]) {
+  for (const text of [inline, open, nested]) {
     assert.deepEqual(harvestBindings(text).map((b) => b.ruling), [R('a')], text);
     assert.deepEqual(handoffOffsets(text), [text.indexOf('## Handoff')], text);
   }
