@@ -45,7 +45,8 @@
  * THE CHILDREN'S ENVIRONMENT (git and the suite) is the runner's own minus every
  * `GIT_*` variable (a hook's or a rebase's GIT_DIR would point `git -C work` at
  * the operator's repository) and minus the write gates and the passthrough
- * (OMELETTE_ALLOW_WRITE, ORION_ALLOW_GEMINI_MUTATE, OMELETTE_ENV_PASSTHROUGH);
+ * (OMELETTE_ALLOW_WRITE, ORION_ALLOW_GEMINI_MUTATE, OMELETTE_ALLOW_REPRO,
+ * OMELETTE_ENV_PASSTHROUGH);
  * HOME and OMELETTE_HOME are `<scratch>/home`, emptied before every suite run.
  * SIGINT, SIGTERM and SIGHUP kill the running suite as the cap does (below), sweep
  * the scratch's stragglers, remove a scratch the runner made itself (of a named
