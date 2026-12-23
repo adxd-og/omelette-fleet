@@ -131,14 +131,15 @@ export function refusalAt(lines) {
   return said >= 0 ? said : lines.findLastIndex((l) => RULE_ADVICE.test(l));
 }
 
+/** The first `n` characters of a text, or with `n` under zero its last ones, with no half of a character at either end. */
+export const part = (text, n) => (n < 0 ? text.slice(n) : text.slice(0, n)).replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, '');
+
 /** What is shown of a line that names a refused tool call, at most `n` characters: its beginning, or, where agy's words for the refusal do not end in that, the part round them. */
 export function refusalShown(line, n) {
   const said = REFUSED.exec(line) || RULE_ADVICE.exec(line);
-  // No half of a character at either end.
-  const part = (from) => line.slice(from, from + n).replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, '');
-  if (!said || said.index + said[0].length <= n) return part(0);
+  if (!said || said.index + said[0].length <= n) return part(line, n);
   const before = Math.max(0, Math.floor((n - said[0].length) / 2));
-  return part(Math.min(said.index - before, line.length - n));
+  return part(line.slice(Math.min(said.index - before, line.length - n)), n);
 }
 
 /** Why an allow rule of the operator's is no way out of a refusal, for an error and an answer alike. */

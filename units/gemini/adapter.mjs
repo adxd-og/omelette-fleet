@@ -238,7 +238,7 @@ import { makeCatalog } from '../../core/catalog.mjs';
 import { artifactMiss, extractImagePath, newestImage, unfinishedRun } from '../../core/artifact.mjs';
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { GEMINI_MODELS, GUIDE, slugOf } from './models.js';
-import { HARD_KILL_GRACE_MS, OWN_LIST, errorFieldsOf, holdsSignInUrl, isMessage, parseAgyResult, reasonOf, refusalAt, refusalShown, saysExhausted, saysRefused, saysSignIn } from './agy.mjs';
+import { HARD_KILL_GRACE_MS, OWN_LIST, errorFieldsOf, holdsSignInUrl, isMessage, parseAgyResult, part, reasonOf, refusalAt, refusalShown, saysExhausted, saysRefused, saysSignIn } from './agy.mjs';
 import { cliSafe, runGeminiTest, statusShown } from './test.mjs';
 import { AGY_RUNS, safeOutput } from './test-run.mjs';
 
@@ -486,9 +486,9 @@ const STDERR_SHOWN = 500;
 function stderrShown(safe) {
   const lines = safe.split('\n');
   const found = refusalAt(lines);
-  if (found < 0) return safe.slice(-STDERR_SHOWN);
+  if (found < 0) return part(safe, -STDERR_SHOWN);
   const [refusal] = lines.splice(found, 1);
-  return [refusalShown(refusal.trim(), STDERR_SHOWN), lines.join('\n').trim().slice(-STDERR_SHOWN)].filter(Boolean).join('\n');
+  return [refusalShown(refusal.trim(), STDERR_SHOWN), part(lines.join('\n').trim(), -STDERR_SHOWN)].filter(Boolean).join('\n');
 }
 
 /**
@@ -512,7 +512,7 @@ function ownListNote(stderr, allow, acceptEdits) {
  */
 function noAnswerError(lead, why, allow, acceptEdits) {
   if (why.refusal) return Object.assign(new Error(`${lead}: ${stderrShown(why.refusal)}${ownListNote(why.refusal, allow, acceptEdits)}`), { refused: true });
-  const said = [why.envelope.slice(0, STDERR_SHOWN), stderrShown(why.stderr)].filter(Boolean).join('\n') || '(no stderr)';
+  const said = [part(why.envelope, STDERR_SHOWN), stderrShown(why.stderr)].filter(Boolean).join('\n') || '(no stderr)';
   return Object.assign(new Error(`${lead}: ${said}`), why.envelope ? { unitWords: lead } : {});
 }
 
@@ -603,7 +603,7 @@ export function interpretAgy(res, { timeoutS, capped = res.capped, outputCap = O
   if (!res.cancelled && !emptyBucket && !saysExhausted(errBuf) && signInFailed(res, parsed, { answer, short, refused: result.denied.length > 0 || saysRefused(why.refusal, { strict: true }) })) {
     // The sign may not be the reason: what else agy said, in the envelope's error and on stderr, goes with it.
     const [envelope, stderr] = [errorFieldsOf(parsed, ['error', 'finished_reason']), errBuf].map((s) => besideSignIn(cliSafe(unlocated(s))));
-    const more = [envelope.slice(0, STDERR_SHOWN), stderr.slice(-STDERR_SHOWN)].filter(Boolean).join('\n');
+    const more = [part(envelope, STDERR_SHOWN), part(stderr, -STDERR_SHOWN)].filter(Boolean).join('\n');
     throw new Error(more ? `${SIGN_IN_FAILED}; agy said: ${more}` : SIGN_IN_FAILED);
   }
   if (code === 0 && answer && !killed && !fragmentOnly && !emptyBucket && !timedOut && (!status || status === 'SUCCESS')) {

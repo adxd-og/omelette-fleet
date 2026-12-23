@@ -104,6 +104,15 @@ test('no error of a research run names its throwaway directory by its real path 
   assert.equal(out.text, 'Gemini error: agy run ended with no answer (status=ERROR): cannot write <run directory>/a');
 });
 
+test('an error of a research run holds no half of a character, wherever agy\'s words are cut', () => {
+  const long = `x${'😀'.repeat(600)}`;
+  for (const said of [{ stdout: envelope({ error: long }) }, { stderr: long }, { stderr: `${long}y` }, { stderr: `${long}y\na tool required the "command" permission that was not granted` }]) {
+    let shown = '';
+    assert.throws(() => interpretAgy(res({ code: 1, ...said }), { timeoutS: 30 }), (e) => { shown = e.message; return true; });
+    assert.ok(shown.isWellFormed() && shown.includes('😀'), JSON.stringify(shown.slice(-40)));
+  }
+});
+
 test('gemini_test: the part of a line shown round a refusal holds no half of a character', () => {
   const refusal = 'a tool required the "command" permission that was not granted';
   for (const pad of ['', 'x']) {
