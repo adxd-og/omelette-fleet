@@ -61,7 +61,7 @@ import { describeStraggler, scanStragglers, stragglerNote } from '../core/stragg
 import { makeFleetHome, readRegularFile } from '../core/status.mjs';
 import { visible } from '../core/log.mjs';
 import { callUnitServer } from '../core/client.mjs';
-import { AGENT_SETTINGS_SCHEMA, HANDOFF_SCHEMA, HYGIENE_SCHEMA, KEY_SCHEMA, SETTINGS_SCHEMA, WORKFLOW_SCHEMA, coerce, configPath, configRefusal, fileWarnings, fleetHome, fleetSettings, handoffSettings, hygieneSettings, unitConfig, workflowSettings, writeFleetConfig } from '../core/config.mjs';
+import { AGENT_SETTINGS_SCHEMA, HANDOFF_SCHEMA, HYGIENE_SCHEMA, KEY_SCHEMA, SETTINGS_SCHEMA, WORKFLOW_SCHEMA, FALSE_WORDS, TRUE_WORDS, coerce, configPath, configRefusal, danglingLink, fileWarnings, fleetHome, fleetSettings, handoffSettings, homeError, hygieneSettings, parseJson, unitConfig, workflowSettings, writeFleetConfig } from '../core/config.mjs';
 import { changedSince, checkPointers, parseCommit, parsePointers, readBoundedFile } from '../core/check.mjs';
 import { guardRecordState, guardsPath, recordGuard } from '../core/guards.mjs';
 import { OMELETTE_WARN_BYTES, PLAN_NAME, hygieneWarning, omeletteStats, openLedger, registerStats, sizeLabel, sweepLedgers } from '../core/ledger.mjs';
@@ -119,6 +119,8 @@ const out = (s = '') => { if (!stdoutClosed) process.stdout.write(s + '\n'); };
 const err = (s = '') => process.stderr.write(s + '\n');
 const serverPathFor = (name) => join(ROOT, 'servers', `${name}.mjs`);
 const isObj = (o) => o && typeof o === 'object' && !Array.isArray(o);
+/** Own names only, as every schema lookup in cmdSet: `constructor` is no unit. */
+const isUnit = (name) => Object.hasOwn(UNITS, name);
 const schemaFor = (name) => ({ ...KEY_SCHEMA, ...(UNITS[name].extraSchema || {}) });
 const firstLine = (s) => String(s || '').trim().split('\n')[0].trim();
 /** The most informative line of a finished probe: the tail, where CLIs put the reason. */
@@ -459,7 +461,7 @@ const commandHelp = (name) => [
 
 const camel = (s) => s.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
 
-/** Booleans (`--flag`) and options (`--opt value` / `--opt=value`); everything else is positional. */
+/** Booleans (`--flag`, `--flag=<a word of the config layer's>`) and options (`--opt value` / `--opt=value`); everything else is positional. */
 function parseArgv(argv, { booleans = [], options = [] } = {}) {
   const flags = {};
   const positional = [];
@@ -471,7 +473,12 @@ function parseArgv(argv, { booleans = [], options = [] } = {}) {
     const eq = a.indexOf('=');
     const name = eq >= 0 ? a.slice(2, eq) : a.slice(2);
     const inline = eq >= 0 ? a.slice(eq + 1) : null;
-    if (booleans.includes(name)) { flags[camel(name)] = inline === null || !/^(0|false|no)$/i.test(inline); continue; }
+    if (booleans.includes(name)) {
+      const word = inline === null ? 'true' : inline.trim().toLowerCase();
+      if (TRUE_WORDS.has(word) || FALSE_WORDS.has(word)) flags[camel(name)] = TRUE_WORDS.has(word);
+      else errors.push(`--${name}=${visible(JSON.stringify(inline))} is neither true nor false (${[...TRUE_WORDS].join(', ')}; ${[...FALSE_WORDS].join(', ')})`);
+      continue;
+    }
     if (options.includes(name)) {
       const v = inline !== null ? inline : argv[++i];
       if (v === undefined) errors.push(`--${name} needs a value`);
@@ -488,7 +495,7 @@ function selectUnits(raw, errors) {
   if (raw === undefined) return UNIT_ORDER.slice();
   const names = String(raw).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
   if (!names.length) { errors.push('--units needs at least one unit name'); return []; }
-  const bad = names.filter((n) => !UNITS[n]);
+  const bad = names.filter((n) => !isUnit(n));
   if (bad.length) errors.push(`unknown unit(s): ${bad.join(', ')} — known units: ${UNIT_ORDER.join(', ')}`);
   return UNIT_ORDER.filter((n) => names.includes(n));
 }
@@ -4057,7 +4064,7 @@ function cmdShow(argv) {
   if (positional.length > 1) errors.push(`unexpected argument: ${positional[1]}`);
   const only = positional[0];
   const BLOCKS = ['fleet', 'agents', 'handoff', 'workflow', 'hygiene'];
-  if (only && !BLOCKS.includes(only) && !UNITS[only]) {
+  if (only && !BLOCKS.includes(only) && !isUnit(only)) {
     errors.push(`unknown unit "${only}" — known units: ${UNIT_ORDER.join(', ')} (or "fleet" / "agents" / "handoff" / "workflow" / "hygiene" for the top-level blocks)`);
   }
   if (errors.length) { errors.forEach((e) => err(`omelette-fleet show: ${e}`)); return 1; }
@@ -4087,7 +4094,7 @@ function cmdShow(argv) {
     out('  note     `contract` is read when a unit server STARTS: restart Claude Code for a change to reach `initialize`.');
     out();
   }
-  if (!only || UNITS[only]) {
+  if (!only || isUnit(only)) {
     for (const name of only ? [only] : UNIT_ORDER) {
       const cfg = cfgFor(name);
       out(`${name}`);
@@ -4442,7 +4449,7 @@ async function cmdCall(argv) {
   const { flags, positional, errors } = parseArgv(argv, { options: ['timeout'] });
   const [name, tool, argsJson = '{}'] = positional;
   if (!name || !tool) errors.push('usage: omelette-fleet call <unit> <tool> [json-args] [--timeout S]');
-  else if (!UNITS[name]) errors.push(`unknown unit "${name}" — known units: ${UNIT_ORDER.join(', ')}`);
+  else if (!isUnit(name)) errors.push(`unknown unit "${name}" — known units: ${UNIT_ORDER.join(', ')}`);
   if (positional.length > 3) errors.push(`unexpected argument: ${positional[3]}`);
   if (flags.timeout !== undefined && !(Number.isFinite(Number(flags.timeout)) && Number(flags.timeout) > 0)) errors.push(`--timeout must be a positive number of seconds (got ${JSON.stringify(flags.timeout)})`);
   let args = {};
@@ -4820,11 +4827,21 @@ function cmdLedger(argv) {
 
 async function main(argv) {
   const [cmd, ...rest] = argv;
-  if (cmd === 'help' && COMMANDS[rest[0]]) { out(commandHelp(rest[0])); return 0; }
+  const isCommand = (name) => Object.hasOwn(COMMANDS, name);
+  const unknown = (name) => {
+    err(`omelette-fleet: unknown command "${visible(name)}"`);
+    err('commands: install, uninstall, update, rules, doctor, show, set, call, results, check, ledger — `omelette-fleet --help` for the full usage.');
+    return 1;
+  };
+  if (cmd === 'help' && rest.length && !rest[0].startsWith('-')) {
+    if (!isCommand(rest[0])) return unknown(rest[0]);
+    out(commandHelp(rest[0]));
+    return 0;
+  }
   if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') { out(HELP); return 0; }
   if (cmd === '--version' || cmd === '-v') { out(PKG.version); return 0; }
   // `install --help` asks a question; answering it with "unknown flag" is rude.
-  if (COMMANDS[cmd] && (rest.includes('--help') || rest.includes('-h'))) { out(commandHelp(cmd)); return 0; }
+  if (isCommand(cmd) && (rest.includes('--help') || rest.includes('-h'))) { out(commandHelp(cmd)); return 0; }
   switch (cmd) {
     case 'install': return cmdInstall(rest);
     case 'uninstall': return cmdUninstall(rest);
@@ -4837,10 +4854,7 @@ async function main(argv) {
     case 'results': return cmdResults(rest);
     case 'check': return cmdCheck(rest);
     case 'ledger': return cmdLedger(rest);
-    default:
-      err(`omelette-fleet: unknown command "${cmd}"`);
-      err('commands: install, uninstall, update, rules, doctor, show, set, call, results, check, ledger — `omelette-fleet --help` for the full usage.');
-      return 1;
+    default: return unknown(cmd);
   }
 }
 

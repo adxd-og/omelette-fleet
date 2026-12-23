@@ -3678,3 +3678,58 @@ test('doctor --probe-sandbox: a probe directory the run left EMPTY and locked (0
     if (left) { chmodSync(locked, 0o700); rmSync(locked, { recursive: true, force: true }); }
     assert.equal(left, false, `the cleanup left ${locked} behind`);
   });
+
+// ─── the argument reader, `set`'s notes and `update`'s answers (C4) ──────────
+
+const FOREIGN = '# my own notes\n';
+
+test('a boolean flag reads the config layer\'s words, and any other word is an argument error', () => {
+  const dir = home();
+  const rules = join(dir, '.claude', 'rules', 'omelette-fleet.md');
+  mkdirSync(dirname(rules), { recursive: true });
+  const force = (word) => {
+    writeFileSync(rules, FOREIGN);
+    const r = cli(['rules', `--force=${word}`], { dir });
+    return { ...r, replaced: readFileSync(rules, 'utf8') !== FOREIGN };
+  };
+  for (const word of ['off', 'OFF', 'no', '0', 'false']) {
+    const r = force(word);
+    assert.deepEqual([r.code, r.replaced], [1, false], word);
+    assert.match(r.err, /use --force to replace it/, word);
+  }
+  for (const word of ['on', 'yes', '1', 'True']) {
+    const r = force(word);
+    assert.deepEqual([r.code, r.replaced], [0, true], word);
+  }
+  for (const word of ['maybe', '', '2']) {
+    const r = force(word);
+    assert.deepEqual([r.code, r.replaced, r.out], [1, false, ''], word);
+    assert.ok(r.err.startsWith(`omelette-fleet rules: --force=${JSON.stringify(word)} is neither true nor false`), r.err);
+  }
+});
+
+test('a name an object inherits is an unknown unit or command: the usual error, exit 1, no stack', () => {
+  const dir = home();
+  for (const name of ['constructor', 'toString', '__proto__', 'nope']) {
+    for (const [args, says] of [
+      [['install', '--units', name], 'unknown unit'],
+      [['uninstall', '--units', name], 'unknown unit'],
+      [['show', name], 'unknown unit'],
+      [['call', name, 'x'], 'unknown unit'],
+      [['results', name], 'unknown unit'],
+      [['help', name], 'unknown command'],
+      [[name, '--help'], 'unknown command'],
+      [[name], 'unknown command'],
+    ]) {
+      const r = cli(args, { dir });
+      assert.equal(r.code, 1, args.join(' '));
+      assert.equal(r.out, '', args.join(' '));
+      const said = r.err.toLowerCase();
+      assert.ok(said.includes(says) && said.includes(name.toLowerCase()), `${args.join(' ')}: ${r.err}`);
+      assert.doesNotMatch(r.err, /^\s+at /m, args.join(' '));
+    }
+  }
+  assert.equal(cli(['help'], { dir }).out, cli(['help', '--help'], { dir }).out);
+  assert.equal(cli(['help', 'set'], { dir }).out, cli(['set', '--help'], { dir }).out);
+});
+

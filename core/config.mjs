@@ -101,7 +101,7 @@ const isObj = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
 
 /** The words read as true: a boolean config value, ORION_ALLOW_GEMINI_MUTATE, and OMELETTE_ALLOW_REPRO (reproAllowed). */
 export const TRUE_WORDS = new Set(['1', 'true', 'on', 'yes']);
-const FALSE_WORDS = new Set(['0', 'false', 'off', 'no']);
+export const FALSE_WORDS = new Set(['0', 'false', 'off', 'no']);
 
 /** Coerce one raw value against a key spec. Strings are accepted for booleans/ints so env vars work. */
 export function coerce(spec, raw) {
@@ -185,7 +185,7 @@ function isThere(path) {
  * The dangling link that keeps `path` from being reached: `path` itself, or its
  * nearest ancestor that is there. Null when that one resolves.
  */
-function danglingLink(path) {
+export function danglingLink(path) {
   let at = path;
   while (!isThere(at)) {
     if (dirname(at) === at) return null;
@@ -279,7 +279,7 @@ function jsonErrorAt(text) {
 }
 
 /** JSON.parse whose error says where, and never quotes the text: a config can hold what does not belong in a log. */
-function parseJson(text) {
+export function parseJson(text) {
   try { return JSON.parse(text); } catch {
     const at = jsonErrorAt(text);
     const lines = text.slice(0, at).split('\n');
@@ -288,7 +288,7 @@ function parseJson(text) {
 }
 
 /** Why OMELETTE_HOME names no fleet home: it is set and not absolute. Null when it is absolute, unset or blank. */
-function homeError(env) {
+export function homeError(env = process.env) {
   const given = String(env.OMELETTE_HOME || '').trim();
   return !given || isAbsolute(given) ? null
     : `OMELETTE_HOME is ${JSON.stringify(given)}, which is not an absolute path (nothing expands \`~\` in a JSON \`env\` block)`;
