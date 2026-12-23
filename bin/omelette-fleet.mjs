@@ -4590,7 +4590,7 @@ function readConfigRaw(env = process.env) {
   try { raw = readRegularFile(path, () => true, { follow: true }); if (raw === null) throw new Error('not a regular file'); } // one O_NONBLOCK fd, fstat'd as a regular file: a FIFO at the config's name cannot hold the CLI; a symlinked config (a dotfile manager's) is followed
   catch (e) { return e && e.code === 'ENOENT' ? { path, config: {}, existed: false } : { path, config: null, existed: true, error: (e && e.message) || String(e) }; }
   try {
-    const parsed = JSON.parse(raw);
+    const parsed = parseJson(raw);
     if (!isObj(parsed)) return { path, config: null, existed: true, error: 'top-level must be an object' };
     return { path, config: parsed, existed: true };
   } catch (e) {
@@ -4716,7 +4716,7 @@ function cmdSet(argv) {
     // gemini_test refuses every call on a testModel its catalog does not list, and on a Claude id; an unlisted `model` is only ignored (the note below).
     const { catalog } = UNITS[name];
     const testIds = catalog.ids.filter((id) => (catalog.find(id) || {}).family !== 'claude');
-    if (key === 'testModel' && testIds.length && (!catalog.isAllowedModel(c.value) || (catalog.find(c.value) || {}).family === 'claude')) {
+    if (key === 'testModel' && c.value && testIds.length && (!catalog.isAllowedModel(c.value) || (catalog.find(c.value) || {}).family === 'claude')) {
       errors.push(`invalid value for ${name}.testModel: ${visible(JSON.stringify(raw))} — expected one of the catalog's Gemini models: ${testIds.join(' | ')}`);
       continue;
     }
@@ -4727,7 +4727,7 @@ function cmdSet(argv) {
 
   const file = readConfigRaw();
   if (file.config === null) {
-    err(`omelette-fleet set: ${file.path} is not valid JSON (${file.error}) — fix or remove it first; refusing to overwrite it.`);
+    err(`omelette-fleet set: ${file.path}: ${file.error} — fix or remove it first; refusing to overwrite it.`);
     return 1;
   }
   // The merge targets have to BE objects. Anything else and we would be
@@ -4780,7 +4780,9 @@ function cmdSet(argv) {
     next.units = isObj(next.units) ? next.units : {};
     for (const a of assignments) {
       next.units[a.name] = isObj(next.units[a.name]) ? next.units[a.name] : {};
-      next.units[a.name][a.key] = a.value;
+      // An empty `testModel` is no model, and gemini_test would refuse every call: the key goes, and its default is back.
+      if (a.key === 'testModel' && !a.value) delete next.units[a.name][a.key];
+      else next.units[a.name][a.key] = a.value;
     }
   }
   if (agentAssignments.length) {
@@ -4814,7 +4816,8 @@ function cmdSet(argv) {
   const rerender = (key) => `  note: \`omelette-fleet rules\` re-renders the rules file with the new ${key}.`;
   for (const a of assignments) {
     const cfg = before.get(a.name);
-    out(`${a.name}.${a.key}  ${fmtValue(cfg.values[a.key])} [${cfg.sources[a.key]}] → ${fmtValue(a.value)} [file]`);
+    const cleared = a.key === 'testModel' && !a.value ? cfgFor(a.name) : null;
+    out(`${a.name}.${a.key}  ${fmtValue(cfg.values[a.key])} [${cfg.sources[a.key]}] → ${cleared ? `${fmtValue(cleared.values[a.key])} [${cleared.sources[a.key]}]` : `${fmtValue(a.value)} [file]`}`);
     if (cfg.sources[a.key].startsWith('env:')) {
       out(`  note: ${cfg.sources[a.key].slice(4)} is set in this environment and still wins over the file.`);
     }

@@ -52,7 +52,7 @@ test('show codex: a stale id carries the same unit-neutral mark', () => {
   assert.ok(row.endsWith(MARK), row);
 });
 
-test('set: a model outside the catalog is written with the note under its line, gemini.testModel outside it is refused', () => {
+test('set: a model outside the catalog is written with the note under its line, gemini.testModel outside it is refused and an empty one takes the key out', () => {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-model-set-'));
   const file = join(dir, 'fleet.config.json');
   const set = (...args) => {
@@ -61,7 +61,7 @@ test('set: a model outside the catalog is written with the note under its line, 
     });
     return { code: r.status, err: r.stderr, lines: r.stdout.split('\n') };
   };
-  for (const args of [['gemini.testModel=Gemini 0 Nope'], ['gemini.testModel='], ['gemini.testModel=Claude Opus 5.5 (High)'], ['gemini.testModel=nope', 'codex.timeoutS=900']]) {
+  for (const args of [['gemini.testModel=Gemini 0 Nope'], ['gemini.testModel=Claude Opus 5.5 (High)'], ['gemini.testModel=nope', 'codex.timeoutS=900']]) {
     const refused = set(...args);
     assert.equal(refused.code, 1, args.join(' '));
     assert.match(refused.err, /invalid value for gemini\.testModel: ".*" — expected one of the catalog's Gemini models: (?!.*Claude).*Gemini 4 Neon \(High\)/);
@@ -75,4 +75,8 @@ test('set: a model outside the catalog is written with the note under its line, 
   const known = set('gemini.testModel=Gemini 4 Neon (High)', 'gemini.model=Gemini Helium (High)');
   assert.equal(known.code, 0, known.err);
   assert.equal(known.lines.some((l) => l.includes('note:')), false);
+  const cleared = set('gemini.testModel=');
+  assert.equal(cleared.code, 0, cleared.err);
+  assert.ok(cleared.lines.some((l) => /^gemini\.testModel {2}Gemini 4 Neon \(High\) \[file\] → .+ \[default\]$/.test(l)), cleared.lines.join('\n'));
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).units.gemini, { model: 'Gemini Helium (High)' });
 });

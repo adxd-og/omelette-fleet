@@ -645,7 +645,7 @@ An invalid value does not poison the key — it warns and falls through to the n
 
 ### Editing with `set`
 
-`omelette-fleet set` takes any number of assignments, validates each against the same schema (unknown unit, unknown key or an invalid value is refused and **nothing** is written; a model id is not checked against the catalog: an id it no longer lists is written, and calls ignore it with a warning, which `show <unit>` marks), and keeps the rest of the file, writing through a symlinked config. The forms mix freely in one command:
+`omelette-fleet set` takes any number of assignments, validates each against the same schema (unknown unit, unknown key or an invalid value is refused and **nothing** is written; a model id is not checked against the catalog, `gemini.testModel` excepted: an id it no longer lists is written, and calls ignore it with a warning, which `show <unit>` marks), and keeps the rest of the file, writing through a symlinked config. The forms mix freely in one command:
 
 | Form | Example | Edits | Reaches a session on |
 |---|---|---|---|
@@ -658,7 +658,7 @@ An invalid value does not poison the key — it warns and falls through to the n
 
 - A name that is not declared in the schema is refused whatever it is, an inherited one (`constructor`, `toString`) included.
 - An `effort` the unit's catalog does not list is refused with the list, as a call refuses it: codex takes `low`…`ultra`, grok `low`…`xhigh`, mistral `low`…`max` (`low | medium | high | max`), and gemini, whose catalog declares no levels, any string; an empty value (`set <unit>.effort=`) writes an empty string, which the runtime reads as unset — `show` prints `(unset) file`. A value written by hand (a 1.6.0 config may hold `none`) is marked by `show` and `doctor` — `effort  none  file — not in the catalog's list: ignored at call time, the model's pairing applies` (grok: the vendor default applies).
-- A `gemini.testModel` the catalog does not list is refused with the list, as `gemini_test` refuses every call on it. A `<unit>.model` it does not list is written, with a note that calls will ignore it.
+- A `gemini.testModel` the catalog does not list is refused with the list, as `gemini_test` refuses every call on it; an empty value (`set gemini.testModel=`) takes the key out of the file, and the default is back. A `<unit>.model` it does not list is written, with a note that calls will ignore it.
 - It refuses to touch a file it cannot merge into — a broken one ([Live reload](#live-reload)), a relative `OMELETTE_HOME` or a link whose end does not exist included, or one whose `units` / `agents` / `handoff` / `workflow` / `hygiene` (or the `units.<unit>` / `agents.<agent>` it would edit) is something other than an object — because writing there would delete what is present rather than edit it. Fix those by hand.
 
 On success it prints the before/after with sources:
