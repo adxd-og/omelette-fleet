@@ -28,7 +28,7 @@ writeFileSync(FAKE, [
   'const opt = (f) => argv[argv.indexOf(f) + 1];',
   'const outDir = opt("--output-dir");',
   'const fill = (v) => JSON.parse(JSON.stringify(v).replaceAll("$MODEL", opt("--model")));',
-  'const exportText = sc.export ? JSON.stringify(fill(sc.export), null, 2) : null;',
+  'const exportText = sc.exportRaw ?? (sc.export ? JSON.stringify(fill(sc.export), null, 2) : null);',
   'appendFileSync(sc.record, JSON.stringify({',
   '  argv, env: process.env, cwd: process.cwd(), outDir, exportText,',
   '  prompt: readFileSync(opt("--prompt-file"), "utf8"),',
@@ -42,6 +42,7 @@ writeFileSync(FAKE, [
   '}',
   'process.stdout.write(sc.answer);',
   'process.exitCode = sc.code;',
+  'if (sc.signal) process.kill(process.pid, sc.signal);',
   // A run that outlives the unit's timeoutS: the runtime's hard kill ends it.
   'if (sc.sleepMs) setTimeout(() => {}, sc.sleepMs);',
 ].join('\n'));
@@ -362,14 +363,30 @@ test('a session in flight is never trimmed: 9 MB with a fresh mtime stays, the s
 });
 
 // Coordinator's fix 3: a hard kill is a run that outlived its own --time-limit; a second one would too.
-test('a hard kill that left no export is an error naming the kill and the output dir, and is never re-run', async () => {
+test('a hard kill that left no export is an error naming the kill and the missing file, and is never re-run', async () => {
   const w = world({ hardKillMs: 2000, edit: (s) => { s.export = null; s.meta = null; s.sleepMs = 30000; } });
   const r = await w.review();
   assert.equal(r.isError, true);
-  assert.match(r.text, /mistral: no export\.json in \S*omelette-mistral-\S+ \(hard-killed after 1500s\)/);
+  assert.match(r.text, /mistral: Vibe wrote no export\.json \(hard-killed after 1500s\)/);
   assert.equal(w.spawns().length, 1);
 });
 
+// Debt U6.3: the spool is gone when the error is read, so its path helps nobody.
+test('a run with no usable export.json names the file and what is wrong with it, never the removed spool', async () => {
+  for (const [exp, what] of [
+    [null, 'Vibe wrote no export.json'],
+    ['{nope', 'export.json is not valid JSON'],
+    [[1], 'export.json is not a JSON object'],
+  ]) {
+    const w = world({ edit: (s) => { s.export = Array.isArray(exp) ? exp : null; s.exportRaw = typeof exp === 'string' ? exp : undefined; s.meta = null; } });
+    const r = await w.review();
+    assert.equal(r.isError, true);
+    assert.ok(r.text.includes(`mistral: ${what} (exit 0) — the run left no record, so no answer is returned`), r.text);
+    assert.ok(!r.text.includes(w.spawns()[0].outDir), r.text);
+  }
+});
+
+// Debt U6.6: a signalled child has no exit code.
 test('a run killed after it wrote export.json returns its answer with the killed marker, once', async () => {
   const w = world({ hardKillMs: 2000, edit: (s) => { s.sleepMs = 30000; } });
   const r = await w.review();

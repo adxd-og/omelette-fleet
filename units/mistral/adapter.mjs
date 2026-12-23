@@ -87,7 +87,8 @@
  * session logging off in the home, nothing else: no `session/`, so neither
  * the spool tmp nor the home keeps the prompt or what the model read beyond
  * the call. `export.json` is the record of the run: missing or unparsable, the
- * call fails naming the output dir; otherwise it is kept, byte for byte, under
+ * call fails naming the file and what is wrong with it, never the spool, which
+ * is gone by then; otherwise it is kept, byte for byte, under
  * `<fleet home>/results/mistral/exports/` (the newest `resultsKeep`), and the
  * answer's footer names it and the model id that ran. The spool tmp is removed
  * after the call. A hard kill (the run outlived its own `--time-limit`) is
@@ -210,6 +211,7 @@ export function buildArgs({ profile, workdir, model, tools, maxTurns, maxPrice, 
 /**
  * `<outDir>/export.json`, parsed. Never follows a link at the leaf, and a
  * parse failure says only that — a JSON error quotes the bytes it choked on.
+ * The reason names the file, never `outDir`: the call removes it.
  * @returns {{ok:true, export:object, raw:string}|{ok:false, reason:string}}
  */
 export function readExport(outDir) {
@@ -218,12 +220,12 @@ export function readExport(outDir) {
   try {
     raw = readRegularFile(path);
   } catch (e) {
-    return { ok: false, reason: e && e.code === 'ENOENT' ? `no export.json in ${outDir}` : `${path} could not be read (${(e && e.code) || e})` };
+    return { ok: false, reason: e && e.code === 'ENOENT' ? 'Vibe wrote no export.json' : `export.json could not be read (${(e && e.code) || 'unknown error'})` };
   }
-  if (raw === null) return { ok: false, reason: `${path} is not a regular file` };
+  if (raw === null) return { ok: false, reason: 'export.json is not a regular file' };
   let exp;
-  try { exp = JSON.parse(raw); } catch { return { ok: false, reason: `${path} is not valid JSON` }; }
-  if (!exp || typeof exp !== 'object' || Array.isArray(exp)) return { ok: false, reason: `${path} is not a JSON object` };
+  try { exp = JSON.parse(raw); } catch { return { ok: false, reason: 'export.json is not valid JSON' }; }
+  if (!exp || typeof exp !== 'object' || Array.isArray(exp)) return { ok: false, reason: 'export.json is not a JSON object' };
   return { ok: true, export: exp, raw };
 }
 
@@ -502,7 +504,7 @@ export function extractResult(res, exp, { requested, profile = 'review', timeout
 
 /**
  * A finished spawn → the answer: the export read (missing or unparsable is an
- * error naming the output dir), kept (a refused keep is one log line), the
+ * error naming the file), kept (a refused keep is one log line), the
  * session record read (absent is one log line), then extractResult.
  */
 function answerFrom(ctx, res, { outDir, requested, profile, timeoutS, wrapper }) {

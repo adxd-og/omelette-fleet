@@ -383,7 +383,7 @@ test('no retry on a failed repro run', { skip: !DARWIN }, async () => {
   const w = world({ edit: (s) => { s.export = null; s.code = 1; } });
   const r = await w.repro();
   assert.equal(r.isError, true);
-  assert.match(r.text, /no export\.json in \S+\/out \(exit 1\)/);
+  assert.match(r.text, /Vibe wrote no export\.json \(exit 1\)/);
   assert.equal(w.spawns().length, 1);
   assert.equal(w.retries(), 0, 'ctx.retry is never called');
 });

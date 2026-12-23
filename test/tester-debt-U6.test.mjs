@@ -102,3 +102,19 @@ test('a review whose spawn throws still starts the pass after it', async () => {
   assert.match(r.text, /not found in PATH/);
   assert.equal(starts.length, 2);
 });
+
+test('an export.json that is a directory, or may not be read, is named without the spool', { skip: process.getuid?.() === 0 }, async () => {
+  for (const [plant, what] of [
+    [(path) => mkdirSync(path), 'export.json is not a regular file'],
+    [(path) => { writeFileSync(path, '{}'); chmodSync(path, 0); }, 'export.json could not be read (EACCES)'],
+  ]) {
+    let outDir = '';
+    const { r } = await review(async (o) => {
+      outDir = o.args[o.args.indexOf('--output-dir') + 1];
+      plant(join(outDir, 'export.json'));
+      return ran({});
+    });
+    assert.ok(r.text.includes(`mistral: ${what} (exit 0)`), r.text);
+    assert.ok(outDir && !r.text.includes(outDir), r.text);
+  }
+});
