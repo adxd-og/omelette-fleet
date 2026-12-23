@@ -96,3 +96,9 @@ async function review(spawn) {
 const ran = (over) => ({ stdout: '', stderr: '', code: 0, signal: null, killed: false, capped: false, cancelled: false, ...over });
 
 // This process's first review call in this file: a pass before it and one after it, the throw notwithstanding.
+test('a review whose spawn throws still starts the pass after it', async () => {
+  const { r, starts } = await review(async () => { throw new Error('vibe not found in PATH'); });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /not found in PATH/);
+  assert.equal(starts.length, 2);
+});

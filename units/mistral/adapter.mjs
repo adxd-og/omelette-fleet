@@ -36,7 +36,9 @@
  * (core/runs.mjs's endRun); core/runs.mjs's sweepRuns over the runs root — the
  * `run-*` a dead server left, and every `review-*` spool older than a day — is
  * started, never awaited, at the repro tool's first call in the server's life
- * (past the gate and the platform) and after every call of it ends.
+ * (past the gate and the platform) and after every call of it ends; the review
+ * tool starts the same pass at its own first call and after each, the repro
+ * gate open or not (without sandbox-exec a pass removes the spools alone).
  *
  * HOMES — `VIBE_HOME` is `<fleet home>/vibe/review/`, rendered by
  * units/mistral/home.mjs before every spawn (the policy block, the catalog as
@@ -803,8 +805,8 @@ async function reproOnce(ctx, { prompt, cwd, requested }) {
   }
 }
 
-/** No pass over the repro runs root started yet in this server's life. */
-let firstPass = true;
+/** The tools whose first call in this server's life has started its pass. */
+const passStarted = new Set();
 
 /**
  * The runs pass over `<OS temp>/omelette-mistral-repro`, its `review-*` spools included (core/runs.mjs): started,
@@ -812,6 +814,19 @@ let firstPass = true;
  */
 function startPass(ctx) {
   (ctx.sweepRuns || sweepRuns)({ root: join(tmpdir(), REPRO_RUNS), tool: 'mistral_security_repro', log: ctx.log, reviews: true });
+}
+
+/** `call()`, with a pass started before it at `tool`'s first call in this server's life, and after it at every one. */
+async function withPass(tool, ctx, call) {
+  if (!passStarted.has(tool)) {
+    passStarted.add(tool);
+    startPass(ctx);
+  }
+  try {
+    return await call();
+  } finally {
+    startPass(ctx);
+  }
 }
 
 /** The operator's home, resolved: the HOME Vibe runs with and the repro profile denies, and the one nodeReach keeps clear of. */
@@ -898,7 +913,7 @@ export default defineUnit({
         },
         required: ['prompt'],
       },
-      async run(args, ctx) {
+      run: (args, ctx) => withPass('mistral_security_review', ctx, async () => {
         const prompt = String(args.prompt || '').trim();
         if (!prompt) return { text: 'Error: "prompt" is required.', isError: true };
         const c = checkCwd(args.cwd);
@@ -919,7 +934,7 @@ export default defineUnit({
         }
         const requested = pickAlias(ctx);
         return ctx.retry(() => reviewOnce(ctx, { prompt, workdir, requested }), { skipIf: isDeterministic });
-      },
+      }),
     },
     {
       name: 'mistral_security_repro',
@@ -951,11 +966,7 @@ export default defineUnit({
         if (!reproAllowed()) return { text: REPRO_CLOSED, isError: true };
         const supported = reproSupported();
         if (!supported.ok) return { text: `Error: ${supported.reason}`, isError: true };
-        if (firstPass) {
-          firstPass = false;
-          startPass(ctx);
-        }
-        try {
+        return withPass('mistral_security_repro', ctx, async () => {
           const prompt = String(args.prompt || '').trim();
           if (!prompt) return { text: 'Error: "prompt" is required.', isError: true };
           const c = checkCwd(args.cwd);
@@ -966,10 +977,8 @@ export default defineUnit({
           try { assertNodeReach({ home: operatorHome(), tmproot: realpathSync(tmpdir()) }); } catch (e) { throw new Error(`mistral: ${e.message}`); }
           const requested = pickAlias(ctx);
           // No ctx.retry: a second run would execute the model's commands again.
-          return await reproOnce(ctx, { prompt, cwd: c.cwd || process.cwd(), requested });
-        } finally {
-          startPass(ctx);
-        }
+          return reproOnce(ctx, { prompt, cwd: c.cwd || process.cwd(), requested });
+        });
       },
     },
     {

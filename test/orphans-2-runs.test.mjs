@@ -547,3 +547,22 @@ test('each tool starts its pass at its first call in the server\'s life and afte
 });
 
 // Debt U6.2: a dead server's review leaves its prompt.md; an install that never opens repro had no pass to take it.
+test('mistral_security_review starts repro\'s own pass at its first call and after every call, the repro gate closed or open, never awaiting it', { timeout: 5_000 }, async () => {
+  const home = realpathSync(mkdtempSync(join(BASE, 'home-')));
+  mkdirSync(join(home, '.omelette'));
+  const starts = [];
+  const sweep = (o) => { starts.push(o); return new Promise(() => {}); };
+  const rt = createUnitRuntime({
+    ...mistral,
+    tools: mistral.tools.map((x) => (x.run ? { ...x, run: (a, ctx) => x.run(a, { ...ctx, sweepRuns: sweep }) } : x)),
+  }, { env: { PATH: process.env.PATH, HOME: home, OMELETTE_HOME: join(home, '.omelette') }, onResult: () => {} });
+  const call = (gate) => withEnv({ TMPDIR: BASE, HOME: home, OMELETTE_ALLOW_REPRO: gate }, () => rt.callTool('mistral_security_review', { prompt: ' ', cwd: home }));
+  for (const [gate, count] of [[undefined, 2], [undefined, 3], ['1', 4]]) {
+    assert.deepEqual(await call(gate), { text: 'Error: "prompt" is required.', isError: true });
+    assert.equal(starts.length, count);
+  }
+  for (const { log, ...o } of starts) {
+    assert.equal(typeof log, 'function');
+    assert.deepEqual(o, { root: join(BASE, 'omelette-mistral-repro'), tool: 'mistral_security_repro', reviews: true });
+  }
+});
