@@ -7,11 +7,12 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import unit, { interpretAgy, parseAgyResult } from '../units/gemini/adapter.mjs';
-import { readRound } from '../units/gemini/test.mjs';
+import { cliSafe, readRound } from '../units/gemini/test.mjs';
 import { boundedRetry, createUnitRuntime } from '../core/unit.mjs';
 import { parseResult } from '../core/results.mjs';
 
@@ -112,6 +113,43 @@ test('parseAgyResult: a plain text that merely quotes JSON is still no envelope,
   }
 });
 
+// Debt FU, Neon 1: agy's failed run whose `error` is an object, or that says only its status.
+test('parseAgyResult: beside a notice, an envelope whose error is an object, or that holds only a status, is found', () => {
+  const structured = { status: 'ERROR', error: { code: 503, message: 'overloaded' } };
+  for (const e of [structured, { status: 'ERROR' }, { status: 'TIMEOUT' }]) {
+    for (const printed of [JSON.stringify(e), JSON.stringify(e, null, 2)]) {
+      for (const out of [`A new agy is out\n${printed}`, `${printed}\nbye`]) assert.deepEqual(parseAgyResult(out), e, out);
+    }
+  }
+  for (const text of [
+    'The endpoint answers with:\n{"status":"ERROR"}\nIf it does not, restart the service.',
+    'The endpoint answers with:\n{"status":"OK"}',
+    'The endpoint answers with:\n{"error":{"code":429}}',
+    'The endpoint answers with:\n{"status":"ERROR","code":5}',
+  ]) assert.equal(parseAgyResult(text), null, text);
+});
+
+// Debt FU, the second round, F4.
+test('parseAgyResult: an envelope with an answer, an error text or a conversation beats a bare status or an error object, whichever side they stand on', () => {
+  for (const full of [{ status: 'SUCCESS', response: 'paid' }, { status: 'ERROR', error: 'overloaded' }, { status: 'TIMEOUT', conversation_id: 'c-1' }]) {
+    for (const lesser of [{ status: 'SUCCESS' }, { status: 'ERROR' }, { status: 'ERROR', error: { code: 503 } }]) {
+      const [a, b] = [full, lesser].map((o) => JSON.stringify(o));
+      for (const out of [`${a}\n${b}`, `${b}\n${a}`, `notice\n${a}\n${b}\nbye`]) assert.deepEqual(parseAgyResult(out), full, out);
+    }
+  }
+});
+
+// The session's ruling: what `--json-schema` asked for is an answer, whatever `error` says beside it.
+test('a run with no response and a structured_output that holds something has answered; an empty one has not', async () => {
+  const over = { error: 'a warning', structured_output: { subquestions: ['alpha', 'beta'] } };
+  const r = deepRig({ decompose: said('', over) });
+  assert.equal((await deep(r)).text, 'THE REPORT');
+  assert.deepEqual(r.spawns.map(stageOf), ['decompose', 'alpha', 'beta', 'synth']);
+  for (const structured_output of [{}, [], null, '']) {
+    assert.throws(() => interpretAgy(said('', { ...over, structured_output }), { timeoutS: 30 }), /agy produced no output: a warning$/);
+  }
+});
+
 // --- 2 and 3. a refusal and stderr in an error ------------------------------------
 
 const REFUSAL = 'a tool required the "read_file" permission that headless mode cannot prompt for.';
@@ -133,6 +171,152 @@ test('stderr in an error holds no URL, no home and no control character, and a U
     const { text } = await rig(() => res({ stderr, code })).call('gemini_research', { prompt: 'q' });
     assert.match(text, /fatal see <url removed> in ~\/x\nlast words$/);
   }
+});
+
+// Debt FU, O1: the reason a run has no answer is in the error, wherever agy put it.
+test('a run with no answer names its reason: a refusal, else the envelope\'s error, else stderr; only a refusal stops the retry', async () => {
+  const error = (over, run) => said('', { status: 'ERROR', ...over }, run);
+  const own = 'the unit runs agy under its own allow list: an allow-rule in settings.json changes nothing here';
+  const refused = `${REFUSAL} — ${own}; set gemini.allowRead=true in the fleet config to let it read local files`;
+  const lead = 'agy run ended with no answer (status=ERROR)';
+  for (const [run, want, spawns] of [
+    [error({ error: 'backend overloaded' }), `${lead}: backend overloaded`, 2],
+    [error({ error: 'backend overloaded' }, { stderr: 'bye' }), `${lead}: backend overloaded`, 2],
+    [error({ error: { code: 503, message: 'overloaded' } }, { code: 1 }), 'agy exited 1: {"code":503,"message":"overloaded"}', 2],
+    [error({ error: 'permission service: output exceeded' }), `${lead}: permission service: output exceeded`, 2],
+    [error({ finished_reason: 'max_tokens' }, { stderr: 'boom' }), `${lead}: max_tokens\nboom`, 2],
+    [error({}, { stderr: 'boom' }), `${lead}: boom`, 2],
+    [error({}), `${lead}: (no stderr)`, 2],
+    [error({ status: 'SUCCESS', error: 'backend overloaded' }), 'agy produced no output: backend overloaded', 2],
+    [error({ error: 'tool failed' }, { stderr: REFUSAL }), `${lead}: ${refused}`, 1],
+    [error({ error: 'tool failed' }, { stderr: REFUSAL, code: 1 }), `agy exited 1: ${refused}`, 1],
+    [error({ error: REFUSAL }, { stderr: 'bye' }), `${lead}: ${refused}`, 1],
+    [error({ error: { message: REFUSAL } }), `${lead}: ${refused.replace(REFUSAL, JSON.stringify({ message: REFUSAL }))}`, 1],
+  ]) {
+    const r = rig(() => run);
+    assert.equal((await r.call('gemini_research', { prompt: 'q' })).text, `Gemini error: ${want}`);
+    assert.equal(r.spawns.length, spawns, want);
+  }
+});
+
+test('the envelope\'s error is shown safe and bounded: no URL, home, control character or run directory', async () => {
+  const error = `\u001b[31mfatal\u0007 see https://host.example/k in ${process.env.HOME || homedir()}/x ${'y'.repeat(600)}`;
+  const { text } = await rig(() => said('', { status: 'ERROR', error })).call('gemini_research', { prompt: 'q' });
+  const shown = text.replace('Gemini error: agy run ended with no answer (status=ERROR): ', '');
+  assert.match(shown, /^fatal see <url removed> in ~\/x y+$/);
+  assert.equal(shown.length, 500);
+  const failed = await rig((o) => said('', { status: 'ERROR', error: `cannot write ${o.cwd}/a.png` })).call('gemini_image', { prompt: 'a cat' });
+  assert.match(failed.text, /\(status=ERROR\): cannot write <run directory>\/a\.png$/);
+});
+
+// Debt FU, the second round, F1 and F2.
+test('a URL is hidden with a digit, a letter or a long run of letters glued in front of it', () => {
+  for (const [text, want] of [
+    ['see 1https://host.example/s3cret now', 'see 1<url removed> now'],
+    ['see xhttps://host.example/s3cret now', 'see <url removed> now'],
+    [`${'x'.repeat(40)}https://host.example/s3cret`, `${'x'.repeat(14)}<url removed>`],
+    [`https://host.example/s3cret${'.'.repeat(40)}a b`, '<url removed> b'],
+  ]) assert.equal(cliSafe(text), want);
+});
+
+test('400 000 characters of anything on stderr or in an error are read within 5 s', () => {
+  const adapter = new URL('../units/gemini/adapter.mjs', import.meta.url).href;
+  for (const text of ["'a'.repeat(400000)", "'https://' + '.'.repeat(400000) + 'a'", "'quota '.repeat(66667)", "'reached '.repeat(50000)"]) {
+    const code = `
+      import { interpretAgy } from ${JSON.stringify(adapter)};
+      const text = ${text};
+      const run = (stderr, error) => {
+        const stdout = JSON.stringify({ status: 'ERROR', response: '', error });
+        try { interpretAgy({ stdout, stderr, code: 1, signal: null, killed: false, capped: false, cancelled: false }, { timeoutS: 30, allow: [] }); } catch { /* an error in time is in time */ }
+      };
+      run(text, '');
+      run('', text);
+      process.stdout.write('done');
+    `;
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { timeout: 5000, killSignal: 'SIGKILL', encoding: 'utf8' });
+    assert.equal(r.stdout, 'done', `${text}: killed by ${r.signal}: ${r.stderr}`);
+  }
+});
+
+test('of an error past 64 KB its first and last half are read, and no part of a URL or of the home the cut opened is shown', async () => {
+  const text = async (error) => (await rig(() => said('', { status: 'ERROR', error })).call('gemini_research', { prompt: 'q' })).text
+    .replace('Gemini error: agy run ended with no answer (status=ERROR): ', '');
+  const filler = 'the tool call failed. '.repeat(5000);
+  assert.match(await text(filler + REFUSAL), /required the "read_file" permission/);
+  assert.match(await text(filler + 'RESOURCE_EXHAUSTED'), /quota exhausted/);
+  assert.equal(await text(`see https://host.example/${'k'.repeat(100000)} end`), 'see\n[...]\nend');
+  assert.equal(await text('k'.repeat(100000)), 'k'.repeat(500));
+  const home = process.env.HOME || homedir();
+  // The home stands across the end of the first half, and the URL before it leaves room for it in what is shown.
+  const url = `https://host.example/${'k'.repeat(32 * 1024 - 24 - Math.ceil(home.length / 2))}`;
+  assert.equal(await text(`${url} ${home}/x ${'y '.repeat(40000)}`), `<url removed>\n[...]\n${'y '.repeat(500)}`.slice(0, 500));
+});
+
+test('the quota is empty by its word with exceeded, exhausted or reached beside it on a line, or limit after it', () => {
+  const end = (stderr) => readRound({ code: 1, stdout: '', stderr }).end;
+  for (const line of ['the quota was exceeded', 'you have reached your daily quota', 'quota: over the limit', 'Quota Exhausted']) assert.equal(end(line), 'quota exhausted', line);
+  for (const line of ['the limit of your quota', 'quota\nexceeded', 'quota\r\nlimit', 'quotas exceeded']) assert.match(end(line), /^failed/, line);
+});
+
+// F3: what is shown of a long line holds the whole refusal, and what follows it as far as it fits.
+test('a refusal in a long line is shown whole within 500 characters, 200 in a round line, whatever stands on either side', async () => {
+  const [ahead, behind] = ['the tool call failed. '.repeat(60), ' and it went on'.repeat(60)];
+  for (const [error, from, to] of [[ahead + REFUSAL, 'failed. ', 'prompt for.'], [ahead + REFUSAL + behind, 'failed. ', 'and it'], [REFUSAL + behind, 'a tool ', 'and it']]) {
+    const out = await rig(() => res({ stderr: error, code: 1 })).call('gemini_research', { prompt: 'q' });
+    const shown = out.text.replace('Gemini error: agy exited 1: ', '').split(' — the unit runs')[0];
+    const round = /^ended early \(status=ERROR\): (.*) — the unit runs/.exec(readRound({ code: 1, stdout: line({ status: 'ERROR', response: '', error }) }).end)[1];
+    for (const [s, n] of [[shown, 500], [round, 200]]) {
+      assert.ok(s.length <= n, `${s.length}`);
+      assert.match(s, /required the "read_file" permission/);
+      assert.ok(s.includes(from) && s.includes(to), s);
+    }
+  }
+});
+
+test('a refusal longer than what is shown of it is a refusal still, and is not retried', async () => {
+  const r = rig(() => said('', { status: 'ERROR', error: `a tool required the "${'t'.repeat(600)}" permission` }));
+  assert.match((await r.call('gemini_research', { prompt: 'q' })).text, /: required the "t+ — the unit runs agy under its own allow list/);
+  assert.equal(r.spawns.length, 1);
+});
+
+// F7.
+test('a status is shown as one safe line of at most 40 characters, in an error, a marker and a round line', async () => {
+  const status = `E\u202eR\u0007R\nat https://host.example/k in ${process.env.HOME || homedir()}/x ${'y'.repeat(60)}`;
+  const want = `ERR at <url removed> in ~/x ${'y'.repeat(12)}`;
+  const text = async (response) => (await rig(() => said(response, { status })).call('gemini_research', { prompt: 'q' })).text;
+  assert.equal(await text(''), `Gemini error: agy run ended with no answer (status=${want}): (no stderr)`);
+  assert.equal(await text('half'), `half\n\n[gemini: run ended early — status=${want}]`);
+  assert.equal(readRound({ code: 0, stdout: line({ status, response: 'half' }) }).end, `ended early (status=${want})`);
+});
+
+// F6.
+test('no error of a research run names its throwaway directory; a cwd the caller gave is named', async () => {
+  const cannot = (o) => said('', { status: 'ERROR', error: `cannot write ${o.cwd}/a` }, { stderr: 'x' });
+  const lead = 'agy run ended with no answer (status=ERROR): cannot write';
+  assert.equal((await rig(cannot).call('gemini_research', { prompt: 'q' })).text, `Gemini error: ${lead} <run directory>/a`);
+  const signIn = await rig((o) => res({ stderr: `Authentication required\nkeyring in ${o.cwd} is locked`, code: 1 })).call('gemini_research', { prompt: 'q' });
+  assert.match(signIn.text, /; agy said: keyring in <run directory> is locked$/);
+  const cwd = mkdtempSync(join(tmpdir(), 'omelette-gemini-given-'));
+  assert.ok((await rig(cannot).call('gemini_research', { prompt: 'q', cwd })).text.includes(`${lead} `));
+  assert.doesNotMatch((await rig(cannot).call('gemini_research', { prompt: 'q', cwd })).text, /run directory/);
+  for (const failing of ['decompose', 'gather', 'synth']) {
+    const r = rig((o) => {
+      const stage = ['alpha', 'beta'].includes(stageOf(o)) ? 'gather' : stageOf(o);
+      if (stage === failing) return cannot(o);
+      return stage === 'decompose' ? said('{}', { structured_output: { subquestions: ['alpha', 'beta'] } }) : said('text');
+    });
+    assert.ok((await deep(r)).text.includes(`${lead} <run directory>/a`), failing);
+  }
+});
+
+test('gemini_test: a round that ended early names the refusal, else the envelope\'s error, else stderr\'s last line', () => {
+  const end = (over, stderr = '') => readRound({ code: 1, stdout: line({ status: 'ERROR', response: 'half', ...over }), stderr }).end;
+  assert.equal(end({ error: 'backend\noverloaded at https://host.example/k' }), 'ended early (status=ERROR): backend overloaded at <url removed>');
+  assert.equal(end({ error: { code: 503 } }, 'bye'), 'ended early (status=ERROR): {"code":503}');
+  assert.equal(end({ error: 'y'.repeat(300) }), `ended early (status=ERROR): ${'y'.repeat(200)}`);
+  assert.equal(end({ finished_reason: 'max_tokens' }, 'start\nboom'), 'ended early (status=ERROR): max_tokens; boom');
+  assert.equal(end({ error: 'tool failed' }, `${REFUSAL}\nbye`),
+    `ended early (status=ERROR): ${REFUSAL} — the unit runs agy under its own allow list: an allow-rule in settings.json changes nothing here`);
 });
 
 // --- 4. an answer whose refused calls include a file read ---------------------------
@@ -184,6 +368,32 @@ test('a sign-in read off a URL alone shows what agy said; a short answer that na
   assert.match((await rig(() => res({ stdout: answer, code: 1 })).call('gemini_research', { prompt: 'q' })).text, new RegExp(`^${answer}\n`));
   const noted = await rig(() => res({ stdout: 'The answer is 4.', stderr: 'mcp server foo: Authentication required' })).call('gemini_research', { prompt: 'q' });
   assert.equal(noted.text, 'The answer is 4.');
+});
+
+// Debt FU, O2.
+test('a failed sign-in says what else agy said, the phrase matched or not, and never the sign-in line', async () => {
+  const lead = 'Gemini error: agy asked for a sign-in — run `agy` once and sign in, then call again';
+  for (const [run, more] of [
+    [res({ stderr: SIGN_IN, code: 1 }), ''],
+    [res({ stderr: `keyring is locked\n${SIGN_IN}\n\nsee https://host.example/help\n`, code: 1 }), '; agy said: keyring is locked\nsee <url removed>'],
+    [said('', { status: 'ERROR', error: `Authentication required\nkeyring is locked` }), '; agy said: keyring is locked'],
+    [said('', { status: 'ERROR', error: 'keyring is locked' }, { stderr: `${SIGN_IN}\nbye` }), '; agy said: keyring is locked\nbye'],
+    [res({ stderr: SIGN_IN_URL, code: 1 }), ''],
+  ]) {
+    const r = rig(() => run);
+    assert.equal((await r.call('gemini_research', { prompt: 'q' })).text, `${lead}${more}`);
+    assert.equal(r.spawns.length, 1);
+  }
+});
+
+test('a token endpoint is no sign-in URL, here and in gemini_test', async () => {
+  for (const url of ['https://accounts.google.com/o/oauth2/token', 'https://id.example/oauth/token?x=1']) {
+    const stderr = `Post "${url}": dial tcp: i/o timeout`;
+    const r = rig(() => res({ stderr, code: 1 }));
+    assert.match((await r.call('gemini_research', { prompt: 'q' })).text, /^Gemini error: agy exited 1: Post "<url removed> dial tcp: i\/o timeout$/);
+    assert.equal(r.spawns.length, 2);
+    assert.match(readRound({ code: 1, stdout: '', stderr }).end, /^failed — agy exited 1: Post /);
+  }
 });
 
 test('an answer about signing in is an answer, whatever its stderr notes; a refused tool call is not a failed sign-in', async () => {
@@ -246,7 +456,7 @@ test('gemini_image: a control character in the image\'s name or in the run\'s wo
   for (const end of [(p) => said(`Saved to ${p}`), () => said('')]) {
     const out = await image(rig((o) => { const p = join(o.cwd, 'a\u001b[2Jb.png'); writeFileSync(p, 'PNG'); return end(p); }));
     assert.equal(out.isError, true, out.text);
-    assert.match(out.text, /control character in its path: \S*a\\x1b\[2Jb\.png/);
+    assert.match(out.text, /control character in its path: <run directory>\/a\\x1b\[2Jb\.png/);
     assert.doesNotMatch(out.text, /\u001b/);
   }
   assert.doesNotMatch((await image(rig(() => said('no \u001b[2J\u0007image')))).text, /[\u0007\u001b]/);

@@ -98,7 +98,7 @@ import { PROFILE_NOT_LOADED, SANDBOX_EXEC, assertNodeReach, profileNotLoaded, pr
 import { partialMark, withPartial } from '../../core/partial.mjs';
 import { endRun, sweepRuns } from '../../core/runs.mjs';
 import { endingOf } from '../../core/spawn.mjs';
-import { HARD_KILL_GRACE_MS, errorFieldsOf, holdsSignInUrl, isMessage, parseAgyResult, saysExhausted, saysSignIn } from './agy.mjs';
+import { HARD_KILL_GRACE_MS, OWN_LIST, URL_RE, errorFieldsOf, holdsSignInUrl, isMessage, parseAgyResult, reasonOf, refusalAt, refusalShown, saysExhausted, saysSignIn } from './agy.mjs';
 import { slugOf } from './models.js';
 import {
   TEST_RUNS, WALK_MAX, checkDeps, checkTestCommand, copyDeps, copyFiles, discardRun, findRunLink, parsePrograms, pathWithoutDenied, prepareTestRun, profileBArgs, programNeeds, resolveProgram,
@@ -378,9 +378,6 @@ function usageOf(parsed) {
 /** A conversation id the loop resumes: never one agy could read as a flag (`-…`), never a space or a control character. */
 const CONVERSATION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
 
-/** A URL of any scheme (`https://`, `wss://`, `file://`…), to the next whitespace. */
-const URL_RE = /[a-z][a-z0-9+.-]*:\/\/\S+/gi;
-
 /** The operator's home as given and as resolved, the longer first, never `/` or empty. */
 function homesOf() {
   const given = String(process.env.HOME || homedir()).replace(/\/+$/, '');
@@ -413,15 +410,28 @@ export const SIGN_IN_FAILED = 'failed — agy asked for a sign-in: under gemini_
 /** A string of the CLI's made one safe line of at most `n` characters. */
 const safeLine = (s, n) => [...safeOutput(String(s)).replace(/\s+/g, ' ').trim()].slice(0, n).join('');
 
-/** The last non-empty line of agy's stderr, normally the error itself, made safe and cut to 200 characters; '' when there is none. */
-const lastErrorLine = (stderr) => safeLine(cliSafe(stderr).trim().split('\n').pop(), 200);
+/** An envelope's `status` as an error, a marker or a round line names it: one safe line of at most 40 characters. */
+export const statusShown = (status) => safeLine(cliSafe(status), 40);
 
-/** Up to five names from `denied_actions`: a string as it is, an object's `tool`, `name` or `action`, else its JSON; each one safe line of 80. */
-function deniedNames(list) {
+/** The last non-empty line of agy's stderr, normally the error itself, made safe by `safe` and cut to 200 characters; '' when there is none. */
+const lastErrorLine = (stderr, safe) => safeLine(safe(stderr).trim().split('\n').pop(), 200);
+
+/** Why a round ended early, on one line (reasonOf's order): the refusal's line (refusalShown) and why no allow-rule helps, else the envelope's error, else stderr's last line; each cut to 200 characters. */
+function earlyReason(parsed, stderr, safe) {
+  const why = reasonOf(parsed, stderr, safe);
+  if (why.refusal) {
+    const lines = why.refusal.split('\n');
+    return `${refusalShown(safeLine(lines[refusalAt(lines)], Infinity), 200)} — ${OWN_LIST}`;
+  }
+  return [safeLine(why.envelope, 200), lastErrorLine(why.stderr, safe)].filter(Boolean).join('; ');
+}
+
+/** Up to five names from `denied_actions`: a string as it is, an object's `tool`, `name` or `action`, else its JSON; each one line of 80, made safe by `safe`. */
+function deniedNames(list, safe) {
   if (!Array.isArray(list)) return [];
   return list.slice(0, 5).map((d) => {
     const named = d && typeof d === 'object' ? [d.tool, d.name, d.action].find((v) => typeof v === 'string') : undefined;
-    return safeLine(cliSafe(typeof d === 'string' ? d : named ?? JSON.stringify(d)), 80);
+    return safeLine(safe(typeof d === 'string' ? d : named ?? JSON.stringify(d)), 80);
   });
 }
 
@@ -434,7 +444,7 @@ export function isDone(text) {
 /**
  * One agy round read off its spawn result: `end`, the round line's word
  * (answered | answered DONE | no output [(denied: …)] | ended early
- * (status=<S>)[: <stderr's last line>] | hard-killed | quota exhausted |
+ * (status=<S>)[: <earlyReason>] | hard-killed | quota exhausted |
  * failed — <why> | cancelled); `text`, Neon's message; `conversationId`, the
  * id to resume (null when absent or not of CONVERSATION_ID's shape); `denied`;
  * `usage`. A cancel first; then a failed sign-in, named whatever the envelope
@@ -443,9 +453,12 @@ export function isDone(text) {
  * none, a short stdout — never off `response`, which is Neon's), then a stdout
  * the output cap cut (`capped`: CAPPED_FAILED), else the exit and stderr's last
  * non-empty line, normally the error itself, cut to 200 characters; an envelope with no response checks the quota first.
+ * `unlocated` takes the copy's path out of agy's words, before any cut in length could leave a part of it.
  * @param {{stdout?: string, stderr?: string, code?: number|null, killed?: boolean, cancelled?: boolean}} res
+ * @param {{unlocated?: (s: string) => string}} [o]
  */
-export function readRound(res) {
+export function readRound(res, { unlocated = String } = {}) {
+  const safe = (s) => cliSafe(unlocated(s));
   const stdout = String(res.stdout || '');
   const stderr = String(res.stderr || '');
   const parsed = parseAgyResult(stdout);
@@ -461,16 +474,17 @@ export function readRound(res) {
     if (res.killed) return { ...none, end: 'hard-killed' };
     if (quota()) return { ...none, end: 'quota exhausted' };
     if (res.capped) return { ...none, end: CAPPED_FAILED };
-    return { ...none, end: `failed — ${endingOf('agy', res)}: ${lastErrorLine(stderr)}` };
+    const why = lastErrorLine(stderr, safe);
+    return { ...none, end: `failed — ${endingOf('agy', res)}${why ? `: ${why}` : ''}` };
   }
   const id = typeof parsed.conversation_id === 'string' && CONVERSATION_ID.test(parsed.conversation_id) ? parsed.conversation_id : null;
-  const got = { ...none, text: String(parsed.response ?? '').trim(), conversationId: id, denied: deniedNames(parsed.denied_actions) };
+  const got = { ...none, text: String(parsed.response ?? '').trim(), conversationId: id, denied: deniedNames(parsed.denied_actions, safe) };
   if (res.killed) return { ...got, end: 'hard-killed' };
   if (!got.text && quota()) return { ...got, end: 'quota exhausted' };
   const status = typeof parsed.status === 'string' && parsed.status ? parsed.status : 'SUCCESS';
   if (status !== 'SUCCESS') {
-    const why = lastErrorLine(stderr);
-    return { ...got, end: `ended early (status=${safeLine(status, 40).replace(/[()]/g, '')})${why ? `: ${why}` : ''}` };
+    const why = earlyReason(parsed, stderr, safe);
+    return { ...got, end: `ended early (status=${statusShown(status).replace(/[()]/g, '')})${why ? `: ${why}` : ''}` };
   }
   if (!got.text) return { ...got, end: got.denied.length ? `no output (denied: ${got.denied.join(', ')})` : 'no output' };
   return { ...got, end: isDone(got.text) ? 'answered DONE' : 'answered' };
@@ -782,6 +796,8 @@ async function testCall(args, ctx) {
     let agyStarted = false;
     const own = timeoutS * 1000 + HARD_KILL_GRACE_MS;
     const limit = ctx.cfg.testRunTimeoutS * 1000;
+    // The run is gone when the answer is read: agy's words for a round do not name the copy.
+    const unlocated = (s) => cutCopyPath(s, run.clone);
     for (let k = 1; ; k++) {
       if (deadline - Date.now() < minRoundMs) { ended = BUDGET_SPENT; break; }
       // A link in the copy into the run's own directory would turn agy's workspace writes into writes to its own settings.
@@ -817,10 +833,10 @@ async function testCall(args, ctx) {
           wrap,
         });
         keepEnvelope(run, k, res, ctx.log);
-        round = readRound(res);
+        round = readRound(res, { unlocated });
         if (!agyNotStarted(res)) agyStarted = true;
       } catch (e) {
-        round = { end: `failed — ${cliSafe(messageOf(e))}`, text: '', conversationId: null, denied: [], usage: null };
+        round = { end: `failed — ${cliSafe(unlocated(messageOf(e)))}`, text: '', conversationId: null, denied: [], usage: null };
       }
       const agyMs = Date.now() - t0;
       if (round.usage) usage = usage ? { input: addCount(usage.input, round.usage.input), output: addCount(usage.output, round.usage.output) } : { ...round.usage };

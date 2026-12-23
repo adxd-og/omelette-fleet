@@ -1222,6 +1222,26 @@ test('a kept run\'s owner record says kept and ended once the call is over', STU
   } finally { if (m) rmSync(m[1], { recursive: true, force: true }); }
 });
 
+// Debt FU, the second round, F6.
+test('a round line does not name the copy, whichever of agy\'s words did, a cut in length included', STUB_ROW, async () => {
+  const calls = [
+    // The path stands across the 200 characters a round line shows.
+    (at) => agyOk({ status: 'ERROR', error: `${'y'.repeat(170)} ${at}/a.mjs` }),
+    (at) => { throw new Error(`spawn failed in ${at}/a.mjs`); },
+  ];
+  for (const answer of calls) {
+    const { text } = await toolWorld({ stub: (o) => (isAgy(o) ? answer(o.cwd) : testOk()) }).call();
+    assert.match(text, /(?:y| in) a\.mjs/);
+    assert.doesNotMatch(text, /omelette-gemini-test|\/clone/);
+  }
+  const at = '/T/omelette-gemini-test/run-1/clone';
+  for (const res of [
+    { ...agyOk({ status: 'ERROR' }), stderr: `cannot write ${at}/a.mjs` },
+    { ...agyOk(), stdout: '', code: 1, stderr: `cannot write ${at}/a.mjs` },
+    agyOk({ response: '', denied_actions: [`write_file(${at}/a.mjs)`] }),
+  ]) assert.match(readRound(res, { unlocated: (s) => cutCopyPath(s, at) }).end, /(?:write |write_file\()a\.mjs/);
+});
+
 test('a round agy ended early marks the answer partial with its status', STUB_ROW, async () => {
   const w = toolWorld({ stub: scripted({ agy: [{ ...agyOk({ status: 'TIME(OUT)', response: 'half a report' }), stderr: '' }] }) });
   const r = await w.call();
@@ -1361,7 +1381,7 @@ test('the quota is read off stderr, the envelope\'s error fields and a short std
   assert.equal(said({ stdout: `"response":"${about}"}`, capped: true }), CAPPED_FAILED, 'a cut envelope');
   assert.equal(said({ stdout: `${about}\n${'x'.repeat(2048)}`, code: 1, stderr: 'boom' }), 'failed — agy exited 1: boom', 'a long plain text');
   assert.equal(said({ stdout: about, code: 1 }), 'quota exhausted', 'a short one is agy\'s own message');
-  assert.equal(said({ stdout: about }), 'failed — agy exited 0: ', 'after exit 0 it is not an error message');
+  assert.equal(said({ stdout: about }), 'failed — agy exited 0', 'after exit 0 it is not an error message');
   assert.equal(said({ stdout: JSON.stringify({ status: 'SUCCESS', response: '', denied_actions: [`write_file(${about})`] }) }).startsWith('no output (denied: '), true);
   for (const field of ['status', 'error', 'finished_reason']) {
     assert.equal(said({ stdout: JSON.stringify({ response: '', [field]: field === 'error' ? { code: 'RESOURCE_EXHAUSTED' } : 'RESOURCE_EXHAUSTED' }) }), 'quota exhausted', field);
@@ -1402,6 +1422,16 @@ test('a dependency copy that fails removes the run, under testKeep too, and says
       }
     }
   }
+});
+
+// Debt FU, Neon 4: the clone is emptied under the profile that refuses every write under its .vibe.
+test('a run whose repository commits a .vibe directory is removed', STUB_ROW, async () => {
+  const before = runs();
+  const w = toolWorld({ files: { '.vibe/skills/s.md': 'x\n' }, stub: scripted({ agy: [agyOk()], test: [testOk()] }) });
+  const r = await w.call();
+  assert.equal(r.isError, undefined, r.text);
+  assert.deepEqual(w.logs.filter((l) => l.includes('not removed')), []);
+  assert.deepEqual(runs(), before);
 });
 
 // Debt U5: profile B's arguments name the clone and tmp by their real paths, so one of them gone stopped the other's removal.
