@@ -115,7 +115,7 @@ test('askGuard: a run that fails with node on PATH denies each guarded role, and
   const failing = () => { throw new Error('still running after 2000 ms'); };
   const ask = (agent_type, exists) => askGuard(fake({ exists, env: { PATH: '/n' }, run: failing }).$, COPIES, { tool_name: 'Bash', agent_type });
   for (const role of ROLES) {
-    assert.deepEqual(await ask(role, ['/n/node']), { deny: `${role}: the guard gave no answer on this call (it ran past its 2 s, or did not start) — refused; try again, a long command split, or report it` });
+    assert.deepEqual(await ask(role, ['/n/node']), { deny: `${role}: the guard gave no answer on this call (it ran past its 2 s, did not start or broke off) — refused; try again, a long command split, or report it` });
     assert.deepEqual(await ask(role, []), {}, `${role}, no node`);
   }
   for (const other of [undefined, 'general-purpose', 'omelette-coder-2']) assert.deepEqual(await ask(other, ['/n/node']), {}, String(other));

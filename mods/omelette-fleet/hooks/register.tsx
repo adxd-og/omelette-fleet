@@ -642,8 +642,8 @@ const loopRole = async ($: EngineInterface, agentId: string): Promise<string | u
 
 /**
  * The rendered guard's refusal of this call, or none: no script, no `node` or
- * an exit other than 2 let it go on; a run past the clock refuses a guarded
- * role's call and no other. The directory
+ * exit 0 let it go on; a run past the clock, or one that ends any other way,
+ * refuses a guarded role's call and no other. The directory
  * the script is told, as the settings hook tells it, is where the call runs
  * (a relative path in the call is read there): `$.session.cwd()`, "the
  * directory the session runs in"; the 2.1.312 and 2.1.316 declarations add

@@ -86,8 +86,8 @@ const SHA256 = /^[0-9a-f]{64}$/;
 /** What the mod denies with when the script exits 2 and writes nothing: still the script's refusal. */
 const UNSAID = 'omelette-guard refused this call (no reason on stderr)';
 
-/** What the mod denies a guarded role's call with when the script's run ended without an answer: its clock ran out, or it never started. */
-const noAnswer = (role) => `${role}: the guard gave no answer on this call (it ran past its ${GUARD_TIMEOUT_MS / 1000} s, or did not start) — refused; try again, a long command split, or report it`;
+/** What the mod denies a guarded role's call with when the script's run ended without an answer: its clock ran out, it never started, or it ended by a signal or with a code that is none of the script's. */
+const noAnswer = (role) => `${role}: the guard gave no answer on this call (it ran past its ${GUARD_TIMEOUT_MS / 1000} s, did not start or broke off) — refused; try again, a long command split, or report it`;
 
 /** The deny text's bound in UTF-8 bytes, the CUT mark of a cut included: a reason, not a log. */
 const DENY_MAX_BYTES = 2048;
@@ -266,15 +266,19 @@ async function hasNode($, path) {
 /** `node -e VERIFY_SOURCE <copy> <its sha256>`: the copy runs only if its bytes are the recorded ones. */
 const verifiedRun = (copy) => ['node', '-e', VERIFY_SOURCE, copy.path, copy.sha256];
 
+/** The answer to a call the script gave none on: a guarded role's is denied, anybody else's goes on. */
+const unanswered = ({ agent_type: role }) => (ROLES.includes(role) ? { deny: noAnswer(role) } : {});
+
 /**
  * Asks the copies in order, each through the loader (`node` looked up in PATH's
  * absolute entries) with `event` on stdin under GUARD_TIMEOUT_MS: a copy whose
  * bytes are not its recorded ones (UNVERIFIED_EXIT) hands the call to the next,
  * a project copy saying so once (unrecordedAt). The first copy that runs
  * answers: `{ deny }` with its stderr on exit 2 (denyText: no ANSI, 2 KB at
- * most), `{}` on any other exit. A run that rejects outlasted the clock or did
- * not start: with no `node` in PATH, `{}`, said once; else `{ deny }` for a
- * guarded role (noAnswer) and `{}` for anybody else. `{}` too with no absolute
+ * most), `{}` on exit 0. Any other end is none of the script's answers, and a
+ * run that rejects outlasted the clock or did not start: with no `node` in
+ * PATH, `{}`, said once; else `{ deny }` for a guarded role (noAnswer) and `{}`
+ * for anybody else. `{}` too with no absolute
  * PATH entry, for an event JSON cannot hold (nothing run, nothing said), and
  * when no copy ran (NO_SCRIPT, once).
  * @param {any} $ the engine interface
@@ -304,9 +308,10 @@ export async function askGuard($, copies, event) {
         sayOnce($, NO_NODE);
         return {};
       }
-      return ROLES.includes(event.agent_type) ? { deny: noAnswer(event.agent_type) } : {};
+      return unanswered(event);
     }
-    if (ran.exitCode !== UNVERIFIED_EXIT) return ran.exitCode === 2 ? { deny: denyText(ran.stderr ?? '') || UNSAID } : {};
+    if (ran.exitCode === 2) return { deny: denyText(ran.stderr ?? '') || UNSAID };
+    if (ran.exitCode !== UNVERIFIED_EXIT) return ran.exitCode === 0 ? {} : unanswered(event);
     // Not the bytes this install rendered: the next copy answers.
     if (copy.project) sayOnce($, unrecordedAt(copy.path));
   }
