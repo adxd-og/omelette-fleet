@@ -925,9 +925,10 @@ export const register: Register = (on, options) => {
   })
 
   // Guard v2, on the tools the guard reads: registered before the bookkeeping hook, so it runs first; a refusal is
-  // drawn here, as the call never goes on.
-  on('tool.call', { tool: ['Bash', 'Write', 'Edit', 'NotebookEdit'] }, async ($, e, next) => {
-    const deny = await guardRefusal($, e).catch(() => undefined)
+  // drawn here, as the call never goes on. Monitor runs a shell command too: the guard is asked about it as the Bash call
+  // Claude Code's own `Bash` matcher hands a settings hook for it (since 2.1.314).
+  on('tool.call', { tool: ['Bash', 'Monitor', 'Write', 'Edit', 'NotebookEdit'] }, async ($, e, next) => {
+    const deny = await guardRefusal($, e.tool === 'Monitor' ? { ...e, tool: 'Bash' } : e).catch(() => undefined)
 
     if (deny === undefined) {
       return next(e)

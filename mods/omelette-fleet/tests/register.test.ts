@@ -1533,6 +1533,20 @@ describe('guard v2: the mod runs the rendered guard (1.8.0)', () => {
     expect(world.fleet?.counts?.refusals).toEqual({ mod: 1 })
   })
 
+  test('(a) a Monitor call is asked about as the Bash call it is, and exit 2 refuses it', async ($, on) => {
+    worldOf(on, RECORDED)
+    mock.clock(on, { now: NOW })
+    mock.env(on, { HOME, PATH: NODE_DIR })
+    const guard = guardOf(on, { answer: { exitCode: 2, stderr: `${REFUSAL}\n` } })
+    await coderLoop($, on)
+
+    const result = await $.tool.call({ tool: 'Monitor', command: 'git push', description: 'push', agentId: 'agent-c1', tool_use_id: 'toolu_m1' } as never)
+
+    expect(eventOf(guard.runs[0])).toEqual({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git push', description: 'push' }, agent_type: 'omelette-coder', cwd: CWD })
+    expect(result).toMatchObject({ deny: REFUSAL })
+    expect(guard.tools, 'the tool never ran').toEqual([])
+  })
+
   test('(b) exit 0: the call goes through, the guard asked once', async ($, on) => {
     worldOf(on, RECORDED)
     mock.clock(on, { now: NOW })
