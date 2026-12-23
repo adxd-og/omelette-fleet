@@ -714,11 +714,19 @@ export function readTail(path, bytes = 16384) {
 }
 
 /**
+ * The XDG directories the allowlist lets through, taken out of the test command's environment (a spawn leaves out a
+ * name whose value is undefined): they name the operator's, which profile B denies, and a runner that follows them
+ * fails there. Without them it uses HOME, the run's tmp.
+ */
+const NO_XDG = { XDG_CONFIG_HOME: undefined, XDG_DATA_HOME: undefined, XDG_CACHE_HOME: undefined };
+
+/**
  * One run of the test command under profile B: `args` (its first word the
  * absolute program) in the clone, through the unit's ctx.spawn — the env
  * allowlist, the billing scrub, the cancel signal and the live-group kill hold —
- * with `sandbox-exec` put in front (wrap), HOME and TMPDIR the run's tmp, PATH
- * testPath's with `pathDirs` (programDirs' result) right after the program's
+ * with `sandbox-exec` put in front (wrap), HOME and TMPDIR the run's tmp, no XDG
+ * directory of the server's (NO_XDG), PATH testPath's with `pathDirs`
+ * (programDirs' result) right after the program's
  * own directory, the process group killed when the command exits, `timeoutMs`
  * its hard kill. Refused before anything is opened or spawned, in this order:
  * a `timeoutMs` that is not a finite number above 0 (undefined would fall back
@@ -787,7 +795,7 @@ export async function runTestCommand(ctx, run, { args, round, timeoutMs, reach, 
     r = await ctx.spawn({
       args,
       cwd: run.clone,
-      extraEnv: { HOME: run.tmp, TMPDIR: run.tmp, PATH: testPath({ program: args[0], home, extra: pathDirs }) },
+      extraEnv: { ...NO_XDG, HOME: run.tmp, TMPDIR: run.tmp, PATH: testPath({ program: args[0], home, extra: pathDirs }) },
       hardKillMs: timeoutMs,
       killGroupOnExit: true,
       outFd,

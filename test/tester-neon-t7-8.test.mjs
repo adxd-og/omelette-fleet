@@ -428,7 +428,7 @@ test('runTestCommand hands ctx.spawn the run\'s clone as cwd, its tmp as HOME an
     assert.equal(live.mode, 0o600);
     assert.deepEqual(o.args, args);
     assert.equal(o.cwd, w.run.clone);
-    assert.deepEqual(o.extraEnv, { HOME: w.run.tmp, TMPDIR: w.run.tmp, PATH: testPath({ program: args[0], home: w.home, extra: ['/opt/extra'] }) });
+    assert.deepEqual(o.extraEnv, { XDG_CONFIG_HOME: undefined, XDG_DATA_HOME: undefined, XDG_CACHE_HOME: undefined, HOME: w.run.tmp, TMPDIR: w.run.tmp, PATH: testPath({ program: args[0], home: w.home, extra: ['/opt/extra'] }) });
     assert.equal(o.hardKillMs, 4321);
     assert.equal(o.killGroupOnExit, true);
     const wrapped = o.wrap('/ignored', ['a', 'b']);

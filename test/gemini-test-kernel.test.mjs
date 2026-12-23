@@ -125,6 +125,7 @@ test('the test command has no network and no home: a connect to a 127.0.0.1 serv
     'tryIt("clonewrite", () => writeFileSync("written-in-clone", "x"));',
     'tryIt("tmpwrite", () => writeFileSync(join(process.env.TMPDIR, "written-in-tmp"), "x"));',
     'console.log(`HOME=${process.env.HOME}`);',
+    'console.log(`xdg=${Object.keys(process.env).filter((k) => k.startsWith("XDG_"))}`);',
     'const s = connect(Number(port), "127.0.0.1");',
     'const t = setTimeout(() => { console.log("net:timeout"); s.destroy(); }, 2000);',
     's.on("connect", () => { clearTimeout(t); console.log("net:ok"); s.destroy(); });',
@@ -132,7 +133,9 @@ test('the test command has no network and no home: a connect to a 127.0.0.1 serv
   ].join('\n');
   const w = world({ files: { 'probe.mjs': probe } });
   try {
-    const r = await w.exec({ args: [node(), 'probe.mjs', w.home, String(port)] });
+    // A runner that follows them would read the operator's home and fail there: without them it uses HOME (debt U5).
+    const xdg = { XDG_CONFIG_HOME: join(w.home, '.config'), XDG_DATA_HOME: join(w.home, '.data'), XDG_CACHE_HOME: join(w.home, '.cache') };
+    const r = await w.exec({ args: [node(), 'probe.mjs', w.home, String(port)] }, { ...process.env, ...xdg });
     const out = readFileSync(r.log, 'utf8');
     assert.equal(r.code, 0, out);
     const lines = Object.fromEntries(out.trim().split('\n').map((l) => [l.split(/[:=]/)[0], l.slice(l.split(/[:=]/)[0].length + 1)]));
@@ -142,6 +145,7 @@ test('the test command has no network and no home: a connect to a 127.0.0.1 serv
     assert.equal(lines.clonewrite, 'ok');
     assert.equal(lines.tmpwrite, 'ok');
     assert.equal(lines.HOME, w.run.tmp);
+    assert.equal(lines.xdg, '');
     assert.equal(existsSync(join(w.home, 'planted')), false);
     assert.equal(existsSync(join(w.run.clone, 'written-in-clone')), true);
     assert.equal(w.run.sandboxed, true);

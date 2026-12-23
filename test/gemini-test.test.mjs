@@ -519,7 +519,7 @@ test('round argv: the exact flags, the pinned settings, and no --sandbox, --dang
   const r = await w.call({ deps: [] });
   assert.equal(r.isError, undefined, r.text);
   const [o] = w.spawns.filter(isAgy);
-  assert.equal(TEST_SETTINGS, '{"allowNonWorkspaceAccess":false,"permissions":{"allow":[]}}');
+  assert.equal(TEST_SETTINGS, '{"toolPermission":"request-review","allowNonWorkspaceAccess":false,"permissions":{"allow":[]}}');
   assert.deepEqual(o.args, ['-p', `${testPreamble({ argv: TEST_CMD, rounds: 3, deps: [] })}\n\nThe brief:\n\n${BRIEF}`, '--output-format', 'json', '--print-timeout', '300s', '--model', NEON_SLUG, '--disable-slash-commands', '--mode', 'accept-edits', '--settings', TEST_SETTINGS]);
   assert.deepEqual(buildRoundArgs({ prompt: 'p', model: 'm', printS: 7, conversation: 'c-1' }).slice(-2), ['--conversation', 'c-1']);
   for (const bad of ['--sandbox', '--dangerously-skip-permissions', '--continue', 'auto']) assert.equal(o.args.includes(bad), false, bad);
@@ -1542,7 +1542,7 @@ test('the link check names what it found: a directory that holds the run, /.vol,
     return r.text;
   };
   assert.equal(await refusedFor('/'), 'Error: gemini_test: a link in the copy leads to a directory that holds the run\'s directory: lnk — HEAD, the patch or a dependency copy holds it; agy is not run');
-  assert.equal(await refusedFor('missing/../README.md'), 'Error: gemini_test: a link in the copy leads where the check cannot follow (its target or a parent of it cannot be read): lnk — remove the link — HEAD, the patch or a dependency copy holds it; agy is not run');
+  assert.equal(await refusedFor('missing/../README.md'), 'Error: gemini_test: a link in the copy cannot be followed (a loop, or its target or a parent of it cannot be read): lnk — remove the link — HEAD, the patch or a dependency copy holds it; agy is not run');
   if (existsSync('/.vol')) {
     assert.equal(await refusedFor('/.vol'), 'Error: gemini_test: a link in the copy leads into /.vol, which reaches any file by its id: lnk — HEAD, the patch or a dependency copy holds it; agy is not run');
   }

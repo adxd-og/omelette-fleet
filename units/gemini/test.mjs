@@ -241,8 +241,8 @@ export function assembleAnswer({ model, argv, rounds, maxRounds, ended, totalMs,
 /** The answer while the gate is closed. */
 export const TEST_CLOSED = "Error: gemini_test is closed — set OMELETTE_ALLOW_REPRO=1 on the gemini unit's registration to let the model's tests run in a disposable copy (OMELETTE_ALLOW_WRITE does not open it)";
 
-/** The session settings every round pins: no access outside the workspace, no permission granted — no `command` rule at all. */
-export const TEST_SETTINGS = JSON.stringify({ allowNonWorkspaceAccess: false, permissions: { allow: [] } });
+/** The session settings every round pins: a tool with no rule asks (headless: denied), no access outside the workspace, no permission granted — no `command` rule at all. */
+export const TEST_SETTINGS = JSON.stringify({ toolPermission: 'request-review', allowNonWorkspaceAccess: false, permissions: { allow: [] } });
 
 /** The refusal when the copy's directories are not the ones the unit made. */
 const WITHHELD = 'gemini: the copy, its tmp or its scratch home was replaced during the run — the answer is withheld';
@@ -591,7 +591,7 @@ const LINK_KINDS = {
   run: 'a link in the copy leads into the run\'s directory outside the copy',
   ancestor: 'a link in the copy leads to a directory that holds the run\'s directory',
   vol: 'a link in the copy leads into /.vol, which reaches any file by its id',
-  unplaced: 'a link in the copy leads where the check cannot follow (its target or a parent of it cannot be read)',
+  unplaced: 'a link in the copy cannot be followed (a loop, or its target or a parent of it cannot be read)',
 };
 
 /**

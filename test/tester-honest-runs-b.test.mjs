@@ -169,7 +169,7 @@ const KINDS = {
   run: (l) => `a link in the copy leads into the run's directory outside the copy: ${l}`,
   ancestor: (l) => `a link in the copy leads to a directory that holds the run's directory: ${l}`,
   vol: (l) => `a link in the copy leads into /.vol, which reaches any file by its id: ${l}`,
-  unplaced: (l) => `a link in the copy leads where the check cannot follow (its target or a parent of it cannot be read): ${l} — remove the link`,
+  unplaced: (l) => `a link in the copy cannot be followed (a loop, or its target or a parent of it cannot be read): ${l} — remove the link`,
 };
 
 // spec B, second table: round 1 «ends — HEAD, the patch or a dependency copy holds it; agy is not run», every kind, a link in HEAD

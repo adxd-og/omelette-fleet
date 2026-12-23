@@ -237,7 +237,7 @@ import { partialMark, withPartial } from '../../core/partial.mjs';
 import { GEMINI_MODELS, GUIDE, slugOf } from './models.js';
 import { HARD_KILL_GRACE_MS, errorFieldsOf, holdsSignInUrl, isMessage, parseAgyResult, saysExhausted, saysSignIn } from './agy.mjs';
 import { cliSafe, runGeminiTest } from './test.mjs';
-import { safeOutput } from './test-run.mjs';
+import { AGY_RUNS, safeOutput } from './test-run.mjs';
 
 export const catalog = makeCatalog({
   models: GEMINI_MODELS,
@@ -316,9 +316,6 @@ const sessionSettings = (allow) => JSON.stringify({ agentMode: '', toolPermissio
  */
 const EDIT_SETTINGS = JSON.stringify({ toolPermission: 'request-review', allowNonWorkspaceAccess: false, permissions: { allow: [] } });
 
-/** The directory names agy takes for a workspace's own agent config (measured 2026-12-23, agy 1.6.2). */
-const AGENT_DIRS = ['.agents', '.agent', '_agents', '_agent'];
-
 /** Is there an entry at `p`, a link wherever it points included? What cannot be looked at counts: only "no such entry" is an absence. */
 function entryAt(p) {
   try { lstatSync(p); return true; } catch (e) { return e.code !== 'ENOENT' && e.code !== 'ENOTDIR'; }
@@ -366,14 +363,13 @@ function agyReach(cwd) {
 
 /**
  * The first entry agy would run commands from unasked, before the prompt, in a run started in `cwd`, or '' when there
- * is none: a hooks file, an MCP file or a plugin (docs/SECURITY.md, Threat model).
+ * is none: a hooks file, an MCP file or a plugin (AGY_RUNS; docs/SECURITY.md, Threat model).
  */
 function agyRunsUnasked(cwd) {
   for (const dir of agyReach(cwd)) {
-    for (const name of AGENT_DIRS) {
-      const at = (entry) => join(dir, name, entry);
-      const found = ['hooks.json', 'mcp_config.json'].map(at).find(entryAt) || [at('plugins')].find(holdsPlugins);
-      if (found) return found;
+    for (const name of AGY_RUNS.dirs) {
+      const found = AGY_RUNS.names.find((entry) => (entry === 'plugins' ? holdsPlugins : entryAt)(join(dir, name, entry)));
+      if (found) return join(dir, name, found);
     }
   }
   return '';
