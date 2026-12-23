@@ -598,9 +598,10 @@ test('doctor reads .claude.json from CLAUDE_CONFIG_DIR first and says so', () =>
   const r = cli(['doctor'], { dir, env: { AGY_BIN: fake, GROK_BIN: fake, CODEX_BIN: fake, CLAUDE_CONFIG_DIR: alt } });
   assert.match(r.out, new RegExp(`claude config ${join(alt, '.claude.json')}\\s+\\[via CLAUDE_CONFIG_DIR\\]`));
   assert.match(r.out, /omelette-codex registered \(user\) → node .*servers.*codex\.mjs \[file exists\]/);
-  // Absent there → falls back to ~/.claude.json, which has no servers.
+  // Absent there: that is the registry `claude` acts on all the same, and what ~/.claude.json holds is not in it.
+  registerOurs(dir, ['codex']);
   const back = cli(['doctor'], { dir, env: { AGY_BIN: fake, GROK_BIN: fake, CODEX_BIN: fake, CLAUDE_CONFIG_DIR: join(dir, 'nowhere') } });
-  assert.match(back.out, new RegExp(`claude config ${join(dir, '.claude.json')}`));
+  assert.match(back.out, new RegExp(`claude config ${join(dir, 'nowhere', '.claude.json')} \\(absent\\) +\\[via CLAUDE_CONFIG_DIR\\]`));
   assert.match(back.out, /omelette-codex not registered/);
 });
 
@@ -3788,7 +3789,8 @@ test('update (git): a checkout with commits of its own is not said to match, and
   const locked = cli(['update'], { dir, env: { OMELETTE_PKG_ROOT: other.clone } });
   assert.equal(locked.code, 1, locked.out);
   assert.match(locked.err, /git pull --ff-only origin main failed \(exit \d+\): \S/);
-  assert.match(locked.err, /^nothing was changed\.$/m);
+  assert.doesNotMatch(locked.err, /nothing was changed/);
+  assert.ok(locked.err.endsWith(`\nthe branch did not move; files the pull had already replaced are shown by: git -C ${other.clone} status\n`), locked.err);
   assert.doesNotMatch(locked.err, /diverged|reconcile/);
   assert.equal(pkgVersion(other.clone), '0.1.0');
 });
@@ -3806,6 +3808,71 @@ test('update (git): after the pull, a registration of ours whose server file wen
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(r.out.split('\n').filter((l) => l.includes('server file is missing')),
     ['The registered server file is missing for: orion-codex — run `omelette-fleet install --prefix orion`.']);
+});
+
+test('update (git): an entry whose server file went away and that `install` does not write is sent to its file', { skip: !gitAvailable && 'git is not installed' }, () => {
+  const fx = gitFixture();
+  const dir = realpathSync(home());
+  const gone = { command: 'node', args: [join(fx.clone, 'servers', 'codex.mjs')] };
+  writeFileSync(join(dir, '.claude.json'), JSON.stringify({
+    projects: { [dir]: { mcpServers: { 'mine-codex': gone } } },
+    mcpServers: { reviewer: gone, "x'; touch y #-codex": gone },
+  }));
+  writeFileSync(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { 'team-codex': gone } }));
+  rmSync(join(fx.work, 'servers', 'codex.mjs'));
+  bump(fx.work, '0.2.0');
+  const r = cli(['update'], { dir, env: { OMELETTE_PKG_ROOT: fx.clone } });
+  assert.equal(r.code, 0, r.err);
+  const said = (name, file) => `The registered server file is missing for: ${name} — install does not change this entry: edit ${join(dir, file)}.`;
+  assert.deepEqual(r.out.split('\n').filter((l) => l.includes('server file is missing')).sort(),
+    [said('mine-codex', '.claude.json'), said('reviewer', '.claude.json'), said('team-codex', '.mcp.json'), said("x'; touch y #-codex", '.claude.json')].sort());
+});
+
+test('update (git): the branch the origin names is printed escaped and pasted as one word, the root too; a file name in a status row is escaped', { skip: !gitAvailable && 'git is not installed' }, () => {
+  const fx = gitFixture();
+  const dir = home();
+  const branch = "x;touch'y\u202e";
+  git(fx.work, ['checkout', '-b', branch]);
+  git(fx.work, ['push', 'origin', branch]);
+  const clone = join(fx.dir, 'a clone');
+  git(fx.dir, ['clone', '-b', branch, fx.origin, clone]);
+  git(clone, ['symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${branch}`]);
+  const env = { OMELETTE_PKG_ROOT: clone };
+  const same = cli(['update'], { dir, env });
+  assert.match(same.out, /HEAD matches origin\/x;touch'y\\u202e/, same.out + same.err);
+  writePkg(fx.work, '0.2.0');
+  git(fx.work, ['commit', '-am', 'v0.2.0']);
+  git(fx.work, ['push', 'origin', branch]);
+  writeFileSync(join(clone, 'servers', 'codex.mjs'), '// a local fix\n');
+  git(clone, ['commit', '-am', 'local work']);
+  const r = cli(['update'], { dir, env });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.err, /diverged/);
+  const pasted = r.err.split('\n').find((l) => l.startsWith('  git -C '));
+  const words = spawnSync('/bin/sh', ['-c', `printf '%s\\n' ${pasted}`], { encoding: 'utf8', timeout: 5000 }).stdout.split('\n').slice(0, -1);
+  assert.deepEqual(words, ['git', '-C', clone, 'log', '--oneline', "HEAD...origin/x;touch'y\\u202e"]);
+  git(clone, ['config', 'core.quotepath', 'false']);
+  writeFileSync(join(clone, 'a\u202eb'), '');
+  const dirty = cli(['update'], { dir, env });
+  assert.match(dirty.out + dirty.err, /\?\? "?a\\u202eb/);
+  for (const { out, err } of [same, r, dirty]) assert.doesNotMatch(out + err, /\u202e/);
+});
+
+test('update asks nobody for the latest release over a config that cannot be read, and says so; the pull goes on', { skip: !gitAvailable && 'git is not installed' }, () => {
+  const dir = home();
+  writeFileSync(join(dir, 'fleet.config.json'), '{ s3cret');
+  const npm = npmRoot('0.1.0', "console.error('ASKED'); throw new Error('no network')");
+  const check = cli(['update', '--check'], { dir, env: npm });
+  assert.equal(check.code, 1, 'it cannot tell');
+  const fx = gitFixture();
+  bump(fx.work, '0.2.0');
+  const pull = cli(['update'], { dir, env: { ...npm, OMELETTE_PKG_ROOT: fx.clone } });
+  assert.equal(pull.code, 0, pull.err);
+  assert.equal(pkgVersion(fx.clone), '0.2.0');
+  for (const { out, err } of [check, pull]) {
+    assert.match(out, /^latest {8}check skipped — .*fleet\.config\.json/m);
+    assert.doesNotMatch(out + err, /ASKED|s3cret/);
+  }
 });
 
 /** Every managed file of a project at `version`, by path under `.claude`. */

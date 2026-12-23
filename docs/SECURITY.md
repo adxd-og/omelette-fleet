@@ -192,7 +192,7 @@ It runs in three places:
 
 - **A unit server's startup**, fire-and-forget — the server is already answering before the request is sent, the whole exchange is capped at 2.5 s, and every failure (no network, DNS, a rate limit, a proxy answering HTML) resolves silently. At most one line of stderr comes out of it, and only when there really is a newer release.
 - **`doctor`**, for the `version … · latest …` header line. An unreachable GitHub is never one of doctor's findings.
-- **`omelette-fleet update`**, which asks fresh rather than reusing the cache — it is the one moment the answer has to be current.
+- **`omelette-fleet update`**, which asks fresh rather than reusing the cache — it is the one moment the answer has to be current. Over a fleet config that cannot be read, which may hold `"updateCheck": false`, neither it nor `doctor` asks.
 
 The first two share a 24-hour cache (`<home>/update-check.json`), so a busy day of tool calls is still at most one request; a request that failed is not repeated for an hour. Switch it off entirely with `OMELETTE_UPDATE_CHECK=0` in the MCP server's env block, or `"updateCheck": false` in the fleet config; the env switch is the one a project cannot reach.
 

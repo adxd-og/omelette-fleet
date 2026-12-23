@@ -2269,8 +2269,13 @@ async function cmdUpdate(argv) {
   // the pull happens (git does), and an unreachable GitHub is no reason to
   // refuse to fast-forward a checkout that is demonstrably behind its origin.
   let remote = null;
-  if (!updateCheckEnabled({})) {
+  const asks = updateCheckEnabled({});
+  // A config that cannot be read may hold `updateCheck: false`: no request then, as in doctor.
+  const refusal = asks ? configRefusal() : null;
+  if (!asks) {
     out('latest        update check disabled (OMELETTE_UPDATE_CHECK / updateCheck in the fleet config)');
+  } else if (refusal) {
+    out(`latest        check skipped — ${visible(refusal)}`);
   } else {
     remote = await cachedCheck({ home: fleetHome(), current, ttlMs: 0 });
     out(remote.latest
@@ -2331,8 +2336,8 @@ async function cmdUpdate(argv) {
     if (!checkOnly) rulesHints(current);
     out('Restart Claude Code afterwards to load the new servers.');
     // The release is all --check has to go by here: with no answer, 0 would say there is no update.
-    if (!checkOnly || !remote) return 0;
-    return !remote.latest ? 1 : remote.behind ? 3 : 0;
+    if (!checkOnly || (!remote && !refusal)) return 0;
+    return !remote || !remote.latest ? 1 : remote.behind ? 3 : 0;
   }
 
   const gitBin = whichBin('git');
@@ -2343,13 +2348,13 @@ async function cmdUpdate(argv) {
 
   const status = await runGit(gitBin, root, ['status', '--porcelain']);
   if (status.code !== 0) {
-    err(`omelette-fleet update: git status failed (exit ${status.code}): ${lastLine(status) || 'no output'}`);
+    err(`omelette-fleet update: git status failed (exit ${status.code}): ${visible(lastLine(status)) || 'no output'}`);
     return 1;
   }
   const dirty = status.stdout.split('\n').map((l) => l.trimEnd()).filter(Boolean);
   if (dirty.length) {
     out(`The checkout has ${dirty.length} local change(s) — a pull would overwrite them:`);
-    for (const l of dirty.slice(0, 20)) out(`  ${l}`);
+    for (const l of dirty.slice(0, 20)) out(`  ${visible(l)}`);
     if (dirty.length > 20) out(`  … and ${dirty.length - 20} more`);
     out();
     out('Commit, stash or discard them first, then run `omelette-fleet update` again.');
@@ -2358,9 +2363,12 @@ async function cmdUpdate(argv) {
 
   await betweenSteps();
   const branch = await originBranch(gitBin, root);
+  // The origin chose that name: it is read as `visible` text and pasted as part of one shell word.
+  const upstream = visible(`origin/${branch}`);
+  const pasted = (args) => visible(printed(['git', '-C', root, ...args]));
   const fetched = await runGit(gitBin, root, ['fetch', '--quiet', 'origin']);
   if (fetched.code !== 0) {
-    err(`omelette-fleet update: git fetch origin failed (exit ${fetched.code}): ${lastLine(fetched) || 'no output'}`);
+    err(`omelette-fleet update: git fetch origin failed (exit ${fetched.code}): ${visible(lastLine(fetched)) || 'no output'}`);
     return 1;
   }
   /** How many commits `range` holds, or null with git's own words said. */
@@ -2368,18 +2376,18 @@ async function cmdUpdate(argv) {
     const counted = await runGit(gitBin, root, ['rev-list', '--count', range]);
     const n = Number(firstLine(counted.stdout));
     if (counted.code === 0 && Number.isFinite(n)) return n;
-    err(`omelette-fleet update: git rev-list ${range} failed (exit ${counted.code}): ${lastLine(counted) || 'no output'}`);
+    err(`omelette-fleet update: git rev-list ${visible(range)} failed (exit ${counted.code}): ${visible(lastLine(counted)) || 'no output'}`);
     return null;
   };
   const behind = await commitsIn(`HEAD..origin/${branch}`);
   const own = behind === null ? null : await commitsIn(`origin/${branch}..HEAD`);
   if (own === null) return 1;
   if (behind === 0) {
-    out(`already up to date — ${own === 0 ? `HEAD matches origin/${branch}` : `not behind origin/${branch}, ${own} commit(s) of its own`}.`);
+    out(`already up to date — ${own === 0 ? `HEAD matches ${upstream}` : `not behind ${upstream}, ${own} commit(s) of its own`}.`);
     if (!checkOnly) rulesHints(current);
     return 0;
   }
-  out(`behind        ${behind} commit(s) behind origin/${branch}`);
+  out(`behind        ${behind} commit(s) behind ${upstream}`);
   if (checkOnly) {
     out('Run `omelette-fleet update` to fast-forward (--check changed nothing).');
     return 3;
@@ -2388,12 +2396,12 @@ async function cmdUpdate(argv) {
   await betweenSteps();
   const pull = await runGit(gitBin, root, ['pull', '--ff-only', 'origin', branch]);
   if (pull.code !== 0) {
-    err(`omelette-fleet update: git pull --ff-only origin ${branch} failed (exit ${pull.code}): ${lastLine(pull) || 'no output'}`);
+    err(`omelette-fleet update: git pull --ff-only origin ${visible(branch)} failed (exit ${pull.code}): ${visible(lastLine(pull)) || 'no output'}`);
     // Without commits of its own the branch can be fast-forwarded: a lock, a full disk or a hook stopped it, and git's line says which.
-    if (own === 0) { err('nothing was changed.'); return 1; }
-    err(`This checkout has diverged from origin/${branch} — a fast-forward is not possible, and`);
+    if (own === 0) { err(`the branch did not move; files the pull had already replaced are shown by: ${pasted(['status'])}`); return 1; }
+    err(`This checkout has diverged from ${upstream} — a fast-forward is not possible, and`);
     err('nothing was changed. Inspect it and reconcile by hand:');
-    err(`  git -C ${root} log --oneline HEAD...origin/${branch}`);
+    err(`  ${pasted(['log', '--oneline', `HEAD...origin/${branch}`])}`);
     err('or reinstall from GitHub instead: npm i -g github:adxd-og/omelette-fleet');
     return 1;
   }
@@ -2403,13 +2411,18 @@ async function cmdUpdate(argv) {
   // Registrations are absolute paths that a pull does not move — the only thing
   // worth saying is when one of them no longer points at a file that exists.
   // Found by where they point, as doctor finds them: any prefix.
+  const claude = readClaudeConfig();
+  const mcpJson = readProjectMcp();
   const missing = findOurRegistrations(
-    readClaudeConfig().config, readProjectMcp().config,
+    claudeRegistry(claude), mcpJson.config,
     Object.fromEntries(UNIT_ORDER.map((n) => [n, join(root, 'servers', `${n}.mjs`)])),
   ).filter((r) => r.ours && !r.exists);
   if (missing.length) {
-    const runs = new Set(missing.map(({ prefix }) => `\`omelette-fleet install${!prefix || prefix === DEFAULT_PREFIX ? '' : ` --prefix ${visible(prefix)}`}\``));
-    out(`The registered server file is missing for: ${missing.map((r) => visible(r.name)).join(', ')} — run ${[...runs].join(' and ')}.`);
+    // `install` writes `<prefix>-<unit>` in the user scope alone; any other entry is its file's to change.
+    const cure = (r) => (r.scope === 'user' && r.prefix ? installCommand(r.prefix) : null);
+    const byInstall = missing.filter(cure);
+    if (byInstall.length) out(`The registered server file is missing for: ${byInstall.map((r) => visible(r.name)).join(', ')} — run ${[...new Set(byInstall.map((r) => `\`${cure(r)}\``))].join(' and ')}.`);
+    for (const r of missing.filter((m) => !cure(m))) out(`The registered server file is missing for: ${visible(r.name)} — install does not change this entry: edit ${visible(r.scope === '.mcp.json' ? mcpJson.path : claude.path)}.`);
   }
   // The pull may have brought a newer rules text with it — compare against what
   // is installed NOW, not against the version this command started at.
@@ -4133,7 +4146,7 @@ async function cmdDoctor(argv) {
   // and the prefix that follows from it. `install` and `uninstall` still work
   // by name (findRegistration) — only the diagnosis looks wider.
   const found = findOurRegistrations(
-    claude.config, mcpJson.config,
+    claudeRegistry(claude), mcpJson.config,
     Object.fromEntries(UNIT_ORDER.map((n) => [n, serverPathFor(n)])),
     { cwd: process.cwd() },
   );
@@ -4187,7 +4200,9 @@ async function cmdDoctor(argv) {
   const wholeFile = fileWarnings();
   if (!refusal) for (const w of wholeFile) out(`              warning: ${visible(w)}`);
   out(`claude CLI    ${claudePath || 'not found in PATH'}`);
-  out(`claude config ${claude.path}${claude.unreadable ? ' (cannot be read — see the FAULT above)' : claude.error ? ` (${visible(claude.error)})` : ''}${claude.source === 'CLAUDE_CONFIG_DIR' ? '   [via CLAUDE_CONFIG_DIR]' : ''}`);
+  // Under CLAUDE_CONFIG_DIR the one in HOME is not the registry (claudeRegistry): the one that is has no file yet.
+  const registry = claude.source === 'home' && profileDir() ? { path: join(profileDir(), '.claude.json'), error: 'absent', source: 'CLAUDE_CONFIG_DIR' } : claude;
+  out(`claude config ${registry.path}${registry.unreadable ? ' (cannot be read — see the FAULT above)' : registry.error ? ` (${visible(registry.error)})` : ''}${registry.source === 'CLAUDE_CONFIG_DIR' ? '   [via CLAUDE_CONFIG_DIR]' : ''}`);
   // Named because it is READ: "not registered" against a file doctor never
   // opened is exactly the lie the claude config line exists to prevent.
   if (mcpJson.exists) out(`mcp.json      ${mcpJson.path}${mcpJson.error ? ` (${visible(mcpJson.error)})` : ''}`);
