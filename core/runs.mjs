@@ -19,10 +19,12 @@
  *
  * THE REMOVAL (sweepRun) — each of `clone`, `tmp`, `home` lstat'ed: a link or a file standing there is unlinked, never
  * walked; then `/bin/chmod -R u+rwX` and `/bin/rm -rf` over the ones that are directories and, only where one of them
- * still stands, the same two once more behind a `/usr/bin/find` that clears the ACLs (a deny-delete one keeps a file
+ * still stands, the same two once more behind a `/usr/bin/find` that clears an ACL that denies delete (it keeps a file
  * whatever its mode is): `chmod -N` on each named pipe, `chmod -h -N` on the rest, never `-RN` or `-h` on a pipe, which
- * they open and wait on for ever. Each runs under `sandbox-exec -f core/remove.sb -D CLONE=<run>/clone -D TMP=<run>/tmp
- * -D HOME=<run>/home` — writes under those three only, none of the three itself unlinked — no shell, cwd `/`,
+ * they open and wait on for ever. An ACL that denies `list` on a directory with something in it is not cleared, `chmod
+ * -N` having to open what it clears: the run stands, with its not-removed line. Each runs under
+ * `sandbox-exec -f core/remove.sb -D CLONE=<run>/clone -D TMP=<run>/tmp -D HOME=<run>/home` — writes under those three
+ * only, none of the three itself unlinked — no shell, cwd `/`,
  * `PATH=/usr/bin:/bin` its only variable, 30 s each, through core/spawn.mjs's runProcess, so a server told to stop
  * kills it. Then, outside the sandbox, the three directories by rmdir / unlink, `out` recursively (last of the
  * contents, as core/clone.mjs's removal), owner.json, and the run directory by rmdir: anything else standing in the
@@ -198,7 +200,8 @@ const CLEAR_ACLS = (dirs) => ['/usr/bin/find', ...dirs, '-type', 'p', '-exec', '
 
 /**
  * How the removal's commands ended, for the not-removed line: the last rm's signal, or its code other than 0 and 1; else
- * the last other command that died on a signal, the bound's included; '' otherwise. The rm's code 1 says nothing: under
+ * the same of the last command before it that ended so — an earlier rm by its signal or such a code, any other by its
+ * signal alone, the bound's included; '' when none did. The rm's code 1 says nothing: under
  * the profile it cannot remove the three directories themselves, so it ends 1 on every run.
  */
 function endOf(ends) {
