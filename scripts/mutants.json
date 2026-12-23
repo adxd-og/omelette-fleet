@@ -478,16 +478,23 @@
   {
     "id": "mod-guard-loader-unverified",
     "file": "mods/omelette-fleet/hooks/guard.mjs",
-    "find": "if(require('crypto').createHash('sha256').update(b).digest('hex')!==h)process.exit(64);",
-    "replace": "",
+    "find": "if(b&&require('crypto').createHash('sha256').update(b).digest('hex')===h)",
+    "replace": "if(b)",
     "breaks": "the loader runs a copy whose bytes are not the recorded ones: a changed project guard runs instead of the home one (spec T7)"
   },
   {
     "id": "mod-guard-loader-reads-path",
     "file": "mods/omelette-fleet/hooks/guard.mjs",
-    "find": "IMPORT + \"('data:text/javascript;base64,'+b.toString('base64'))\"",
-    "replace": "IMPORT + \"(require('url').pathToFileURL(f).href)\"",
+    "find": "IMPORT + \"('data:text/javascript;base64,'+b.toString('base64'))",
+    "replace": "IMPORT + \"(require('url').pathToFileURL(f).href)",
     "breaks": "the loader imports the path after hashing its bytes: a file swapped in between runs unchecked (spec T7, the session's ruling)"
+  },
+  {
+    "id": "mod-guard-loader-exits-unread",
+    "file": "mods/omelette-fleet/hooks/guard.mjs",
+    "find": "process.stdin.on('error',()=>{}).resume()",
+    "replace": "",
+    "breaks": "the loader passes a changed copy over without reading the event: one longer than a pipe holds breaks the engine's write and the home copy is never asked"
   },
   {
     "id": "mod-guard-loader-not-regular-file",
