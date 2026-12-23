@@ -222,7 +222,7 @@
  * tester's brief and patch hold git words legitimately, and Neon runs no
  * command at all, so it can run no git. Never retried.
  */
-import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { OUTPUT_CAP, endingOf, releaseWorkDir, takeWorkDir } from '../../core/spawn.mjs';
@@ -334,11 +334,23 @@ function holdsPlugins(p) {
 function isGitTop(git) {
   try {
     if (statSync(git).isFile()) return true;
-    if (!statSync(join(git, 'objects')).isDirectory() || !statSync(join(git, 'refs')).isDirectory()) return false;
-    const head = join(git, 'HEAD');
-    // A named pipe there would hold the whole server in the read.
-    return statSync(head).isFile() && /^(ref:\s*refs\/|[0-9a-f]{40})/.test(readFileSync(head, 'utf8'));
+    for (const name of ['objects', 'refs']) {
+      if (!statSync(join(git, name)).isDirectory()) return false;
+      // As git asks: a directory it may not search is no repository's.
+      accessSync(join(git, name), constants.X_OK);
+    }
+    return /^(ref:\s*refs\/|[0-9a-f]{40})/.test(headOf(join(git, 'HEAD')));
   } catch { return false; }
+}
+
+/** The first 256 bytes of a repository's HEAD, all that git reads of it; '' when it is no regular file. Opened without waiting: a named pipe there would hold the whole server. */
+function headOf(path) {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(fd).isFile()) return '';
+    const buf = Buffer.alloc(256);
+    return buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)).toString('utf8');
+  } finally { closeSync(fd); }
 }
 
 /**

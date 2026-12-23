@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import unit from '../units/gemini/adapter.mjs';
@@ -161,6 +161,34 @@ test('a directory of those names, or a plugins directory, that cannot be looked 
       chmodSync(join(cwd, shut), 0o700);
     }
   }
+});
+
+// Debt FU, O6: git asks for search permission on both (`access(X_OK)`), so it goes past such a repository.
+test('a repository whose objects or refs cannot be searched is gone past: a hooks file above it refuses', { skip: process.getuid && process.getuid() === 0 ? 'the bit does not bind root' : false }, async () => {
+  for (const shut of ['objects', 'refs']) {
+    const top = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-gemini-hooked-')));
+    file(join(top, '.agents', 'hooks.json'));
+    file(join(top, '.git'));
+    repo(join(top, 'a', '.git'));
+    chmodSync(join(top, 'a', '.git', shut), 0o600);
+    const { rt, spawns } = recordingRuntime();
+    const r = await rt.callTool('gemini_research', { prompt: 'q', cwd: join(top, 'a') });
+    assert.ok(r.isError && r.text.includes(join(top, '.agents', 'hooks.json')), `${shut}: ${r.text}`);
+    assert.equal(spawns.length, 0);
+  }
+});
+
+// Debt FU, Neon 6: a file past what one read can hold is a HEAD to git, which reads its first bytes.
+test('a repository is known by the first bytes of its HEAD, however long the file is', async () => {
+  const top = realpathSync(mkdtempSync(join(tmpdir(), 'omelette-gemini-hooked-')));
+  file(join(top, '.agents', 'hooks.json'));
+  file(join(top, '.git'));
+  repo(join(top, 'a', '.git'));
+  truncateSync(join(top, 'a', '.git', 'HEAD'), 3 * 1024 ** 3);
+  const { rt, spawns } = recordingRuntime();
+  const r = await rt.callTool('gemini_research', { prompt: 'q', cwd: join(top, 'a') });
+  assert.ok(!r.isError, r.text);
+  assert.equal(spawns.length, 1);
 });
 
 test('gemini_research starts where agy runs nothing unasked', async () => {
