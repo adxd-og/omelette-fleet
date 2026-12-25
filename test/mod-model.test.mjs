@@ -871,3 +871,31 @@ test('return: a loop thinks since its last open call came back, not since that c
   assert.equal(node(s, CODER).since, T0 + 2 * MIN);
   assert.equal(reduce(s, { type: 'return', at: T0 + 3 * MIN, agentId: CODER, callId: 'k1' }), s, 'a second return of the same call moves nothing');
 });
+
+// ---- gpt-6.3-astra's review of the kitchen (2026-12-25)
+
+const mainTurn = (at, isRunning) => ({ type: 'main-turn', at, isRunning });
+const back = (at, agentId, callId) => ({ type: 'return', at, agentId, callId });
+const reportsIn = (state) => state.history.filter((l) => l.label === 'report').map((l) => l.outcome);
+
+test('a report says how its run ended, whichever of the list and the stop came first, and keeps it when the agent runs again', () => {
+  const spawned = run(initialState(T0), spawn(T0, CODER, 'omelette-coder'));
+  for (const status of ['failed', 'killed']) {
+    const after = run(spawned, stop(T0 + SEC, CODER), listed(T0 + 2 * SEC, CODER, status));
+    assert.deepEqual(reportsIn(after), [status]);
+    assert.deepEqual(reportsIn(run(after, step(T0 + MIN, CODER), stop(T0 + 2 * MIN, CODER))), [status, undefined], 'the next run has its own');
+    assert.deepEqual(reportsIn(run(spawned, listed(T0 + SEC, CODER, status), stop(T0 + 2 * SEC, CODER))), [status], 'the list came first');
+  }
+  // The second run is killed and never reports, whenever the list says so: the first one's report stays what it was.
+  for (const first of ['killed', 'completed']) {
+    const second = run(spawned, stop(T0 + SEC, CODER), step(T0 + MIN, CODER), listed(T0 + 2 * MIN, CODER, first), listed(T0 + 3 * MIN, CODER, 'killed'));
+    assert.deepEqual([node(second, CODER).outcome, reportsIn(second)], ['killed', [undefined]], first);
+  }
+});
+
+test('turn-end: a workflow agent whose turn was aborted was killed, and so says its report; one that was not reports plainly', () => {
+  const s = run(initialState(T0), spawn(T0, CODER, 'omelette-coder', { workflow: true }));
+  const end = (isAborted) => reduce(s, { type: 'turn-end', at: T0 + SEC, agentId: CODER, isAborted });
+  assert.deepEqual([node(end(true), CODER).status, node(end(true), CODER).outcome, reportsIn(end(true))], ['reported', 'killed', ['killed']]);
+  assert.deepEqual([node(end(false), CODER).outcome, reportsIn(end(false))], [undefined, [undefined]]);
+});

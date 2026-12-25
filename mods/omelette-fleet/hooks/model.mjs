@@ -32,9 +32,9 @@
  *   `effortFlag`: the first effort a step reported that is not the definition's, and the definition's (1.8.0).
  *   `unlistedSeenAt`: on a workflow's agent alone, which the engine's list never names: its last sign of life, any event of its own.
  *   `startedAt`: when an agent's present run began: its spawn, its first sight in the engine's list, or the moment it ran again after a report.
- *   `outcome`: how an agent's run ended when the engine's list says it was no plain report.
+ *   `outcome`: how an agent's run ended when it was no plain report: the engine's list says so, or its aborted turn.
  */
-/** @typedef {{ at: number, from: string, to: string, label: string, fromRole?: string, toRole?: string, ranMs?: number }} FleetLink  node ids, or a SendMessage's raw target; a forgotten agent's end keeps its role; `ranMs`: on a report, how long the run took */
+/** @typedef {{ at: number, from: string, to: string, label: string, fromRole?: string, toRole?: string, ranMs?: number, outcome?: 'failed'|'killed' }} FleetLink  node ids, or a SendMessage's raw target; a forgotten agent's end keeps its role; on a report, `ranMs`: how long the run took, `outcome`: how it ended when it was no plain report */
 /** @typedef {{ contextPercent?: number, fiveHour?: number, sevenDay?: number }} FleetUsage */
 /** @typedef {{ day: string, refusals: { mod?: number, hook?: number }, pins?: number }} FleetCounts  the day's counts (UTC `YYYY-MM-DD`), started again on a new day; refusals by delivery, spawns pinned */
 /** @typedef {{ nodes: FleetNode[], history: FleetLink[], usage: FleetUsage, now: number, isOpen: boolean, forgotten?: ({ id: string, role: string } | string)[], counts?: FleetCounts, lastRefusal?: { at: number, role: string } }} FleetState  `forgotten`: the agents dropped after their report or once the engine's list stopped naming them, newest last (a bare id from an older build); `lastRefusal`: the guard's newest refusal, which outlives the row's `refusedAt` */
@@ -48,7 +48,7 @@
  *   | { type: 'effort-flag', at: number, agentId: string, effort: string, expected: string }
  *   | { type: 'settle', at: number, agentId: string }
  *   | { type: 'stop', at: number, agentId: string, touched?: string }
- *   | { type: 'turn-end', at: number, agentId: string }
+ *   | { type: 'turn-end', at: number, agentId: string, isAborted?: boolean }
  *   | { type: 'main-turn', at: number, isRunning: boolean }
  *   | { type: 'agents', at: number, askedAt?: number, list: { id: string, type: string, status: string, parentId?: string }[] }
  *   | { type: 'feed', at: number, snapshots: FleetSnapshot[] }
@@ -346,14 +346,17 @@ const ON = {
     if (!agent) return forget(state, e.at);
     // The touched record's line when the mod read one; a stop without one leaves none from an earlier stop.
     const touched = typeof e.touched === 'string' && e.touched ? e.touched : undefined;
-    let next = withNode(state, agent.id, { ...NO_ACTIVITY, status: 'reported', since: e.at, touched });
+    // The list may have said first how the run ended; an aborted turn (turn-end) says it itself.
+    const outcome = e.isAborted === true ? 'killed' : agent.outcome;
+    let next = withNode(state, agent.id, { ...NO_ACTIVITY, status: 'reported', since: e.at, touched, outcome });
     // A unit call of the stopped agent that never returned is over with it.
     next = withUnitCalls(next, (c) => c.callerId !== agent.id);
     const ran = Number.isFinite(agent.startedAt) ? { ranMs: e.at - agent.startedAt } : {};
-    return forget(withLink(next, { at: e.at, from: agent.id, to: agent.parentId || MAIN, label: 'report', ...ran }), e.at);
+    return forget(withLink(next, { at: e.at, from: agent.id, to: agent.parentId || MAIN, label: 'report', ...ran, ...(outcome ? { outcome } : {}) }), e.at);
   },
 
   // The main conversation's turn began or ended: a call sets the orchestrator running, and only this says that it stopped.
+  // A call still open at the end is one whose return never came (an interrupted turn): it is over, a unit's too.
   'main-turn'(state, e) {
     const status = e.isRunning ? 'running' : 'idle';
     return find(state, MAIN)?.status === status ? state : withNode(state, MAIN, { status, since: e.at });
@@ -383,7 +386,7 @@ const ON = {
       if (known.kind !== 'agent' || !status) continue;
       if (status === known.status) {
         // The stop came first; the list says why only now, and the end stays when it was.
-        if (outcome && outcome !== known.outcome) next = withNode(next, known.id, { outcome });
+        if (outcome && outcome !== known.outcome) next = withReportOutcome(withNode(next, known.id, { outcome }), known, outcome);
         continue;
       }
       // SubagentStop said it reported; the engine lists a finished teammate as idle.
@@ -482,6 +485,12 @@ export function forgottenRole(state, id) {
     if (f && typeof f === 'object' && f.id === id) return f.role;
   }
   return undefined;
+}
+
+/** `state` with `outcome` on the report `agent` ended with; none when the engine's list alone said that it ended, its last report being an earlier run's. */
+function withReportOutcome(state, agent, outcome) {
+  const i = state.history.findLastIndex((l) => l.label === 'report' && l.from === agent.id);
+  return state.history[i]?.at === agent.since ? { ...state, history: state.history.with(i, { ...state.history[i], outcome }) } : state;
 }
 
 /** The entry of `calls` whose start is nearest to `at`. */

@@ -13,7 +13,7 @@
  * measured in terminal cells (`cells`, `cut`), never in string length.
  */
 import { COOK_ROWS, FACES, FRAMES, drawCook, drawFire } from './cook.mjs';
-import { endOf, factsOf, figuresOf, fold, isBusy, nameOf, windowOf } from './facts.mjs';
+import { endOf, factsOf, figuresOf, fold, isBusy, labelOf, nameOf, windowOf } from './facts.mjs';
 import { cells, clean, clock, cut, shortRole } from './text.mjs';
 
 /** @import { Actor, Facts, HistoryFact, Tone } from './facts.mjs' */
@@ -111,7 +111,7 @@ export function historyRows(state, { columns, count, isAscii = false, tzOffsetAt
   const max = Math.floor(count);
   if (!(max > 0)) return [];
   return history.slice(-max).reverse().map((link) => textRow(fitted(
-    `${clock(link.at, tzOffsetAt(link.at))} ${link.fromRole ? shortRole(link.fromRole) : nameOf(state, link.from)} ${sym.to} ${link.toRole ? shortRole(link.toRole) : nameOf(state, link.to)}${sym.sep}${link.label}`,
+    `${clock(link.at, tzOffsetAt(link.at))} ${link.fromRole ? shortRole(link.fromRole) : nameOf(state, link.from)} ${sym.to} ${link.toRole ? shortRole(link.toRole) : nameOf(state, link.to)}${sym.sep}${labelOf(link)}`,
     Math.floor(columns),
     sym,
   )));
@@ -513,7 +513,7 @@ function drawStove(pen, y) {
   return y + stoveRowsOf(facts);
 }
 
-/** The history in the `room` rows from `y`, newest first: a blank row, the title, then when, who, and what, a report with how long its run took. */
+/** The history in the `room` rows from `y`, newest first: a blank row, the title, then when, who, and what, a report under the mark its agent's row has, with how long its run took. */
 function drawHistory(pen, y, room) {
   const { canvas, facts, sym, tzOffsetAt } = pen;
   const shown = facts.history.slice(0, Math.max(0, room - 2));
@@ -527,7 +527,8 @@ function drawHistory(pen, y, room) {
     const row = y + 2 + i;
     canvas.put(row, 0, clock(link.at, tzOffsetAt(link.at)), 'dim');
     canvas.put(row, whoX, link.who, 'plain', whoCells);
-    const what = link.isReport ? /** @type {Part[]} */ ([[`${sym.done} `, 'ok'], [link.ran ? `report in ${link.ran}` : 'report', 'dim']]) : /** @type {Part[]} */ ([[link.label, 'dim']]);
+    const [mark, tone] = glyphOf(link, sym);
+    const what = link.isReport ? /** @type {Part[]} */ ([[`${mark} `, tone], [link.ran ? `${link.label} in ${link.ran}` : link.label, 'dim']]) : /** @type {Part[]} */ ([[link.label, 'dim']]);
     canvas.parts(row, whoX + whoCells + gap, what);
   });
 }

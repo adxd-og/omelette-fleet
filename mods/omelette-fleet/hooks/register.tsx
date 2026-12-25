@@ -946,7 +946,7 @@ export const register: Register = (on, options) => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId !== undefined) {
-      await apply($, [{ type: 'turn-end', agentId: e.agentId }])
+      await apply($, [{ type: 'turn-end', agentId: e.agentId, isAborted: e.isAborted }])
     } else if (mainTurn === undefined || mainTurn === e.turnId) {
       // An interrupted turn's end may come after the next one's start: that one still runs.
       mainTurn = null

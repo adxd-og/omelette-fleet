@@ -37,12 +37,12 @@ export type FleetNode = {
   unlistedSeenAt?: number
   /** When an agent's present run began: its spawn, its first sight in the engine's list, or the moment it ran again after a report. */
   startedAt?: number
-  /** How an agent's run ended when the engine's list says it was no plain report. */
+  /** How an agent's run ended when it was no plain report: the engine's list says so, or its aborted turn. */
   outcome?: 'failed' | 'killed'
 }
 
-/** Node ids, or a SendMessage's raw target; a forgotten agent's end keeps its role; `ranMs`: on a report, how long the run took. */
-export type FleetLink = { at: number; from: string; to: string; label: string; fromRole?: string; toRole?: string; ranMs?: number }
+/** Node ids, or a SendMessage's raw target; a forgotten agent's end keeps its role; on a report, `ranMs`: how long the run took, `outcome`: how it ended when it was no plain report. */
+export type FleetLink = { at: number; from: string; to: string; label: string; fromRole?: string; toRole?: string; ranMs?: number; outcome?: 'failed' | 'killed' }
 
 export type FleetUsage = { contextPercent?: number; fiveHour?: number; sevenDay?: number }
 

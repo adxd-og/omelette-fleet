@@ -876,6 +876,19 @@ describe('an agent that ends without a SubagentStop', () => {
     expect(linksOf(world).at(-1)).toBe(`${SPAWNED.agentId} > main · report`)
   })
 
+  test('a workflow\'s agent whose turn was aborted reads as stopped, and nothing was served', CLOSED, async ($, on) => {
+    const { world } = await spawned($, on, RUN, [])
+
+    await $.turn.complete({ turnId: 'a1', agentId: SPAWNED.agentId, answer: '', durationMs: 5_000, isAborted: true, reason: 'answer' } as never)
+    expect(nodeOf(world, SPAWNED.agentId)).toMatchObject({ status: 'reported', outcome: 'killed' })
+    expect(world.fleet?.history.at(-1)).toMatchObject({ label: 'report', outcome: 'killed' })
+
+    const pane = await $.ui.mount({ ...PANE, plugin: PLUGIN })
+
+    expect(await pane.find({ type: 'Text', text: 'Stove is off' })).toBeDefined()
+    await pane.unmount()
+  })
+
   test('the turn\'s end of an agent the list names is not its report: that is its SubagentStop', CLOSED, async ($, on) => {
     const { world } = await spawned($, on, SPAWN, [LISTED])
 

@@ -282,6 +282,16 @@ test('the history: when, who and what in columns, newest first, each time in the
   }
 });
 
+test('the history says a run that failed or was stopped in its agents\' rows\' word and under their mark; the desktop\'s in the word alone', () => {
+  const report = (outcome, ranMs) => ({ at: NOW, from: 'a1', to: 'main', label: 'report', ...(outcome && { outcome }), ...(ranMs && { ranMs }) });
+  const state = stateOf([agent('a1')], {}, { history: [report('killed'), report('failed', 42 * SEC), report()] });
+  const tail = (options) => draw(state, 71, 60, options).slice(-3);
+  assert.deepEqual(plainRows(tail()).map((row) => row.slice(26)), ['✓ report', '✗ failed in 0:42', '· stopped']);
+  assert.deepEqual(tail().map((row) => row.find((segment) => /[✓✗·]/.test(segment.text)).tone), ['ok', 'bad', 'dim']);
+  assert.deepEqual(plainRows(tail({ isAscii: true })).map((row) => row.slice(26)), ['v report', 'x failed in 0:42', '. stopped']);
+  assert.deepEqual(plainRows(historyRows(state, { columns: 60, count: 9 })).map((row) => row.split(' · ')[1]), ['report', 'failed', 'stopped']);
+});
+
 test('no row is wider than the pane and no pane taller than asked, at every width from 1 to 200, in both forms and both alphabets; the ASCII one holds printable ASCII alone', () => {
   const hostile = '\u001b[2J\u001b]0;pwned\u0007x\u202e.mjs';
   const flood = `a${'\u0301'.repeat(2000)}`;

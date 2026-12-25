@@ -11,7 +11,7 @@
 import { MAIN, forgottenRole } from './model.mjs';
 import { duration, familyOf, shortModel, shortRole } from './text.mjs';
 
-/** @import { FleetNode, FleetState, FleetUsage } from './model.mjs' */
+/** @import { FleetLink, FleetNode, FleetState, FleetUsage } from './model.mjs' */
 /** @typedef {'worried'|'cooking'|'happy'|'waiting'|'resting'|'asleep'} Mood */
 /** @typedef {'plain'|'strong'|'dim'|'faint'|'live'|'ok'|'warn'|'bad'} Tone */
 /** @typedef {{ text: string, tone: Tone }} Note */
@@ -23,7 +23,7 @@ import { duration, familyOf, shortModel, shortRole } from './text.mjs';
  *   `doing`: what it does, or its status in a word, in `tone`; `count`: `×2` for a unit's two open calls, else ''.
  *   `model`: the model's name and the effort, those that are known. `time`: '' on an idle unit, whose `doing` says it.
  */
-/** @typedef {{ at: number, who: string, label: string, isReport: boolean, ran: string }} HistoryFact  `ran`: how long a report's run took, '' when unknown */
+/** @typedef {{ at: number, who: string, label: string, isReport: boolean, status: string, ran: string }} HistoryFact  `status`: how a report's run ended, in the agents' rows' word (`label` says it too when it was no plain report), '' on another link; `ran`: how long a report's run took, '' when unknown */
 /**
  * @typedef {{ now: number, mood: Mood, phrase: string, phraseTone: Tone,
  *   main: { model: string[], doing: string, tone: Tone }, agents: Actor[], units: Actor[], history: HistoryFact[] }} Facts
@@ -70,12 +70,22 @@ export function isBusy(state) {
   return state.nodes.some((n) => n.kind !== 'orchestrator' && n.status === 'running');
 }
 
+/** How a run ended when it was no plain report, in the pane's words. */
+const ENDED = Object.freeze({ failed: 'failed', killed: 'stopped' });
+
 /** An agent's status in the pane's words: a refusal shows over the running, a failure and a kill over the report. */
 function agentStatus(node) {
   if (node.status === 'running') return node.refusedAt === undefined ? 'running' : 'refused';
   if (node.status !== 'reported') return 'waiting';
-  return node.outcome === 'failed' ? 'failed' : node.outcome === 'killed' ? 'stopped' : 'reported';
+  return node.outcome ? ENDED[node.outcome] : 'reported';
 }
+
+/**
+ * What a link says it was: its label, or, on the report of a run that failed or was stopped, that word.
+ * @param {FleetLink} link
+ * @returns {string}
+ */
+export const labelOf = (link) => (link.outcome ? ENDED[link.outcome] : link.label);
 
 /** The notes that hang under an agent: who spawned it when that was an agent, its pin, its effort against the definition's, and, once it ended, the files it touched. */
 function notesOf(state, node) {
@@ -172,7 +182,7 @@ function moodOf(state, agents, units) {
   }
 
   const report = state.history.findLast((l) => l.label === 'report');
-  if (report && isYounger(report.at, HAPPY_MS) && !state.nodes.find((n) => n.id === report.from)?.outcome) {
+  if (report && isYounger(report.at, HAPPY_MS) && !report.outcome) {
     const name = report.fromRole ? shortRole(report.fromRole) : nameOf(state, report.from);
     return { mood: 'happy', phrase: `Served: ${name}, ${duration(state.now - report.at)} ago`, phraseTone: 'ok' };
   }
@@ -180,7 +190,7 @@ function moodOf(state, agents, units) {
   if (state.nodes.find((n) => n.id === MAIN)?.status === 'running') return { mood: 'cooking', phrase: 'Cooking: orchestrator', phraseTone: 'live' };
   const waiting = agents.filter((a) => a.status === 'waiting').length;
   if (waiting > 0) return { mood: 'waiting', phrase: `Waiting: ${counted(waiting, 'agent')}`, phraseTone: 'plain' };
-  if (state.history.length > 0) return { mood: 'resting', phrase: 'Stove is off', phraseTone: 'plain' };
+  if (state.history.length > 0 || agents.length > 0) return { mood: 'resting', phrase: 'Stove is off', phraseTone: 'plain' };
   return { mood: 'asleep', phrase: 'Nothing ordered yet', phraseTone: 'plain' };
 }
 
@@ -206,8 +216,9 @@ export function factsOf(state) {
   const history = [...state.history].reverse().map((link) => ({
     at: link.at,
     who: whoOf(state, link),
-    label: link.label,
+    label: labelOf(link),
     isReport: link.label === 'report',
+    status: link.label !== 'report' ? '' : link.outcome ? ENDED[link.outcome] : 'reported',
     ran: Number.isFinite(link.ranMs) ? duration(link.ranMs) : '',
   }));
   return { now: state.now, ...moodOf(state, agents, units), main: mainFact(nodes.find((n) => n.id === MAIN)), agents, units, history };

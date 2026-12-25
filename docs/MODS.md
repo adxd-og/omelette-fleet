@@ -61,7 +61,7 @@ history ────────────────────────
 | Orders | The sub-agents: role (the `omelette-` prefix dropped), what it does now (`Bash: npm test`, `Edit adapter.mjs`) or its state, and for how long; under a running one its model and effort (`claude-opus-5-6` reads `opus`) and its [notes](#pins-effort-flags-and-refusals). |
 | Time bars | From 92 columns, on the orders' right: each run from its start to now or to its end, on one axis of 5 minutes to 2 hours. |
 | Stove | The units. A burner with a fire has a call in flight: the tool (`×2` for two calls), the time, and `← coder-medium` when a sub-agent called it, else the model. Without one: `idle 12m`, or `no feed` before the unit's server wrote its status. |
-| History | The newest links first, as many as the height leaves: `→` out of the orchestrator, `←` back to it, `a → b` between two others; a report with its run's length. Kept for the session, the last 200. |
+| History | The newest links first, as many as the height leaves: `→` out of the orchestrator, `←` back to it, `a → b` between two others; a report with its run's length, `failed` or `stopped` in its place when the run ended so. Kept for the session, the last 200. |
 
 A list too long for the pane ends in `… +N more`, with `, M running` when some of those run. What runs stays longest, then what waits, then the newest reports, then idle units.
 

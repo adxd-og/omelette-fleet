@@ -54,7 +54,10 @@ test('the mood and its phrase: each row of the table, its age limit at the edge,
     [[...reported, spawn(MIN, 'c1', 'coder'), tick(MIN + SEC)], 'cooking | Cooking: 1 agent | live'],
     [[...reported, turn(MIN, true), tick(MIN + SEC)], 'happy | Served: tester, 0:01 ago | ok'],
     [[works, listed(SEC, 'c1', 'waiting'), turn(MIN, true), tick(MIN)], 'cooking | Cooking: orchestrator | live'],
-    // A report that was no plain one pleases nobody, however fresh.
+    // An agent known from the engine's list alone was still an order.
+    [[listed(0, 't1', 'running'), listed(SEC, 't1', 'completed'), tick(2 * SEC)], 'resting | Stove is off | plain'],
+    // A report that was no plain one pleases nobody, however fresh, nor once its agent runs again and waits.
+    [[...reported, listed(MIN + SEC, 't1', 'failed'), listed(MIN + 2 * SEC, 't1', 'running'), listed(MIN + 3 * SEC, 't1', 'idle'), tick(MIN + 4 * SEC)], 'waiting | Waiting: 1 agent | plain'],
     [[...reported, listed(MIN + SEC, 't1', 'killed'), tick(MIN + 2 * SEC)], 'resting | Stove is off | plain'],
     [[...reported, listed(MIN + SEC, 't1', 'failed'), tick(MIN + 31 * SEC)], 'resting | Stove is off | plain'],
   ]) assert.equal(moodOf(...events), want);
