@@ -630,6 +630,36 @@ describe('the tick', () => {
     expect(await asksIn(clock, world, 3_000), 'one chain, a tick a second').toBe(3)
   })
 
+
+  test('a unit call that returns while a tick waits for the agent list, its feed already read, is not lit again as another session\'s', { options: { autoOpen: false } }, async ($, on) => {
+    const startedAt = new Date(NOW).toISOString()
+    const world = worldOf(on, { files: {
+      '/home/op/.omelette/status-grok-4242.json': JSON.stringify({ schema: 2, unit: 'grok', pid: 4242, active: [{ id: '4242-1', tool: 'grok_code_review', model: 'grok-4.7', effort: 'high', startedAt }], updatedAt: startedAt }),
+    } })
+    const clock = mock.clock(on, { now: NOW })
+    let answer: (value: unknown) => void = () => undefined
+    let release: () => void = () => undefined
+
+    mock.env(on, { HOME })
+    on('tool.call', () => new Promise(resolve => (answer = resolve)) as never)
+    await $.session.start(SESSION)
+
+    const call = $.tool.call({ tool: 'mcp__orion-grok__grok_code_review', prompt: 'review', cwd: '/home/op/work', tool_use_id: 'toolu_g1' } as never)
+
+    await clock.settle()
+    await $.command.run(command())
+    expect(nodeOf(world, 'unit:grok')).toMatchObject({ status: 'running', callerId: 'main', model: 'grok-4.7' })
+    world.heldList = new Promise(resolve => (release = resolve))
+    await clock.advance(2_000)
+    expect(world.agentLists, 'the tick read the feed and is held on the list').toBe(3)
+    await clock.advance(500)
+    answer(UNIT_RESULT)
+    await call
+    release()
+    world.heldList = undefined
+    await clock.settle()
+    expect(nodeOf(world, 'unit:grok')).toMatchObject({ status: 'idle', feed: 'ok' })
+  })
   test('with the pane closed, the orchestrator\'s model requests refresh the agent list (at most every 5 s): an agent the engine lists idle leaves the status line', { options: { autoOpen: false } }, async ($, on) => {
     const world = worldOf(on)
     const clock = mock.clock(on, { now: NOW })

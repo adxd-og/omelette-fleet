@@ -244,7 +244,7 @@ const sourcesNow = async ($: EngineInterface, gen: number): Promise<ModelEvent[]
   const snapshots = await readFeed($).catch(() => undefined)
   const agents = await $.agent.list().catch(() => undefined)
 
-  return [...(agents ? [agentsEvent(agents, at)] : []), ...(snapshots ? [{ type: 'feed', snapshots }] : [])]
+  return [...(agents ? [agentsEvent(agents, at)] : []), ...(snapshots ? [{ type: 'feed', readAt: at, snapshots }] : [])]
 }
 
 /** Whether the pane's spinner moves now: it is drawn, last on the terminal, motion is on, and an agent or a unit runs. */

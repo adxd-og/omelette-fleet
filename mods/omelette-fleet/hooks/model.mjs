@@ -51,10 +51,11 @@
  *   | { type: 'turn-end', at: number, agentId: string, isAborted?: boolean }
  *   | { type: 'main-turn', at: number, isRunning: boolean }
  *   | { type: 'agents', at: number, askedAt?: number, list: { id: string, type: string, status: string, parentId?: string }[] }
- *   | { type: 'feed', at: number, snapshots: FleetSnapshot[] }
+ *   | { type: 'feed', at: number, readAt?: number, snapshots: FleetSnapshot[] }
  *   | { type: 'usage', at: number, usage: FleetUsage }
  *   | { type: 'tick' | 'open' | 'close', at: number }} FleetEvent
  *   `askedAt`: when the engine was asked for the list; without it nobody is taken for gone.
+ *   `readAt`: when the feed's files were read; without it they are taken as newer than any call's end.
  */
 
 export const UNITS = Object.freeze(['gemini', 'grok', 'codex', 'mistral']);
@@ -81,6 +82,8 @@ export const SILENT_MS = 30 * 60 * 1000;
 const FORGOTTEN_CAP = 500;
 /** The open calls a unit or a loop keeps, the oldest dropped past it. */
 const OPEN_CALLS_CAP = 20;
+/** A feed entry that began longer than this before this session's call is another session's. */
+const FEED_EARLY_MS = 2000;
 /** Another session's call on a unit, as `callerId`. */
 const OTHER = 'other';
 
@@ -283,7 +286,8 @@ const ON = {
       // A call with no id could never be matched by its return: it holds nothing open.
       if (e.callId) {
         const open = [...(find(next, to).openCalls ?? []), { callId: e.callId, callerId: e.agentId, tool: unit.tool, since: e.at }];
-        next = withNode(next, to, unitHolding(open.slice(-OPEN_CALLS_CAP)));
+        // The model and effort were the last call's; the feed sets them again.
+        next = withNode(next, to, { ...unitHolding(open.slice(-OPEN_CALLS_CAP)), model: undefined, effort: undefined });
       }
       next = withLink(next, { at: e.at, from: e.agentId, to, label: unit.tool });
     } else if (e.tool === 'SendMessage' && typeof e.target === 'string' && e.target) {
@@ -417,10 +421,13 @@ const ON = {
       /** @type {Partial<FleetNode>} */
       const patch = { feed: 'ok' };
       if (Number.isFinite(ended) && !(node.lastEndedAt >= ended)) patch.lastEndedAt = ended;
-      if (node.status === 'running' && !isOther) {
-        // This session's call: the feed's entry for the same tool that started nearest to it.
-        const call = nearest(active.filter((a) => a.tool === `${unit}_${node.activity}`), node.since);
-        if (call) Object.assign(patch, { model: call.model ?? undefined, effort: call.effort ?? undefined, since: call.startedAt });
+      if (node.lastEndedAt > e.readAt) {
+        // Read before the unit's last call ended: what the files show running may be that call. The next read says what does.
+      } else if (node.status === 'running' && !isOther) {
+        // This session's call: the feed's entry for the same tool that started nearest to it. `since` may be an earlier match's, so the call's own start is asked.
+        const startedAt = node.openCalls?.find((c) => c.callId === node.activityCallId)?.since ?? node.since;
+        const call = nearest(active.filter((a) => a.tool === `${unit}_${node.activity}` && a.startedAt >= startedAt - FEED_EARLY_MS), startedAt);
+        Object.assign(patch, { model: call?.model ?? undefined, effort: call?.effort ?? undefined, since: call?.startedAt ?? startedAt });
       } else {
         const call = active.reduce((a, b) => (a && a.startedAt >= b.startedAt ? a : b), undefined);
         if (call) {

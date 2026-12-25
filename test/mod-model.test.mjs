@@ -878,6 +878,30 @@ const mainTurn = (at, isRunning) => ({ type: 'main-turn', at, isRunning });
 const back = (at, agentId, callId) => ({ type: 'return', at, agentId, callId });
 const reportsIn = (state) => state.history.filter((l) => l.label === 'report').map((l) => l.outcome);
 
+test('feed: an entry that began more than 2 s before this session\'s call is another session\'s: the unit keeps its own start and shows no model, until its own entry comes', () => {
+  const at = T0 + MIN;
+  const feed = (when, ...active) => ({ type: 'feed', at: when, snapshots: [snap('grok', active)] });
+  const shown = (state) => [node(state, 'unit:grok').since, node(state, 'unit:grok').model, node(state, 'unit:grok').effort];
+  const called = reduce(initialState(T0), call(at, MAIN, 'c1', GROK, 'code_review'));
+  const others = entry('grok_code_review', at - 2 * SEC - 1, 'other-model', 'low');
+  const first = reduce(called, feed(at + SEC, others));
+  assert.deepEqual(shown(first), [at, undefined, undefined]);
+  const both = reduce(first, feed(at + 3 * SEC, others, entry('grok_code_review', at + 500, 'own-model', 'high')));
+  assert.deepEqual(shown(both), [at + 500, 'own-model', 'high']);
+  assert.deepEqual(shown(reduce(called, feed(at + SEC, entry('grok_code_review', at - 2 * SEC, 'own-model', 'high')))), [at - 2 * SEC, 'own-model', 'high'], 'exactly 2 s is not more');
+  // Matched against the call's own start, not the one the first match gave the unit.
+  const drifted = reduce(both, feed(at + 5 * SEC, entry('grok_code_review', at + 1, 'nearer', 'high'), entry('grok_code_review', at + 500, 'farther', 'high')));
+  assert.equal(node(drifted, 'unit:grok').model, 'nearer');
+});
+
+test('feed: files read before a unit\'s last call ended light nothing; its feed and a newer end still count', () => {
+  const ended = run(initialState(T0), call(T0, MAIN, 'c1', GROK, 'code_review'), back(T0 + 5 * SEC, MAIN, 'c1'));
+  const feed = (readAt) => ({ type: 'feed', at: T0 + 6 * SEC, readAt, snapshots: [snap('grok', [entry('grok_code_review', T0)], { lastEndedAt: T0 + 5 * SEC + 1 })] });
+  const late = node(reduce(ended, feed(T0 + 4 * SEC)), 'unit:grok');
+  assert.deepEqual([late.status, late.callerId, late.model, late.feed, late.lastEndedAt], ['idle', undefined, undefined, 'ok', T0 + 5 * SEC + 1]);
+  assert.equal(node(reduce(ended, feed(T0 + 5 * SEC)), 'unit:grok').callerId, 'other', 'read since: somebody\'s call');
+});
+
 test('a report says how its run ended, whichever of the list and the stop came first, and keeps it when the agent runs again', () => {
   const spawned = run(initialState(T0), spawn(T0, CODER, 'omelette-coder'));
   for (const status of ['failed', 'killed']) {
@@ -898,4 +922,10 @@ test('turn-end: a workflow agent whose turn was aborted was killed, and so says 
   const end = (isAborted) => reduce(s, { type: 'turn-end', at: T0 + SEC, agentId: CODER, isAborted });
   assert.deepEqual([node(end(true), CODER).status, node(end(true), CODER).outcome, reportsIn(end(true))], ['reported', 'killed', ['killed']]);
   assert.deepEqual([node(end(false), CODER).outcome, reportsIn(end(false))], [undefined, [undefined]]);
+});
+
+test('call: a unit shows no model of the call before', () => {
+  const fed = run(initialState(T0), call(T0, MAIN, 'c1', GROK, 'code_review'), { type: 'feed', at: T0 + SEC, snapshots: [snap('grok', [entry('grok_code_review', T0)])] }, back(T0 + 2 * SEC, MAIN, 'c1'));
+  const grok = node(reduce(fed, call(T0 + MIN, MAIN, 'c2', GROK, 'code_review')), 'unit:grok');
+  assert.deepEqual([grok.status, grok.model, grok.effort], ['running', undefined, undefined]);
 });
