@@ -415,7 +415,7 @@ const EFFORT_PROP = {
     'xhigh = review and research, max/ultra = manual escalation for the hardest ' +
     'problems (slow, discouraged for routine work; the luna tiers stop at max). ' +
     'OMIT for the fleet default: the named model\'s pairing — gpt-6.1-sol and ' +
-    'both astras xhigh, gpt-6-sol high, the lunas medium — unless the operator ' +
+    'gpt-6.3-astra xhigh, gpt-6-sol high, the lunas medium — unless the operator ' +
     'configured an effort.',
 };
 

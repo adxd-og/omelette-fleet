@@ -193,25 +193,26 @@ test('an explicit effort:"none" is refused with the allowed list BEFORE any spaw
   assert.deepEqual(st.calls(), [], 'the CLI was never started');
 });
 
-test('a model outside the catalog is refused before any spawn — gpt-6, gpt-6-pro, gpt-6-astra-pro, gpt-5.5', async () => {
+test('a model outside the catalog is refused before any spawn — gpt-6, gpt-6-pro, gpt-6-astra, gpt-6-astra-pro, gpt-5.5', async () => {
   const st = station();
   const rt = runtimeOn(st);
-  for (const id of ['gpt-6', 'gpt-6-pro', 'gpt-6-astra-pro', 'gpt-5.5']) {
+  for (const id of ['gpt-6', 'gpt-6-pro', 'gpt-6-astra', 'gpt-6-astra-pro', 'gpt-5.5']) {
     const r = await rt.callTool('codex_research', { prompt: 'x', model: id });
     assert.equal(r.isError, true, id);
     assert.match(r.text, new RegExp(`unknown model "${id}"`), r.text);
-    assert.match(r.text, /Allowed: gpt-6\.1-sol, gpt-6\.3-astra, gpt-6-astra, gpt-6-sol, gpt-6-luna, gpt-5\.6-terra, gpt-5\.6-luna, gpt-5\.6-sol\./, r.text);
+    assert.match(r.text, /Allowed: gpt-6\.1-sol, gpt-6\.3-astra, gpt-6-sol, gpt-6-luna, gpt-5\.6-terra, gpt-5\.6-luna, gpt-5\.6-sol\./, r.text);
   }
   assert.deepEqual(st.calls(), []);
 });
 
-test('an old 1.6.0 config (gpt-6-astra / high) keeps what it set: -m gpt-6-astra, effort "high"', async () => {
+// gpt-6-astra left the catalog on 2026-12-25: the head runs in its place, the effort is still the operator's.
+test('an old 1.6.0 config (gpt-6-astra / high) runs the catalog head and keeps its effort: -m gpt-6.1-sol, effort "high"', async () => {
   const st = station();
   const rt = runtimeOn(st, { config: { version: 1, units: { codex: { model: 'gpt-6-astra', effort: 'high' } } } });
   const r = await rt.callTool('codex_research', { prompt: 'x' });
   assert.ok(!r.isError, r.text);
   const [c] = st.execs();
-  assert.equal(argAfter(c.argv, '-m'), 'gpt-6-astra');
+  assert.equal(argAfter(c.argv, '-m'), 'gpt-6.1-sol');
   assert.equal(effortArg(c.argv), 'model_reasoning_effort="high"');
 });
 
@@ -242,11 +243,11 @@ test('codex_models: the catalog ids in the guide\'s order, each with its effort 
   const r = await runtimeOn(st).callTool('codex_models', {});
   assert.ok(!r.isError, r.text);
   const t = r.text;
-  const order = ['gpt-6.1-sol', 'gpt-6.3-astra', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.6-sol'].map((id) => t.indexOf(`• ${id}  [`));
+  const order = ['gpt-6.1-sol', 'gpt-6.3-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.6-sol'].map((id) => t.indexOf(`• ${id}  [`));
   assert.ok(order.every((i) => i >= 0), `every id listed: ${order}`);
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'listed in the guide\'s order');
   assert.match(t, /^• gpt-6\.1-sol {2}\[gpt · xhigh effort · balanced\]$/m);
-  assert.match(t, /^• gpt-6-astra {2}\[gpt · xhigh effort · heavy\]$/m);
+  assert.match(t, /^• gpt-6\.3-astra {2}\[gpt · xhigh effort · heavy\]$/m);
   assert.match(t, /^• gpt-6-luna {2}\[gpt · medium effort · fast\]$/m);
   assert.match(t, /^EFFORT LEVELS \(the `effort` arg\): low \| medium \| high \| xhigh \| max \| ultra$/m);
   assert.doesNotMatch(t, /\bnone\b/);
@@ -261,14 +262,16 @@ test('codex_models: the catalog ids in the guide\'s order, each with its effort 
 test('doctor names the model the runtime really pins: the line and the -m of a real call agree in every configuration', async () => {
   const scenarios = [
     { name: 'nothing set', config: null, env: {}, pinned: HEAD, label: 'catalog head' },
-    { name: 'fleet config: astra', config: { version: 1, units: { codex: { model: 'gpt-6-astra' } } }, env: {}, pinned: 'gpt-6-astra', label: 'fleet config' },
+    { name: 'fleet config: astra', config: { version: 1, units: { codex: { model: 'gpt-6.3-astra' } } }, env: {}, pinned: 'gpt-6.3-astra', label: 'fleet config' },
     { name: 'defaults.model luna', config: { version: 1, defaults: { model: 'gpt-6-luna' } }, env: {}, pinned: 'gpt-6-luna', label: 'fleet config' },
-    { name: 'env beats file', config: { version: 1, units: { codex: { model: 'gpt-6-astra' } } }, env: { CODEX_DEFAULT_MODEL: 'gpt-6-sol' }, pinned: 'gpt-6-sol', label: 'env CODEX_DEFAULT_MODEL' },
+    { name: 'env beats file', config: { version: 1, units: { codex: { model: 'gpt-6.3-astra' } } }, env: { CODEX_DEFAULT_MODEL: 'gpt-6-sol' }, pinned: 'gpt-6-sol', label: 'env CODEX_DEFAULT_MODEL' },
     { name: 'config model not in the catalog', config: { version: 1, units: { codex: { model: 'gpt-4o' } } }, env: {}, pinned: HEAD, label: 'catalog head' },
-    { name: 'env model not in the catalog beats a good file value', config: { version: 1, units: { codex: { model: 'gpt-6-astra' } } }, env: { CODEX_DEFAULT_MODEL: 'gpt-9-nova' }, pinned: HEAD, label: 'catalog head' },
+    { name: 'env model not in the catalog beats a good file value', config: { version: 1, units: { codex: { model: 'gpt-6.3-astra' } } }, env: { CODEX_DEFAULT_MODEL: 'gpt-9-nova' }, pinned: HEAD, label: 'catalog head' },
   ];
+  // The fixture's CLI is older than gpt-6.3-astra; without the entry its line would end in the "update codex" warning.
+  const models = [...fixtureModels(), entry('gpt-6.3-astra', 99)];
   for (const s of scenarios) {
-    const st = station({}, JSON.stringify({ models: fixtureModels() }));
+    const st = station({}, JSON.stringify({ models }));
     const d = doctor(st, { config: s.config || undefined, env: s.env });
     const m = d.codex.match(/^ {2}models {6}CLI default (\S+) — in the catalog; the fleet pins (\S+) \(([^)]+)\)$/m);
     assert.ok(m, `${s.name}: no models line\n${d.out}${d.err}`);

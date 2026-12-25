@@ -2,8 +2,8 @@
  * omelette-fleet :: test/codex-catalog-1.6.1.test.mjs
  * 1.6.1 Task 1: the Codex catalog knows the GPT-6 generation — gpt-6.1-sol
  * the fleet default at xhigh, gpt-6.3-astra for heavy reviews only (since
- * 2026-12-25; gpt-6-astra is its fallback), gpt-6-sol the regression fallback,
- * gpt-6-luna the cheap tier, the 5.6 tiers
+ * 2026-12-25, the only Astra: gpt-6-astra left that day), gpt-6-sol the
+ * regression fallback, gpt-6-luna the cheap tier, the 5.6 tiers
  * superseded — `ultra` joins the effort list and `none` leaves it, and
  * `doctor` prints the codex CLI's bundled default (`codex debug models
  * --bundled`) beside the model the fleet pins.
@@ -33,7 +33,7 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const BIN = join(ROOT, 'bin', 'omelette-fleet.mjs');
 const FIXTURE = join(ROOT, 'test', 'fixtures', 'codex-debug-models.json');
 const HEAD = 'gpt-6.1-sol';
-const KNOWN = 'gpt-6.1-sol, gpt-6.3-astra, gpt-6-astra, gpt-6-sol, gpt-6-luna, gpt-5.6-terra, gpt-5.6-luna, gpt-5.6-sol';
+const KNOWN = 'gpt-6.1-sol, gpt-6.3-astra, gpt-6-sol, gpt-6-luna, gpt-5.6-terra, gpt-5.6-luna, gpt-5.6-sol';
 
 const find = (id) => CODEX_MODELS.find((m) => m.id === id);
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -52,10 +52,10 @@ test('the catalog is the GPT-6 line in the guide\'s order, the 5.6 tiers after i
   assert.equal(isAllowedModel('gpt-6'), false);
 });
 
-test('per-model effort pairing and tiers: 6.1-sol and both astras xhigh, 6-sol high, 6-luna medium; 6.3-astra is heavy and for heavy reviews only, 6-astra its fallback', () => {
+test('per-model effort pairing and tiers: 6.1-sol and 6.3-astra xhigh, 6-sol high, 6-luna medium; 6.3-astra is heavy and for heavy reviews only, 6.1-sol its fallback', () => {
   assert.deepEqual(
-    ['gpt-6.1-sol', 'gpt-6.3-astra', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna'].map((id) => [id, find(id).effort, find(id).tier]),
-    [['gpt-6.1-sol', 'xhigh', 'balanced'], ['gpt-6.3-astra', 'xhigh', 'heavy'], ['gpt-6-astra', 'xhigh', 'heavy'], ['gpt-6-sol', 'high', 'balanced'], ['gpt-6-luna', 'medium', 'fast']],
+    ['gpt-6.1-sol', 'gpt-6.3-astra', 'gpt-6-sol', 'gpt-6-luna'].map((id) => [id, find(id).effort, find(id).tier]),
+    [['gpt-6.1-sol', 'xhigh', 'balanced'], ['gpt-6.3-astra', 'xhigh', 'heavy'], ['gpt-6-sol', 'high', 'balanced'], ['gpt-6-luna', 'medium', 'fast']],
   );
   const astra = find('gpt-6.3-astra');
   assert.match(astra.useFor, /^HEAVY REVIEWS ONLY/);
@@ -64,11 +64,7 @@ test('per-model effort pairing and tiers: 6.1-sol and both astras xhigh, 6-sol h
   // Where a reader is sent from: the default's entry and the server's own instructions.
   assert.match(find('gpt-6.1-sol').avoid, /the reviews the session names — go to gpt-6\.3-astra;/);
   assert.match(unit.instructions, /the heaviest reviews here on gpt-6\.3-astra\.$/);
-  const fallback = find('gpt-6-astra');
-  assert.match(fallback.useFor, /^FALLBACK for gpt-6\.3-astra/);
-  // Its old index figures were on another AA index version: said, not silently swapped.
-  assert.match(fallback.useFor, /AA Intelligence Index 53 at max/);
-  assert.match(fallback.useFor, /older index version/);
+  assert.match(astra.avoid, /If it regresses on a task, gpt-6\.1-sol, the default, is the fallback\./);
   assert.match(find('gpt-6-sol').useFor, /REGRESSION FALLBACK for gpt-6\.1-sol/);
   assert.match(find('gpt-6-luna').avoid, /INHERITED from gpt-5\.6-luna/);
 });
@@ -103,17 +99,16 @@ test('the built-in effort is xhigh; the tool description says an omitted effort 
   const desc = unit.tools.find((t) => t.name === 'codex_research').inputSchema.properties.effort.description;
   assert.doesNotMatch(desc, /\bnone\b/);
   assert.match(desc, /max\/ultra = manual escalation/);
-  assert.match(desc, /OMIT for the fleet default: the named model's pairing — gpt-6\.1-sol and both astras xhigh, gpt-6-sol high, the lunas medium — unless the operator configured an effort\./);
+  assert.match(desc, /OMIT for the fleet default: the named model's pairing — gpt-6\.1-sol and gpt-6\.3-astra xhigh, gpt-6-sol high, the lunas medium — unless the operator configured an effort\./);
   const example = JSON.parse(read('examples/fleet.config.json'));
   // Re-pinned in 1.6.1 Task 2 (ruling B): the example sets no codex model either — the catalog head follows the package.
   assert.ok(!('model' in example.units.codex), JSON.stringify(example.units.codex));
   assert.ok(!('effort' in example.units.codex), JSON.stringify(example.units.codex));
 });
 
-test('GUIDE: 6.1-sol is the default at xhigh, 6.3-astra heavy reviews only with 6-astra its fallback, max and ultra manual escalation', () => {
+test('GUIDE: 6.1-sol is the default at xhigh, 6.3-astra heavy reviews only, max and ultra manual escalation', () => {
   assert.match(GUIDE, /gpt-6\.1-sol \(xhigh\)=THE FLEET DEFAULT/);
   assert.match(GUIDE, /gpt-6\.3-astra \(xhigh\)=heavy reviews only/);
-  assert.match(GUIDE, /gpt-6-astra \(xhigh\)=its fallback when 6\.3 regresses on a task/);
   assert.match(GUIDE, /gpt-6-sol \(high\)=the regression fallback/);
   assert.match(GUIDE, /do not raise above xhigh by default: ultra and max are manual escalation/);
   assert.doesNotMatch(GUIDE, /PLAN-GATED|plan-gated|\bnone\b/);
@@ -198,8 +193,10 @@ test('doctor: a bundled default the catalog does not carry is named, with what t
 });
 
 test('doctor: a codex model set in the fleet config is the one named as pinned', () => {
-  const r = doctorWith({ debugOut: fixture() }, { config: { version: 1, units: { codex: { model: 'gpt-6-astra' } } } });
-  assert.match(r.codex, /^  models      CLI default gpt-6\.1-sol — in the catalog; the fleet pins gpt-6-astra \(fleet config\)$/m, r.out + r.err);
+  // The fixture's CLI is older than gpt-6.3-astra; without the entry the line would end in the "update codex" warning.
+  const bundle = { models: [...JSON.parse(fixture()).models, { slug: 'gpt-6.3-astra', visibility: 'list', priority: 99 }] };
+  const r = doctorWith({ debugOut: JSON.stringify(bundle) }, { config: { version: 1, units: { codex: { model: 'gpt-6.3-astra' } } } });
+  assert.match(r.codex, /^  models      CLI default gpt-6\.1-sol — in the catalog; the fleet pins gpt-6\.3-astra \(fleet config\)$/m, r.out + r.err);
 });
 
 test('doctor: a codex model set through CODEX_DEFAULT_MODEL is named with that variable', () => {
@@ -304,7 +301,7 @@ test('1b rule 1: a named model with nothing configured brings its catalog pairin
   // The pairings the ruling names, spelled out so a catalog edit cannot move them silently.
   assert.deepEqual(
     Object.fromEntries(CODEX_MODELS.map((m) => [m.id, m.effort])),
-    { 'gpt-6.1-sol': 'xhigh', 'gpt-6.3-astra': 'xhigh', 'gpt-6-astra': 'xhigh', 'gpt-6-sol': 'high', 'gpt-6-luna': 'medium', 'gpt-5.6-terra': 'high', 'gpt-5.6-luna': 'medium', 'gpt-5.6-sol': 'high' },
+    { 'gpt-6.1-sol': 'xhigh', 'gpt-6.3-astra': 'xhigh', 'gpt-6-sol': 'high', 'gpt-6-luna': 'medium', 'gpt-5.6-terra': 'high', 'gpt-5.6-luna': 'medium', 'gpt-5.6-sol': 'high' },
   );
 });
 
@@ -380,19 +377,19 @@ test('1b rule 1: codex_image is unchanged — no effort flag, whatever model or 
 
 // Re-pinned in 1b round 3 (ruling C): the bundle is the binary's, so the tail no longer says the CLI would refuse.
 const WARN = " — NOT in this CLI's bundled catalog: update codex (codex-cli 0.157.1 refused a model its bundle lacked)";
-const shortFixture = () => JSON.stringify({ models: JSON.parse(fixture()).models.filter((m) => ['gpt-6-astra', 'gpt-6-sol'].includes(m.slug)) });
+const shortFixture = () => JSON.stringify({ models: JSON.parse(fixture()).models.filter((m) => ['gpt-6-sol', 'gpt-6-luna'].includes(m.slug)) });
 
 test('1b rule 2: a bundled catalog without the pinned head ends the models line with the warning, naming the pinned model', () => {
   const r = doctorWith({ debugOut: shortFixture() });
-  assert.ok(r.codex.includes(`  models      CLI default gpt-6-astra — in the catalog; the fleet pins gpt-6.1-sol (catalog head)${WARN}\n`), r.out + r.err);
+  assert.ok(r.codex.includes(`  models      CLI default gpt-6-sol — in the catalog; the fleet pins gpt-6.1-sol (catalog head)${WARN}\n`), r.out + r.err);
 });
 
 test('1b rule 2: the full bundled catalog, or a configured model the CLI carries, prints no warning', () => {
   const full = doctorWith({ debugOut: fixture() });
   assert.match(full.codex, /^  models      CLI default gpt-6\.1-sol — in the catalog; the fleet pins gpt-6\.1-sol \(catalog head\)$/m, full.out + full.err);
-  const astra = doctorWith({ debugOut: shortFixture() }, { config: { version: 1, units: { codex: { model: 'gpt-6-astra' } } } });
-  assert.match(astra.codex, /^  models      CLI default gpt-6-astra — in the catalog; the fleet pins gpt-6-astra \(fleet config\)$/m, astra.out + astra.err);
-  for (const r of [full, astra]) assert.ok(!r.out.includes("NOT in this CLI's bundled catalog"), r.codex);
+  const sol = doctorWith({ debugOut: shortFixture() }, { config: { version: 1, units: { codex: { model: 'gpt-6-sol' } } } });
+  assert.match(sol.codex, /^  models      CLI default gpt-6-sol — in the catalog; the fleet pins gpt-6-sol \(fleet config\)$/m, sol.out + sol.err);
+  for (const r of [full, sol]) assert.ok(!r.out.includes("NOT in this CLI's bundled catalog"), r.codex);
 });
 
 test('1b rule 2: a CLI default the catalog lacks AND a pinned model the CLI lacks — the line does not claim calls are unaffected', () => {
@@ -628,9 +625,9 @@ test('1b round 3 (1, 6): the effort description, GUIDE and codex_models\' title 
   const text = (await rt.callTool('codex_models', {})).text;
   const title = text.split('\n')[0];
   assert.match(title, /^CODEX MODEL CATALOG \(.*; omit `effort` for the named model's pairing, the `<level> effort` tag on its entry, unless the operator configured one\):$/, title);
-  assert.match(GUIDE, /omit it and the named model's pairing applies \(gpt-6\.1-sol and both astras xhigh, gpt-6-sol high, the lunas medium\) unless the operator configured an effort/);
+  assert.match(GUIDE, /omit it and the named model's pairing applies \(gpt-6\.1-sol and gpt-6\.3-astra xhigh, gpt-6-sol high, the lunas medium\) unless the operator configured an effort/);
   assert.doesNotMatch(GUIDE, /xhigh \(the fleet default\)/);
-  assert.match(GUIDE, /AA Intelligence Index 52 against gpt-6-astra's 53 at max effort, at \$0\.72 per Index task against its \$3\.26 \(AA, read 2026-09-30\)/);
+  assert.match(GUIDE, /AA Intelligence Index 55 against gpt-6\.3-astra's 64 at max effort, at \$1\.46 per Index task against its \$6\.13 \(AA, Index v5\.0\.2, read 2026-12-16\)/);
 });
 
 test('1b round 3 (4): the shipped example, used as a fleet config, runs 6.1-sol at xhigh and luna at medium — its pairings, not a configured effort', async () => {

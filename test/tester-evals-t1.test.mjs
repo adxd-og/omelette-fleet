@@ -119,7 +119,7 @@ test('two arms calling at once under one home each get their own usage, never a 
   const now = () => new Date(2026, 9, 16, 12);
   const [a, b] = await Promise.all([
     runArm({ suite: 'R', arm: parseArm('codex:gpt-6.1-sol'), dir: mk(10), env, now, out: quiet }),
-    runArm({ suite: 'R', arm: parseArm('codex:gpt-6-astra'), dir: mk(500), env, now, out: quiet }),
+    runArm({ suite: 'R', arm: parseArm('codex:gpt-6.3-astra'), dir: mk(500), env, now, out: quiet }),
   ]);
   for (const { lines } of [a, b]) {
     assert.equal(lines.length, 3);
@@ -129,7 +129,7 @@ test('two arms calling at once under one home each get their own usage, never a 
     }
   }
   assert.deepEqual(a.lines.map((l) => l.model), ['gpt-6.1-sol', 'gpt-6.1-sol', 'gpt-6.1-sol']);
-  assert.deepEqual(b.lines.map((l) => l.model), ['gpt-6-astra', 'gpt-6-astra', 'gpt-6-astra']);
+  assert.deepEqual(b.lines.map((l) => l.model), ['gpt-6.3-astra', 'gpt-6.3-astra', 'gpt-6.3-astra']);
 });
 
 // ─── the V snapshot ──────────────────────────────────────────────────────────

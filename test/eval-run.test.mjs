@@ -161,7 +161,7 @@ test('an arm names a catalog model; Gemini carries its effort in the model id, C
   assert.deepEqual(parseArm('gemini:Gemini Helium:high'), { arm: 'gemini:Gemini Helium (High)', unit: 'gemini', model: 'Gemini Helium (High)', effort: null });
   assert.deepEqual(parseArm('gemini:Gemini Helium (Low)'), { arm: 'gemini:Gemini Helium (Low)', unit: 'gemini', model: 'Gemini Helium (Low)', effort: null });
   assert.deepEqual(parseArm('codex:gpt-6.1-sol'), { arm: 'codex:gpt-6.1-sol', unit: 'codex', model: 'gpt-6.1-sol', effort: null });
-  assert.deepEqual(parseArm('codex:gpt-6-astra:xhigh'), { arm: 'codex:gpt-6-astra:xhigh', unit: 'codex', model: 'gpt-6-astra', effort: 'xhigh' });
+  assert.deepEqual(parseArm('codex:gpt-6.3-astra:xhigh'), { arm: 'codex:gpt-6.3-astra:xhigh', unit: 'codex', model: 'gpt-6.3-astra', effort: 'xhigh' });
   assert.deepEqual(parseArm('grok:grok-4.7'), { arm: 'grok:grok-4.7', unit: 'grok', model: 'grok-4.7', effort: null });
   assert.deepEqual(parseArm('mistral:mistral-large-4-0-3:low'), { arm: 'mistral:mistral-large-4-0-3:low', unit: 'mistral', model: 'mistral-large-4-0-3', effort: 'low' });
   assert.throws(() => parseArm('mistral:mistral-large-4-0-3:xhigh'), /effort/);
@@ -209,8 +209,8 @@ test('R --batch: one call holding every question, numbered, asking for an answer
 
 test('V: Codex and Grok review the snapshot as cwd; Gemini gets the file\'s text in the brief and no cwd', () => {
   const task = { id: 'v1', commit: 'abc1234', file: 'src/thing.js', prompt: 'Invented review brief: find the defects.', snapshot: '/abs/snap', fileText: 'export const thing = 1;\n' };
-  const c = planCalls({ suite: 'V', arm: parseArm('codex:gpt-6-astra:xhigh'), tasks: [task] });
-  assert.deepEqual(c, [{ taskIds: ['v1'], tool: 'codex_code_review', args: { prompt: task.prompt, model: 'gpt-6-astra', effort: 'xhigh', cwd: '/abs/snap' } }]);
+  const c = planCalls({ suite: 'V', arm: parseArm('codex:gpt-6.3-astra:xhigh'), tasks: [task] });
+  assert.deepEqual(c, [{ taskIds: ['v1'], tool: 'codex_code_review', args: { prompt: task.prompt, model: 'gpt-6.3-astra', effort: 'xhigh', cwd: '/abs/snap' } }]);
   const k = planCalls({ suite: 'V', arm: parseArm('grok:grok-4.7'), tasks: [task] });
   assert.deepEqual(k, [{ taskIds: ['v1'], tool: 'grok_code_review', args: { prompt: task.prompt, model: 'grok-4.7', cwd: '/abs/snap' } }]);
   const [g] = planCalls({ suite: 'V', arm: parseArm('gemini:Gemini Helium:low'), tasks: [task] });

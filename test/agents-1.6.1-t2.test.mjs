@@ -245,9 +245,9 @@ test('install from the shipped example in a throwaway home: the tester and codex
 
 test('the upgrade path CHANGELOG gives: `set codex.model= codex.effort=` clears the codex keys; `set` cannot clear an agents key, a hand edit does', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'omelette-t2-upgrade-'));
-  const old = { version: 1, agents: { coder: { model: 'opus', effort: 'xhigh' }, tester: { model: 'sonnet', effort: 'xhigh', maxTurns: 80 } }, units: { codex: { enabled: true, mode: 'read-only', model: 'gpt-6-astra', effort: 'high' } } };
+  const old = { version: 1, agents: { coder: { model: 'opus', effort: 'xhigh' }, tester: { model: 'sonnet', effort: 'xhigh', maxTurns: 80 } }, units: { codex: { enabled: true, mode: 'read-only', model: 'gpt-6-sol', effort: 'medium' } } };
   writeFileSync(join(dir, 'fleet.config.json'), JSON.stringify(old));
-  assert.deepEqual(await codexCall(dir), ['gpt-6-astra', 'model_reasoning_effort="high"'], 'a 1.6.0-shaped config keeps what it set');
+  assert.deepEqual(await codexCall(dir), ['gpt-6-sol', 'model_reasoning_effort="medium"'], 'a 1.6.0-shaped config keeps what it set');
   const cleared = cliHome(dir, ['set', 'codex.model=', 'codex.effort=']);
   assert.equal(cleared.code, 0, cleared.err);
   assert.deepEqual(await codexCall(dir), ['gpt-6.1-sol', 'model_reasoning_effort="xhigh"'], 'the catalog head at its pairing');

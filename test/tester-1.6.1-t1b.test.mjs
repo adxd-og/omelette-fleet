@@ -107,7 +107,7 @@ test('t1b rule 1: an operator effort also beats the pairing for codex_code_revie
   const st = station();
   const rt = runtimeOn(st, { env: { CODEX_EFFORT: 'medium' } });
   const cwd = mkdtempSync(join(tmpdir(), 'omelette-161tb-cwd-'));
-  const r = await rt.callTool('codex_code_review', { prompt: 'x', cwd, model: 'gpt-6-astra' });
+  const r = await rt.callTool('codex_code_review', { prompt: 'x', cwd, model: 'gpt-6.3-astra' });
   assert.ok(!r.isError, r.text);
   assert.equal(flag(st.argvs()[0]), 'model_reasoning_effort="medium"');
 });
@@ -359,20 +359,20 @@ test('t1b rule 2: a pinned model set in the fleet config that the CLI lacks warn
 });
 
 test('t1b rule 2: a configured model the catalog does not know pins the HEAD, and the tail judges the head', () => {
-  const short = { models: [entry('gpt-6-astra', 1)] };
+  const short = { models: [entry('gpt-6-sol', 1)] };
   const r = doctorOn(short, { config: { version: 1, units: { codex: { model: 'gpt-4o' } } } });
-  assert.equal(modelsLine(r), `  models      CLI default gpt-6-astra — in the catalog; the fleet pins gpt-6.1-sol (catalog head)${WARN}`, r.out + r.err);
+  assert.equal(modelsLine(r), `  models      CLI default gpt-6-sol — in the catalog; the fleet pins gpt-6.1-sol (catalog head)${WARN}`, r.out + r.err);
   const full = doctorOn({ models: [entry('gpt-6.1-sol', 1)] }, { config: { version: 1, units: { codex: { model: 'gpt-4o' } } } });
   assert.equal(modelsLine(full), '  models      CLI default gpt-6.1-sol — in the catalog; the fleet pins gpt-6.1-sol (catalog head)');
 });
 
 test('t1b rule 2: hidden and unranked entries - only `list` slugs count; an unranked list slug still counts as carried but cannot be the default', () => {
   // Pinned head present only as a hidden entry: not among the list slugs.
-  const hidden = doctorOn({ models: [entry('gpt-6-astra', 1), entry('gpt-6.1-sol', 2, 'hide')] });
-  assert.equal(modelsLine(hidden), `  models      CLI default gpt-6-astra — in the catalog; the fleet pins gpt-6.1-sol (catalog head)${WARN}`, hidden.out + hidden.err);
+  const hidden = doctorOn({ models: [entry('gpt-6-sol', 1), entry('gpt-6.1-sol', 2, 'hide')] });
+  assert.equal(modelsLine(hidden), `  models      CLI default gpt-6-sol — in the catalog; the fleet pins gpt-6.1-sol (catalog head)${WARN}`, hidden.out + hidden.err);
   // Pinned head present as a list entry without a priority: carried, so no warning; the default is the ranked one.
-  const unranked = doctorOn({ models: [entry('gpt-6-astra', 1), entry('gpt-6.1-sol')] });
-  assert.equal(modelsLine(unranked), '  models      CLI default gpt-6-astra — in the catalog; the fleet pins gpt-6.1-sol (catalog head)', unranked.out + unranked.err);
+  const unranked = doctorOn({ models: [entry('gpt-6-sol', 1), entry('gpt-6.1-sol')] });
+  assert.equal(modelsLine(unranked), '  models      CLI default gpt-6-sol — in the catalog; the fleet pins gpt-6.1-sol (catalog head)', unranked.out + unranked.err);
 });
 
 test('t1b rule 2: no ranked list entry at all, an empty list, or non-JSON prints no models line and no warning', () => {
@@ -385,7 +385,7 @@ test('t1b rule 2: no ranked list entry at all, an empty list, or non-JSON prints
 });
 
 test('t1b rule 2: the codex-cli version and the warning do not disturb the other doctor lines (bin, version, login, config, mcp)', () => {
-  const r = doctorOn({ models: [entry('gpt-6-astra', 1)] });
+  const r = doctorOn({ models: [entry('gpt-6-sol', 1)] });
   for (const re of [/^ +bin +\S+fake-codex/m, /^ +version +codex-cli 0\.157\.1$/m, /^ +login +OK — Logged in using ChatGPT$/m, /^ +config +/m]) assert.match(r.codex, re, r.codex);
 });
 
