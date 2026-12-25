@@ -61,6 +61,9 @@ test('per-model effort pairing and tiers: 6.1-sol and both astras xhigh, 6-sol h
   assert.match(astra.useFor, /^HEAVY REVIEWS ONLY/);
   assert.match(astra.useFor, /pre-release security audit/);
   assert.doesNotMatch(astra.useFor, /THE FLEET DEFAULT/);
+  // Where a reader is sent from: the default's entry and the server's own instructions.
+  assert.match(find('gpt-6.1-sol').avoid, /the reviews the session names — go to gpt-6\.3-astra;/);
+  assert.match(unit.instructions, /the heaviest reviews here on gpt-6\.3-astra\.$/);
   const fallback = find('gpt-6-astra');
   assert.match(fallback.useFor, /^FALLBACK for gpt-6\.3-astra/);
   // Its old index figures were on another AA index version: said, not silently swapped.

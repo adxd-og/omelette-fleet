@@ -176,7 +176,7 @@ export const CODEX_MODELS = [
       'ACCEPTED on a ChatGPT plan — probed 2026-12-25 on codex-cli 0.180.0 at effort low and xhigh.',
     avoid:
       'Everything short of a heavy review: four times gpt-6.1-sol\'s price — $6.13 against $1.46 per AA Index task (AA, Index v5.0.2 at Max). ' +
-      'The figures of the other entries were read on earlier AA Index versions and are not comparable with this entry\'s. ' +
+      'A figure of another entry that names no AA Index version was read on an earlier one and is not comparable with this entry\'s. ' +
       'The vendor\'s system card says it "meets the Critical threshold for Cybersecurity capabilities" under the Preparedness Framework: ' +
       'keep it read-only and supervised, as this fleet runs it. Persistent mode ("can work independently for hours, sometimes for more ' +
       'than a day", vendor) is not an effort this unit accepts. Do not raise above xhigh by default: max and ultra are manual escalation. ' +
@@ -191,16 +191,16 @@ export const CODEX_MODELS = [
     useFor:
       'FALLBACK for gpt-6.3-astra when it regresses on a heavy review. It held that role from 2026-09-30 to 2026-12-25. ' +
       'GPT-6 generation, released 2026-09-03 (vendor). It was the fleet default from 2026-09-05 to 2026-09-30 and the CLI\'s bundled default from ' +
-      'codex-cli 0.153.4 to 0.159.1; it is neither now. AA Intelligence Index 53 at max, the top of the GPT-6 line (gpt-6.1-sol 52; AA, read 2026-09-30) — ' +
+      'codex-cli 0.153.4 to 0.159.1; it is neither now. AA Intelligence Index 53 at max, then the top of the GPT-6 line (gpt-6.1-sol 52; AA, read 2026-09-30) — ' +
       'the "55 vs sol 51 / terra 47" this entry carried until then was read on an older index version and is not comparable. ' +
       'Leads where a heavy review needs it: security and exploit research (ExploitBench 100.0 vs gpt-5.6-sol\'s 78.5, ExploitGym 42.4 vs 30.3, ' +
       'vendor-reported) and long-context recall (MRCR v2 8-needle 512K–1M 96.3 vs 73.8, vendor-reported — an API figure: inside Codex every model\'s ' +
       'window is 272000); DeepSWE v1.1 74.1 (vendor). ACCEPTED on the ChatGPT plan — probed 2026-09-05 on codex-cli 0.153.4 at effort low, high, xhigh ' +
       'and max, and again 2026-09-30 (`doctor --probe-models`).',
     avoid:
-      'What gpt-6.3-astra takes: on AA Index v5.0.2 at Max this one scores 57 against 64, at $7.09 a task against $6.13 (AA, read 2026-12-16). ' +
+      'A heavy review gpt-6.3-astra can take: on AA Index v5.0.2 at Max this one scores 57 against 64, at $7.09 a task against $6.13 (AA, read 2026-12-16). ' +
       'Everything short of a heavy review: API $10 / $1 cached / $50 per 1M tokens (vendor and AA), five times gpt-6.1-sol\'s input and output price, $3.26 per AA Index ' +
-      'task against its $0.72, and slower — 51 tok/s against its 68 (AA, read 2026-09-30); time-to-first-token 384 s vs gpt-5.6-sol\'s 140 s at max ' +
+      'task against its $0.72, and slower — 51 tok/s against its 68 (AA, read 2026-09-30, an earlier Index version); time-to-first-token 384 s vs gpt-5.6-sol\'s 140 s at max ' +
       'effort (AA, 2026-09-05). Do not raise above xhigh by default: max and ultra are manual escalation. No SWE-bench Pro or comparable ' +
       'Terminal-Bench figure is published for it — do not invent one. OpenAI rates it "Critical" for cyber under its Preparedness Framework and ' +
       'reports reduced chain-of-thought monitorability: keep it read-only and supervised, as this fleet does. `gpt-6-astra-pro`, `gpt-6-pro` and ' +
