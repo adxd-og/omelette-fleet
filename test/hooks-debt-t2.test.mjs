@@ -187,8 +187,9 @@ test('PreCompact says a handoff of the last 30 minutes is written and names the 
   assert.equal(compact(p), TODAY_LINE);
   p.write('.omelette/ledger-n.md', `# no header\n${headed(-1)}\n`);
   assert.equal(compact(p), TODAY_LINE);
-  writeFileSync(old, ledger('main', headed(-20)));
-  assert.equal(compact(p), `handoff written ${clock(-20).time} in ledger-a.md — do not report it missing\n`);
+  const written = clock(-20);
+  writeFileSync(old, ledger('main', `## Handoff (${written.date} ${written.time} — t)`));
+  assert.equal(compact(p), `handoff written ${written.time} in ledger-a.md — do not report it missing\n`);
   p.write('.omelette/ledger-b.md', ledger('main', headed(-1), 'x', headed(-5)));
   assert.match(compact(p), /^handoff written \d\d:\d\d in ledger-b\.md — do not report it missing\n$/);
   const utc = new Date(Date.now() - 60_000).toISOString().slice(0, 16);
