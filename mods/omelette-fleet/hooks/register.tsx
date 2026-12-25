@@ -402,9 +402,9 @@ const start = async ($: EngineInterface, options: PluginOptions): Promise<void> 
 
 /**
  * What a loop's model request says: the model and effort it names, written
- * only when they change (or the request resumes a reported agent); and, when
- * the loop still holds open calls, that they are over (a loop asks the model
- * again only once its tool results are back). Nothing to change, no write.
+ * only when they change (or the request resumes a reported or waiting agent);
+ * and, when the loop still holds open calls, that they are over (a loop asks the
+ * model again only once its tool results are back). Nothing to change, no write.
  */
 const noteStep = async ($: EngineInterface, agentId: string, model: string, effort: string | undefined): Promise<void> => {
   try {
@@ -415,7 +415,7 @@ const noteStep = async ($: EngineInterface, agentId: string, model: string, effo
       return
     }
 
-    const isStepped = node !== undefined && node.model === model && node.effort === effort && node.status !== 'reported'
+    const isStepped = node !== undefined && node.model === model && node.effort === effort && (node.kind === 'agent' ? node.status === 'running' : node.status !== 'reported')
     const events: ModelEvent[] = [...(node?.loopCalls || node?.activity !== undefined ? [{ type: 'settle', agentId }] : []), ...(isStepped ? [] : [{ type: 'step', agentId, model, effort }])]
 
     // With no pane ticking, the status line still names the running agents: the orchestrator's own model

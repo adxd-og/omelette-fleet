@@ -6,9 +6,9 @@
  * neighbours, so `npm test` runs it without Claude Code.
  *
  * A node's `since` is when what it shows began: a unit's or a loop's current
- * call or the return of a loop's last open one, an agent's spawn, resume, stop
- * or status change, the start or end of the main conversation's turn. A tick
- * measures an activity's age from it.
+ * call or the return of a loop's last open one (or its settling), an agent's
+ * spawn, resume, stop or status change, the start or end of the main
+ * conversation's turn. A tick measures an activity's age from it.
  */
 
 /** @import { FleetSnapshot } from './feed.mjs' */
@@ -267,7 +267,7 @@ const ON = {
   step(state, e) {
     const loop = find(state, e.agentId);
     if (!loop || loop.kind === 'unit') return state;
-    const resumed = loop.status === 'reported' ? { status: 'running', since: e.at, ...revived(loop, e.at) } : {};
+    const resumed = loop.status === 'reported' || loop.status === 'waiting' ? { status: 'running', since: e.at, ...revived(loop, e.at) } : {};
     return withNode(state, loop.id, { model: e.model, effort: e.effort, ...resumed });
   },
 
@@ -341,8 +341,8 @@ const ON = {
     const loop = find(state, e.agentId);
     // A call with no id is shown but never held: its activity is settled too.
     if (!loop || loop.kind === 'unit' || (!loop.loopCalls && loop.activity === undefined)) return state;
-    // Its unit calls are over too: a unit call is one of the loop's tool calls.
-    return withUnitCalls(withNode(state, loop.id, NO_ACTIVITY), (c) => c.callerId !== loop.id);
+    // It thinks from now on. Its unit calls are over too: a unit call is one of the loop's tool calls.
+    return withUnitCalls(withNode(state, loop.id, { ...NO_ACTIVITY, since: e.at }), (c) => c.callerId !== loop.id);
   },
 
   stop(state, e) {
@@ -363,7 +363,9 @@ const ON = {
   // A call still open at the end is one whose return never came (an interrupted turn): it is over, a unit's too.
   'main-turn'(state, e) {
     const status = e.isRunning ? 'running' : 'idle';
-    return find(state, MAIN)?.status === status ? state : withNode(state, MAIN, { status, since: e.at });
+    if (find(state, MAIN)?.status === status) return state;
+    if (e.isRunning) return withNode(state, MAIN, { status, since: e.at });
+    return withUnitCalls(withNode(state, MAIN, { ...NO_ACTIVITY, status, since: e.at }), (c) => c.callerId !== MAIN);
   },
 
   // The end of an agent's turn: a workflow's agent has no other end to see; any other's is its SubagentStop.
@@ -388,6 +390,8 @@ const ON = {
         continue;
       }
       if (known.kind !== 'agent' || !status) continue;
+      // It changed after the list was asked for: the list is older than what the pane knows, and the next one says it again.
+      if (known.since > e.askedAt) continue;
       if (status === known.status) {
         // The stop came first; the list says why only now, and the end stays when it was.
         if (outcome && outcome !== known.outcome) next = withReportOutcome(withNode(next, known.id, { outcome }), known, outcome);
@@ -396,6 +400,8 @@ const ON = {
       // SubagentStop said it reported; the engine lists a finished teammate as idle.
       if (known.status === 'reported' && listed.status === 'idle') continue;
       next = withNode(next, known.id, { ...(status === 'reported' ? { ...NO_ACTIVITY, outcome } : revived(known, e.at)), status, since: e.at });
+      // A unit call of an agent that ended is over with it, as at its stop.
+      if (status === 'reported') next = withUnitCalls(next, (c) => c.callerId !== known.id);
     }
     if (!Number.isFinite(e.askedAt)) return forget(next, e.at);
     const named = new Set(e.list.map((listed) => listed?.id));

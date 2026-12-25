@@ -258,7 +258,7 @@ test('settle: a loop\'s next model request clears its open calls and its activit
     call(T0 + 2 * SEC, MAIN, 'u1', GROK, 'code_review')));
   const settled = reduce(lost, { type: 'settle', at: T0 + MIN, agentId: CODER });
   for (const k of ['loopCalls', 'activity', 'activityCallId']) assert.equal(k in node(settled, CODER), false, k);
-  assert.deepEqual([node(settled, CODER).status, node(settled, CODER).since], ['running', T0 + SEC], 'the loop still runs; only its calls are over');
+  assert.deepEqual([node(settled, CODER).status, node(settled, CODER).since], ['running', T0 + MIN], 'the loop still runs, thinking since its calls were over');
   assert.equal(node(settled, MAIN).activity, 'code_review', 'another loop\'s calls stay');
   assert.equal(node(settled, 'unit:grok').status, 'running', 'a unit\'s calls are its own');
   assert.equal(reduce(settled, { type: 'settle', at: T0 + MIN, agentId: CODER }), settled, 'no open calls: as given');
@@ -877,6 +877,34 @@ test('return: a loop thinks since its last open call came back, not since that c
 const mainTurn = (at, isRunning) => ({ type: 'main-turn', at, isRunning });
 const back = (at, agentId, callId) => ({ type: 'return', at, agentId, callId });
 const reportsIn = (state) => state.history.filter((l) => l.label === 'report').map((l) => l.outcome);
+
+test('agents: an agent the list says ended, with no stop, takes its open unit calls with it; another caller\'s stays', () => {
+  const s = run(initialState(T0),
+    spawn(T0, CODER, 'omelette-coder'),
+    call(T0 + SEC, MAIN, 'u1', GROK, 'code_review'), call(T0 + 2 * SEC, CODER, 'u2', GROK, 'code_review'), call(T0 + 2 * SEC, CODER, 'u3', CODEX, 'research'),
+    listed(T0 + MIN, CODER, 'killed'));
+  assert.deepEqual(node(s, 'unit:grok').openCalls.map((c) => c.callId), ['u1']);
+  assert.equal(node(s, 'unit:codex').status, 'idle');
+});
+
+test('agents: a list asked for before an agent\'s last change leaves it as it is; the next one says it again', () => {
+  const s = run(initialState(T0), spawn(T0, CODER, 'omelette-coder'), stop(T0 + 5 * SEC, CODER));
+  const late = (askedAt, status) => ({ ...listed(T0 + 6 * SEC, CODER, status), askedAt });
+  assert.deepEqual(node(reduce(s, late(T0 + 4 * SEC, 'running')), CODER), node(s, CODER));
+  assert.equal(node(reduce(s, late(T0 + 5 * SEC, 'running')), CODER).status, 'running', 'asked for at the change: no older than it');
+});
+
+test('main-turn: a turn that ends takes the orchestrator\'s activity, its open calls and its unit calls with it; an agent\'s unit call stays', () => {
+  const s = run(initialState(T0), mainTurn(T0, true), spawn(T0, CODER, 'omelette-coder'),
+    call(T0 + SEC, MAIN, 'u1', GROK, 'code_review'), call(T0 + SEC, CODER, 'u2', CODEX, 'research'), mainTurn(T0 + MIN, false));
+  assert.deepEqual(node(s, MAIN), { id: MAIN, kind: 'orchestrator', role: 'orchestrator', status: 'idle', since: T0 + MIN, order: 0 });
+  assert.deepEqual([node(s, 'unit:grok').status, node(s, 'unit:codex').status], ['idle', 'running']);
+});
+
+test('step: a waiting agent runs again since the step, its run\'s start its own', () => {
+  const s = node(run(initialState(T0), spawn(T0, CODER, 'omelette-coder'), listed(T0 + SEC, CODER, 'idle'), step(T0 + MIN, CODER)), CODER);
+  assert.deepEqual([s.status, s.since, s.startedAt], ['running', T0 + MIN, T0]);
+});
 
 test('feed: an entry that began more than 2 s before this session\'s call is another session\'s: the unit keeps its own start and shows no model, until its own entry comes', () => {
   const at = T0 + MIN;

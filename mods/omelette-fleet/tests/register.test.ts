@@ -413,6 +413,26 @@ describe('the hooks of the data sources', () => {
     expect(world.fleet?.nodes.find(node => node.id === 'agent-c1')?.status).toBe('running')
   })
 
+  test('a waiting agent that steps again on the same model and effort is running again', { options: { autoOpen: false } }, async ($, on) => {
+    const world = worldOf(on)
+
+    mock.clock(on, { now: NOW })
+    mock.env(on, { HOME })
+    on('agent.spawn', () => SPAWNED)
+    on('turn.step', async function* () {
+      return STEPPED
+    })
+    await $.session.start(SESSION)
+    await $.agent.spawn(SPAWN as never)
+    await step($ as never, SPAWNED.agentId, 'medium')
+    world.agents = [{ ...LISTED, status: 'idle' }]
+    await $.command.run(command())
+    expect(nodeOf(world, SPAWNED.agentId)?.status).toBe('waiting')
+
+    await step($ as never, SPAWNED.agentId, 'medium')
+    expect(nodeOf(world, SPAWNED.agentId)?.status).toBe('running')
+  })
+
   test('a step on an unchanged model writes nothing; a numeric effort is kept as text', async ($, on) => {
     const world = worldOf(on)
     const clock = mock.clock(on, { now: NOW })
