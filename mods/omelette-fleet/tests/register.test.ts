@@ -650,6 +650,24 @@ describe('the tick', () => {
     expect(await asksIn(clock, world, 3_000), 'one chain, a tick a second').toBe(3)
   })
 
+  test('a tick whose pane-list answer is held while the pane, closed by the engine itself, is opened again, then let go, stops nothing: the one chain ticks on', { options: { autoOpen: false } }, async ($, on) => {
+    const world = worldOf(on)
+    const clock = mock.clock(on, { now: NOW })
+    let release: (panes: { id: string; isPlaced: boolean }[]) => void = () => undefined
+
+    mock.env(on, { HOME })
+    await $.session.start(SESSION)
+    await $.command.run(command())
+    world.panes = []
+    world.heldAsk = new Promise(resolve => (release = resolve))
+    await clock.advance(1_000)
+    expect(world.heldAsk, 'the tick asked and is held').toBeUndefined()
+    await $.command.run(command())
+    release([])
+    await clock.settle()
+    expect(world.fleet?.isOpen, 'the reopened pane is open').toBe(true)
+    expect(await asksIn(clock, world, 3_000), 'its chain still ticks').toBe(3)
+  })
 
   test('a unit call that returns while a tick waits for the agent list, its feed already read, is not lit again as another session\'s', { options: { autoOpen: false } }, async ($, on) => {
     const startedAt = new Date(NOW).toISOString()
@@ -680,6 +698,7 @@ describe('the tick', () => {
     await clock.settle()
     expect(nodeOf(world, 'unit:grok')).toMatchObject({ status: 'idle', feed: 'ok' })
   })
+
   test('with the pane closed, the orchestrator\'s model requests refresh the agent list (at most every 5 s): an agent the engine lists idle leaves the status line', { options: { autoOpen: false } }, async ($, on) => {
     const world = worldOf(on)
     const clock = mock.clock(on, { now: NOW })
@@ -1382,6 +1401,21 @@ describe('the pane', () => {
       await pane.unmount()
     })
   }
+})
+
+describe('an environment that cannot be read', () => {
+  test('is no NO_COLOR and no TERM: the terminal\'s pane is drawn, in Unicode', { options: { autoOpen: false } }, async ($, on) => {
+    worldOf(on)
+    mock.clock(on, { now: NOW })
+    on('env.get', () => ({ deny: 'the environment is not to be read' }) as never)
+    await $.session.start(SESSION)
+
+    const pane = await $.ui.mount({ ...PANE, plugin: PLUGIN })
+
+    expect(await pane.find({ type: 'Text', text: 'Nothing ordered yet' })).toBeDefined()
+    expect(await pane.find({ type: 'Text', text: /^stove ─+$/ })).toBeDefined()
+    await pane.unmount()
+  })
 })
 
 describe('the pane, its colours and its rows', () => {

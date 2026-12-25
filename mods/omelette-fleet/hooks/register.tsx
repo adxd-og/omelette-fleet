@@ -280,6 +280,7 @@ const tick = async ($: EngineInterface, gen: number, isAnimated: boolean): Promi
   let next = SLOW_MS
 
   try {
+    const opensBefore = opens
     const pane = (await $.ui.panes()).find(one => one.id === PANE)
 
     if (!isCurrent(gen)) {
@@ -287,6 +288,11 @@ const tick = async ($: EngineInterface, gen: number, isAnimated: boolean): Promi
     }
 
     if (!pane) {
+      // An open while the engine answered kept this chain: the answer is older than the pane, and the next tick asks again.
+      if (opens !== opensBefore) {
+        return
+      }
+
       stopTicking()
       // Written only while no chain has started since: a reopen in the meantime wins.
       await apply($, [{ type: 'close' }], isStopped)
@@ -1116,7 +1122,9 @@ export const register: Register = (on, options) => {
     }
 
     const { Box, Text } = $.ui.resolve(e)
-    const isAscii = Boolean(await $.env.get('NO_COLOR')) || (await $.env.get('TERM')) === 'dumb'
+    // An environment that cannot be read asks for nothing: the pane is drawn.
+    const noColor = await $.env.get('NO_COLOR').catch(() => undefined)
+    const isAscii = Boolean(noColor) || (await $.env.get('TERM').catch(() => undefined)) === 'dumb'
     const rows = layout(state, { columns, rows: bodyRows, isAscii, tzOffsetAt, animate: options.animate !== false })
 
     return (
