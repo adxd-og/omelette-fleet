@@ -145,10 +145,10 @@ export const CODEX_MODELS = [
     useFor:
       'THE FLEET DEFAULT (operator decision 2026-09-30), at effort xhigh: delegated code review, agentic terminal analysis and grounded research. ' +
       'Released 2026-09-29 (vendor). API $2 input / $0.10 cached / $10 output per 1M tokens (vendor; AA agrees on $2/$10). ' +
-      'AA Intelligence Index 52 at max — gpt-6-sol 48, gpt-6-luna 37 — at $0.72 per Index task, 68 tok/s (AA, read 2026-09-30). ' +
+      'AA Intelligence Index 52 at max — gpt-6-sol 48, gpt-6-luna 37 — at $0.72 per Index task, 68 tok/s (AA, read 2026-09-30, a version before v5.0.2). ' +
       'Vendor claims, relative only: DeepSWE v1.1 "matches GPT-6 Astra at roughly one-fifth of the cost, eclipsing GPT-6 Sol\'s best by 6.4 pp at a lower effort"; ' +
-      'OSWorld 2.0 offline +7 pp over GPT-6 Sol at max, within 2.1 pp of Astra; Terminal-Bench Science 0.1 more than double GPT-6 Sol\'s at max, ' +
-      '$5.47 per task vs $23.80 for Astra; factual-error share at low effort 11.4 % → 7.7 % vs GPT-6 Sol. ' +
+      'OSWorld 2.0 offline +7 pp over GPT-6 Sol at max, within 2.1 pp of GPT-6 Astra; Terminal-Bench Science 0.1 more than double GPT-6 Sol\'s at max, ' +
+      '$5.47 per task vs $23.80 for GPT-6 Astra; factual-error share at low effort 11.4 % → 7.7 % vs GPT-6 Sol. ' +
       'Available to Plus, Pro, Business, Enterprise and Edu in Codex (vendor). ' +
       'PROBED 2026-09-30 on codex-cli 0.159.2, ChatGPT plan: ACCEPTED at effort low and at ultra. Since codex-cli 0.159.1 (release note) it is also the CLI\'s ' +
       'own bundled default — `codex exec` with no `-m` prints `model: gpt-6.1-sol`.',
