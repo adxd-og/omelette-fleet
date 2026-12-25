@@ -475,8 +475,8 @@ test('runtime with a fake codex: a run whose final message the cap ate is refuse
 // --- catalog ----------------------------------------------------------------
 
 // Re-pinned in 1.6.1: the operator moved the fleet default from gpt-6-astra
-// (high) to gpt-6.1-sol (xhigh) on 2026-09-30; astra stays, for heavy reviews
-// only — third since gpt-6.3-astra was listed second on 2026-12-16 (test/codex-catalog-1.6.1.test.mjs pins the rest).
+// (high) to gpt-6.1-sol (xhigh) on 2026-09-30; astra stays, third behind
+// gpt-6.3-astra and its fallback since 2026-12-25 (test/codex-catalog-1.6.1.test.mjs pins the rest).
 test('catalog: gpt-6.1-sol is the catalog head (= the fleet default) at effort xhigh, astra third at xhigh', () => {
   const head = CODEX_MODELS.find((m) => m.id === 'gpt-6.1-sol');
   assert.ok(head, 'gpt-6.1-sol missing');

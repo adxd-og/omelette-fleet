@@ -415,7 +415,7 @@ const EFFORT_PROP = {
     'xhigh = review and research, max/ultra = manual escalation for the hardest ' +
     'problems (slow, discouraged for routine work; the luna tiers stop at max). ' +
     'OMIT for the fleet default: the named model\'s pairing — gpt-6.1-sol and ' +
-    'gpt-6-astra xhigh, gpt-6-sol high, the lunas medium — unless the operator ' +
+    'both astras xhigh, gpt-6-sol high, the lunas medium — unless the operator ' +
     'configured an effort.',
 };
 
@@ -432,7 +432,7 @@ const PASSTHROUGH = ['CODEX_HOME', 'CODEX_ACCESS_TOKEN', 'RUST_LOG', 'CODEX_EXEC
 export default defineUnit({
   name: 'codex',
   label: 'Codex',
-  instructions: 'This unit: Codex via the codex CLI, inside a kernel-enforced read-only sandbox. The fleet\'s strongest code review and agentic terminal analysis (codex_code_review takes an absolute cwd; without one it reviews the server\'s own directory), research that depends on running things (codex_research), image generation (codex_image). Reports real token usage per call. Default gpt-6.1-sol at xhigh; route the final pre-release security audit and the heaviest reviews here on gpt-6-astra.',
+  instructions: 'This unit: Codex via the codex CLI, inside a kernel-enforced read-only sandbox. The fleet\'s strongest code review and agentic terminal analysis (codex_code_review takes an absolute cwd; without one it reviews the server\'s own directory), research that depends on running things (codex_research), image generation (codex_image). Reports real token usage per call. Default gpt-6.1-sol at xhigh; route the final pre-release security audit and the heaviest reviews here on gpt-6.3-astra.',
   bin: { env: 'CODEX_BIN', default: 'codex' },
   // The codex-cli version this release's live gate ran on (docs/MEASUREMENTS.md; a test compares): doctor notes a newer one.
   measured: '0.166.0',

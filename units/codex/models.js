@@ -73,7 +73,7 @@
  *   Codex's own default reasoning low; context window inside Codex 272000.
  *   `persistent` is not added to EFFORTS below: a run of hours does not fit a
  *   unit with a timeout.
- *   NOT PROBED: no live run.
+ *   PROBED 2026-12-25 (codex-cli 0.180.0, ChatGPT plan): ACCEPTED at effort low and xhigh.
  *
  * WHAT IS IN / OUT: the catalog lists what EXISTS in the current generation,
  * not what one account happens to accept — an account that is refused an id
@@ -151,7 +151,7 @@ export const CODEX_MODELS = [
       'PROBED 2026-09-30 on codex-cli 0.159.2, ChatGPT plan: ACCEPTED at effort low and at ultra. Since codex-cli 0.159.1 (release note) it is also the CLI\'s ' +
       'own bundled default — `codex exec` with no `-m` prints `model: gpt-6.1-sol`.',
     avoid:
-      'Heavy reviews — the pre-release security audit, root-cause hunts, the reviews the session names — go to gpt-6-astra; if 6.1-sol regresses on a task, ' +
+      'Heavy reviews — the pre-release security audit, root-cause hunts, the reviews the session names — go to gpt-6.3-astra; if 6.1-sol regresses on a task, ' +
       'gpt-6-sol is the fallback. No absolute DeepSWE, Terminal-Bench 4.0, HLE or OSWorld figure is written for it — the announcement gives them as ' +
       'charts only; do not invent one. An older CLI refuses it: codex-cli 0.157.1 REJECTED it ("not supported when using Codex with a ChatGPT account") ' +
       'because it lacked the model\'s metadata, not because of the plan — update Codex. Codex\'s own default reasoning for it is low; the fleet pins the ' +
@@ -165,21 +165,22 @@ export const CODEX_MODELS = [
     effort: 'xhigh',
     tier: 'heavy',
     useFor:
-      'A NAMED CALL for a heavy review, beside gpt-6-astra — no role in the fleet until an eval gives it one. ' +
+      'HEAVY REVIEWS ONLY (operator decision 2026-12-25, without an eval): the pre-release security audit, root-cause hunts, and the reviews the session ' +
+      'names. ' +
       'Released 2026-12-11 (vendor system card). API $8 input / $0.40 cached / $40 output per 1M tokens; above 272 000 input tokens ' +
       '$16 / $0.80 / $60; 1 050 000 window, 128 000 max output (vendor) — API figures: inside Codex the window is 272000. ' +
       'AA Intelligence Index v5.0.2 at Max: 64, $6.13 and 12.3 min per Index task, 61 tok/s — gpt-6-astra 57, $7.09, 58 tok/s; ' +
       'gpt-6.1-sol 55, $1.46, 39 tok/s; its other efforts Xhigh 62, High 61, Medium 57, Low 43 (AA, read 2026-12-16). ' +
       'Vendor table, effort not stated: AA Intelligence Index v5.0.2 64.0, Terminal-Bench 4.1 67.3 %, Terminal-Bench-Science 0.1 78.9 %, ' +
       'FrontierCode-AA 2.0 48.4 %, Vals Index v2.3 71.7 % (vendor). ' +
-      'LISTED, NOT PROBED: in codex-cli 0.178.0\'s bundled catalog; no live run.',
+      'ACCEPTED on a ChatGPT plan — probed 2026-12-25 on codex-cli 0.180.0 at effort low and xhigh.',
     avoid:
       'Everything short of a heavy review: four times gpt-6.1-sol\'s price — $6.13 against $1.46 per AA Index task (AA, Index v5.0.2 at Max). ' +
       'The figures of the other entries were read on earlier AA Index versions and are not comparable with this entry\'s. ' +
       'The vendor\'s system card says it "meets the Critical threshold for Cybersecurity capabilities" under the Preparedness Framework: ' +
       'keep it read-only and supervised, as this fleet runs it. Persistent mode ("can work independently for hours, sometimes for more ' +
       'than a day", vendor) is not an effort this unit accepts. Do not raise above xhigh by default: max and ultra are manual escalation. ' +
-      'An older CLI lacks its metadata — update Codex.',
+      'An older CLI lacks its metadata — update Codex. If it regresses on a task, gpt-6-astra is the fallback.',
   },
   {
     id: 'gpt-6-astra',
@@ -188,7 +189,7 @@ export const CODEX_MODELS = [
     effort: 'xhigh',
     tier: 'heavy',
     useFor:
-      'HEAVY REVIEWS ONLY (operator decision 2026-09-30): the pre-release security audit, root-cause hunts, and the reviews the session names. ' +
+      'FALLBACK for gpt-6.3-astra when it regresses on a heavy review. It held that role from 2026-09-30 to 2026-12-25. ' +
       'GPT-6 generation, released 2026-09-03 (vendor). It was the fleet default from 2026-09-05 to 2026-09-30 and the CLI\'s bundled default from ' +
       'codex-cli 0.153.4 to 0.159.1; it is neither now. AA Intelligence Index 53 at max, the top of the GPT-6 line (gpt-6.1-sol 52; AA, read 2026-09-30) — ' +
       'the "55 vs sol 51 / terra 47" this entry carried until then was read on an older index version and is not comparable. ' +
@@ -197,6 +198,7 @@ export const CODEX_MODELS = [
       'window is 272000); DeepSWE v1.1 74.1 (vendor). ACCEPTED on the ChatGPT plan — probed 2026-09-05 on codex-cli 0.153.4 at effort low, high, xhigh ' +
       'and max, and again 2026-09-30 (`doctor --probe-models`).',
     avoid:
+      'What gpt-6.3-astra takes: on AA Index v5.0.2 at Max this one scores 57 against 64, at $7.09 a task against $6.13 (AA, read 2026-12-16). ' +
       'Everything short of a heavy review: API $10 / $1 cached / $50 per 1M tokens (vendor and AA), five times gpt-6.1-sol\'s input and output price, $3.26 per AA Index ' +
       'task against its $0.72, and slower — 51 tok/s against its 68 (AA, read 2026-09-30); time-to-first-token 384 s vs gpt-5.6-sol\'s 140 s at max ' +
       'effort (AA, 2026-09-05). Do not raise above xhigh by default: max and ultra are manual escalation. No SWE-bench Pro or comparable ' +
@@ -323,16 +325,15 @@ export function effortEnum() {
 
 export const GUIDE =
   'Pick by task, not by name. gpt-6.1-sol (xhigh)=THE FLEET DEFAULT for delegated review and research on Codex — ' +
-  'AA Intelligence Index 52 against astra\'s 53 at max effort, at $0.72 per Index task against astra\'s $3.26 ' +
+  'AA Intelligence Index 52 against gpt-6-astra\'s 53 at max effort, at $0.72 per Index task against its $3.26 ' +
   '(AA, read 2026-09-30), kernel-enforced ' +
-  'read-only sandbox; gpt-6-astra (xhigh)=heavy reviews only — the pre-release security audit, root-cause hunts, ' +
-  'the reviews the session names — strongest on security and exploit research; gpt-6.3-astra (xhigh)=the newest Astra, listed and not yet probed or ' +
-  'evaluated here: a named call only; gpt-6-sol (high)=the regression ' +
+  'read-only sandbox; gpt-6.3-astra (xhigh)=heavy reviews only — the pre-release security audit, root-cause hunts, ' +
+  'the reviews the session names; gpt-6-astra (xhigh)=its fallback when 6.3 regresses on a task; gpt-6-sol (high)=the regression ' +
   'fallback when 6.1-sol regresses on a task; gpt-6-luna (medium)=the cheap fast tier for single-file questions, ' +
   'lookups, routing and short summaries — NOT for multi-file work, long inputs or prohibition-heavy briefs (inherited ' +
   'from gpt-5.6-luna until measured). gpt-5.6-terra, gpt-5.6-luna and gpt-5.6-sol are superseded by the GPT-6 tiers ' +
   'and stay for regression comparison. Use `effort` to trade depth for speed: low or medium for sweeps, xhigh for ' +
-  'review and research; omit it and the named model\'s pairing applies (gpt-6.1-sol and gpt-6-astra xhigh, ' +
+  'review and research; omit it and the named model\'s pairing applies (gpt-6.1-sol and both astras xhigh, ' +
   'gpt-6-sol high, the lunas medium) unless the operator configured an effort; do not raise above xhigh by default: ultra and max are manual escalation ' +
   'for architecture, proofs, or root-cause hunts in obfuscated code (the lunas stop at max). Codex is the fleet\'s ' +
   'strongest coder but never its source of record — verify facts. Omit `model` to keep the fleet default.';

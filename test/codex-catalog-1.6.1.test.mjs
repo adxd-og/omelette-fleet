@@ -1,8 +1,9 @@
 /**
  * omelette-fleet :: test/codex-catalog-1.6.1.test.mjs
  * 1.6.1 Task 1: the Codex catalog knows the GPT-6 generation — gpt-6.1-sol
- * the fleet default at xhigh, gpt-6-astra for heavy reviews only, gpt-6-sol
- * the regression fallback, gpt-6-luna the cheap tier, the 5.6 tiers
+ * the fleet default at xhigh, gpt-6.3-astra for heavy reviews only (since
+ * 2026-12-25; gpt-6-astra is its fallback), gpt-6-sol the regression fallback,
+ * gpt-6-luna the cheap tier, the 5.6 tiers
  * superseded — `ultra` joins the effort list and `none` leaves it, and
  * `doctor` prints the codex CLI's bundled default (`codex debug models
  * --bundled`) beside the model the fleet pins.
@@ -51,25 +52,22 @@ test('the catalog is the GPT-6 line in the guide\'s order, the 5.6 tiers after i
   assert.equal(isAllowedModel('gpt-6'), false);
 });
 
-test('per-model effort pairing and tiers: 6.1-sol and astra xhigh, 6-sol high, 6-luna medium; astra is heavy and for heavy reviews only', () => {
+test('per-model effort pairing and tiers: 6.1-sol and both astras xhigh, 6-sol high, 6-luna medium; 6.3-astra is heavy and for heavy reviews only, 6-astra its fallback', () => {
   assert.deepEqual(
-    ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna'].map((id) => [id, find(id).effort, find(id).tier]),
-    [['gpt-6.1-sol', 'xhigh', 'balanced'], ['gpt-6-astra', 'xhigh', 'heavy'], ['gpt-6-sol', 'high', 'balanced'], ['gpt-6-luna', 'medium', 'fast']],
+    ['gpt-6.1-sol', 'gpt-6.3-astra', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna'].map((id) => [id, find(id).effort, find(id).tier]),
+    [['gpt-6.1-sol', 'xhigh', 'balanced'], ['gpt-6.3-astra', 'xhigh', 'heavy'], ['gpt-6-astra', 'xhigh', 'heavy'], ['gpt-6-sol', 'high', 'balanced'], ['gpt-6-luna', 'medium', 'fast']],
   );
-  const astra = find('gpt-6-astra');
+  const astra = find('gpt-6.3-astra');
   assert.match(astra.useFor, /^HEAVY REVIEWS ONLY/);
   assert.match(astra.useFor, /pre-release security audit/);
   assert.doesNotMatch(astra.useFor, /THE FLEET DEFAULT/);
+  const fallback = find('gpt-6-astra');
+  assert.match(fallback.useFor, /^FALLBACK for gpt-6\.3-astra/);
   // Its old index figures were on another AA index version: said, not silently swapped.
-  assert.match(astra.useFor, /AA Intelligence Index 53 at max/);
-  assert.match(astra.useFor, /older index version/);
+  assert.match(fallback.useFor, /AA Intelligence Index 53 at max/);
+  assert.match(fallback.useFor, /older index version/);
   assert.match(find('gpt-6-sol').useFor, /REGRESSION FALLBACK for gpt-6\.1-sol/);
   assert.match(find('gpt-6-luna').avoid, /INHERITED from gpt-5\.6-luna/);
-});
-
-test('gpt-6.3-astra is an allowed model, paired with effort xhigh', () => {
-  assert.equal(isAllowedModel('gpt-6.3-astra'), true);
-  assert.equal(find('gpt-6.3-astra').effort, 'xhigh');
 });
 
 test('the 5.6 tiers are superseded, not deprecated, and no longer plan-gated', () => {
@@ -102,16 +100,17 @@ test('the built-in effort is xhigh; the tool description says an omitted effort 
   const desc = unit.tools.find((t) => t.name === 'codex_research').inputSchema.properties.effort.description;
   assert.doesNotMatch(desc, /\bnone\b/);
   assert.match(desc, /max\/ultra = manual escalation/);
-  assert.match(desc, /OMIT for the fleet default: the named model's pairing — gpt-6\.1-sol and gpt-6-astra xhigh, gpt-6-sol high, the lunas medium — unless the operator configured an effort\./);
+  assert.match(desc, /OMIT for the fleet default: the named model's pairing — gpt-6\.1-sol and both astras xhigh, gpt-6-sol high, the lunas medium — unless the operator configured an effort\./);
   const example = JSON.parse(read('examples/fleet.config.json'));
   // Re-pinned in 1.6.1 Task 2 (ruling B): the example sets no codex model either — the catalog head follows the package.
   assert.ok(!('model' in example.units.codex), JSON.stringify(example.units.codex));
   assert.ok(!('effort' in example.units.codex), JSON.stringify(example.units.codex));
 });
 
-test('GUIDE: 6.1-sol is the default at xhigh, astra heavy reviews only, max and ultra manual escalation', () => {
+test('GUIDE: 6.1-sol is the default at xhigh, 6.3-astra heavy reviews only with 6-astra its fallback, max and ultra manual escalation', () => {
   assert.match(GUIDE, /gpt-6\.1-sol \(xhigh\)=THE FLEET DEFAULT/);
-  assert.match(GUIDE, /gpt-6-astra \(xhigh\)=heavy reviews only/);
+  assert.match(GUIDE, /gpt-6\.3-astra \(xhigh\)=heavy reviews only/);
+  assert.match(GUIDE, /gpt-6-astra \(xhigh\)=its fallback when 6\.3 regresses on a task/);
   assert.match(GUIDE, /gpt-6-sol \(high\)=the regression fallback/);
   assert.match(GUIDE, /do not raise above xhigh by default: ultra and max are manual escalation/);
   assert.doesNotMatch(GUIDE, /PLAN-GATED|plan-gated|\bnone\b/);
@@ -626,9 +625,9 @@ test('1b round 3 (1, 6): the effort description, GUIDE and codex_models\' title 
   const text = (await rt.callTool('codex_models', {})).text;
   const title = text.split('\n')[0];
   assert.match(title, /^CODEX MODEL CATALOG \(.*; omit `effort` for the named model's pairing, the `<level> effort` tag on its entry, unless the operator configured one\):$/, title);
-  assert.match(GUIDE, /omit it and the named model's pairing applies \(gpt-6\.1-sol and gpt-6-astra xhigh, gpt-6-sol high, the lunas medium\) unless the operator configured an effort/);
+  assert.match(GUIDE, /omit it and the named model's pairing applies \(gpt-6\.1-sol and both astras xhigh, gpt-6-sol high, the lunas medium\) unless the operator configured an effort/);
   assert.doesNotMatch(GUIDE, /xhigh \(the fleet default\)/);
-  assert.match(GUIDE, /AA Intelligence Index 52 against astra's 53 at max effort, at \$0\.72 per Index task against astra's \$3\.26 \(AA, read 2026-09-30\)/);
+  assert.match(GUIDE, /AA Intelligence Index 52 against gpt-6-astra's 53 at max effort, at \$0\.72 per Index task against its \$3\.26 \(AA, read 2026-09-30\)/);
 });
 
 test('1b round 3 (4): the shipped example, used as a fleet config, runs 6.1-sol at xhigh and luna at medium — its pairings, not a configured effort', async () => {

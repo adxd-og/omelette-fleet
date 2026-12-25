@@ -80,7 +80,7 @@ Gemini, Grok, Codex and Mistral are wired into this session as **read-only units
 | Cheap second opinion, mechanical review, volume sweeps | Grok `grok_research` / `grok_code_review` (reads its `cwd` only), then verify |{{if grok}}
 | Strongest code review, sandboxed terminal analysis | Codex `codex_code_review`, absolute `cwd` |{{if codex}}
 | Research that depends on running things | Codex `codex_research` |{{if codex}}
-| Final pre-release security audit, when the release lets new input reach a shell, a file or the network | Codex on `gpt-6-astra` (heavy reviews only; the default is `gpt-6.1-sol`) — 2–3 runs per release, not per PR; otherwise skipped, with a ledger line |{{if codex}}
+| Final pre-release security audit, when the release lets new input reach a shell, a file or the network | Codex on `gpt-6.3-astra` (heavy reviews only; the default is `gpt-6.1-sol`) — 2–3 runs per release, not per PR; otherwise skipped, with a ledger line |{{if codex}}
 | Final pre-release security audit, when the release lets new input reach a shell, a file or the network | not available while Codex is switched off — say so at the release that needs it |{{if !codex}}
 | Security review by a model that reproduces | Mistral `mistral_security_review`, then `mistral_security_repro` under `OMELETTE_ALLOW_REPRO=1` — a disposable clone under a kernel sandbox, a diff the session applies |{{if mistral}}
 | Tie-breaker when Grok and Helium disagree | Gemini `Gemini 4 Neon (High)`; if refused, Codex `gpt-6.1-sol` |{{if grok gemini codex}}

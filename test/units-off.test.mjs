@@ -35,7 +35,7 @@ const ROW = {
   cheap: '| Cheap second opinion, mechanical review, volume sweeps | Grok `grok_research` / `grok_code_review` (reads its `cwd` only), then verify |',
   review: '| Strongest code review, sandboxed terminal analysis | Codex `codex_code_review`, absolute `cwd` |',
   running: '| Research that depends on running things | Codex `codex_research` |',
-  astra: '| Final pre-release security audit, when the release lets new input reach a shell, a file or the network | Codex on `gpt-6-astra` (heavy reviews only; the default is `gpt-6.1-sol`) — 2–3 runs per release, not per PR; otherwise skipped, with a ledger line |',
+  astra: '| Final pre-release security audit, when the release lets new input reach a shell, a file or the network | Codex on `gpt-6.3-astra` (heavy reviews only; the default is `gpt-6.1-sol`) — 2–3 runs per release, not per PR; otherwise skipped, with a ledger line |',
   repro: '| Security review by a model that reproduces | Mistral `mistral_security_review`, then `mistral_security_repro` under `OMELETTE_ALLOW_REPRO=1` — a disposable clone under a kernel sandbox, a diff the session applies |',
   tie: '| Tie-breaker when Grok and Helium disagree | Gemini `Gemini 4 Neon (High)`; if refused, Codex `gpt-6.1-sol` |',
   image: '| Image generation / editing | any `_image` tool / Grok `grok_image_edit` |',
