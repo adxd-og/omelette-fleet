@@ -233,6 +233,8 @@ test('argv: bash only, --max-price 10, --time-limit 2385, workdir is the clone, 
   ]);
   assert.equal(s.cwd, clone);
   assert.equal(s.env.VIBE_HOME, realpathSync(join(w.fleet, 'vibe', 'repro')));
+  // Vibe 3.2.9 keeps tools.process's processes past the run by default, in groups killGroupOnExit does not reach (measured 2026-12-28).
+  assert.equal(s.env.VIBE_HEADLESS_KEEP_PROCESSES, 'false');
   assert.equal(s.prompt, REPRO_PREFIX + 'reproduce the auth bug');
   assert.equal(s.promptMode, 0o600);
 });

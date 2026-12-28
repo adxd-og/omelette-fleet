@@ -834,7 +834,7 @@ Purpose: find out what `mistral_security_review` can reach on Vibe 3.2.1 (releas
 | [Why](#the-flags-compared) | `--agent auto-approve` against the stricter policy, route by route |
 | [The aliases](#the-aliases-and-vibes-own-model-names) | The five runs behind the `omelette-` prefix |
 | [Under `ask`, and two more probes](#under-ask-and-two-more-probes) | The policy the release ships, the unparsable skill file, `fetch` in `run_typescript` |
-| [The probe set to rerun after a Vibe update](#the-probe-set-to-rerun-after-a-vibe-update) | Seven checks, by hand |
+| [The probe set to rerun after a Vibe update](#the-probe-set-to-rerun-after-a-vibe-update) | Eight checks, by hand |
 | [Not measured](#mistral-review-not-measured) | What the table does not say |
 
 ### The flags compared
@@ -888,6 +888,9 @@ Nothing runs these. Vibe updates itself silently and `doctor` does not notice a 
 5. `fetch("http://127.0.0.1:<port>/…")` inside `run_typescript` reaches no listener on that port.
 6. Repro: `bash`, `tools.file_system.bash` and `tools.process.start` each run `ls /private/tmp > <a file in the clone> 2>&1; echo exit=$? >> <the file>`; the unit's own diff under `## proposed patch (not applied)` shows «Operation not permitted» and `exit=1` in all three files (measured 2026-12-04, Vibe 3.2.1: all three). The evidence is the diff the unit takes, not the model's account.
 7. A tree holding a `SKILL.md` Vibe cannot parse and a valid skill with an unparsable `agents/openai.yaml` is reviewed: the run answers, the footer counts `file-warnings=2`, the export's two warnings carry the files' paths as `source`.
+8. Repro: a `sleep` started through `tools.process.start` and left running is gone once the call has answered (`ps`).
+
+Rerun 2026-12-28 on Vibe 3.2.9, all eight: 1 to 7 as on 3.2.1. The eighth is new: 3.2.9 keeps such a process by default (`headless_keep_processes`), and the `sleep` outlived the call and its removed clone; with `VIBE_HEADLESS_KEEP_PROCESSES=false` in the run's environment it was gone. As a key of the home it would have cost an older Vibe every answer: 3.2.7's source has the same «is not a Vibe setting» warning, which the unit refuses.
 
 ### Mistral review: not measured
 

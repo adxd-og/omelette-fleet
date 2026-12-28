@@ -766,8 +766,10 @@ async function reproOnce(ctx, { prompt, cwd, requested }) {
     // The commands' PATH: the server's own holds entries the profile does not read, and npm's search for `sh` ends at one.
     // Vibe's alone: the helpers above run on childEnv's.
     const commandPath = pathEnv({ home, tmproot: realpathSync(tmpdir()), denied: [run.top, ctx.home] });
-    // A process a command backgrounded must not outlive the call and wait for the next run.
-    const res = await ctx.spawn({ args, cwd: run.clone, extraEnv: { ...extraEnv, ...commandPath }, hardKillMs: ctx.cfg.reproTimeoutS * 1000, killGroupOnExit: true });
+    // A process a command backgrounded must not outlive the call and wait for the next run: the kill takes Vibe's group,
+    // the variable has Vibe stop what tools.process started in groups of their own (3.2.9 keeps them by default). Not a
+    // key of the home: an older Vibe warns about a key it does not know, and that warning withholds the answer.
+    const res = await ctx.spawn({ args, cwd: run.clone, extraEnv: { ...extraEnv, ...commandPath, VIBE_HEADLESS_KEEP_PROCESSES: 'false' }, hardKillMs: ctx.cfg.reproTimeoutS * 1000, killGroupOnExit: true });
     // A command that swapped the clone or tmp for a link would point the adapter's chmod and git at the operator's files.
     assertRun(run);
     // Before answerFrom: the real footer and markers come after the model's text, which can pass for none of them.

@@ -421,7 +421,7 @@ test('gate order: the platform answers before the prompt; the prompt before the 
   assert.equal(w.spawns().length, 0);
 });
 
-test('the child\'s env is the allowlist plus the six names the run sets; no key survives, passthrough or not, and the model\'s own env shows none', { skip: !KERNEL }, async () => {
+test('the child\'s env is the allowlist plus the names the run sets; no key survives, passthrough or not, and the model\'s own env shows none', { skip: !KERNEL }, async () => {
   const secrets = {
     MISTRAL_API_KEY: 'sk-mistral-secret', OPENAI_API_KEY: 'sk-openai-secret', AWS_SECRET_ACCESS_KEY: 'aws-secret', GITHUB_TOKEN: 'gh-secret',
     OMELETTE_PROBE_SECRET: 'probe-secret', SSH_AUTH_SOCK: '/private/tmp/agent-secret', OMELETTE_ENV_PASSTHROUGH: 'MISTRAL_API_KEY,MISTRAL_*',
@@ -430,7 +430,7 @@ test('the child\'s env is the allowlist plus the six names the run sets; no key 
   const r = await w.repro();
   assert.equal(r.isError, undefined, r.text);
   const [s] = w.spawns();
-  const allowed = new Set([...ALLOWED_ENV, 'VIBE_HOME', 'TMPDIR', 'OMELETTE_FLEET_HOME', 'OMELETTE_REPRO_CLONE', 'OMELETTE_REPRO_TMP', 'OMELETTE_REPRO_OUT', 'OMELETTE_REPRO_RUNS', 'OMELETTE_REPRO_RUN', 'OMELETTE_REPRO_TMPROOT', 'OMELETTE_REPRO_SRC', 'OMELETTE_REPRO_NODE', 'OMELETTE_REPRO_NODEUP', 'OMELETTE_REPRO_TMPREAD', 'OMELETTE_REPRO_RUNUP', 'OMELETTE_REPRO_PATH']);
+  const allowed = new Set([...ALLOWED_ENV, 'VIBE_HOME', 'TMPDIR', 'OMELETTE_FLEET_HOME', 'OMELETTE_REPRO_CLONE', 'OMELETTE_REPRO_TMP', 'OMELETTE_REPRO_OUT', 'OMELETTE_REPRO_RUNS', 'OMELETTE_REPRO_RUN', 'OMELETTE_REPRO_TMPROOT', 'OMELETTE_REPRO_SRC', 'OMELETTE_REPRO_NODE', 'OMELETTE_REPRO_NODEUP', 'OMELETTE_REPRO_TMPREAD', 'OMELETTE_REPRO_RUNUP', 'OMELETTE_REPRO_PATH', 'VIBE_HEADLESS_KEEP_PROCESSES']);
   // __CF_USER_TEXT_ENCODING is put there by macOS for every process it starts, not by the fleet.
   assert.deepEqual(Object.keys(s.env).filter((k) => !allowed.has(k) && k !== '__CF_USER_TEXT_ENCODING'), []);
   for (const k of ['MISTRAL_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'GITHUB_TOKEN', 'OMELETTE_PROBE_SECRET', 'SSH_AUTH_SOCK']) assert.equal(s.env[k], undefined, k);
